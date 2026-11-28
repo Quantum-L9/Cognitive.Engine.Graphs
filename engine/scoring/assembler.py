@@ -242,41 +242,37 @@ class ScoringAssembler:
         learned = self._learned_weights or {}
         sw_spec = self.domain_spec.feedbackloop.signal_weights if learned else None
 
+        scored_names: list[str] = []  # dimensions with a score term, in weight_entries order
         for dim in self.scoring_spec.dimensions:
-            if dim.matchdirections and match_direction not in dim.matchdirections:
+            role = self._dimension_role(dim, match_direction, weights)
+            if role is None:
                 continue
-            expr = self._compile_dimension(dim)
-            # W1-02: clamp each dimension expression to [0.0, 1.0] when enabled
-            if settings.score_clamp_enabled:
-                expr = self._clamp_expression(expr)
             alias = sanitize_label(dim.name)
-            dimension_exprs.append(f"{expr} AS {alias}")
-            weight = self._request_weight(dim, weights)
-            pre_learning = weight
-            penalised = False
-            # Convergence loop: multiply spec weight by learned adjustment factor
-            if dim.name in learned and sw_spec is not None:
-                learned_w = learned[dim.name]
-                # Negative penalty: when learned weight < penalty_threshold,
-                # apply negative penalty instead of just reduced weight.
-                # Implements "primitive subtraction" from Lippl et al.
-                penalised = learned_w < sw_spec.penalty_threshold
-                weight = -abs(sw_spec.penalty_factor) if penalised else weight * learned_w
-                learned_multiplier_applied = learned_multiplier_applied or not penalised
+            dimension_exprs.append(f"{self._clamped_dimension(dim)} AS {alias}")
+            active_dim_names.append(dim.name)
+            if role == "observed":
+                # CEG-R02: a 0-weight dimension an arbitration constraint or Pareto
+                # objective names is compiled and projected for it, with no score
+                # term and no learned-weight multiplier or penalty.
+                continue
+            pre_learning = self._request_weight(dim, weights)
+            weight, penalised, multiplied = self._learned_coefficient(dim.name, pre_learning, learned, sw_spec)
+            learned_multiplier_applied = learned_multiplier_applied or multiplied
             if not penalised:
                 rescalable[len(weight_entries)] = pre_learning
             weight_entries.append((weight, alias))
-            active_dim_names.append(dim.name)
+            scored_names.append(dim.name)
 
         if settings.learned_weight_renormalization and learned_multiplier_applied:
             self._renormalize_learned(weight_entries, rescalable)
         weight_exprs = [f"({cypher_number(w)} * {a})" for w, a in weight_entries]
         # RU-032: the monoculture check reads the coefficients actually emitted.
-        effective_weights = {name: w for name, (w, _a) in zip(active_dim_names, weight_entries, strict=True)}
+        coefficients = {name: w for name, (w, _a) in zip(scored_names, weight_entries, strict=True)}
+        effective_weights = {name: coefficients.get(name, 0.0) for name in active_dim_names}
 
         self._last_active_dims = list(active_dim_names)
         self._last_effective_weights = effective_weights
-        all_exprs = ", ".join(dimension_exprs)
+        all_exprs, passthrough = self._projected_columns(dimension_exprs, active_dim_names)
         score_expr = self._build_score_expression(weight_exprs)
         if settings.score_clamp_enabled and weight_exprs:
             # D5: the composite is bounded to [0, 1] too. A learned-weight
@@ -285,12 +281,111 @@ class ScoringAssembler:
             score_expr = self._clamp_expression(score_expr)
 
         if all_exprs:
-            dim_names_passthrough = ", ".join(active_dim_names)
-            clause = f"WITH candidate, {all_exprs}\nWITH candidate, {dim_names_passthrough}, {score_expr} AS score"
+            clause = f"WITH candidate, {all_exprs}\nWITH candidate, {passthrough}, {score_expr} AS score"
         else:
             clause = f"WITH candidate, {score_expr} AS score"
 
         return clause, pareto_metadata
+
+    def _projected_columns(self, dimension_exprs: list[str], active_dim_names: list[str]) -> tuple[str, str]:
+        """The first scoring WITH's columns and the names the second WITH passes through.
+
+        CEG-13 (``dimension_knownness_projection_enabled``): each active and
+        observed-only dimension also projects ``<dim>__known``, computed here
+        while its operands (traversal aliases included) are still in scope.
+        Off: the dimension columns alone, byte-identical to before.
+        """
+        from engine.config.settings import settings
+
+        self._last_known_aliases: dict[str, str] = {}
+        exprs, names = list(dimension_exprs), [sanitize_label(n) for n in active_dim_names]
+        if settings.dimension_knownness_projection_enabled:
+            dims = {d.name: d for d in self.scoring_spec.dimensions}
+            taken = {d.name for d in self.scoring_spec.dimensions} | self._RESERVED_COLUMNS
+            for index, name in enumerate(active_dim_names):
+                known_alias = self._known_alias(name, index, taken)
+                taken.add(known_alias)
+                exprs.append(f"{self._known_expression(dims[name])} AS {known_alias}")
+                names.append(known_alias)
+                self._last_known_aliases[name] = known_alias
+        return ", ".join(exprs), ", ".join(names)
+
+    # Columns the match query binds beside the dimensions (CEG-13 alias reservation).
+    _RESERVED_COLUMNS: frozenset[str] = frozenset(
+        {"candidate", "score", "best", "dimension_scores", "absent_sources", "dimension_known"}
+    )
+    _KNOWN_SUFFIX = "__known"
+    _MAX_COLUMN_LEN = 64  # sanitize_label's limit
+
+    @classmethod
+    def _known_alias(cls, name: str, index: int, taken: set[str]) -> str:
+        """A ``<dim>__known`` column name that is a valid label and binds no other column.
+
+        A dimension already named ``<dim>__known``, or a name too long for the
+        suffix, gets the positional ``_known_<index>`` form instead (underscored
+        until unique), so a valid pack never compiles a duplicate or an invalid alias.
+        """
+        alias = f"{name}{cls._KNOWN_SUFFIX}"
+        if len(alias) > cls._MAX_COLUMN_LEN or alias in taken:
+            alias = f"_known_{index}"
+        while alias in taken:
+            alias = f"_{alias}"
+        return sanitize_label(alias)
+
+    @property
+    def last_dimension_known_aliases(self) -> dict[str, str]:
+        """``{<dim>: <dim>__known}`` the last clause projected; empty when not projected (CEG-13).
+
+        A clause that re-projects rows after the scoring WITH (an arbitration
+        ``WITH``) must pass these columns through for ``dimension_known`` to resolve.
+        """
+        return dict(getattr(self, "_last_known_aliases", None) or {})
+
+    def dimension_known_projection(self) -> str | None:
+        """``{<dim>: <dim>__known, ...}`` for the last assembled clause; ``None`` when not projected (CEG-13)."""
+        known = getattr(self, "_last_known_aliases", None) or {}
+        if not known:
+            return None
+        return "{" + ", ".join(f"{sanitize_label(name)}: {alias}" for name, alias in known.items()) + "}"
+
+    # Computations whose resolved source is not a number (CEG-13): present means not null.
+    _TEMPORAL_SOURCE: frozenset[ComputationType] = frozenset({ComputationType.TEMPORALPROXIMITY})
+    _CATEGORICAL_SOURCE: frozenset[ComputationType] = frozenset(
+        {ComputationType.COMMUNITYMATCH, ComputationType.PREFERENCEATTENTION}
+    )
+
+    @staticmethod
+    def _numeric_known(operand: str) -> str:
+        """A numeric operand is known when it is not null and not NaN (a non-number reads as unknown)."""
+        return f"({operand} IS NOT NULL AND coalesce(NOT isNaN(toFloatOrNull({operand})), false))"
+
+    def _known_expression(self, dim: ScoringDimensionSpec) -> str:
+        """CEG-13: whether the dimension's resolved source is present and valid for its operand type.
+
+        Uses the compiler's resolution (``_source_owner`` / ``_source_property``,
+        the geodecay longitude, weightedrate's confidence). Numeric sources must
+        be non-null and not NaN; temporal and categorical ones non-null. A
+        dimension with no single stored source (customcypher, community_bridge,
+        an unknown computation) is known when its compiled value is a number.
+        """
+        computation: Any = dim.computation
+        owner = self._source_owner(dim) if isinstance(computation, ComputationType) else None
+        prop = self._source_property(dim) if owner else None
+        if not owner or not isinstance(prop, str) or not prop:
+            return self._numeric_known(f"({self._compile_dimension(dim)})")
+        primary = f"{owner}.{sanitize_label(prop)}"
+        if computation in self._TEMPORAL_SOURCE or computation in self._CATEGORICAL_SOURCE:
+            parts = [f"({primary} IS NOT NULL)"]
+        else:
+            parts = [self._numeric_known(primary)]
+        secondary: Any = None
+        if computation is ComputationType.GEODECAY:
+            secondary = self._geodecay_source_longitude(dim)
+        elif computation is ComputationType.WEIGHTEDRATE:
+            secondary = self._weightedrate_confidence_property(dim)
+        if isinstance(secondary, str) and secondary:
+            parts.append(self._numeric_known(f"{owner}.{sanitize_label(secondary)}"))
+        return " AND ".join(parts)
 
     @property
     def last_active_dimension_names(self) -> list[str]:
@@ -316,6 +411,10 @@ class ScoringAssembler:
 
     def _absent_source_case(self, dim: ScoringDimensionSpec) -> str | None:
         """One list element: the dimension name when its stored source is null."""
+        from engine.config.settings import settings
+
+        if settings.absent_sources_compiler_resolution_enabled:
+            return self._absent_source_case_resolved(dim)
         prop = dim.candidateprop
         name = dim.name
         if not isinstance(prop, str) or not prop or not isinstance(name, str):
@@ -334,6 +433,25 @@ class ScoringAssembler:
         self._query_params["absent_src_" + sanitize_label(name)] = name
         return f"CASE WHEN {predicate} THEN $absent_src_{sanitize_label(name)} ELSE NULL END"
 
+    def _absent_source_case_resolved(self, dim: ScoringDimensionSpec) -> str | None:
+        """SCR-07: the absent-source element over the property the compiler reads.
+
+        Same resolution as the null-strategy guard (``_source_missing_predicate``),
+        secondary properties included. Only candidate-held sources are reported:
+        a traversal alias is out of scope where ``absent_sources`` is projected.
+        """
+        name = dim.name
+        if not isinstance(name, str) or sanitize_label(name) != name:
+            return None
+        if not isinstance(dim.computation, ComputationType) or self._source_owner(dim) != "candidate":
+            return None
+        predicate = self._source_missing_predicate(dim, include_confidence=True)
+        if predicate is None:
+            return None
+        param = sanitize_label("absent_src_" + name)
+        self._query_params[param] = name
+        return f"CASE WHEN {predicate} THEN ${param} ELSE NULL END"
+
     @staticmethod
     def _renormalize_learned(weight_entries: list[tuple[float, str]], rescalable: dict[int, float]) -> None:
         """RU-023 / CEG-COR-083 (C-22): rescale the non-penalised coefficients in place.
@@ -348,6 +466,67 @@ class ScoringAssembler:
             scale = pre_sum / post_sum
             for i in rescalable:
                 weight_entries[i] = (weight_entries[i][0] * scale, weight_entries[i][1])
+
+    def _clamped_dimension(self, dim: ScoringDimensionSpec) -> str:
+        """The dimension's compiled expression, clamped to [0.0, 1.0] under score_clamp_enabled (W1-02)."""
+        from engine.config.settings import settings
+
+        expr = self._compile_dimension(dim)
+        return self._clamp_expression(expr) if settings.score_clamp_enabled else expr
+
+    @staticmethod
+    def _learned_coefficient(name: str, weight: Any, learned: dict[str, float], sw_spec: Any) -> tuple[Any, bool, bool]:
+        """Convergence loop: (coefficient, penalised, multiplier applied) for one dimension.
+
+        A learned weight below ``penalty_threshold`` replaces the coefficient by
+        ``-penalty_factor`` ("primitive subtraction", Lippl et al.); otherwise the
+        request / spec weight is multiplied by the learned adjustment factor.
+        """
+        if name not in learned or sw_spec is None:
+            return weight, False, False
+        learned_w = learned[name]
+        if learned_w < sw_spec.penalty_threshold:
+            return -abs(sw_spec.penalty_factor), True, False
+        return weight * learned_w, False, True
+
+    def _dimension_role(self, dim: ScoringDimensionSpec, match_direction: str, weights: dict[str, float]) -> str | None:
+        """How ``dim`` takes part in this direction and request: ``scored``, ``observed`` or ``None`` (excluded).
+
+        Scoped to another direction: excluded. SCR-01 (rule Q1, under
+        ``zero_weight_dimension_excluded_enabled``): a 0 pre-learning weight
+        (request override, else spec default) removes it from ranking, so
+        learning cannot give it a coefficient (penalty or multiplier). CEG-R02:
+        it never disables declared decision arbitration, so a 0-weight
+        dimension an arbitration constraint or Pareto objective names is
+        ``observed``: compiled and projected for the constraint and the front,
+        with no score term.
+        """
+        from engine.config.settings import settings
+
+        if dim.matchdirections and match_direction not in dim.matchdirections:
+            return None
+        if not (
+            settings.zero_weight_dimension_excluded_enabled and self._is_zero_weight(self._request_weight(dim, weights))
+        ):
+            return "scored"
+        return "observed" if dim.name in self._arbitration_read_dimensions() else None
+
+    def _arbitration_read_dimensions(self) -> set[str]:
+        """Dimensions an enabled decision_arbitration reads: its constraints and its Pareto objectives (CEG-R02)."""
+        arbitration = getattr(self.domain_spec, "decision_arbitration", None)
+        if arbitration is None or not getattr(arbitration, "enabled", False):
+            return set()
+        pareto = getattr(arbitration, "pareto_config", None)
+        named = [
+            *(getattr(c, "dimension", None) for c in getattr(arbitration, "constraints", None) or []),
+            *(getattr(o, "dimension", None) for o in getattr(pareto, "objectives", None) or []),
+        ]
+        return {name for name in named if isinstance(name, str)}
+
+    @staticmethod
+    def _is_zero_weight(weight: Any) -> bool:
+        """SCR-01: a numeric (not bool) weight equal to zero."""
+        return isinstance(weight, (int, float)) and not isinstance(weight, bool) and not weight
 
     @staticmethod
     def _request_weight(dim: ScoringDimensionSpec, weights: dict[str, float]) -> Any:
@@ -446,7 +625,7 @@ class ScoringAssembler:
         from engine.config.settings import settings
         from engine.config.structural_vocabulary import declared, required
 
-        k = cypher_number(dim.decayconstant or 50000.0)
+        k = cypher_number(self._declared_number(dim.decayconstant, 50000.0))
         lat_prop = sanitize_label(
             declared(dim.candidateprop, "latitude", f"scoring {dim.name!r} (geodecay) declares no candidateprop")
         )
@@ -471,8 +650,24 @@ class ScoringAssembler:
             f") / {k})"
         )
 
+    @staticmethod
+    def _declared_number(value: float | None, default: float) -> float:
+        """SCR-09: a declared number, else ``default``; a declared 0 stays 0.
+
+        Off (``scoring_explicit_numeric_defaults_enabled``): the legacy
+        ``value or default``, which replaced a declared 0 by the default.
+        """
+        from engine.config.settings import settings
+
+        if settings.scoring_explicit_numeric_defaults_enabled:
+            return value if value is not None else default
+        return value or default
+
     def _compile_lognormalized(self, dim: ScoringDimensionSpec) -> str:
-        max_val = cypher_number(dim.maxvalue or 1000.0)
+        # SCR-09: log(1 + x) is undefined for x <= -1. Such a value is unknown:
+        # the null-strategy guard tests it (_source_unknown_predicate), and under
+        # null_strategy `zero` the dimension clamp reads the -Infinity / NaN as 0.0.
+        max_val = cypher_number(self._declared_number(dim.maxvalue, 1000.0))
         prop = sanitize_label(dim.candidateprop or "value")
         return f"log(1 + coalesce(candidate.{prop}, 0)) / log(1 + {max_val})"
 
@@ -530,8 +725,8 @@ class ScoringAssembler:
         )
 
     def _compile_inverselinear(self, dim: ScoringDimensionSpec) -> str:
-        min_val = cypher_number(dim.minvalue or 0.0)
-        max_val = cypher_number(dim.maxvalue or 100.0)
+        min_val = cypher_number(self._declared_number(dim.minvalue, 0.0))
+        max_val = cypher_number(self._declared_number(dim.maxvalue, 100.0))
         prop = sanitize_label(dim.candidateprop or "value")
         return f"1.0 - (coalesce(candidate.{prop}, {max_val}) - {min_val}) / ({max_val} - {min_val})"
 
@@ -542,10 +737,26 @@ class ScoringAssembler:
         return f"coalesce(candidate.{prop}, {default})"
 
     def _compile_weightedrate(self, dim: ScoringDimensionSpec) -> str:
+        from engine.config.settings import settings
+
         rate_prop = sanitize_label(dim.candidateprop or "rate")
-        confidence_prop = sanitize_label(dim.queryprop or "confidence")
+        confidence_prop = sanitize_label(self._weightedrate_confidence_property(dim))
         default = float(dim.defaultwhennull)
+        if settings.weightedrate_unknown_confidence_enabled:
+            # SCR-08 (rule Q3): a missing confidence is unknown, not 1.0. Under
+            # null_strategy `zero` the dimension scores defaultwhennull; the
+            # other strategies substitute through the null-strategy guard,
+            # whose predicate tests the confidence property too.
+            return (
+                f"CASE WHEN candidate.{confidence_prop} IS NULL THEN {default} "
+                f"ELSE coalesce(candidate.{rate_prop}, {default}) * candidate.{confidence_prop} END"
+            )
         return f"coalesce(candidate.{rate_prop}, {default}) * coalesce(candidate.{confidence_prop}, 1.0)"
+
+    @staticmethod
+    def _weightedrate_confidence_property(dim: ScoringDimensionSpec) -> str:
+        """The candidate property weightedrate reads as confidence (``queryprop``, else ``confidence``)."""
+        return dim.queryprop or "confidence"
 
     def _compile_pricealignment(self, dim: ScoringDimensionSpec) -> str:
         """Log-ratio distance preferred over linear for multi-order-of-magnitude pricing.
@@ -563,7 +774,7 @@ class ScoringAssembler:
 
         cand_prop = sanitize_label(dim.candidateprop or "price_per_unit")
         query_prop = sanitize_label(dim.queryprop or "target_price")
-        tau = cypher_number(dim.maxvalue or 2.0)  # tolerance: 2.0 = ~7.4x ratio scores 0
+        tau = cypher_number(self._declared_number(dim.maxvalue, 2.0))  # tolerance: 2.0 = ~7.4x ratio scores 0
         default = float(dim.defaultwhennull)
         if settings.pricealignment_float_division:
             ratio = f"toFloat(candidate.{cand_prop}) / toFloat(${query_prop})"
@@ -595,7 +806,7 @@ class ScoringAssembler:
         if settings.temporalproximity_declared_signals_enabled:
             return self._compile_temporalproximity_declared(dim)
         date_prop = sanitize_label(dim.candidateprop or "last_activity_date")
-        decay_days = cypher_number(dim.maxvalue or 90.0)
+        decay_days = cypher_number(self._declared_number(dim.maxvalue, 90.0))
         default = float(dim.defaultwhennull)
         # Weights for 3 signals
         w1, w2, w3 = 0.6, 0.25, 0.15
@@ -634,7 +845,7 @@ class ScoringAssembler:
                 raise ValueError(msg)
 
         date_prop = sanitize_label(dim.candidateprop or "last_activity_date")
-        decay_days = cypher_number(dim.maxvalue or 90.0)
+        decay_days = cypher_number(self._declared_number(dim.maxvalue, 90.0))
         default = float(dim.defaultwhennull)
         safe_dim = sanitize_label(dim.name)
 
@@ -964,8 +1175,11 @@ class ScoringAssembler:
         computation = dim.computation
         if computation in (ComputationType.CUSTOMCYPHER, ComputationType.COMMUNITYBRIDGE):
             return None
-        if computation in self._ALIAS_SOURCED and dim.alias:
-            return sanitize_label(dim.alias)
+        alias: Any = dim.alias  # Any: duck-typed dimension doubles reach here too
+        if computation in self._ALIAS_SOURCED and alias is not None and not isinstance(alias, str):
+            return None  # an alias that is not a name: the source cannot be resolved
+        if computation in self._ALIAS_SOURCED and alias:
+            return sanitize_label(alias)
         if computation is ComputationType.TRAVERSALALIAS:
             return None
         return "candidate"
@@ -987,24 +1201,55 @@ class ScoringAssembler:
                 return None
         return dim.candidateprop or self._DEFAULT_SOURCE_PROPERTY.get(computation)
 
-    def _source_missing_predicate(self, dim: ScoringDimensionSpec) -> str | None:
+    def _source_missing_predicate(
+        self, dim: ScoringDimensionSpec, *, include_confidence: bool | None = None
+    ) -> str | None:
         """Cypher predicate true when the dimension's stored source property is missing.
 
         ``None`` when the computation has no single stored source (customcypher,
         community_bridge, an aliasless kge without candidateprop): the legacy
         wrapper is kept for those.
         """
+        computation: Any = dim.computation  # Any: duck-typed dimension doubles reach here too
+        if not isinstance(computation, ComputationType):
+            # Same rule as _compile_dimension: an unknown computation has no
+            # resolved source (it logs and falls back there), so no guard here.
+            return None
         owner = self._source_owner(dim)
         prop = self._source_property(dim) if owner else None
-        if not owner or not prop:
+        if not owner or not isinstance(prop, str) or not prop:
             return None
         predicate = f"{owner}.{sanitize_label(prop)} IS NULL"
         if dim.computation is ComputationType.GEODECAY:
             lon = self._geodecay_source_longitude(dim)
-            if lon is None:
+            if not isinstance(lon, str) or not lon:
                 return None
             predicate = f"{predicate} OR {owner}.{sanitize_label(lon)} IS NULL"
+        if dim.computation is ComputationType.WEIGHTEDRATE:
+            # SCR-07 / SCR-08: weightedrate's secondary source. The null-strategy
+            # guard tests it while an unknown confidence is unknown (SCR-08);
+            # absent_sources always reports it (include_confidence=True).
+            from engine.config.settings import settings
+
+            if include_confidence is None:
+                include_confidence = settings.weightedrate_unknown_confidence_enabled
+            if include_confidence:
+                conf: Any = self._weightedrate_confidence_property(dim)
+                if not isinstance(conf, str):
+                    return None
+                predicate = f"{predicate} OR {owner}.{sanitize_label(conf)} IS NULL"
         return predicate
+
+    def _source_unknown_predicate(self, dim: ScoringDimensionSpec) -> str | None:
+        """SCR-09: a stored source value the computation cannot read (lognormalized x <= -1)."""
+        from engine.config.settings import settings
+
+        if not settings.scoring_explicit_numeric_defaults_enabled:
+            return None
+        if dim.computation is not ComputationType.LOGNORMALIZED or self._source_owner(dim) != "candidate":
+            return None
+        prop = self._source_property(dim)
+        return f"candidate.{sanitize_label(prop)} <= -1" if isinstance(prop, str) and prop else None
 
     @staticmethod
     def _geodecay_source_longitude(dim: ScoringDimensionSpec) -> str | None:
@@ -1035,6 +1280,9 @@ class ScoringAssembler:
         missing = self._source_missing_predicate(dim)
         if missing is None:
             return None
+        unknown = self._source_unknown_predicate(dim)
+        if unknown is not None:
+            missing = f"{missing} OR {unknown}"
         default = cypher_number(dim.defaultwhennull)
         if strategy == NullStrategy.INHERIT_PRIOR:
             fallback = f"coalesce(candidate.{sanitize_label(f'_prior_{dim.name}')}, {default})"
