@@ -9,36 +9,45 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-CEG-01 / CEG-02 (fourth external audit, 2026-11-27): constraint knownness comes
-from the scoring compiler's typed source resolution
-(``ScoringAssembler._source_missing_predicate`` / ``_source_property``), not
-from coercing every raw property to a float.
+CEG-01 / CEG-02 / CEG-13 (external audits, 2026-11-27 / 2026-11-28): constraint
+knownness is the scoring compiler's projected ``<dim>__known`` column (#583),
+computed in the scoring ``WITH`` while every operand, traversal aliases
+included, is in scope. Arbitration consumes it and reconstructs no operand
+predicate:
 
-* a temporal (``temporalproximity``) or categorical (``communitymatch``)
-  source is known when it is non-null: no NaN or float test applies to it;
-* a numeric source is unknown when null, NaN or not a number;
-* a dimension that omits ``candidateprop`` is judged on the property the
-  compiler resolves for it (``value`` for ``candidateproperty``), so a missing
-  default source scored through its fallback is unknown.
+* the hard ``WHERE`` and the soft ``CASE`` test ``NOT coalesce(<dim>__known, false)``;
+* the soft-penalty ``WITH`` passes the ``__known`` columns through, so the
+  per-candidate collapse can still project ``dimension_known``;
+* the Python pass reads the returned ``dimension_known`` map.
+
+The operand semantics (temporal / categorical known when non-null, numeric
+known when not null and not NaN, a default property when ``candidateprop`` is
+omitted) are the assembler's and are tested with it; here they are exercised
+end to end through ``handle_match``.
 """
 
 from __future__ import annotations
 
-import math
-from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
 from engine.config.schema import ArbitrationConstraintSpec, DecisionArbitrationSpec, ScoringDimensionSpec
 from engine.config.settings import settings
-from engine.handlers import _arbitration_constraint_cypher, _arbitration_constraint_dicts
+from engine.handlers import (
+    _arbitration_constraint_cypher,
+    _arbitration_constraint_dicts,
+    handle_match,
+    init_dependencies,
+)
 from engine.scoring.pareto_integrator import apply_constraint_penalties
 from tests.fixtures.domain_contracts import synthetic_loader
 
 pytestmark = pytest.mark.unit
 
 ORBITAL = "orbital-logistics"
+DIRECTION = "window_to_depot"
 
 
 def _dim(**kw: Any) -> ScoringDimensionSpec:
@@ -54,71 +63,81 @@ DIMS = {
 }
 
 
-def _spec(dimension: str, threshold: float) -> Any:
+def _spec(dimension: str, threshold: float, *, hard: bool = True) -> Any:
     spec = synthetic_loader().load_domain(ORBITAL)
-    scoring = spec.scoring.model_copy(update={"dimensions": [DIMS[dimension]]})
-    arbitration = DecisionArbitrationSpec(
-        enabled=True, constraints=[ArbitrationConstraintSpec(dimension=dimension, threshold=threshold, hard=True)]
-    )
+    scoring = spec.scoring.model_copy(update={"dimensions": [*spec.scoring.dimensions, DIMS[dimension]]})
+    constraint = ArbitrationConstraintSpec(dimension=dimension, threshold=threshold, hard=hard, penalty=0.5)
+    arbitration = DecisionArbitrationSpec(enabled=True, constraints=[constraint])
     return spec.model_copy(update={"scoring": scoring, "decision_arbitration": arbitration})
 
 
-def _hard(dimension: str, threshold: float = 0.5) -> str:
-    hard, _soft, _params = _arbitration_constraint_cypher(_spec(dimension, threshold), [dimension])
-    return hard
-
-
-def _row(dimension: str, score: float, **props: Any) -> dict[str, Any]:
-    return {"candidate": dict(props), "score": score, "dimension_scores": {dimension: score}}
-
-
-def _kept(dimension: str, threshold: float, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return apply_constraint_penalties(rows, _arbitration_constraint_dicts(_spec(dimension, threshold), [dimension]))
-
-
-def test_unknown_fails_is_on() -> None:
+def test_flags_are_on() -> None:
     assert settings.arbitration_unknown_fails_constraint_enabled is True
+    assert settings.dimension_knownness_projection_enabled is True
 
 
-class TestCypher:
-    def test_temporal_source_is_tested_for_null_not_coerced(self) -> None:
-        hard = _hard("recency")
-        assert "candidate.last_seen IS NULL" in hard
-        assert "toFloatOrNull(candidate.last_seen)" not in hard
+class _Driver:
+    def __init__(self) -> None:
+        self.cypher = ""
 
-    def test_categorical_source_is_tested_for_null_not_coerced(self) -> None:
-        hard = _hard("cohort")
-        assert "candidate.community IS NULL" in hard
-        assert "toFloatOrNull(candidate.community)" not in hard
-
-    def test_omitted_candidateprop_tests_the_resolved_default(self) -> None:
-        hard = _hard("fallback", 0.7)
-        assert "candidate.value IS NULL" in hard
-        assert "isNaN(toFloatOrNull(candidate.value))" in hard
-
-    def test_numeric_source_keeps_the_nan_test(self) -> None:
-        hard = _hard("reliability", 0.0)
-        assert "candidate.reliability IS NULL" in hard
-        assert "isNaN(toFloatOrNull(candidate.reliability))" in hard
+    async def execute_query(self, *, cypher: str, parameters: dict[str, Any], database: str) -> list[dict[str, Any]]:
+        self.cypher = cypher
+        return []
 
 
-class TestPythonPass:
-    def test_datetime_source_is_known(self) -> None:
-        fresh = _row("recency", 1.0, last_seen=datetime.now(tz=UTC))
-        missing = _row("recency", 1.0)
-        assert _kept("recency", 0.5, [fresh, missing]) == [fresh]
+async def _cypher(spec: Any) -> str:
+    loader = MagicMock()
+    loader.load_domain.return_value = spec
+    loader.list_domains.return_value = [ORBITAL]
+    driver = _Driver()
+    init_dependencies(driver, loader)  # type: ignore[arg-type]
+    await handle_match(ORBITAL, {"query": {}, "match_direction": DIRECTION, "top_n": 5})
+    return driver.cypher
 
-    def test_string_community_is_known(self) -> None:
-        member = _row("cohort", 1.0, community="c-7")
-        missing = _row("cohort", 1.0)
-        assert _kept("cohort", 0.9, [member, missing]) == [member]
 
-    def test_missing_default_source_fails_despite_fallback_score(self) -> None:
-        defaulted = _row("fallback", 0.8)  # no `value`: the compiler scored defaultwhennull
-        stored = _row("fallback", 0.8, value=0.8)
-        assert _kept("fallback", 0.7, [defaulted, stored]) == [stored]
+class TestCypherConsumesProjectedKnownness:
+    @pytest.mark.parametrize("dimension", sorted(DIMS))
+    async def test_hard_where_tests_the_projected_column(self, dimension: str) -> None:
+        cypher = await _cypher(_spec(dimension, 0.5))
+        where = next(line for line in cypher.splitlines() if line.startswith("WHERE NOT ("))
+        assert f"NOT coalesce({dimension}__known, false)" in where
+        assert "toFloatOrNull(" not in where  # no reconstructed operand predicate
+        assert "candidate." not in where  # only columns the scoring WITH projected
 
-    def test_numeric_zero_passes_and_nan_fails(self) -> None:
-        zero = _row("reliability", 0.0, reliability=0.0)
-        nan = _row("reliability", 0.0, reliability=math.nan)
-        assert _kept("reliability", 0.0, [zero, nan]) == [zero]
+    async def test_soft_case_tests_it_and_the_penalty_with_carries_the_columns(self) -> None:
+        cypher = await _cypher(_spec("reliability", 0.5, hard=False))
+        penalty = next(line for line in cypher.splitlines() if "$arb_soft_penalty_0" in line)
+        assert "NOT coalesce(reliability__known, false)" in penalty
+        for name in ("depot_reliability", "port_capacity", "reliability"):
+            assert f", {name}__known" in penalty  # passed through for the collapse
+        assert "dimension_known" in cypher.split(penalty, 1)[1]
+
+    def test_without_projected_columns_the_alias_alone_decides(self) -> None:
+        hard, _soft, _params = _arbitration_constraint_cypher(_spec("reliability", 0.5), ["reliability"])
+        assert hard == "NOT (reliability IS NULL OR isNaN(reliability) OR reliability < $arb_hard_threshold_0)"
+
+
+def _row(dimension: str, score: float, known: bool | None) -> dict[str, Any]:
+    row: dict[str, Any] = {"candidate": {}, "score": score, "dimension_scores": {dimension: score}}
+    if known is not None:
+        row["dimension_known"] = {dimension: known}
+    return row
+
+
+class TestPythonPassReadsDimensionKnown:
+    def test_unknown_fails_known_passes(self) -> None:
+        dicts = _arbitration_constraint_dicts(_spec("fallback", 0.7), ["fallback"])
+        defaulted = _row("fallback", 0.8, known=False)  # scored defaultwhennull, source missing
+        stored = _row("fallback", 0.8, known=True)
+        assert apply_constraint_penalties([defaulted, stored], dicts) == [stored]
+
+    def test_known_zero_passes_threshold_zero(self) -> None:
+        dicts = _arbitration_constraint_dicts(_spec("reliability", 0.0), ["reliability"])
+        zero = _row("reliability", 0.0, known=True)
+        nan_source = _row("reliability", 0.0, known=False)
+        assert apply_constraint_penalties([zero, nan_source], dicts) == [zero]
+
+    def test_no_knownness_map_falls_back_to_the_score(self) -> None:
+        dicts = _arbitration_constraint_dicts(_spec("recency", 0.5), ["recency"])
+        row = _row("recency", 1.0, known=None)
+        assert apply_constraint_penalties([row], dicts) == [row]

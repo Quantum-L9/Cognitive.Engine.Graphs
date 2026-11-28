@@ -260,48 +260,16 @@ def apply_constraint_penalties(
     return filtered
 
 
-def _raw_source_known(candidate: dict[str, Any], prop: str) -> bool:
-    """CEG-A07: the candidate's stored source is a number, as ``toFloatOrNull`` reads it.
-
-    Missing, None, NaN, bool and any non-numeric value are unknown; a numeric
-    string parses, matching the Cypher pass.
-    """
-    node = candidate.get("candidate")
-    raw = node.get(prop) if isinstance(node, dict) else None
-    if raw is None or isinstance(raw, bool):
-        return False
-    if isinstance(raw, str):
-        try:
-            raw = float(raw)
-        except ValueError:
-            return False
-    if not isinstance(raw, (int, float)):
-        return False
-    return not math.isnan(float(raw))
-
-
-def _raw_source_present(candidate: dict[str, Any], prop: str) -> bool:
-    """CEG-01/02: a temporal or categorical source is known when it is stored (non-null)."""
-    node = candidate.get("candidate")
-    return isinstance(node, dict) and node.get(prop) is not None
-
-
-def _known_dimension_value(
-    candidate: dict[str, Any],
-    dim: str,
-    source_properties: list[str] | None = None,
-    presence_properties: list[str] | None = None,
-) -> float | None:
+def _known_dimension_value(candidate: dict[str, Any], dim: str) -> float | None:
     """The constrained value as a finite-or-infinite float, or None when unknown (SCR-03).
 
-    CEG-A07: when the dimension reads raw numeric candidate properties, each
-    must be a known number; CEG-01/02: a temporal or categorical one
-    (``presence_properties``) must be non-null. The dimension score alone may
-    be a default or a clamp.
+    CEG-13: when the row carries the scoring compiler's ``dimension_known`` map
+    (``<dim>__known`` projected by the scoring WITH), a dimension it marks not
+    known is unknown, whatever its score; the score alone may be a default or
+    a clamp. Without the map the score decides.
     """
-    if source_properties and not all(_raw_source_known(candidate, p) for p in source_properties):
-        return None
-    if presence_properties and not all(_raw_source_present(candidate, p) for p in presence_properties):
+    known = candidate.get("dimension_known")
+    if isinstance(known, dict) and dim in known and known[dim] is not True:
         return None
     raw = _lookup_dimension_score(candidate, dim)
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
@@ -323,9 +291,7 @@ def _apply_constraints_unknown_fails(
         for constraint in constraints:
             dim = constraint.get("dimension", "")
             threshold = float(constraint.get("threshold", 0.0))
-            value = _known_dimension_value(
-                candidate, dim, constraint.get("source_properties"), constraint.get("presence_properties")
-            )
+            value = _known_dimension_value(candidate, dim)
             if value is not None and value >= threshold:
                 continue
             if constraint.get("hard", False):

@@ -22,7 +22,7 @@ import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import Any, NamedTuple, cast
+from typing import Any, cast
 
 from neo4j.exceptions import ConstraintError
 
@@ -639,6 +639,7 @@ def _arbitration_constraint_cypher(
     domain_spec: DomainSpec,
     active_dimensions: list[str],
     reserved_params: set[str] | None = None,
+    known_aliases: dict[str, str] | None = None,
 ) -> tuple[str, str, dict[str, Any]]:
     """ND-ARB (D4): ``decision_arbitration.constraints`` as Cypher, before the cut.
 
@@ -650,15 +651,14 @@ def _arbitration_constraint_cypher(
       ``NOT (<dim> IS NULL OR isNaN(<dim>) OR <dim> < $t OR <raw unknown>)``:
       an unknown value fails. A null comparison is null and ``NaN < t`` is false
       in Cypher, so both are tested explicitly. ``<raw unknown>`` (CEG-A07,
-      CEG-01/02) is the scoring compiler's own source resolution
-      (``_dimension_sources``): its "source missing" predicate over the
-      properties it reads (a default property when ``candidateprop`` is
-      omitted), plus ``toFloatOrNull(p) IS NULL OR isNaN(toFloatOrNull(p))`` for
-      numeric operands only. A temporal or categorical source is known when it
-      is non-null. The scoring WITH has already defaulted a missing source and
-      the clamp maps null / NaN to 0.0, so only the source says whether the
-      value is known. It does not depend on ``score_clamp_enabled`` or
-      ``match_dimension_projection``.
+      CEG-01/02, CEG-13) is ``NOT coalesce(<dim>__known, false)``: the
+      knownness column the scoring compiler projects (``known_aliases``,
+      ``ScoringAssembler.last_dimension_known_aliases``) while every operand,
+      traversal aliases included, is still in scope. Arbitration reconstructs
+      no operand predicate. The scoring WITH has already defaulted a missing
+      source and the clamp maps null / NaN to 0.0, so only that column says
+      whether the value is known. Without projected columns
+      (``dimension_knownness_projection_enabled`` off) the alias alone decides.
       Off: ``NOT coalesce(<dim> < $t, false)``, where an unknown passes.
     * ``soft_factor`` — ``(CASE WHEN <fails> THEN $p ELSE 1.0 END)`` per soft
       constraint, multiplied, with ``<fails>`` the same test; the caller
@@ -684,12 +684,9 @@ def _arbitration_constraint_cypher(
         if not unknown_fails:
             return f"coalesce({alias} < ${sanitize_label(threshold)}, false)"
         test = f"{alias} IS NULL OR isNaN({alias}) OR {alias} < ${sanitize_label(threshold)}"
-        sources = _dimension_sources(domain_spec, dimension)
-        if sources.missing_predicate:
-            test += f" OR {sources.missing_predicate}"
-        for owner, prop in sources.numeric:
-            raw = f"toFloatOrNull({sanitize_label(owner)}.{sanitize_label(prop)})"
-            test += f" OR {raw} IS NULL OR isNaN({raw})"
+        known = (known_aliases or {}).get(dimension)
+        if known:
+            test += f" OR NOT coalesce({sanitize_label(known)}, false)"
         return test
 
     hard: list[str] = []
@@ -976,53 +973,6 @@ def _apply_pareto_precut(
     return ordered, meta
 
 
-class _DimensionSources(NamedTuple):
-    """CEG-01/02: a dimension's sources as the scoring compiler resolves them."""
-
-    missing_predicate: str | None
-    numeric: list[tuple[str, str]]  # (owner, property): unknown when null, NaN or not a number
-    presence: list[tuple[str, str]]  # (owner, property): unknown only when null
-
-
-# Computations whose stored source is not a number: a datetime, a community id.
-_NON_NUMERIC_SOURCE = frozenset({"temporalproximity", "communitymatch", "preference_attention"})
-
-
-def _dimension_sources(domain_spec: DomainSpec, dimension: str) -> _DimensionSources:
-    """CEG-01/02: knownness inputs taken from the scoring compiler, not reconstructed.
-
-    ``missing_predicate`` is ``ScoringAssembler._source_missing_predicate`` (the
-    property the compiler reads, its default when ``candidateprop`` is omitted,
-    the geodecay longitude, the weightedrate confidence). The resolved
-    properties are split by operand type: numeric ones are also tested for NaN
-    and parseability; a temporal or categorical one only for presence. A
-    dimension with no single stored source (customcypher, community_bridge)
-    has none, and its knownness rests on the alias alone.
-    """
-    from engine.config.schema import ComputationType
-    from engine.scoring.assembler import ScoringAssembler
-
-    empty = _DimensionSources(None, [], [])
-    dim = next((d for d in domain_spec.scoring.dimensions if d.name == dimension), None)
-    if dim is None:
-        return empty
-    assembler = ScoringAssembler(domain_spec)
-    missing = assembler._source_missing_predicate(dim)
-    owner = assembler._source_owner(dim)
-    prop = assembler._source_property(dim) if owner else None
-    if missing is None or not owner or not isinstance(prop, str) or not prop:
-        return empty
-    props = [prop]
-    if dim.computation is ComputationType.GEODECAY:
-        lon = assembler._geodecay_source_longitude(dim)
-        if isinstance(lon, str) and lon:
-            props.append(lon)
-    pairs = [(owner, p) for p in props]
-    if str(dim.computation) in _NON_NUMERIC_SOURCE:
-        return _DimensionSources(missing, [], pairs)
-    return _DimensionSources(missing, pairs, [])
-
-
 def _unknown_fails_constraint() -> bool:
     from engine.config.settings import settings as _arb_settings
 
@@ -1046,13 +996,6 @@ def _arbitration_constraint_dicts(
             "threshold": c.threshold,
             "hard": c.hard,
             "penalty": c.penalty,
-            # CEG-01/02: the Python pass sees candidate-held sources only.
-            "source_properties": [
-                p for o, p in _dimension_sources(domain_spec, c.dimension).numeric if o == "candidate"
-            ],
-            "presence_properties": [
-                p for o, p in _dimension_sources(domain_spec, c.dimension).presence if o == "candidate"
-            ],
         }
         for c in domain_spec.decision_arbitration.constraints
         if keep is None or c.dimension in keep
@@ -1321,13 +1264,17 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             *scoring_assembler.last_query_params,
             "top_n",
         }
+        known_aliases = scoring_assembler.last_dimension_known_aliases
         hard_predicate, soft_factor, arbitration_params = _arbitration_constraint_cypher(
-            domain_spec, active_dims, reserved
+            domain_spec, active_dims, reserved, known_aliases
         )
         if hard_predicate:
             arbitration_clause += f"WHERE {hard_predicate}\n"
         if soft_factor:
+            # CEG-13: the `<dim>__known` columns ride through so the collapse can
+            # still project `dimension_known` after the penalty re-projection.
             passthrough = "".join(f", {sanitize_label(name)}" for name in active_dims)
+            passthrough += "".join(f", {sanitize_label(alias)}" for alias in known_aliases.values())
             penalised = f"score * {soft_factor}"
             if _match_settings.arbitration_unknown_fails_constraint_enabled:
                 # SCR-04: a penalty never raises a score (a negative one, clamp off).

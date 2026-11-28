@@ -447,31 +447,31 @@ WITH candidate, d1, d2,
   * Knownness is judged on the dimension's **stored source**, not on its score
     (CEG-A07). By the time arbitration runs, the scoring `WITH` has defaulted a
     missing source (`defaultwhennull`), and the clamp has turned null and NaN
-    into `0.0`. The source is the one the scoring compiler resolves
-    (CEG-01/02, fourth external audit): `ScoringAssembler._source_missing_predicate`
-    and its resolved properties, never a second reconstruction. That is the
-    declared `candidateprop`, or the compiler's default when it is omitted
-    (`value`, `rate`, `price_per_unit`, `last_activity_date`, …), plus the
-    longitude for `geodecay` and the confidence for `weightedrate`.
-    * Every constraint ORs in that missing predicate: a null source is unknown.
-    * A **numeric** operand is also tested with
-      `toFloatOrNull(<p>) IS NULL OR isNaN(toFloatOrNull(<p>))`: a NaN, boolean
-      or non-numeric stored value is unknown, a numeric string parses and is
-      known.
-    * A **temporal** (`temporalproximity`) or **categorical**
-      (`communitymatch`, `preference_attention`) operand is known when it is
-      non-null: a native DateTime or a string community id is never coerced
-      to a float.
-    * The result is the same whatever `score_clamp_enabled` and
-      `match_dimension_projection` say.
+    into `0.0`. Since CEG-13 (re-audit 2026-11-28) arbitration reads the
+    scoring compiler's projected knownness column `<dim>__known` (#583,
+    `dimension_knownness_projection_enabled`) and reconstructs no operand
+    predicate: each constraint ORs in `NOT coalesce(<dim>__known, false)`.
+    The column is computed in the first scoring `WITH`, while every operand is
+    in scope — a traversal alias (`traversalalias`, an alias-sourced `kge`)
+    included, which the arbitration `WHERE` can no longer see. Its semantics
+    are the compiler's (CEG-01/02): a numeric source is known when not null and
+    not NaN; a temporal (`temporalproximity`) or categorical (`communitymatch`,
+    `preference_attention`) one when not null; an omitted `candidateprop` is
+    judged on the compiler's default property.
+    * The soft-penalty `WITH` passes the `__known` columns through, so the
+      per-candidate collapse still projects `dimension_known`.
+    * The result is the same whatever `score_clamp_enabled` says.
     * A stored `0.0` is known and passes a `0.0` threshold.
-    * The Python pass applies the same rule to the returned candidate node
-      (`source_properties` numeric, `presence_properties` temporal/categorical).
-    * A dimension with no single stored source (`customcypher`,
-      `community_bridge`) is judged on its score alone.
-    * Depends on #569, which adds the resolver: merge #569 before #573.
+    * The Python pass reads the returned `dimension_known` map: a dimension it
+      marks not known is unknown. Without the map (`match_dimension_projection`
+      off) the score decides.
+    * With `dimension_knownness_projection_enabled` off nothing is projected
+      and the alias alone decides (null / NaN / below threshold).
+    * Depends on #583 (`<dim>__known`), stacked on #579 ← #576 ← #569. Merge
+      order: #569 → #576 → #579 → #583 → #566 → #573.
     * Tests: `tests/unit/test_arbitration_typed_sources.py`,
-      `tests/integration/test_match_arbitration_typed_sources.py`.
+      `tests/integration/test_match_arbitration_typed_sources.py`,
+      `tests/integration/test_match_arbitration_alias_known.py`.
   * Flag off restores the old behaviour: `coalesce(d < $t, false)`, where an
     unknown value passes.
 * **A penalty never raises a score** (same flag; SCR-04). The penalised score is

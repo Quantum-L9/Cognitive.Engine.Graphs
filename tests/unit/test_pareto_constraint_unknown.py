@@ -101,23 +101,18 @@ class TestRollback:
         assert kept[0]["score"] == pytest.approx(-0.2)
 
 
-@pytest.mark.parametrize(
-    ("label", "raw"),
-    [("missing", None), ("nan", math.nan), ("string", "n/a"), ("bool", True), ("absent_key", ...)],
-    ids=["missing", "nan", "string", "bool", "absent_key"],
-)
-def test_raw_source_unknown_fails_even_when_the_score_meets_the_threshold(label: str, raw: Any) -> None:
-    """CEG-A07: the dimension score is 0.0 (defaulted / clamped) and meets a 0.0
-    threshold; the raw candidate property decides knownness."""
-    zero = {"dimension": "quality", "threshold": 0.0, "hard": True, "penalty": 0.5, "source_properties": ["q"]}
+@pytest.mark.parametrize("known", [False, None, 0, "true"], ids=["false", "null", "zero", "string"])
+def test_projected_unknown_fails_even_when_the_score_meets_the_threshold(known: Any) -> None:
+    """CEG-A07 / CEG-13: the dimension score is 0.0 (defaulted / clamped) and meets a
+    0.0 threshold; the scoring compiler's projected ``dimension_known`` decides.
+    Only ``True`` is known."""
+    zero = {"dimension": "quality", "threshold": 0.0, "hard": True, "penalty": 0.5}
     stats: dict[str, int] = {}
     unknown = _row({"quality": 0.0})
-    if raw is not ...:
-        unknown["candidate"]["q"] = raw
+    unknown["dimension_known"] = {"quality": known}
     known_zero = _row({"quality": 0.0})
-    known_zero["candidate"]["q"] = 0.0
-    numeric_string = _row({"quality": 0.0})
-    numeric_string["candidate"]["q"] = "0.0"  # toFloatOrNull parses it, so it is known
-    kept = apply_constraint_penalties([unknown, known_zero, numeric_string], [zero], stats=stats)
-    assert kept == [known_zero, numeric_string]
+    known_zero["dimension_known"] = {"quality": True}
+    no_map = _row({"quality": 0.0})  # no projection: the score decides
+    kept = apply_constraint_penalties([unknown, known_zero, no_map], [zero], stats=stats)
+    assert kept == [known_zero, no_map]
     assert stats == {"unknown_rejected": 1}
