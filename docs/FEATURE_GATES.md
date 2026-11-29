@@ -84,6 +84,7 @@ independently of the code default.
 | Graph Inference Trigger | `GRAPH_INFERENCE_TRIGGER_ENABLED` (`graph_inference_trigger_enabled`) | `False` | unset | dormant; inference reads the node from the graph (not a caller `entity`), a committed node `sync` evaluates it, findings are recorded as `CegInferenceObligation` and delivered after the write; needs `graph_inference_feedback_enabled` and the tenant's `plugins.inference_rules` — see §13 |
 | Relationship Evidence Sync | `RELATIONSHIP_SYNC_ENABLED` (`relationship_sync_enabled`) | `True` | unset | active; `sync` to a `targetedge` endpoint writes typed evidence edges; requires Neo4j Enterprise 5.7+ — see §28 |
 | Declared Temporal Value Types | `SYNC_TEMPORAL_NATIVE_VALUES_ENABLED` (`sync_temporal_native_values_enabled`), `EGRESS_VALUE_NORMALISATION_ENABLED` (`egress_value_normalisation_enabled`), `FRESHNESS_GATE_DECLARED_TEMPORAL_ENABLED` (`freshness_gate_declared_temporal_enabled`) | `True` | unset | active (hardening, D1); declared datetime/date/duration stored as native Neo4j temporals, timezone-naive datetimes refused at sync; egress temporals → ISO-8601, non-finite floats → `EgressValueError`; freshness on a date property compares against `date()` — see "Declared temporal value types" |
+| ISO 8601 Duration Grammar | `ISO8601_DURATION_STRICT_ENABLED` (`iso8601_duration_strict_enabled`) | `True` | unset | active (hardening, L1-duration); a declared duration accepts exactly ISO 8601 `P[nY][nM][nW][nD][T[nH][nM][nS]]`, with a fraction only on the last component; off restores the legacy regex — see "ISO 8601 duration grammar" |
 | Relationship Sync Audit On Commit | `RELATIONSHIP_SYNC_AUDIT_ON_COMMIT_ENABLED` (`relationship_sync_audit_on_commit_enabled`) | `True` | unset | active (hardening); refused/rolled-back batches leave no success audit record — see §28 |
 | Observed Association Required | `OBSERVED_ASSOCIATION_REQUIRED` (`observed_association_required`) | `False` | unset | staged (D-9, #386); a present `observed_association` is always checked; on, an observed row on an `observedfrom` endpoint must carry one — see §28 |
 | Evidence Identity Per Type | `EVIDENCE_IDENTITY_PER_TYPE_ENABLED` (`evidence_identity_per_type_enabled`) | `True` | unset | active; score dedupes on `(relationship_type, evidence_ref)`; `false` restores `evidence_ref` alone — see §28 |
@@ -1720,6 +1721,26 @@ refused when naive) is outside this section.
 Tests: `tests/unit/test_temporal_value_types.py`,
 `tests/unit/test_egress_value_normalisation.py`,
 `tests/integration/test_temporal_sync_match.py`.
+
+## ISO 8601 duration grammar (ceg-scoring-audit L1-duration, 2026-11-29)
+
+A declared `duration` reaches `sync` as a string. The D1 grammar
+(`_ISO_DURATION`, `engine/sync/row_contract.py`) let a fraction appear on every
+component, so `P1.5Y2.5M` was admitted although ISO 8601 allows a decimal
+fraction only on the lowest-order component present. EIE validates the same
+property (Enrichment.Inference.Engine#427), and the two sides now share one
+grammar and one verdict table.
+
+| Flag | On (default) | Off |
+|---|---|---|
+| `iso8601_duration_strict_enabled` | A declared duration accepts exactly `P[nY][nM][nW][nD][T[nH][nM][nS]]`: at least one component; `T` followed by at least one time component; no sign; upper-case designators in that order, each at most once (`W` combines with the others, `P1W2D`); `.` as the only decimal mark, with digits on both sides; a fraction only on the last component present, so on at most one. Anything else is a row defect at ingress (`sync_row_type_validation_enabled`): `row 0 service_window: expected duration, got string (not an ISO-8601 duration)`, the batch is refused and nothing is written. Accepted forms are projected to `neo4j.time.Duration` as before (D1) | The legacy regex, which also admits several fractional components (`P1.5Y2.5M`) |
+
+The verdict table shared with EIE (34 cases, 14 accepted) is pinned in
+`tests/unit/test_iso8601_duration_grammar.py`. Every accepted form maps to the
+driver's `Duration` (months, days, seconds, nanoseconds: weeks are 7 days,
+fractional seconds become nanoseconds), which is Neo4j's own `Duration`
+representation; `tests/integration/test_iso8601_duration_sync.py` stores each
+through `handle_sync` and reads its value back. No stored value is converted.
 
 ## 32. Stage 2 follow-up — declared domain vocabulary (owner decisions 2026-11-11)
 

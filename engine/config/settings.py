@@ -482,6 +482,13 @@ class Settings(BaseSettings):
     # stored as sent and a naive datetime is accepted. See docs/FEATURE_GATES.md
     # "Declared temporal value types".
     sync_temporal_native_values_enabled: bool = True
+    # ceg-scoring-audit L1-duration (hardening: restores the ISO 8601 invariant):
+    # a declared duration accepts exactly P[nY][nM][nW][nD][T[nH][nM][nS]] with
+    # at least one component, T followed by a time component, and a decimal
+    # fraction only on the last component present (the grammar EIE#427 shares).
+    # Off: the legacy regex, which also accepts several fractional components
+    # (P1.5Y2.5M). See docs/FEATURE_GATES.md "ISO 8601 duration grammar".
+    iso8601_duration_strict_enabled: bool = True
     # D1 / ND-SERIAL: deflate_egress normalises Neo4j and Python temporals in
     # engine_data to ISO-8601 once, in place, and raises EgressValueError for a
     # non-finite float. Off: a temporal or Infinity crashes egress (legacy).
