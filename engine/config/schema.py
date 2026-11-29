@@ -898,13 +898,21 @@ _MAXVALUE_SCALED = frozenset(
 def _numeric_scale_defect(dim: ScoringDimensionSpec) -> str | None:
     """SCR-09: the first divisor/scale defect of ``dim``, or ``None``."""
     computation = dim.computation
-    if computation in _MAXVALUE_SCALED and dim.maxvalue is not None and dim.maxvalue <= 0:
-        return f"maxvalue must be > 0 for {computation.value}, got {dim.maxvalue!r}"
-    if computation is ComputationType.GEODECAY and dim.decayconstant is not None and dim.decayconstant <= 0:
-        return f"decayconstant must be > 0 for geodecay, got {dim.decayconstant!r}"
+    if computation in _MAXVALUE_SCALED and dim.maxvalue is not None:
+        if not math.isfinite(dim.maxvalue):
+            return f"maxvalue must be finite for {computation.value}, got {dim.maxvalue!r}"
+        if dim.maxvalue <= 0:
+            return f"maxvalue must be > 0 for {computation.value}, got {dim.maxvalue!r}"
+    if computation is ComputationType.GEODECAY and dim.decayconstant is not None:
+        if not math.isfinite(dim.decayconstant):
+            return f"decayconstant must be finite for geodecay, got {dim.decayconstant!r}"
+        if dim.decayconstant <= 0:
+            return f"decayconstant must be > 0 for geodecay, got {dim.decayconstant!r}"
     if computation is ComputationType.INVERSELINEAR:
         low = dim.minvalue if dim.minvalue is not None else 0.0
         high = dim.maxvalue if dim.maxvalue is not None else 100.0
+        if not (math.isfinite(low) and math.isfinite(high)):
+            return f"inverselinear needs finite bounds, got minvalue={low!r}, maxvalue={high!r}"
         if low >= high:
             return f"inverselinear needs minvalue < maxvalue, got minvalue={low!r}, maxvalue={high!r}"
     return None
