@@ -110,7 +110,7 @@ independently of the code default.
 | Monoculture Weighted Contribution | `MONOCULTURE_WEIGHTED_CONTRIBUTION` (`monoculture_weighted_contribution`) | `True` | unset | active (correctness, RU-032); the monoculture confidence check measures `weight × value` per dimension; dimensional agreement and the returned `dimension_scores` stay raw; off restores raw-value monoculture |
 | Confidence Flag List | `CONFIDENCE_FLAG_LIST_ENABLED` (`confidence_flag_list_enabled`) | `True` | unset | active (consumer contract, SCR-13 / L10); every candidate the W2-03 confidence checks annotate carries `confidence_flag` as `list[str]` (`[]` when no check fired), from both producers; off restores the pre-contract legacy shape (bare string for one flag, a list for two, absent for none), outside the published contract — see §39a |
 | Query Defaults Before Derived | `QUERY_DEFAULTS_BEFORE_DERIVED` (`query_defaults_before_derived`) | `True` | unset | active (correctness, RU-016); match applies declared `queryschema` defaults before resolving derived parameters (caller values win); off restores resolve-then-backfill |
-| Match Effective Weight Validation | `MATCH_EFFECTIVE_WEIGHT_VALIDATION` (`match_effective_weight_validation`) | `True` | unset | active (correctness, RU-009; requires `SCORE_CLAMP_ENABLED`); the ≤ 1.0 ceiling is checked on the merged per-dimension weights scoring will apply, and unknown weight keys are rejected; off restores the supplied-keys-only sum |
+| Match Effective Weight Validation | `MATCH_EFFECTIVE_WEIGHT_VALIDATION` (`match_effective_weight_validation`) | `True` | unset | active (correctness, RU-009; runs when request weights are validated, that is when `MATCH_REQUEST_WEIGHT_STRICT_ENABLED` (default `true`) or `SCORE_CLAMP_ENABLED` is on); the ≤ 1.0 ceiling is checked on the merged per-dimension weights scoring will apply, and unknown weight keys are rejected; off restores the supplied-keys-only sum |
 | Strict Request Weights | `MATCH_REQUEST_WEIGHT_STRICT_ENABLED` (`match_request_weight_strict_enabled`) | `True` | unset | active (hardening, SC-003 / D3); request `weights` must be a mapping of finite numbers in [0, 1], checked whatever `SCORE_CLAMP_ENABLED` says — see §36b |
 | Resolve Requires Created Edge | `RESOLVE_REQUIRES_CREATED_EDGE` (`resolve_requires_created_edge`) | `True` | unset | active (correctness, RU-004); legacy `resolve` raises a ValidationError when no `RESOLVED_FROM` edge was created; off restores an unconditional `resolved` |
 | Outcome Map JSON Encoding | `OUTCOME_MAP_JSON_ENCODING` (`outcome_map_json_encoding`) | `True` | unset | active (correctness, RU-005); `outcomes` stores `fingerprint.dimension_weights` as sorted-key JSON that counterfactual generation decodes (legacy repr strings read as empty, never eval'd); off restores the `str(dict)` writer |
@@ -132,6 +132,7 @@ independently of the code default.
 | Drift Canonical Signals | `DRIFT_CANONICAL_SIGNALS_ENABLED` (`drift_canonical_signals_enabled`) | `False` | unset | dormant (correctness, SI-29); score-distribution drift has one canonical signal (`calibration.score_distribution_drift`) that `ScoreCalibrator.detect_score_drift` and `hgkr_utils.check_score_drift` delegate to, and `DriftDetector` results are labelled `outcome_dimension_mix` — see §4 |
 | Neo4j Driver Bounds | `NEO4J_QUERY_TIMEOUT_ENABLED` (`neo4j_query_timeout_enabled`), `NEO4J_QUERY_TIMEOUT_S` | `True`, `25` | unset | active (hardening, D8); every query, read and write carries a server-enforced transaction timeout in (0, 30) s, and the driver pool comes from `neo4j_pool_size` / `neo4j_max_connection_lifetime` / `neo4j_connection_acquisition_timeout` — see "Neo4j Driver Bounds" |
 | Calibration NDCG Abstract Basis | `CALIBRATION_NDCG_ABSTRACT_BASIS_ENABLED` (`calibration_ndcg_abstract_basis_enabled`) | `True` | unset | active (hardening, D6); `run_calibration` with zero pairs is not a pass and `forward_simulate` NDCG uses the abstract ranking's top-k ideal; `false` restores both legacy behaviours exactly — see §4 |
+| Drift Insufficient-Data Status | `DRIFT_INSUFFICIENT_DATA_STATUS_ENABLED` (`drift_insufficient_data_status_enabled`) | `True` | unset | active (hardening, SCR-12); `detect_score_drift` and `check_score_drift` report `status` `insufficient_data` (no drift, statistics 0.0) when either sample has no finite value, `computed` otherwise, measured on finite values only, in both SI-29 states; `false` restores main (status `None`) — see §4 |
 | Scoring Admission Check | `SCORING_ADMISSION_CHECK_ENABLED` (`scoring_admission_check_enabled`) | `False` | unset | dormant (owner decision 2026-10-29: packs keep being served as on main until the operator enables withholding); when on, admission withholds a pack whose scoring refuses to compile, references an unbound `$parameter`, or declares an HGKR option with no producer — see §16 |
 | Scoring Spec Strict Validation | `SCORING_SPEC_STRICT_VALIDATION_ENABLED` (`scoring_spec_strict_validation_enabled`) | `True` | unset | active (CEG scoring audit L2, operator decision D3 2026-11-26): the schema refuses structurally invalid scoring declarations at load. Off: legacy loading (rollback) — see §16 "Scoring spec strict validation" |
 | Full-match Admission | `ADMISSION_CHECKS_FULL_MATCH` (`admission_checks_full_match`) | `False` | unset | dormant (owner decision 2026-10-29: packs keep being served as on main until the operator enables withholding); when on, admission requires every declared direction's traversal to assemble and every `$parameter` in gates, traversal and scoring to be bound — see §16 |
@@ -340,8 +341,40 @@ the scoring-dimension mix of outcomes). One claim, one signal:
 `engine/diagnostics/dissimilarity.py` (persona fingerprint dissimilarity) is a
 third claim outside this flag's scope and is unchanged. No detector is deleted.
 
-Off (default): each detector returns its legacy verdict, byte for byte
-(`tests/unit/test_drift_canonical_signals.py`). Rollback: set the flag to `false`.
+Off (default): each detector returns its legacy verdict, byte for byte, when
+`drift_insufficient_data_status_enabled` is also off
+(`tests/unit/test_drift_canonical_signals.py`). With that flag on (its default,
+SCR-12, below), a sample with no finite value is `insufficient_data` and not
+drift in both SI-29 states, so the legacy `ScoreCalibrator` verdict for an empty
+sample (drift, `ks_statistic` 1.0) returns only with both flags `false`.
+Rollback: set this flag to `false`; to restore every legacy verdict, set
+`DRIFT_INSUFFICIENT_DATA_STATUS_ENABLED=false` too.
+
+### Insufficient data is not a verdict (`drift_insufficient_data_status_enabled`, default `True`) — SCR-12
+
+`ScoreDriftSignal.status` (`computed` / `insufficient_data`) was dropped by
+both conversions: `DriftReport` and `DriftCheckResult` carried a verdict only.
+And on a sample with no finite value the two detectors disagreed. With
+`drift_canonical_signals_enabled` off, `detect_score_drift` reported drift with
+`ks_statistic` 1.0 for an empty sample and a NaN mean for an all-NaN one, while
+`check_score_drift` reported no drift.
+
+On (default; hardening): both results carry `status`. When either sample has
+no finite value (empty, or only NaN / ±inf), both report `insufficient_data`
+with `drift_detected` False and every statistic 0.0, whatever the SI-29 flag.
+Any other result is `computed`. Samples with finite data keep each detector's
+existing verdict and values: the SI-29 flag still decides whether the shape
+(KS) or the mean alone counts, so this flag adds no new drift claim.
+
+A sample that mixes finite values with NaN, ±inf or `None` is measured on its
+finite values only, the filter `check_score_drift` and the SI-29 signal already
+apply (CEG-A09): before this, the legacy `detect_score_drift` path returned NaN
+statistics labelled `computed`, or raised `TypeError` on `None`.
+
+Off: every pre-existing field is main's, the raw samples are measured as on
+main, and `status` is `None`. Tests:
+`tests/unit/test_drift_insufficient_data_status.py` (empty, all-NaN and mixed
+finite/NaN/inf/`None` samples, drift, no drift, both functions, both SI-29 states, both states of this flag).
 
 ---
 
