@@ -62,7 +62,7 @@ independently of the code default.
 | Production Domain Stage | `DOMAIN_PRODUCTION_STAGE_REQUIRED` | `False` | unchanged | dormant; production legacy admission requires reviewed/production; publisher/receipt mode always enforce stage |
 | Score Clamping | `SCORE_CLAMP_ENABLED` | `True` | `True` | active; a null dimension clamps to `0.0` as well (Stage 2, see §20) |
 | Effective Null Strategy / Finite Learned Weights | `NULL_STRATEGY_EFFECTIVE_ENABLED` (`null_strategy_effective_enabled`); `LEARNED_WEIGHT_FINITE_READ_ENABLED` (`learned_weight_finite_read_enabled`) | `True`; `True` | unset | active (CEG scoring audit L2, operator decision D3a 2026-11-26): `null_strategy` `inherit_prior` / `population_mean` take effect when the source property is missing; with `SCORE_CLAMP_ENABLED` the composite score is clamped to [0, 1] too, and non-finite learned weights are ignored on read (D5). Off: the legacy wrapper — see "Scoring bounds and effective null strategies" before §37 |
-| Temporalproximity Declared Signals | `TEMPORALPROXIMITY_DECLARED_SIGNALS_ENABLED` (`temporalproximity_declared_signals_enabled`) | `True` | unset | active (SC-001, audit L5, operator decision 2026-11-27): `temporalproximity` reads only the auxiliary signals a dimension declares in `metadata`; recency is pure decay over [0, 1], future dates floored to fresh. On the committed packs each value is the legacy value / 0.6 (for a date not in the future: the declared path floors a future date's age at 0, recency 1.0, and the legacy path does not, so the ratio does not hold for future dates). `false` restores the legacy compiler byte for byte (rollback only) — see §37 |
+| Temporalproximity Declared Signals | `TEMPORALPROXIMITY_DECLARED_SIGNALS_ENABLED` (`temporalproximity_declared_signals_enabled`) | `True` | unset | active (SC-001, audit L5, operator decision 2026-11-27): `temporalproximity` reads only the auxiliary signals a dimension declares in `metadata`; recency is pure decay over [0, 1], future dates floored to fresh. On the committed packs each value is the legacy value / 0.6 for a candidate dated today or earlier whose legacy auxiliary signals (`touch_count_30d`, `is_accelerating`) contribute nothing; the ratio does not hold for a future date (declared recency floors its age at 0 and scores 1.0, legacy does not) or where a legacy auxiliary value adds to the legacy score. `false` restores the legacy compiler byte for byte (rollback only) — see §37 |
 | Strict Null Gates | `STRICT_NULL_GATES` | `True` | `True` | active |
 | Param Strict Mode | `PARAM_STRICT_MODE` | `True` | `True` | active |
 | Scoring Compiler Defaults (L7) | `ZERO_WEIGHT_DIMENSION_EXCLUDED_ENABLED`, `ABSENT_SOURCES_COMPILER_RESOLUTION_ENABLED`, `WEIGHTEDRATE_UNKNOWN_CONFIDENCE_ENABLED`, `SCORING_EXPLICIT_NUMERIC_DEFAULTS_ENABLED`, `DIMENSION_KNOWNNESS_PROJECTION_ENABLED` | `True` (each) | unset | active (correctness, CEG scoring audit L7 SCR-01/07/08/09); a 0 pre-learning weight excludes its dimension, `absent_sources` resolves the property each compiler reads, weightedrate with a missing confidence takes its null strategy, compilers read a declared numeric 0 as declared and a lognormalized value <= -1 as unknown; each flag off restores its legacy behaviour. See "Scoring compiler defaults" before §38 |
@@ -1891,10 +1891,13 @@ names a domain property.
 
 Effect on committed packs (`tests/fixtures/design_packs`): none declares the
 legacy properties or the new keys, so under the flag each `temporalproximity`
-dimension's value is its legacy value divided by 0.6 for a date not in the
-future (a future date: declared recency floors the age at 0 and scores 1.0,
-legacy does not floor it, so the ratio does not hold). The ranking order among
-candidates within that dimension is unchanged; its contribution to the
+dimension's value is its legacy value divided by 0.6 for a candidate dated today or earlier whose legacy auxiliary signals (`touch_count_30d`, `is_accelerating`) contribute nothing.
+The ratio does not hold for a future date (declared recency floors its age at
+0 and scores 1.0; legacy does not floor it) or where a legacy auxiliary value
+adds to the legacy score (`is_accelerating=true`, dated today: legacy 0.75,
+declared 1.0). Among candidates dated today or earlier the ranking order within
+the dimension is unchanged; candidates with different future dates, which the
+legacy path ranks apart, tie at 1.0. The dimension's contribution to the
 weighted total grows. Off: the legacy text, byte for byte, and `metadata` on a
 `temporalproximity` dimension is accepted but not read.
 
@@ -1904,12 +1907,13 @@ path is what every pack now compiles: scoring reads no property a pack did not
 declare, so a value an older writer left in `is_accelerating` /
 `touch_count_30d` (a boolean, a string) no longer enters the score or the
 compiled Cypher. On the committed packs (no auxiliary signal declared) each
-`temporalproximity` value is its legacy value divided by 0.6 for any date
-not in the future (declared recency floors a future date's age at 0 and
-scores it 1.0; legacy does not, so do not use the ratio to predict a
-future-dated score), so a candidate dated today scores recency 1.0 instead of 0.6 and a candidate `maxvalue` days
-old scores `exp(-1)` instead of `0.6 * exp(-1)`. The order of candidates
-within the dimension is unchanged. The dimension's contribution to the
+`temporalproximity` value is its legacy value divided by 0.6 for
+a candidate dated today or earlier whose legacy auxiliary signals (`touch_count_30d`, `is_accelerating`) contribute nothing, so a candidate dated today scores recency 1.0 instead of 0.6 and a
+candidate `maxvalue` days old scores `exp(-1)` instead of `0.6 * exp(-1)`. Do
+not use the ratio for a future date (declared recency floors its age at 0 and
+scores 1.0; legacy does not) or for a candidate whose stale auxiliary values
+the legacy path read. Among candidates dated today or earlier the order within
+the dimension is unchanged; candidates with different future dates tie at 1.0. The dimension's contribution to the
 composite grows by the same factor, so for `plasticos` (recency weight 0.1) a
 dated candidate's composite rises by up to 0.04 and dated candidates gain on
 undated ones. `tests/integration/test_temporalproximity_rescale_fixtures.py`

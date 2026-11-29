@@ -23,11 +23,11 @@ from __future__ import annotations
 
 from collections.abc import AsyncGenerator
 from statistics import mean
-from typing import Any
 
 import pytest
 import pytest_asyncio
 
+from engine.graph.driver import GraphDriver
 from engine.scoring.assembler import ScoringAssembler
 from tests.fixtures.benchmark_data import BAD_PAIRS, GOOD_PAIRS, BenchmarkPair
 from tests.scoring.test_benchmark import _build_benchmark_spec
@@ -40,7 +40,7 @@ _MIN_SEPARATION = 0.20
 
 
 @pytest_asyncio.fixture
-async def benchmark_graph(graph_driver) -> AsyncGenerator[Any, None]:
+async def benchmark_graph(graph_driver: GraphDriver) -> AsyncGenerator[GraphDriver, None]:
     """Seed one Facility per benchmark pair; remove them afterwards."""
     for pair in GOOD_PAIRS + BAD_PAIRS:
         await graph_driver.execute_write(
@@ -56,7 +56,7 @@ async def benchmark_graph(graph_driver) -> AsyncGenerator[Any, None]:
     )
 
 
-async def _score(driver: Any, assembler: ScoringAssembler, clause: str, pair: BenchmarkPair) -> float:
+async def _score(driver: GraphDriver, assembler: ScoringAssembler, clause: str, pair: BenchmarkPair) -> float:
     cypher = f"MATCH (candidate:Facility {{benchmark_pair: $benchmark_pair}})\n{clause}\nRETURN score"
     parameters = {**assembler.last_query_params, **pair.query_params, "benchmark_pair": pair.label}
     rows = await driver.execute_query(cypher=cypher, parameters=parameters, database=_DATABASE)
@@ -67,7 +67,8 @@ async def _score(driver: Any, assembler: ScoringAssembler, clause: str, pair: Be
     return score
 
 
-async def test_good_pairs_outscore_bad_pairs_by_the_benchmark_margin(benchmark_graph) -> None:
+@pytest.mark.finding("W5-03")
+async def test_good_pairs_outscore_bad_pairs_by_the_benchmark_margin(benchmark_graph: GraphDriver) -> None:
     assembler = ScoringAssembler(_build_benchmark_spec())
     clause, _ = assembler.assemble_scoring_clause(_DIRECTION, {})
     good = [await _score(benchmark_graph, assembler, clause, pair) for pair in GOOD_PAIRS]
