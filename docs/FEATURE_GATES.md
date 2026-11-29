@@ -1895,10 +1895,13 @@ dimension's value is its legacy value divided by 0.6 for a candidate dated today
 The ratio does not hold for a future date (declared recency floors its age at
 0 and scores 1.0; legacy does not floor it) or where a legacy auxiliary value
 adds to the legacy score (`is_accelerating=true`, dated today: legacy 0.75,
-declared 1.0). Among candidates dated today or earlier the ranking order within
-the dimension is unchanged; candidates with different future dates, which the
-legacy path ranks apart, tie at 1.0. The dimension's contribution to the
-weighted total grows. Off: the legacy text, byte for byte, and `metadata` on a
+declared 1.0). The ranking order within the dimension is unchanged only among
+candidates the ratio covers (dated today or earlier, no legacy auxiliary
+value): candidates with different future dates, which the legacy path ranks
+apart, tie at 1.0, and a stale auxiliary value can reverse an order (with
+`maxvalue` 90, one day old with `touch_count_30d` 30 scores about 0.843 legacy
+against 0.6 for a fresh candidate; declared, 0.989 against 1.0). For those
+covered candidates the dimension's contribution to the weighted total grows. Off: the legacy text, byte for byte, and `metadata` on a
 `temporalproximity` dimension is accepted but not read.
 
 **Default `True` (SC-001, audit L5; operator instruction 2026-11-26 to fully
@@ -1912,9 +1915,11 @@ a candidate dated today or earlier whose legacy auxiliary signals (`touch_count_
 candidate `maxvalue` days old scores `exp(-1)` instead of `0.6 * exp(-1)`. Do
 not use the ratio for a future date (declared recency floors its age at 0 and
 scores 1.0; legacy does not) or for a candidate whose stale auxiliary values
-the legacy path read. Among candidates dated today or earlier the order within
-the dimension is unchanged; candidates with different future dates tie at 1.0. The dimension's contribution to the
-composite grows by the same factor, so for `plasticos` (recency weight 0.1) a
+the legacy path read. Only among the candidates the ratio covers is the order
+within the dimension unchanged and the dimension's contribution to the
+composite grown by the same factor: candidates with different future dates tie
+at 1.0, and a stale auxiliary value can reverse an order. For covered
+candidates in `plasticos` (recency weight 0.1) a
 dated candidate's composite rises by up to 0.04 and dated candidates gain on
 undated ones. `tests/integration/test_temporalproximity_rescale_fixtures.py`
 records the legacy and declared recency per candidate and the composite
