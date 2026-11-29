@@ -206,6 +206,22 @@ flag off: unchanged.
 }
 ```
 
+Legacy evidence (an outcome recorded before its label or id property was stored):
+
+```cypher
+// WRONG: the only node linking to legacy outcome out-2 is its candidate depot-1
+// (it carries candidate_id "depot-1"); a revision that gives it the query label
+// and the stored id does not make it evidence. Nothing is backfilled; the replay is refused.
+(:OrbitalDepot:LaunchWindow {depot_id: "depot-1", external_id: "window-2"})-[:RESULTED_IN]->
+    (:DockingResult {outcome_id: "out-2", candidate_id: "depot-1", query_entity_id: "window-2"})
+
+// RIGHT: the query entity's own history edge links to legacy outcome out-1 under the
+// direction's label and id property, and the node carries no candidate id. The label
+// and id property are backfilled; the replay proceeds.
+(:LaunchWindow {window_id: "window-1"})-[:RESULTED_IN]->
+    (:DockingResult {outcome_id: "out-1", candidate_id: "depot-1", query_entity_id: "window-1"})
+```
+
 RU-006 (`OUTCOME_SCHEMA_UNIFIED`, default on, R1a-DEC-02): `handle_outcomes` is
 the canonical outcome writer. It creates one `feedbackloop.outcome_node_label`
 node (default `TransactionOutcome`) carrying the fingerprint, plus
