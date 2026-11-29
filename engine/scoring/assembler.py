@@ -353,9 +353,9 @@ class ScoringAssembler:
         predicate = self._source_missing_predicate(dim, include_confidence=True)
         if predicate is None:
             return None
-        param = f"absent_src_{name}"  # name is a validated label; the fixed prefix adds no risk
-        self._query_params[param] = name
-        return f"CASE WHEN {predicate} THEN ${param} ELSE NULL END"
+        # The prefix is a literal: the 64-character label limit applies to the name alone.
+        self._query_params["absent_src_" + sanitize_label(name)] = name
+        return f"CASE WHEN {predicate} THEN $absent_src_{sanitize_label(name)} ELSE NULL END"
 
     @staticmethod
     def _renormalize_learned(weight_entries: list[tuple[float, str]], rescalable: dict[int, float]) -> None:
