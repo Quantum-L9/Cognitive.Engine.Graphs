@@ -3483,55 +3483,23 @@ class _OutcomeWriteRefused(ExpectedWriteOutcome):
         self.error = error
 
 
-def _preference_claim_cypher(outcome_label: str, query_label: str, query_property: str) -> str:
+def _preference_claim_cypher(outcome_label: str) -> str:
     """Bind the outcome to its resolved query entity once; returns the one it was already bound to.
 
-    CEG-04: the binding is the resolved graph identity, the query entity's label
-    for the outcome's direction together with its declared id, so one local id
-    under another label is another entity. A binding recorded before the label
-    was stored resolves only from graph evidence: when the outcome is in this
-    direction and a ``query_label`` node with the stored id links to it (the link
-    its first write made), that label is backfilled. The current pack's mapping
-    alone never establishes it, so a revision that remapped the direction to
-    another label leaves it unresolved, and the replay is refused. The id
-    property that resolved the id is bound the same way, so a revision that
-    moves the label's id to another property cannot resolve the same value to
-    another node. CEG-15: the binding also
-    carries the outcome's direction, ``o.match_direction`` written once with the
-    outcome; one label can serve two directions with different history plans.
+    CEG-04: the binding is the resolved graph identity: the query entity's label
+    for the outcome's direction, the id property that resolved it, and its id. So
+    one local id under another label, or resolved through another property, is
+    another entity. CEG-15: the binding also carries the outcome's direction,
+    ``o.match_direction`` written once with the outcome; one label can serve two
+    directions with different history plans. A binding stored before the label
+    and id property were (a legacy binding) is returned as stored and never
+    completed from graph evidence: the replay that meets it is refused.
     """
     label = sanitize_label(outcome_label)
-    evidence_label = sanitize_label(query_label)
-    evidence_id = sanitize_label(query_property)
-    # Graph evidence for a legacy binding: same direction, no conflicting stored
-    # label, and a node of this label whose id property holds the stored id links
-    # to the outcome. Only then are the missing label and id property backfilled.
-    # The outcome's own candidate edge is never evidence. The writer links the
-    # candidate matched label-free by a property equal to ``candidate_id``, so a
-    # linking node carrying the outcome's candidate id in any property cannot be
-    # told apart from the candidate (a revision may map the query label, or the
-    # id property, onto it) and is refused, whatever the relation type.
-    evidence = (
-        "o.query_entity_id IS NOT NULL\n"
-        "               AND coalesce(o.match_direction, '') = coalesce($match_direction, '')\n"
-        "               AND coalesce(o.query_entity_label, $query_entity_label) = $query_entity_label\n"
-        "               AND EXISTS { MATCH (q:"
-        + evidence_label
-        + ")-->(o) WHERE q."
-        + evidence_id
-        + " = o.query_entity_id\n"
-        "                        AND NOT any(k IN keys(q) WHERE q[k] = o.candidate_id) }"
-    )
     return (
         "MATCH (o:" + label + " {outcome_id: $outcome_id})\n"
-        "WITH o, o.query_entity_id AS prior,\n"
-        "     o.match_direction AS prior_direction,\n"
-        "     CASE WHEN o.query_entity_label IS NULL AND " + evidence + "\n"
-        "          THEN $query_entity_label\n"
-        "          ELSE o.query_entity_label END AS prior_label,\n"
-        "     CASE WHEN o.query_entity_property IS NULL AND " + evidence + "\n"
-        "          THEN $query_entity_property\n"
-        "          ELSE o.query_entity_property END AS prior_property\n"
+        "WITH o, o.query_entity_id AS prior, o.match_direction AS prior_direction,\n"
+        "     o.query_entity_label AS prior_label, o.query_entity_property AS prior_property\n"
         "SET o.query_entity_id = coalesce(prior, $query_entity_id),\n"
         "    o.query_entity_label = CASE WHEN prior IS NULL THEN $query_entity_label ELSE prior_label END,\n"
         "    o.query_entity_property = CASE WHEN prior IS NULL THEN $query_entity_property ELSE prior_property END\n"
@@ -3583,11 +3551,7 @@ async def _write_outcome_with_preference_history(
     """
     cypher, parameters = outcome
     first = plan[0][1]["params"]
-    claim = _preference_claim_cypher(
-        _outcome_label(domain_spec, tenant, "outcomes", "an outcome write"),
-        first["query_entity_label"],
-        first["query_entity_property"],
-    )
+    claim = _preference_claim_cypher(_outcome_label(domain_spec, tenant, "outcomes", "an outcome write"))
     guard = _preference_replay_guard_cypher(
         _outcome_label(domain_spec, tenant, "outcomes", "an outcome write"),
         first["query_entity_label"],
@@ -3615,6 +3579,18 @@ async def _write_outcome_with_preference_history(
                 ValidationError(
                     f"outcome_id {parameters['outcome_id']!r} is already recorded under match direction "
                     f"{bound.get('prior_direction')!r}; a replay cannot change it",
+                    action="outcomes",
+                    tenant=tenant,
+                )
+            )
+        if prior is not None and None in (bound.get("prior_label"), bound.get("prior_property")):
+            # A legacy binding (stored before its label and id property were) fails
+            # closed: graph evidence cannot tell its query entity apart reliably.
+            raise _OutcomeWriteRefused(
+                ValidationError(
+                    f"outcome_id {parameters['outcome_id']!r} was recorded before its query entity's label "
+                    "and id property were stored; a keyed replay cannot resolve it. Record the outcome "
+                    "again without outcome_id, or under a new outcome_id with the current pack",
                     action="outcomes",
                     tenant=tenant,
                 )

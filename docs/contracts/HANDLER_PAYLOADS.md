@@ -157,11 +157,11 @@ label's id to another property cannot resolve the same value to another node),
 names one for an outcome first recorded without one, or names another
 `fingerprint.match_direction` than the first write, even with the same query
 label and id (the direction is checked on every keyed replay, with or without a
-history plan). A binding recorded before its label or id property was stored
-is accepted only when a node of the direction's label with that id already
-links to the outcome and is not the outcome's candidate (a node carrying the
-outcome's `candidate_id` in any property cannot be told apart from the candidate
-edge, so it is never evidence); the missing parts are then backfilled. A keyed
+history plan). A legacy binding, recorded before its label and id property
+were stored, fails closed: a keyed replay of it raises `ValidationError` and
+writes nothing, and it is never completed from graph evidence (that cannot tell
+the query entity from the candidate reliably). Record such an outcome again
+without `outcome_id`, or under a new `outcome_id` with the current pack. A keyed
 replay links history only when the query entity resolves to exactly one node of
 the direction's label and id property that does not carry the outcome's
 `candidate_id`; no match, several matches (an id property without a uniqueness
@@ -210,20 +210,29 @@ flag off: unchanged.
 }
 ```
 
-Legacy evidence (an outcome recorded before its label or id property was stored):
+Legacy binding (outcome out-2 recorded before its label and id property were stored):
 
-```cypher
-// WRONG: the only node linking to legacy outcome out-2 is its candidate depot-1
-// (it carries candidate_id "depot-1"); a revision that gives it the query label
-// and the stored id does not make it evidence. Nothing is backfilled; the replay is refused.
-(:OrbitalDepot:LaunchWindow {depot_id: "depot-1", external_id: "window-2"})-[:RESULTED_IN]->
-    (:DockingResult {outcome_id: "out-2", candidate_id: "depot-1", query_entity_id: "window-2"})
+```python
+# WRONG: replay out-2 with its key and expect it to resolve to LaunchWindow window-2;
+# the binding stores no label or id property, so the replay raises ValidationError and writes nothing
+{
+    "outcome_id": "out-2",
+    "match_id": "m-2",
+    "candidate_id": "depot-1",
+    "outcome": "success",
+    "fingerprint": {"match_direction": "window_to_depot"},
+    "query_entity_id": "window-2",
+}
 
-// RIGHT: the query entity's own history edge links to legacy outcome out-1 under the
-// direction's label and id property, and the node carries no candidate id. The label
-// and id property are backfilled; the replay proceeds.
-(:LaunchWindow {window_id: "window-1"})-[:RESULTED_IN]->
-    (:DockingResult {outcome_id: "out-1", candidate_id: "depot-1", query_entity_id: "window-1"})
+# RIGHT: record the outcome again without a key (a new outcome), or under a new
+# outcome_id with the current pack, which stores the full binding
+{
+    "match_id": "m-2",
+    "candidate_id": "depot-1",
+    "outcome": "success",
+    "fingerprint": {"match_direction": "window_to_depot"},
+    "query_entity_id": "window-2",
+}
 ```
 
 Replay resolution (keyed replay of out-1, query entity window-1 under `LaunchWindow.window_id`):

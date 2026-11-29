@@ -91,6 +91,7 @@ def _write_pack(root: Path, variant: Callable[[dict[str, Any]], None] | None = N
 
 
 RELAY = "relay_to_depot"
+LEGACY = "before its query entity's label and id property were stored"
 
 
 def _relay_direction(raw: dict[str, Any]) -> None:
@@ -377,7 +378,7 @@ async def test_ceg04_a_replay_resolving_another_query_entity_with_the_same_id_is
     assert await _bindings() == before
 
 
-async def test_ceg04_a_binding_without_a_stored_label_replays_only_in_its_own_direction(
+async def test_ceg04_a_legacy_binding_is_refused_in_either_direction_and_writes_no_history(
     graph: GraphDriver, tmp_path: Path
 ) -> None:
     from engine.handlers import ValidationError
@@ -393,20 +394,26 @@ async def test_ceg04_a_binding_without_a_stored_label_replays_only_in_its_own_di
         database=TENANT,
     )
 
+    async def _state() -> dict[str, Any]:
+        [row] = await graph.execute_query(
+            "MATCH (o:DockingResult {outcome_id: 'out-legacy-1'}) "
+            "OPTIONAL MATCH (r:RelayWindow)-[x]->(o) WITH o, count(x) AS relay_links "
+            "OPTIONAL MATCH (w:LaunchWindow)-[y]->(o) "
+            "RETURN o.query_entity_label AS label, relay_links, count(y) AS window_links",
+            database=TENANT,
+        )
+        return row
+
+    before = await _state()
     with pytest.raises(ValidationError, match="is already recorded"):
         await _record(
             "window-1", "depot-a", "success", outcome_id="out-legacy-1", fingerprint={"match_direction": RELAY}
         )
-    replay = await _record("window-1", "depot-a", "success", outcome_id="out-legacy-1")
-
-    assert replay["preference_history"]["linked_dimensions"] == ["launch_preference"]
-    [row] = await graph.execute_query(
-        "MATCH (o:DockingResult {outcome_id: 'out-legacy-1'}) "
-        "OPTIONAL MATCH (r:RelayWindow)-[x]->(o) "
-        "RETURN o.query_entity_label AS label, count(x) AS relay_links",
-        database=TENANT,
-    )
-    assert row == {"label": "LaunchWindow", "relay_links": 0}
+    # Its own direction fails closed too: the label is never completed from graph evidence.
+    with pytest.raises(ValidationError, match=LEGACY):
+        await _record("window-1", "depot-a", "success", outcome_id="out-legacy-1")
+    assert await _state() == before
+    assert before == {"label": None, "relay_links": 0, "window_links": 1}
 
 
 def _counterfactuals(raw: dict[str, Any]) -> None:
@@ -563,8 +570,8 @@ async def test_ceg04_a_legacy_binding_is_not_relabelled_by_a_remapped_pack_revis
     synced = await handle_sync(TENANT, {"entity_type": "relay-windows", "batch": [{"window_id": "window-1"}]})
     assert synced["status"] == "success"
 
-    # The current mapping says RelayWindow, but no RelayWindow node links to the outcome: refused.
-    with pytest.raises(ValidationError, match="already recorded for another query entity"):
+    # A legacy binding is never completed from the current mapping or the graph: refused.
+    with pytest.raises(ValidationError, match=LEGACY):
         await _record("window-1", "depot-a", "success", outcome_id="out-remap-1")
     [row] = await graph.execute_query(
         "MATCH (o:DockingResult {outcome_id: 'out-remap-1'}) "
@@ -606,9 +613,11 @@ async def test_ceg04_a_replay_whose_id_property_moved_is_refused_and_links_nothi
     assert rows == [{"window": "window-1", "property": "window_id"}]
 
 
-async def test_ceg04_a_binding_recorded_before_its_id_property_replays_from_link_evidence(
+async def test_ceg04_a_binding_recorded_before_its_id_property_is_refused_and_writes_no_history(
     graph: GraphDriver,
 ) -> None:
+    from engine.handlers import ValidationError
+
     await _record("window-1", "depot-a", "success", outcome_id="out-noprop-1")
     # An outcome bound before the id property was stored: raw Cypher models that writer.
     await graph.execute_write(
@@ -616,96 +625,15 @@ async def test_ceg04_a_binding_recorded_before_its_id_property_replays_from_link
         parameters={},
         database=TENANT,
     )
-    replay = await _record("window-1", "depot-a", "success", outcome_id="out-noprop-1")
-    assert replay["preference_history"]["query_entity_id"] == "window-1"
+    with pytest.raises(ValidationError, match=LEGACY):
+        await _record("window-1", "depot-a", "success", outcome_id="out-noprop-1")
     [row] = await graph.execute_query(
-        "MATCH (o:DockingResult {outcome_id: 'out-noprop-1'}) RETURN o.query_entity_property AS property",
+        "MATCH (o:DockingResult {outcome_id: 'out-noprop-1'}) "
+        "OPTIONAL MATCH (w:LaunchWindow)-[x]->(o) "
+        "RETURN o.query_entity_property AS property, count(x) AS window_links",
         database=TENANT,
     )
-    assert row == {"property": "window_id"}
-
-
-def _depot_as_query(raw: dict[str, Any]) -> None:
-    """A later pack revision that maps the window direction's query entity to the candidate label."""
-    raw["matchentities"]["queryentity"] = [{"label": "OrbitalDepot", "matchdirection": DIRECTION}]
-    raw["ontology"]["edges"].append(
-        {
-            "type": "RELAYS_TO",
-            "from": "OrbitalDepot",
-            "to": "OrbitalDepot",
-            "direction": "DIRECTED",
-            "category": "transaction",
-            "managedby": "api",
-        }
-    )
-    raw["traversal"]["steps"] = [
-        {
-            "name": "bind_query_depot",
-            "pattern": "(qe:OrbitalDepot)-[:RELAYS_TO]->(candidate:OrbitalDepot)",
-            "required": False,
-            "matchdirections": [DIRECTION],
-        }
-    ]
-
-
-async def test_ceg04_the_outcomes_candidate_edge_never_relabels_a_legacy_binding(
-    graph: GraphDriver, tmp_path: Path
-) -> None:
-    from engine.handlers import ValidationError
-
-    # The query id equals the candidate id: the candidate's RESULTED_IN edge links
-    # (:OrbitalDepot {depot_id: 'depot-a'}) to the outcome.
-    await _record("depot-a", "depot-a", "success", outcome_id="out-cand-1")
-    await graph.execute_write(
-        cypher="MATCH (o:DockingResult {outcome_id: 'out-cand-1'}) REMOVE o.query_entity_label, o.query_entity_property",
-        parameters={},
-        database=TENANT,
-    )
-    _reload(graph, tmp_path / "depot-query", _depot_as_query)
-
-    # The candidate edge cannot be told apart from a query-entity link: refused, nothing relabelled.
-    with pytest.raises(ValidationError, match="already recorded for another query entity"):
-        await _record("depot-a", "depot-a", "success", outcome_id="out-cand-1")
-    [row] = await graph.execute_query(
-        "MATCH (o:DockingResult {outcome_id: 'out-cand-1'}) "
-        "OPTIONAL MATCH (d:OrbitalDepot)-->(o) "
-        "RETURN o.query_entity_label AS label, o.query_entity_property AS property, count(d) AS depot_links",
-        database=TENANT,
-    )
-    assert row == {"label": None, "property": None, "depot_links": 1}
-
-
-async def test_ceg04_a_candidate_carrying_the_query_label_never_backfills_the_id_property(
-    graph: GraphDriver, tmp_path: Path
-) -> None:
-    from engine.handlers import ValidationError
-
-    # window-x is not in the graph: the only edge into the outcome is the candidate's.
-    await _record("window-x", "depot-a", "success", outcome_id="out-lbl-1")
-    await graph.execute_write(
-        cypher="MATCH (o:DockingResult {outcome_id: 'out-lbl-1'}) REMOVE o.query_entity_property",
-        parameters={},
-        database=TENANT,
-    )
-    # A foreign writer gives the candidate the query label and, under the property a later
-    # revision makes the id, the stored query id: raw Cypher models that writer.
-    await graph.execute_write(
-        cypher="MATCH (d:OrbitalDepot {depot_id: 'depot-a'}) SET d:LaunchWindow, d.external_id = 'window-x'",
-        parameters={},
-        database=TENANT,
-    )
-    _reload(graph, tmp_path / "external-id", _external_id)
-
-    # The candidate edge is the only evidence, and it cannot identify the query entity: refused.
-    with pytest.raises(ValidationError, match="already recorded for another query entity"):
-        await _record("window-x", "depot-a", "success", outcome_id="out-lbl-1")
-    [row] = await graph.execute_query(
-        "MATCH (o:DockingResult {outcome_id: 'out-lbl-1'}) "
-        "OPTIONAL MATCH (w:LaunchWindow)-[r]->(o) "
-        "RETURN o.query_entity_property AS property, count(r) AS window_edges",
-        database=TENANT,
-    )
-    assert row == {"property": None, "window_edges": 1}
+    assert row == {"property": None, "window_links": 1}
 
 
 async def test_ceg04_a_replay_whose_query_id_also_names_the_candidate_is_refused_and_links_nothing(

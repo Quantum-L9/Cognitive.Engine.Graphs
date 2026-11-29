@@ -100,8 +100,6 @@ class _Graph:
         self.outcomes: dict[str, dict[str, Any]] = {}
         # outcome_id -> {(query label, query id)} that link to it (the history MERGEs).
         self.links: dict[str, set[tuple[str, Any]]] = {}
-        # outcome_id -> {(label, id)} of linking nodes that also carry the outcome's candidate id.
-        self.candidate_links: dict[str, set[tuple[str, Any]]] = {}
         # The replay guard's verdict: by default the query entity resolves to one non-candidate node.
         self.guard: dict[str, Any] = {"resolvable": True, "matched_count": 1}
         self._linked = linked
@@ -132,17 +130,7 @@ class _Graph:
             )
             prior = self.bound.get(key)
             stored = self.outcomes.get(key, {})
-            if (
-                prior
-                and None in (prior[0], prior[2])
-                and prior[0] in (None, label)
-                and stored.get("match_direction") == parameters["match_direction"]
-                and (label, prior[1]) in self.links.get(key, set())
-                and prior[1] != stored.get("candidate_id")
-                and (label, prior[1]) not in self.candidate_links.get(key, set())
-            ):
-                # A legacy binding resolves only from the link its first write made.
-                prior = self.bound[key] = (label, prior[1], prop)
+            # A stored binding is returned as stored; a legacy one is never completed.
             self.bound.setdefault(key, (label, entity_id, prop))
             return [
                 {
@@ -571,13 +559,25 @@ async def test_a_replay_whose_query_entity_resolves_under_another_label_is_refus
     assert graph.bound["out-1"] == ("OrbitClass", "window-1", "window_id")
 
 
-async def test_a_binding_recorded_before_labels_were_stored_replays_in_its_own_direction() -> None:
+@pytest.mark.parametrize(
+    "legacy",
+    [(None, "window-1", None), ("LaunchWindow", "window-1", None), (None, "window-1", "window_id")],
+    ids=["no-label-no-property", "no-property", "no-label"],
+)
+async def test_a_keyed_replay_of_a_legacy_binding_is_refused_and_writes_no_history(
+    legacy: tuple[str | None, str, str | None],
+) -> None:
     graph = _wire(_spec(), _Graph())
     await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
-    graph.bound["out-1"] = (None, "window-1", None)  # written by the implementation that stored no label
-    result = await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
-    assert result["preference_history"]["query_entity_id"] == "window-1"
-    assert graph.bound["out-1"] == ("LaunchWindow", "window-1", "window_id")
+    # Written by the implementation that stored no label or id property: never completed
+    # from graph evidence, so the replay fails closed and changes nothing.
+    graph.bound["out-1"] = legacy
+    links, calls = {k: set(v) for k, v in graph.links.items()}, len(graph.calls)
+    with pytest.raises(ValidationError, match="before its query entity's label and id property were stored"):
+        await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    assert not [c for c in graph.calls[calls:] if "MERGE (qe)" in c[0]]
+    assert graph.links == links
+    assert graph.bound["out-1"] == legacy
 
 
 # ── CEG-14: every subsystem that claims the outcome node owns its properties ───
@@ -635,17 +635,6 @@ async def test_a_replay_into_a_direction_without_a_history_plan_is_refused() -> 
     assert not [c for c in graph.calls[calls:] if "MERGE (qe)" in c[0] or "AS prior" in c[0]]
 
 
-async def test_a_binding_without_a_stored_label_and_no_link_evidence_is_refused() -> None:
-    graph = _wire(_spec(), _Graph())
-    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
-    # Legacy binding, and no LaunchWindow node links to the outcome: the label cannot be established.
-    graph.bound["out-1"] = (None, "window-1", None)
-    graph.links["out-1"] = set()
-    with pytest.raises(ValidationError, match="already recorded for another query entity"):
-        await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
-    assert graph.bound["out-1"] == (None, "window-1", None)
-
-
 def test_the_replay_fields_are_the_stored_identity_plus_the_direction() -> None:
     from engine import handlers
 
@@ -661,40 +650,6 @@ async def test_a_replay_whose_id_property_moved_is_refused() -> None:
     with pytest.raises(ValidationError, match="already recorded for another query entity"):
         await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
     assert graph.bound["out-1"] == ("LaunchWindow", "window-1", "external_id")
-
-
-async def test_a_labelled_binding_without_a_property_is_backfilled_from_link_evidence() -> None:
-    graph = _wire(_spec(), _Graph())
-    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
-    graph.bound["out-1"] = ("LaunchWindow", "window-1", None)
-    replay = await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
-    assert replay["preference_history"]["query_entity_id"] == "window-1"
-    assert graph.bound["out-1"] == ("LaunchWindow", "window-1", "window_id")
-
-
-async def test_the_outcomes_own_candidate_edge_is_never_legacy_evidence() -> None:
-    graph = _wire(_spec(), _Graph())
-    await handle_outcomes(TENANT, _payload(outcome_id="out-1", query_entity_id="depot-1"))
-    # Legacy binding whose id is the candidate's: a node of the label with that id links to
-    # the outcome, but it cannot be told apart from the candidate edge, so nothing is backfilled.
-    graph.bound["out-1"] = (None, "depot-1", None)
-    graph.links["out-1"] = {("LaunchWindow", "depot-1")}
-    with pytest.raises(ValidationError, match="already recorded for another query entity"):
-        await handle_outcomes(TENANT, _payload(outcome_id="out-1", query_entity_id="depot-1"))
-    assert graph.bound["out-1"] == (None, "depot-1", None)
-
-
-async def test_a_candidate_carrying_the_query_label_is_never_legacy_evidence() -> None:
-    graph = _wire(_spec(), _Graph())
-    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
-    # Label stored, id property not: the only LaunchWindow node linking with the stored id
-    # is the outcome's candidate (it carries the candidate id too), so nothing is backfilled.
-    graph.bound["out-1"] = ("LaunchWindow", "window-1", None)
-    graph.links["out-1"] = {("LaunchWindow", "window-1")}
-    graph.candidate_links["out-1"] = {("LaunchWindow", "window-1")}
-    with pytest.raises(ValidationError, match="already recorded for another query entity"):
-        await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
-    assert graph.bound["out-1"] == ("LaunchWindow", "window-1", None)
 
 
 def test_the_replay_guard_requires_exactly_one_non_candidate_query_node() -> None:
