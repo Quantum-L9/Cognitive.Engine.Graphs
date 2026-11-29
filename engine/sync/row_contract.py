@@ -548,6 +548,42 @@ _ISO_DURATION_UNITS = re.compile(
     r"(?:T(?=\d)(?:(?P<hours>\d+(?:\.\d+)?)H)?(?:(?P<minutes>\d+(?:\.\d+)?)M)?(?:(?P<seconds>\d+(?:\.\d+)?)S)?)?"
 )
 
+# ISO 8601, strictly (``iso8601_duration_strict_enabled``): designators upper-case, in
+# order, each at most once; ``.`` with digits on both sides. The rules a regex states
+# badly (a component present, T not empty, a fraction only on the last component)
+# are checked on the captures in ``_strict_iso_duration``.
+_ISO_DURATION_STRICT = re.compile(
+    r"P(?:(?P<years>\d+(?:\.\d+)?)Y)?(?:(?P<months>\d+(?:\.\d+)?)M)?(?:(?P<weeks>\d+(?:\.\d+)?)W)?"
+    r"(?:(?P<days>\d+(?:\.\d+)?)D)?"
+    r"(?P<time>T(?:(?P<hours>\d+(?:\.\d+)?)H)?(?:(?P<minutes>\d+(?:\.\d+)?)M)?(?:(?P<seconds>\d+(?:\.\d+)?)S)?)?"
+)
+_DURATION_COMPONENTS = ("years", "months", "weeks", "days", "hours", "minutes", "seconds")
+_TIME_COMPONENTS = ("hours", "minutes", "seconds")
+
+
+def _strict_iso_duration(value: str) -> bool:
+    """Whether ``value`` is an ISO 8601 duration under the grammar EIE shares (L1-duration)."""
+    match = _ISO_DURATION_STRICT.fullmatch(value)
+    if match is None:
+        return False
+    present = [name for name in _DURATION_COMPONENTS if match.group(name) is not None]
+    if not present:
+        return False
+    if match.group("time") is not None and not any(match.group(name) is not None for name in _TIME_COMPONENTS):
+        return False
+    fractional = [name for name in present if "." in match.group(name)]
+    return not fractional or fractional == [present[-1]]
+
+
+def _is_iso_duration(value: str) -> bool:
+    """The declared-duration rule: strict ISO 8601, or the legacy regex with the flag off."""
+    from engine.config.settings import settings
+
+    if settings.iso8601_duration_strict_enabled:
+        return _strict_iso_duration(value)
+    return _ISO_DURATION.fullmatch(value) is not None
+
+
 _MISSING = object()
 
 
@@ -675,7 +711,7 @@ _SCALAR_RULES: dict[PropertyType, tuple[Callable[[Any], bool], Callable[[Any, li
     PropertyType.DATE: (_is_str, lambda v, _values: _iso(v, date.fromisoformat), "not an ISO-8601 date"),
     PropertyType.DURATION: (
         _is_str,
-        lambda v, _values: _ISO_DURATION.fullmatch(v) is not None,
+        lambda v, _values: _is_iso_duration(v),
         "not an ISO-8601 duration",
     ),
     PropertyType.ENUM: (_is_str, lambda v, values: not values or v in values, "not a declared value"),
