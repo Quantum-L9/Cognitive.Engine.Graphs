@@ -25,7 +25,7 @@ from __future__ import annotations
 import copy
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -554,7 +554,18 @@ def test_an_unscoped_dimension_needs_its_producer_in_every_direction() -> None:
     DomainSpec.model_validate(raw)
 
 
+@pytest.fixture
+def _restore_engine_state() -> Iterator[None]:
+    """The handler-path test installs a fake driver in EngineState; reset it either side."""
+    from engine.state import get_state
+
+    get_state().reset()
+    yield
+    get_state().reset()
+
+
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("_restore_engine_state")
 @pytest.mark.parametrize("direction", ["window_to_depot", "depot_to_window"])
 async def test_the_producer_check_reads_the_label_handle_match_scores(direction: str) -> None:
     """CEG-06: the validator's candidate label for a direction is the one handle_match MATCHes."""

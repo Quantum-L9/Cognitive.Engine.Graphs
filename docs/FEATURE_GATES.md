@@ -59,6 +59,7 @@ independently of the code default.
 | Production Domain Stage | `DOMAIN_PRODUCTION_STAGE_REQUIRED` | `False` | unchanged | dormant; production legacy admission requires reviewed/production; publisher/receipt mode always enforce stage |
 | Score Clamping | `SCORE_CLAMP_ENABLED` | `True` | `True` | active; a null dimension clamps to `0.0` as well (Stage 2, see §20) |
 | Effective Null Strategy / Finite Learned Weights | `NULL_STRATEGY_EFFECTIVE_ENABLED` (`null_strategy_effective_enabled`); `LEARNED_WEIGHT_FINITE_READ_ENABLED` (`learned_weight_finite_read_enabled`) | `True`; `True` | unset | active (CEG scoring audit L2, operator decision D3a 2026-11-26): `null_strategy` `inherit_prior` / `population_mean` take effect when the source property is missing; with `SCORE_CLAMP_ENABLED` the composite score is clamped to [0, 1] too, and non-finite learned weights are ignored on read (D5). Off: the legacy wrapper — see "Scoring bounds and effective null strategies" before §37 |
+| Temporalproximity Declared Signals | `TEMPORALPROXIMITY_DECLARED_SIGNALS_ENABLED` (`temporalproximity_declared_signals_enabled`) | `True` | unset | active (SC-001, audit L5, operator decision 2026-11-27): `temporalproximity` reads only the auxiliary signals a dimension declares in `metadata`; recency is pure decay over [0, 1], future dates floored to fresh. On the committed packs each value is the legacy value / 0.6. `false` restores the legacy compiler byte for byte (rollback only) — see §37 |
 | Strict Null Gates | `STRICT_NULL_GATES` | `True` | `True` | active |
 | Param Strict Mode | `PARAM_STRICT_MODE` | `True` | `True` | active |
 | Scoring Compiler Defaults (L7) | `ZERO_WEIGHT_DIMENSION_EXCLUDED_ENABLED`, `ABSENT_SOURCES_COMPILER_RESOLUTION_ENABLED`, `WEIGHTEDRATE_UNKNOWN_CONFIDENCE_ENABLED`, `SCORING_EXPLICIT_NUMERIC_DEFAULTS_ENABLED` | `True` (each) | unset | active (correctness, CEG scoring audit L7 SCR-01/07/08/09); a 0 pre-learning weight excludes its dimension, `absent_sources` resolves the property each compiler reads, weightedrate with a missing confidence takes its null strategy, compilers read a declared numeric 0 as declared and a lognormalized value <= -1 as unknown; each flag off restores its legacy behaviour. See "Scoring compiler defaults" before §38 |
@@ -78,9 +79,10 @@ independently of the code default.
 | Graph Inference Feedback | `GRAPH_INFERENCE_FEEDBACK_ENABLED` (`graph_inference_feedback_enabled`) | `False` | unset | dormant; CEG → Gate → EIE `graph-inference-result` — see §13 |
 | Graph Inference Trigger | `GRAPH_INFERENCE_TRIGGER_ENABLED` (`graph_inference_trigger_enabled`) | `False` | unset | dormant; inference reads the node from the graph (not a caller `entity`), a committed node `sync` evaluates it, findings are recorded as `CegInferenceObligation` and delivered after the write; needs `graph_inference_feedback_enabled` and the tenant's `plugins.inference_rules` — see §13 |
 | Relationship Evidence Sync | `RELATIONSHIP_SYNC_ENABLED` (`relationship_sync_enabled`) | `True` | unset | active; `sync` to a `targetedge` endpoint writes typed evidence edges; requires Neo4j Enterprise 5.7+ — see §28 |
+| Declared Temporal Value Types | `SYNC_TEMPORAL_NATIVE_VALUES_ENABLED` (`sync_temporal_native_values_enabled`), `EGRESS_VALUE_NORMALISATION_ENABLED` (`egress_value_normalisation_enabled`), `FRESHNESS_GATE_DECLARED_TEMPORAL_ENABLED` (`freshness_gate_declared_temporal_enabled`) | `True` | unset | active (hardening, D1); declared datetime/date/duration stored as native Neo4j temporals, timezone-naive datetimes refused at sync; egress temporals → ISO-8601, non-finite floats → `EgressValueError`; freshness on a date property compares against `date()` — see "Declared temporal value types" |
 | Relationship Sync Audit On Commit | `RELATIONSHIP_SYNC_AUDIT_ON_COMMIT_ENABLED` (`relationship_sync_audit_on_commit_enabled`) | `True` | unset | active (hardening); refused/rolled-back batches leave no success audit record — see §28 |
 | Observed Association Required | `OBSERVED_ASSOCIATION_REQUIRED` (`observed_association_required`) | `False` | unset | staged (D-9, #386); a present `observed_association` is always checked; on, an observed row on an `observedfrom` endpoint must carry one — see §28 |
-| Evidence Identity Per Type | `EVIDENCE_IDENTITY_PER_TYPE_ENABLED` (`evidence_identity_per_type_enabled`) | `False` | unset | dormant; score dedupes on `(relationship_type, evidence_ref)` — see §28 |
+| Evidence Identity Per Type | `EVIDENCE_IDENTITY_PER_TYPE_ENABLED` (`evidence_identity_per_type_enabled`) | `True` | unset | active; score dedupes on `(relationship_type, evidence_ref)`; `false` restores `evidence_ref` alone — see §28 |
 | Domain Database Provisioning | `AUTO_CREATE_DOMAIN_DATABASE` (`auto_create_domain_database`) | `False` | unset | dormant; create the tenant domain database on first use — see §14 |
 | Health API (admin health_* subactions) | `HEALTH_API_ENABLED` (`health_api_enabled`) | `True` | unset | active (operator decision 2026-11-15); AI-readiness assess/report surface for EIE's enrichment trigger — see §15 |
 | Unvalidated Domain Packs | `UNVALIDATED_DOMAIN_PACKS_ENABLED` (`unvalidated_domain_packs_enabled`) | `False` | unset | dormant; seven packs whose gates do not compile to executable, faithful Cypher — see §16 |
@@ -96,6 +98,10 @@ independently of the code default.
 | Sync Declared Projection | `SYNC_DECLARED_PROJECTION_ENABLED` (`sync_declared_projection_enabled`) | `True` | unset | active (restores "the domain spec is the single source of truth"); node sync writes only the target node's declared, storable properties (`SET n += row.node`), each childsync child only what its item map and node declare (a `static` child on create only), a `list<scalar>` taxonomy field links one node per element; off restores `row{.*}` — see §31 |
 | Buyer Line Identity | `BUYER_LINE_IDENTITY_ENABLED` (`buyer_line_identity_enabled`) | `True` | unset | active (correctness, G02); a declared `edgeidentity` MERGEs one relationship per line and a traversal `edgepredicates` list is AND-ed in that same EXISTS; off restores an unkeyed relationship and a target-only traversal gate — see §38 |
 | Null Score Ineligible | `NULL_SCORE_INELIGIBLE_ENABLED` (`null_score_ineligible_enabled`) | `True` | unset | active; a null or non-finite match score stays null and ineligible. Off writes `0.0` after normalization so the rollback does not promote that missing score to `1.0` |
+| Malformed Evidence Abstention | `SCORE_MALFORMED_EVIDENCE_ABSTENTION_ENABLED` (`score_malformed_evidence_abstention_enabled`) | `True` | unset | active; a malformed evidence edge is never absent evidence — see §38a |
+| Feedback Per-Class Minimum | `FEEDBACK_PER_CLASS_MINIMUM_ENABLED` (`feedback_per_class_minimum_enabled`), `FEEDBACK_MIN_SAMPLES_PER_CLASS` (`feedback_min_samples_per_class`, `5`) | `True` | unset | active; score_feedback proposes only with the minimum in each class — see §38a |
+| Uninformative Neutral Hop Trust | `HOP_TRUST_NEUTRAL_UNINFORMATIVE_ENABLED` (`hop_trust_neutral_uninformative_enabled`) | `True` | unset | dormant module (no engine caller); neutral hop trust 0.5 — see §38a |
+| Importance Strict Inputs | `IMPORTANCE_STRICT_INPUTS_ENABLED` (`importance_strict_inputs_enabled`) | `True` | unset | dormant module (no engine caller); unknown vertex raises, `$total_visits` division guarded — see §38a |
 | Match Consumer Contract | `MATCH_CONSUMER_CONTRACT_ENABLED` (`match_consumer_contract_enabled`) | `True` | unset | active; match attaches eligibility, scale, rank, and missing-evidence fields. Off returns the scored rows without those consumer fields |
 | Sync Row Type Validation | `SYNC_ROW_TYPE_VALIDATION_ENABLED` (`sync_row_type_validation_enabled`) | `True` | unset | active; every node-sync row is validated against the spec's declared types before compliance logging or Cypher; any defect refuses the batch (`SyncRowRejectedError`, nothing written) listing every `row <i> <field>: expected <declared>, got <actual>` — see §31 |
 | Sync Undeclared Property Refusal | `SYNC_UNDECLARED_PROPERTY_REFUSAL_ENABLED` (`sync_undeclared_property_refusal_enabled`) | `False` | unset | staged; off, undeclared row keys are dropped by the projection and counted in `undeclared_properties`; on, they are row defects that refuse the batch — see §31 |
@@ -103,10 +109,13 @@ independently of the code default.
 | Gate WHERE Row Scope | `GATE_WHERE_ROW_SCOPE` (`gate_where_row_scope`) | `True` | unset | active (correctness, RU-011); match emits `WITH *` before the gate `WHERE` so gates remove candidate rows even after a trailing `OPTIONAL MATCH`; off restores `WHERE` directly after the traversal |
 | Match Collapse Traversal Rows | `MATCH_COLLAPSE_TRAVERSAL_ROWS` (`match_collapse_traversal_rows`) | `True` | unset | active (correctness, RU-036); match keeps each candidate's best-scoring traversal row before `ORDER BY … LIMIT $top_n`, so `top_n` counts distinct candidates; off restores one row per path |
 | Monoculture Weighted Contribution | `MONOCULTURE_WEIGHTED_CONTRIBUTION` (`monoculture_weighted_contribution`) | `True` | unset | active (correctness, RU-032); the monoculture confidence check measures `weight × value` per dimension; dimensional agreement and the returned `dimension_scores` stay raw; off restores raw-value monoculture |
+| Confidence Flag List | `CONFIDENCE_FLAG_LIST_ENABLED` (`confidence_flag_list_enabled`) | `True` | unset | active (consumer contract, SCR-13 / L10); every candidate the W2-03 confidence checks annotate carries `confidence_flag` as `list[str]` (`[]` when no check fired), from both producers; off restores the pre-contract legacy shape (bare string for one flag, a list for two, absent for none), outside the published contract — see §39a |
 | Query Defaults Before Derived | `QUERY_DEFAULTS_BEFORE_DERIVED` (`query_defaults_before_derived`) | `True` | unset | active (correctness, RU-016); match applies declared `queryschema` defaults before resolving derived parameters (caller values win); off restores resolve-then-backfill |
-| Match Effective Weight Validation | `MATCH_EFFECTIVE_WEIGHT_VALIDATION` (`match_effective_weight_validation`) | `True` | unset | active (correctness, RU-009; requires `SCORE_CLAMP_ENABLED`); the ≤ 1.0 ceiling is checked on the merged per-dimension weights scoring will apply, and unknown weight keys are rejected; off restores the supplied-keys-only sum |
+| Match Effective Weight Validation | `MATCH_EFFECTIVE_WEIGHT_VALIDATION` (`match_effective_weight_validation`) | `True` | unset | active (correctness, RU-009; runs when request weights are validated, that is when `MATCH_REQUEST_WEIGHT_STRICT_ENABLED` (default `true`) or `SCORE_CLAMP_ENABLED` is on); the ≤ 1.0 ceiling is checked on the merged per-dimension weights scoring will apply, and unknown weight keys are rejected; off restores the supplied-keys-only sum |
+| Strict Request Weights | `MATCH_REQUEST_WEIGHT_STRICT_ENABLED` (`match_request_weight_strict_enabled`) | `True` | unset | active (hardening, SC-003 / D3); request `weights` must be a mapping of finite numbers in [0, 1], checked whatever `SCORE_CLAMP_ENABLED` says — see §36b |
 | Resolve Requires Created Edge | `RESOLVE_REQUIRES_CREATED_EDGE` (`resolve_requires_created_edge`) | `True` | unset | active (correctness, RU-004); legacy `resolve` raises a ValidationError when no `RESOLVED_FROM` edge was created; off restores an unconditional `resolved` |
 | Outcome Map JSON Encoding | `OUTCOME_MAP_JSON_ENCODING` (`outcome_map_json_encoding`) | `True` | unset | active (correctness, RU-005); `outcomes` stores `fingerprint.dimension_weights` as sorted-key JSON that counterfactual generation decodes (legacy repr strings read as empty, never eval'd); off restores the `str(dict)` writer |
+| Outcome Preference History | `OUTCOME_PREFERENCE_HISTORY_ENABLED` (`outcome_preference_history_enabled`) | `True` | unset | active; an outcome naming `query_entity_id` is written where `preference_attention` reads — see §30a |
 | Health Probe Domain Count Only | `HEALTH_PROBE_DOMAIN_COUNT_ONLY` (`health_probe_domain_count_only`) | `True` | unset | active (hardening, RU-013); `health` for a tenant without a pack reports `<N> domain packs`, not the loaded domain ids; off restores the id list |
 | Sync Count From Write Result | `SYNC_COUNT_FROM_WRITE_RESULT` (`sync_count_from_write_result`) | `True` | unset | active (correctness, RU-060); `UNWINDMATCHSET` sync returns `count(n) AS synced_count` and the response adds `unmatched_count`; `UNWINDMERGE` unchanged; off restores `synced_count = len(batch)` |
 | Admin Tenant-bound Domain | `ADMIN_TENANT_BOUND_DOMAIN` (`admin_tenant_bound_domain`) | `True` | unset | active (hardening, RU-003); every domain-bearing admin subaction rejects a `domain_id` other than the packet tenant before any load or query; `evaluate` matches as the tenant; off restores the caller-chosen `domain_id` |
@@ -122,6 +131,9 @@ independently of the code default.
 | Learned Weight Auto Apply | `LEARNED_WEIGHT_AUTO_APPLY_ENABLED` (`learned_weight_auto_apply_enabled`) | `False` | unset | dormant (operator decision, issue #462 Decision 1); off: a recalculation is an unapplied candidate and `DimensionWeight.weight` is not written; on: approved automatic recalculation, each write recorded; the only switch that writes a weight — see §34 |
 | Drift Requires Both Windows | `DRIFT_REQUIRES_BOTH_WINDOWS` (`drift_requires_both_windows`) | `True` | unset | active (correctness); outcomes `metadata.drift` raises no alert unless both a recent and a baseline distribution exist; `false` restores the one-sided divergence (RU-029 / CEG-COR-118) |
 | Drift Canonical Signals | `DRIFT_CANONICAL_SIGNALS_ENABLED` (`drift_canonical_signals_enabled`) | `False` | unset | dormant (correctness, SI-29); score-distribution drift has one canonical signal (`calibration.score_distribution_drift`) that `ScoreCalibrator.detect_score_drift` and `hgkr_utils.check_score_drift` delegate to, and `DriftDetector` results are labelled `outcome_dimension_mix` — see §4 |
+| Neo4j Driver Bounds | `NEO4J_QUERY_TIMEOUT_ENABLED` (`neo4j_query_timeout_enabled`), `NEO4J_QUERY_TIMEOUT_S` | `True`, `25` | unset | active (hardening, D8); every query, read and write carries a server-enforced transaction timeout in (0, 30) s, and the driver pool comes from `neo4j_pool_size` / `neo4j_max_connection_lifetime` / `neo4j_connection_acquisition_timeout` — see "Neo4j Driver Bounds" |
+| Calibration NDCG Abstract Basis | `CALIBRATION_NDCG_ABSTRACT_BASIS_ENABLED` (`calibration_ndcg_abstract_basis_enabled`) | `True` | unset | active (hardening, D6); `run_calibration` with zero pairs is not a pass and `forward_simulate` NDCG uses the abstract ranking's top-k ideal; `false` restores both legacy behaviours exactly — see §4 |
+| Drift Insufficient-Data Status | `DRIFT_INSUFFICIENT_DATA_STATUS_ENABLED` (`drift_insufficient_data_status_enabled`) | `True` | unset | active (hardening, SCR-12); `detect_score_drift` and `check_score_drift` report `status` `insufficient_data` (no drift, statistics 0.0) when either sample has no finite value, `computed` otherwise, measured on finite values only, in both SI-29 states; `false` restores main (status `None`) — see §4 |
 | Scoring Admission Check | `SCORING_ADMISSION_CHECK_ENABLED` (`scoring_admission_check_enabled`) | `False` | unset | dormant (owner decision 2026-10-29: packs keep being served as on main until the operator enables withholding); when on, admission withholds a pack whose scoring refuses to compile, references an unbound `$parameter`, or declares an HGKR option with no producer — see §16 |
 | Scoring Spec Strict Validation | `SCORING_SPEC_STRICT_VALIDATION_ENABLED` (`scoring_spec_strict_validation_enabled`) | `True` | unset | active (CEG scoring audit L2, operator decision D3 2026-11-26): the schema refuses structurally invalid scoring declarations at load. Off: legacy loading (rollback) — see §16 "Scoring spec strict validation" |
 | Full-match Admission | `ADMISSION_CHECKS_FULL_MATCH` (`admission_checks_full_match`) | `False` | unset | dormant (owner decision 2026-10-29: packs keep being served as on main until the operator enables withholding); when on, admission requires every declared direction's traversal to assemble and every `$parameter` in gates, traversal and scoring to be bound — see §16 |
@@ -282,11 +294,36 @@ Guard: `tests/architecture/test_parked_subsystems_guard.py` fails if
 
 ## 4. Score Calibration (W2-01)
 
-**State**: Active
+**State**: Active (spec echo)
 **Admin Subaction**: `calibration_run`
 
-Score calibration runs against the domain spec's `calibration.pairs` section.
-No feature flag needed — available whenever calibration pairs are defined.
+`calibration_run` is a **spec echo** (D6, 2026-11-26): it returns the domain
+spec's `calibration.pairs` — each pair's label, nodes and expected range — and
+the `weight_set`, with status `calibration_spec_loaded` (or
+`no_calibration_spec` when none is declared). It computes no score and
+verifies nothing; the response message says so ("No scores were computed or
+verified"). Payload keys and statuses are unchanged. No feature flag.
+
+The checks themselves are library functions in `engine/scoring/calibration.py`
+that no admin subaction calls:
+
+- `ScoreCalibrator.run_calibration(pairs, actual_scores)` — pass/fail per pair
+  against caller-supplied scores. Zero pairs is **not** a pass
+  (`overall_pass` False): nothing checked is no evidence.
+- `ScoreCalibrator.forward_simulate(abstract, concrete)` — NDCG@k
+  (k = `len(concrete)`) with the ideal DCG taken from the abstract ranking's top
+  k relevances, Kendall-tau on common items, and misranked pairs; `diverged`
+  when NDCG < 0.95. Before D6 the ideal was the concrete list's own relevances
+  re-sorted, so `[a,b,c,d]` vs `[d]` scored 1.0.
+
+Both D6 corrections are behind one flag,
+`calibration_ndcg_abstract_basis_enabled` (`CALIBRATION_NDCG_ABSTRACT_BASIS_ENABLED`),
+default `True` (hardening that restores the documented invariant, CONTRACT-21).
+Rollback: `false` restores both exactly as before (zero pairs is a pass; the
+ideal DCG is the concrete list re-sorted). The flag does not touch
+`calibration_run`, whose honest echo message carries no score either way.
+
+Tests: `tests/unit/test_wave2_calibration.py`, `tests/unit/test_wave2_handlers.py`.
 
 ### Canonical drift signals (`drift_canonical_signals_enabled`, default `False`) — SI-29
 
@@ -305,8 +342,40 @@ the scoring-dimension mix of outcomes). One claim, one signal:
 `engine/diagnostics/dissimilarity.py` (persona fingerprint dissimilarity) is a
 third claim outside this flag's scope and is unchanged. No detector is deleted.
 
-Off (default): each detector returns its legacy verdict, byte for byte
-(`tests/unit/test_drift_canonical_signals.py`). Rollback: set the flag to `false`.
+Off (default): each detector returns its legacy verdict, byte for byte, when
+`drift_insufficient_data_status_enabled` is also off
+(`tests/unit/test_drift_canonical_signals.py`). With that flag on (its default,
+SCR-12, below), a sample with no finite value is `insufficient_data` and not
+drift in both SI-29 states, so the legacy `ScoreCalibrator` verdict for an empty
+sample (drift, `ks_statistic` 1.0) returns only with both flags `false`.
+Rollback: set this flag to `false`; to restore every legacy verdict, set
+`DRIFT_INSUFFICIENT_DATA_STATUS_ENABLED=false` too.
+
+### Insufficient data is not a verdict (`drift_insufficient_data_status_enabled`, default `True`) — SCR-12
+
+`ScoreDriftSignal.status` (`computed` / `insufficient_data`) was dropped by
+both conversions: `DriftReport` and `DriftCheckResult` carried a verdict only.
+And on a sample with no finite value the two detectors disagreed. With
+`drift_canonical_signals_enabled` off, `detect_score_drift` reported drift with
+`ks_statistic` 1.0 for an empty sample and a NaN mean for an all-NaN one, while
+`check_score_drift` reported no drift.
+
+On (default; hardening): both results carry `status`. When either sample has
+no finite value (empty, or only NaN / ±inf), both report `insufficient_data`
+with `drift_detected` False and every statistic 0.0, whatever the SI-29 flag.
+Any other result is `computed`. Samples with finite data keep each detector's
+existing verdict and values: the SI-29 flag still decides whether the shape
+(KS) or the mean alone counts, so this flag adds no new drift claim.
+
+A sample that mixes finite values with NaN, ±inf or `None` is measured on its
+finite values only, the filter `check_score_drift` and the SI-29 signal already
+apply (CEG-A09): before this, the legacy `detect_score_drift` path returned NaN
+statistics labelled `computed`, or raised `TypeError` on `None`.
+
+Off: every pre-existing field is main's, the raw samples are measured as on
+main, and `status` is `None`. Tests:
+`tests/unit/test_drift_insufficient_data_status.py` (empty, all-NaN and mixed
+finite/NaN/inf/`None` samples, drift, no drift, both functions, both SI-29 states, both states of this flag).
 
 ---
 
@@ -513,6 +582,48 @@ way is not repaired by re-applying the file; it needs an operator-run repair.
 - Unset `POSTGRES_DSN` (or `PACKET_STORE_ENABLED=false`). Both pools are
   soft dependencies — the engine runs unaffected, audit flush/packet
   persistence simply no-op with a warning.
+
+---
+
+## 36b. Strict Request Weights (ceg-scoring-audit L3: SC-003 request part)
+
+**State**: Active (hardening; rollback switch)
+**Flag**: `MATCH_REQUEST_WEIGHT_STRICT_ENABLED` (`match_request_weight_strict_enabled`, default `True`)
+
+Before this flag, the match request-weight check (W1-02) ran only while
+`score_clamp_enabled` was on. It coerced each value with `float()`, so `"0.5"`
+and `True` passed. On the supplied-keys path it let `nan` through, because
+`nan < 0` and `nan > 1` are both false.
+
+With the flag on (`_strict_request_weight`, `_request_weights_mapping`,
+`engine/handlers.py`):
+
+* `weights` must be a mapping. An absent or `None` value is `{}`, and a list,
+  string or number is refused.
+* Each value must be an `int` or `float`: not `bool`, `str`, `None` or a
+  container. It must also be finite, which covers an `int` too large for a
+  float, and lie in [0, 1].
+* The effective sum keeps its 1.0 ceiling (`match_effective_weight_validation`).
+* The check runs whether `score_clamp_enabled` is on or off, on both the
+  effective-weight path and the supplied-keys path.
+* A refused request raises `ValidationError` before any query is sent.
+
+### Validation
+
+`tests/unit/test_match_request_weight_validation.py` covers the following:
+
+* str, bool, list, `None`, ±inf, `nan`, `10**400`, negative and >1 values are
+  refused, under clamp on and off and on both validation paths.
+* Non-mapping `weights` are refused.
+* Valid weights (`0`, `0.3`, `1`, …) are accepted, and empty or absent weights
+  are accepted.
+* The sum ceiling holds without the clamp.
+* Rollback restores the previous behaviour.
+
+### Rollback
+
+Set `MATCH_REQUEST_WEIGHT_STRICT_ENABLED=false`. The check returns to the
+clamp-gated `float()` coercion.
 
 ---
 
@@ -805,6 +916,54 @@ Set the flag back to `False`. Provisioning stops; a query against an absent
 database then raises `DatabaseNotProvisionedError`, which names the missing
 database and the exact `CREATE DATABASE` command. That message is present
 whether or not the flag is on.
+
+---
+
+## Neo4j Driver Bounds (D8 / ND-DRIVER)
+
+**Flags**: `neo4j_query_timeout_enabled` (`NEO4J_QUERY_TIMEOUT_ENABLED`, default
+`True`) and `neo4j_query_timeout_s` (`NEO4J_QUERY_TIMEOUT_S`, default `25`).
+
+`GraphDriver.connect()` hard-coded its pool (50 connections, 3600 s lifetime,
+60 s acquisition) and ignored the declared settings, and no statement carried a
+transaction timeout, so a slow query held a pooled connection for as long as the
+server let it run — past the 30 s `TransportHeader.timeout_ms` caller budget.
+
+- **Pool** (always): `max_connection_pool_size`, `max_connection_lifetime` and
+  `connection_acquisition_timeout` come from `neo4j_pool_size`,
+  `neo4j_max_connection_lifetime` and `neo4j_connection_acquisition_timeout`.
+  The defaults (50 / 3600 / 60) equal the former literals.
+- **Timeout** (flag on, default — hardening that bounds each statement's
+  server-side execution; a transaction bound, not a request deadline): `execute_query`, `execute_read` and both forms of
+  `execute_write` run under a server-enforced transaction timeout of
+  `neo4j_query_timeout_s` (a `neo4j.Query` timeout, or `unit_of_work(timeout=)`
+  on the managed transaction function). A transaction function the caller
+  already decorated with its own `unit_of_work(timeout=)` keeps it. Commands
+  on the `system` database (provisioning's `CREATE DATABASE ... WAIT`, which
+  carries its own WAIT bound) are not bounded.
+- **Validation**: `Settings` refuses `neo4j_query_timeout_s` outside the open
+  interval (0, 30), so one transaction's execution bound is shorter than the
+  30 s caller budget.
+- **What it does not bound**: it is a transaction timeout, not a request
+  deadline. Connection acquisition before the transaction starts (up to
+  `neo4j_connection_acquisition_timeout`), and the driver's retries of a
+  managed read or write transaction after a transient error (up to its
+  `max_transaction_retry_time`), are outside it. A request can therefore still
+  exceed the caller's 30 s budget.
+- **Failure**: the server terminates the statement and `GraphDriver` raises the
+  engine's typed `ExecutionError` (action `graph_query`, tenant = the database),
+  whose `__cause__` is the neo4j driver's transaction-timeout error
+  (`Neo.ClientError.Transaction.TransactionTimedOut` or
+  `...TransactionTimedOutClientConfiguration`; the driver has no dedicated
+  class, so the code is matched). The connection returns to the pool. A
+  `ClientError` on Neo4j 5, it does not count against the circuit breaker. Any
+  other server error leaves the driver unchanged.
+
+Out of scope: a per-request deadline derived from the request header.
+
+Rollback: `NEO4J_QUERY_TIMEOUT_ENABLED=false` — statements are sent bare and
+the server's `db.transaction.timeout` applies. Tests:
+`tests/unit/test_driver_bounds.py`, `tests/integration/test_query_timeout.py`.
 
 ---
 
@@ -1337,7 +1496,7 @@ the key (Quantum-L9/Enrichment.Inference.Engine), then set the flag. Endpoints
 without `observedfrom` are unchanged in both states. Tests:
 `tests/unit/test_observed_association_provenance.py`.
 
-### Evidence identity per type (`evidence_identity_per_type_enabled`, default `False`)
+### Evidence identity per type (`evidence_identity_per_type_enabled`, default `True`)
 
 On: `handle_score` dedupes on `(relationship_type, evidence_ref)`, the identity
 this sync writes, so one `evidence_ref` under two types is not
@@ -1388,6 +1547,36 @@ changes of this section: plasticos 1.4.0 declares `Facility.processed_polymers`
 as `list<map{code: string required}>`; the synthetic `orbital-logistics` 0.2.0
 fixture carries a `list<string>` property, a `list<string>` taxonomy field and a
 `list<map>` childsync.
+
+## Declared temporal value types (ceg-scoring-audit L1, operator decision D1, 2026-11-26)
+
+JSON has no temporal type, so a declared `datetime` / `date` / `duration`
+reaches `sync` as an ISO-8601 string. The node sync projection wrote that
+string, and every temporal expression the match query compiles —
+`duration.inDays(candidate.p, datetime())` in `temporalproximity`, the
+freshness gate's `candidate.p >= datetime() - duration(...)` — refuses or
+nulls a string (ND-TEMPORAL-SYNC). Once a value *was* native (a `datetime()`
+stamp such as the `n.updated_at = datetime()` UNWINDMATCHSET writes,
+`engine/sync/generator.py`), the response row carried a `neo4j.time.DateTime`
+that crashed `deflate_egress` with a raw `TypeError` (ND-SERIAL); a stored
+`Infinity` crashed it with a raw `ValueError` (SC-003, response part).
+
+| Flag | On (default) | Off |
+|---|---|---|
+| `sync_temporal_native_values_enabled` | `SyncRowContract.project` (`engine/sync/row_contract.py`) writes a declared `datetime` as an aware `datetime`, `date` as `date`, `duration` as `neo4j.time.Duration` (weeks and fractional units included), on the node, in `list<temporal>` and in childsync items — the driver stores Neo4j `DateTime` / `Date` / `Duration`. Ingress (`sync_row_type_validation_enabled`) refuses a timezone-naive datetime: `row 0 opened_at: expected datetime, got string (timezone-naive ISO-8601 datetime)`; a date-only string is not a datetime. Malformed values and non-finite floats stay refused; values are never echoed | The ISO strings are stored as sent; a naive datetime is accepted |
+| `egress_value_normalisation_enabled` | `deflate_egress` (`engine/packet/chassis_contract.py`) first runs `normalise_egress_values` on `engine_data`, **in place**, so the response packet and the dict `chassis/actions.py` returns carry the same values: Neo4j temporals → `iso_format()` (nanoseconds and offset kept), Python temporals → `isoformat()`, `timedelta` → ISO duration. A non-finite float, or any value with no JSON form, raises `EgressValueError` (a `ValueError`) naming its path (`data.candidates[0].candidate.rate_per_ton`), never the value | A temporal or a non-finite float crashes egress (legacy) |
+| `freshness_gate_declared_temporal_enabled` | A freshness gate whose `candidateprop` every applicable candidate label declares `date` compiles `candidate.p >= date() - duration({days: N})`; `datetime`-declared, undeclared (`updated_at`) or mixed keep `datetime()` | Always `datetime()`: a native `Date` compares null and fails every candidate |
+
+No historical data is converted (D1). The read-only audit of string-valued
+declared temporals ships separately (PR #565, `fix/scoring-l1b-temporal-storage-audit`,
+with its own runbook). Relationship-endpoint
+(`targetedge`) rows write only the fixed evidence keys of §28, never declared
+edge properties, so their `expires_at` (an offset-bearing ISO string, already
+refused when naive) is outside this section.
+
+Tests: `tests/unit/test_temporal_value_types.py`,
+`tests/unit/test_egress_value_normalisation.py`,
+`tests/integration/test_temporal_sync_match.py`.
 
 ## 32. Stage 2 follow-up — declared domain vocabulary (owner decisions 2026-11-11)
 
@@ -1569,7 +1758,7 @@ Tests: `tests/unit/test_scoring_bounds_and_null_strategy.py`,
 
 ## 37. temporalproximity reads declared auxiliary signals (CEG-FEEDBACK-1)
 
-### `temporalproximity_declared_signals_enabled` (default `False`)
+### `temporalproximity_declared_signals_enabled` (default `True` since SC-001, 2026-11-26)
 
 `ScoringAssembler._compile_temporalproximity` scored
 `0.6 * recency + 0.25 * candidate.touch_count_30d / 30 + 0.15 * candidate.is_accelerating`,
@@ -1611,14 +1800,29 @@ candidates within that dimension is unchanged; its contribution to the
 weighted total grows. Off: the legacy text, byte for byte, and `metadata` on a
 `temporalproximity` dimension is accepted but not read.
 
-The flag stays default `False` (decision D2); activation is a later, separate
-decision. `tests/integration/test_temporalproximity_rescale_fixtures.py`
-records, on the committed `temporalproximity` packs synced through the engine,
-the legacy and declared recency per candidate (`value_declared = value_legacy /
-0.6` while no auxiliary signal is declared) and the composite ranking under
-each, as evidence for that decision.
+**Default `True` (SC-001, audit L5; operator instruction 2026-11-26 to fully
+close the finding, superseding D2's deferral of activation).** The declared
+path is what every pack now compiles: scoring reads no property a pack did not
+declare, so a value an older writer left in `is_accelerating` /
+`touch_count_30d` (a boolean, a string) no longer enters the score or the
+compiled Cypher. On the committed packs (no auxiliary signal declared) each
+`temporalproximity` value is its legacy value divided by 0.6, so a candidate
+dated today scores recency 1.0 instead of 0.6 and a candidate `maxvalue` days
+old scores `exp(-1)` instead of `0.6 * exp(-1)`. The order of candidates
+within the dimension is unchanged. The dimension's contribution to the
+composite grows by the same factor, so for `plasticos` (recency weight 0.1) a
+dated candidate's composite rises by up to 0.04 and dated candidates gain on
+undated ones. `tests/integration/test_temporalproximity_rescale_fixtures.py`
+records the legacy and declared recency per candidate and the composite
+ranking under each.
+
+**Rollback:** `TEMPORALPROXIMITY_DECLARED_SIGNALS_ENABLED=false` restores the
+legacy compiler, its text byte for byte (no age floor; `metadata` accepted and
+not read). It is kept only as this rollback.
 
 Tests: `tests/unit/test_temporalproximity_declared_signals.py`,
+`tests/integration/test_temporalproximity_default.py` (default settings,
+`handle_sync` then `handle_match` on `plasticos`),
 `tests/integration/test_temporalproximity_rescale_fixtures.py`.
 
 ## 35. Production pack root required (issue #400 A4/A5)
@@ -2353,6 +2557,28 @@ Gate: ownership of the action name with EIE is unchanged.
 
 Tests: `tests/unit/test_enrich_gate.py`, `tests/integration/test_enrich_gate.py`.
 
+## 30a. Outcome preference history (L8 item 3, 2026-11-26)
+
+Operator decision 2026-11-26 ("go with recommendations"), producer side of the
+`preference_attention` defect: the scorer reads
+`(qe)-[:<outcome_relation>]->(o:<outcome node>)` with `o.<success_property>`
+and `o.<outcome community property>` (`engine/scoring/assembler.py`
+`_compile_preference_attention`), while `handle_outcomes` wrote only
+`(candidate)-[:RESULTED_IN]->(o)` with `o.outcome` and no community, so no
+recorded outcome could reach the score.
+
+| Flag (env var) | Default | On | Off |
+|---|---|---|---|
+| `outcome_preference_history_enabled` (`OUTCOME_PREFERENCE_HISTORY_ENABLED`) | `true` | `handle_outcomes` with a payload `query_entity_id` (non-empty string or integer) also writes, for each `preference_attention` dimension of the outcome's direction (`fingerprint.match_direction`, or the pack's only query entity label): `MERGE (qe)-[:<metadata.outcome_relation, default feedbackloop.outcome_edge_type>]->(o)` from the direction's declared `queryentity` node matched on its declared id, `o.<metadata.success_property, default outcome_type>` = the dimension's `metadata.success_value` for a success (the value the reader compares against), the outcome itself otherwise; a `success_value` of `failure` or `partial` is refused and `o.<metadata.outcome_community_property, default candidateprop> = <candidate's candidateprop>`. The outcome, its binding to the query entity (`o.query_entity_id`) and every link are written in one transaction, so a failure leaves no outcome without its history and a retry is a first write. A malformed id (empty, boolean, or an integer outside signed 64-bit), an ambiguous query entity label (checked only when a dimension applies), or a dimension whose `metadata.outcome_node` is not the label outcomes are written under is refused before anything is written; a query entity absent from the graph links nothing. A keyed replay naming another query entity is refused and changes nothing, and so is one that names a query entity for an outcome first recorded without one (no query entity is part of the observation; replaying it without one stays a no-op); an unchanged replay re-MERGEs the same edge and keeps the community recorded with the outcome (`coalesce`). With `preference_attention_declared_community_enabled` off the community is written to `community_id`, the property the reader then reads. The response carries `preference_history: {query_entity_id, linked_dimensions}` | Only `(candidate)-[:RESULTED_IN]->(o)` with `o.outcome`: `preference_attention` never reads a recorded outcome |
+
+Not covered by this flag: the reader side. `handle_match` does not bind `qe` to
+the request's query entity (traversal patterns refuse `$params` and braces), so
+until a declared query-entity binding exists the scorer still cannot select
+this history by requester.
+
+Tests: `tests/unit/test_outcome_preference_history.py`,
+`tests/integration/test_outcome_preference_history.py`.
+
 ## 34. Feedback weight governance and the retired boost_factor (CEG-462)
 
 The outcome path applies only where the feedback loop runs: `feedback_enabled`
@@ -2493,7 +2719,9 @@ does not declare it) `ScoringDimensionSpec` refuses `maxvalue <= 0` for
 lognormalized, pricealignment and temporalproximity (a divisor or scale),
 `decayconstant <= 0` for geodecay, and `minvalue >= maxvalue` for
 inverselinear, with the compiler defaults 0 and 100 for an undeclared bound.
-Every committed design and synthetic pack loads unchanged.
+Each of those scales and bounds must also be finite: a `.nan` or `.inf`
+`maxvalue`, `decayconstant`, `minvalue` is refused at load instead of failing
+in the compiler. Every committed design and synthetic pack loads unchanged.
 
 communitymatch's documented constants (0.5 for a null side, 0.2 for a
 mismatch, §32) are unchanged.
@@ -2520,6 +2748,34 @@ Off: the relationship is unkeyed, `fromrow` keys are undeclared, and
 non-empty form, on the same relationship as the polymer.
 
 Tests: `tests/unit/test_buyer_line_identity.py`.
+
+## 38a. Second-audit scoring fixes (L8, 2026-11-26)
+
+Operator decision 2026-11-26 ("go with recommendations"). Each flag ships on (a
+correctness fix); off restores the behaviour before the fix.
+
+| Flag (env var) | Default | Finding | On | Off |
+|---|---|---|---|---|
+| `score_malformed_evidence_abstention_enabled` (`SCORE_MALFORMED_EVIDENCE_ABSTENTION_ENABLED`) | `true` | SCR-06 | `GraphEvidenceBinding.read` reports every stamped evidence edge it cannot turn into an observation in `EvidenceRead.malformed`, with its identity (`relationship_type`, and `evidence_ref` when it is a non-empty string, else unknown). `score_cohort` then abstains an entity with detail `malformed_evidence` (reason `insufficient_evidence`, `score: null`) when its only evidence is malformed, or when a malformed edge may share an identity with a readable one (same identity under `evidence_identity_per_type_enabled`; an unknown ref may be any identity of its relationship type, or any at all under ref-only identity). A malformed edge under its own identity is counted and the entity scores on its readable evidence. When the read reports any malformed edge, every entity in the result carries `malformed_evidence_count`. The same flag covers two read failures (third audit). CEG-A04: an outage the driver translated into the engine's `ExecutionError` (a transaction timeout, with the neo4j error as `__cause__`) is recognised through its cause chain, so the score is `blocked`; only an `ExecutionError` whose cause is itself an outage counts, and one caused by bad Cypher, a type or an authorization error still propagates. CEG-A08: a `source_revision` that is not a string (a foreign writer's list) is unknown, so the cohort's revision is `null` instead of the read failing on an unhashable value. Live through `handle_score_remote` (behind `REMOTE_SCORE_ENABLED`) | The edge is skipped with a warning: an entity whose only evidence is malformed reads as `no_evidence`, and a valid edge scores although an unreadable one may be the same evidence. A translated timeout raises `ExecutionError` out of the score; a list `source_revision` fails the read with `TypeError` |
+| `feedback_per_class_minimum_enabled` (`FEEDBACK_PER_CLASS_MINIMUM_ENABLED`) with `feedback_min_samples_per_class` (`FEEDBACK_MIN_SAMPLES_PER_CLASS`, default `5`, `>= 1`) | `true` | SCR-13 | `OutcomeFeedback.compute_feedback` (admin `score_feedback`, over outcomes `handle_outcomes` recorded) proposes a nudge for a dimension only when each class (success and failure) holds at least the minimum of scored outcomes. A dimension below it is reported with `positive_count` / `negative_count` and no nudge; the result names `min_samples_per_class` and, with no proposal, says so. `MIN_OUTCOMES` (10 in total) still applies first | One scored outcome per class is enough: nine successes and one failure produce a weight proposal |
+| `hop_trust_neutral_uninformative_enabled` (`HOP_TRUST_NEUTRAL_UNINFORMATIVE_ENABLED`) | `true` | SCR-05 | `hop_trust_from_entry` maps PENDING, DELEGATED and unknown statuses to `TRUST_NEUTRAL = 0.5`, the value `bayesian_update`'s symmetric likelihood treats as uninformative, and the timeout penalty degrades a completed hop down to it (25 s of a 30 s timeout: 0.65; at the timeout: 0.5). Dormant: no engine caller | `TRUST_NEUTRAL_LEGACY = 0.60`, which raises every belief it updates (0.5 becomes 0.6) |
+| `importance_strict_inputs_enabled` (`IMPORTANCE_STRICT_INPUTS_ENABLED`) | `true` | SCR-11 | `ImportanceScorer.compute` raises `ValueError` for a vertex absent from `visit_counts`, as its docstring always said; `compile_importance_cypher` scores `default_when_null` when `$total_visits` is null or `<= 0` instead of dividing by it. Dormant: no engine caller | An unknown vertex scores 0.0; the Cypher divides by `$total_visits` unguarded |
+
+SCR-11 docstrings (no flag): `engine/scoring/helpfulness.py` and
+`engine/scoring/importance.py` now state that they are dormant — no
+`ComputationType` dispatches to them, nothing imports them, and no engine code
+writes the `similarity_score` / `visit_count_normalized` / `visit_count`
+properties they read. The `IMPORTANCE_BLOB` pin in
+`tests/unit/test_score_numeric_lifecycle.py` moves with the file.
+
+Tests: `tests/unit/test_score_malformed_evidence.py`,
+`tests/integration/test_score_malformed_evidence.py`,
+`tests/unit/test_score_outage_and_revision.py`,
+`tests/integration/test_score_outage_and_revision.py`,
+`tests/unit/test_feedback_per_class_minimum.py`,
+`tests/integration/test_feedback_per_class_minimum.py`,
+`tests/unit/test_hop_trust_neutral.py`,
+`tests/unit/test_importance.py`.
 
 ## 39. Value provenance precedence (#351 revision, 2026-11-24)
 
@@ -2557,6 +2813,52 @@ Undeclared: today's statement. Tests: `tests/unit/test_sync_version_guard.py`,
 
 Tests: `tests/unit/test_sync_provenance.py`,
 `tests/integration/test_sync_provenance_precedence.py`.
+
+## 39a. Confidence flag is always a list (SCR-13 / L10, 2026-11-27)
+
+`confidence_flag_list_enabled` (env `CONFIDENCE_FLAG_LIST_ENABLED`, default
+`True`). Operator decision 2026-11-27.
+
+`handle_match` runs the W2-03 confidence checks when `confidence_check_enabled`
+is on, through one of two producers: `_annotate_weighted_confidence` in
+`engine/handlers.py` (weighted monoculture, `monoculture_weighted_contribution`
+on, the default) or `ConfidenceChecker.annotate_candidates` (raw values). Both
+now write the annotation through `apply_confidence_flags` in
+`engine/scoring/confidence.py`, so they cannot drift apart again.
+
+| | `confidence_flag` | `confidence_detail` |
+|---|---|---|
+| On, no check fired | `[]` | absent |
+| On, one check fired | `["monoculture"]` or `["low_dimensional_agreement"]` | present |
+| On, both fired | `["monoculture", "low_dimensional_agreement"]` | present |
+| Off | absent / bare string / two-element list | as on |
+| `confidence_check_enabled` off (either setting) | absent | absent |
+
+The published contract is array-only: `contracts/payloads/match-response.schema.yaml`
+and the native `MatchCandidate` model (`engine/models/payloads.py`,
+`list[str] | None`, values limited to the vocabulary below and unique) both
+reject a bare string. Three states (CEG-16): the confidence stage ran and found
+nothing → `[]`; it ran and flagged → `[x]` / `[x, y]`; it did not run
+(`confidence_check_enabled` off) → the field is absent. The native model never
+defaults a missing field to `[]`, and serializes `None` as no field at all.
+Setting the flag off restores the pre-contract legacy shape, which is outside the
+published contract; use it only as an emergency rollback for a consumer that has
+not moved to the list.
+
+Order is fixed: monoculture before low dimensional agreement. The vocabulary
+(`monoculture`, `low_dimensional_agreement`, `ensemble_divergence`) and the
+thresholds are unchanged; `ensemble_divergence` is in the vocabulary but no
+match producer emits it today. When the checks are off the key stays absent,
+because `[]` asserts "checked, nothing found".
+
+Consumers: Enrichment.Inference.Engine has no code consumer of the field
+(checked by the campaign coordinator). The Odoo mapper cannot be verified from
+this repository's session; a consumer
+that compared the field with a string must read list membership instead.
+
+Tests: `tests/unit/test_confidence_flag_list.py`,
+`tests/unit/test_confidence_flag_contract.py`,
+`tests/integration/test_match_confidence_flag_list.py`.
 
 ## Resolution on the declared identity (CEG-NATIVE-CLOSURE-001, A1 / L-RES)
 
