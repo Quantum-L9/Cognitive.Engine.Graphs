@@ -148,11 +148,20 @@ dimension for that direction, `handle_outcomes` also `MERGE`s
 dimension can read the history. The outcome and its history are written in
 one transaction. A malformed id (empty, boolean, or an integer outside signed
 64-bit), an ambiguous label, or a dimension reading an outcome node the writer
-does not write raises `ValidationError` before anything is written; a keyed
-replay naming another query entity (its label for the direction and its id),
-or naming one for an outcome first recorded without one, raises
-`ValidationError` and changes nothing; so does a pack whose history would write
-a property the outcome owns, or one property from two dimensions; a query entity absent from the graph links nothing; the response adds
+does not write raises `ValidationError` before anything is written. A keyed
+replay is the same observation, so it raises `ValidationError` and changes
+nothing when it names another query entity (its label for the direction and
+its id), names one for an outcome first recorded without one, or names another
+`fingerprint.match_direction` than the first write, even with the same query
+label and id (the direction is checked on every keyed replay, with or without a
+history plan). A binding recorded before labels were stored is accepted only
+when a node of the direction's label with that id already links to the
+outcome. A pack whose history would write a property the outcome owns raises
+`ValidationError` before anything is written; two dimensions may write one
+property only in the same role from the same value or source (both the success
+property with the same `success_value`, or both the community from the same
+candidate property), and any other shared property is refused. A query entity
+absent from the graph links nothing; the response adds
 `preference_history: {query_entity_id, linked_dimensions}`. Omitted, null, or
 flag off: unchanged.
 
@@ -163,6 +172,27 @@ flag off: unchanged.
 # RIGHT: fingerprint.match_direction names the direction whose queryentity label
 # (here LaunchWindow) holds the entity with window_id "window-1"
 {
+    "match_id": "m-1",
+    "candidate_id": "depot-1",
+    "outcome": "success",
+    "fingerprint": {"match_direction": "window_to_depot"},
+    "query_entity_id": "window-1",
+}
+
+# WRONG: a keyed replay of out-1 (first recorded under window_to_depot) under another
+# direction that shares the LaunchWindow label; refused, nothing changes
+{
+    "outcome_id": "out-1",
+    "match_id": "m-1",
+    "candidate_id": "depot-1",
+    "outcome": "success",
+    "fingerprint": {"match_direction": "express_window_to_depot"},
+    "query_entity_id": "window-1",
+}
+
+# RIGHT: the replay repeats the first write's direction; a no-op
+{
+    "outcome_id": "out-1",
     "match_id": "m-1",
     "candidate_id": "depot-1",
     "outcome": "success",

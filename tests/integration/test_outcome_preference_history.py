@@ -511,3 +511,65 @@ async def test_ceg15_a_replay_under_another_direction_sharing_the_query_label_is
     replay = await _record("window-1", "depot-a", "success", outcome_id="out-express-1")
     assert replay.get("replayed") is True
     assert await _state() == before
+
+
+def _no_express_dimension(raw: dict[str, Any]) -> None:
+    """The shared-label express direction, with no preference dimension: its history plan is empty."""
+    _express_direction(raw)
+    raw["scoring"]["dimensions"] = [d for d in raw["scoring"]["dimensions"] if d["name"] != "express_preference"]
+
+
+def _remapped(raw: dict[str, Any]) -> None:
+    """A later pack revision that maps the window direction to RelayWindow instead of LaunchWindow."""
+    _relay_direction(raw)
+    raw["matchentities"]["queryentity"] = [
+        {"label": "RelayWindow", "matchdirection": DIRECTION},
+        {"label": "RelayWindow", "matchdirection": RELAY},
+    ]
+    next(s for s in raw["traversal"]["steps"] if s["name"] == "bind_query_relay")["matchdirections"].append(DIRECTION)
+
+
+async def test_ceg15_a_replay_into_a_direction_without_a_history_plan_is_refused(
+    graph: GraphDriver, tmp_path: Path
+) -> None:
+    from engine.handlers import ValidationError
+
+    _reload(graph, tmp_path / "no-express", _no_express_dimension)
+    await _record("window-1", "depot-a", "success", outcome_id="out-noplan-1")
+    with pytest.raises(ValidationError, match="under match direction"):
+        await _record(
+            "window-1", "depot-a", "success", outcome_id="out-noplan-1", fingerprint={"match_direction": EXPRESS}
+        )
+    [row] = await graph.execute_query(
+        "MATCH (o:DockingResult {outcome_id: 'out-noplan-1'}) RETURN o.match_direction AS direction, count(*) AS n",
+        database=TENANT,
+    )
+    assert row == {"direction": DIRECTION, "n": 1}
+
+
+async def test_ceg04_a_legacy_binding_is_not_relabelled_by_a_remapped_pack_revision(
+    graph: GraphDriver, tmp_path: Path
+) -> None:
+    from engine.handlers import ValidationError
+
+    await _record("window-1", "depot-a", "success", outcome_id="out-remap-1")
+    # An outcome bound before the label was stored (#577's writer): raw Cypher models it.
+    await graph.execute_write(
+        cypher="MATCH (o:DockingResult {outcome_id: 'out-remap-1'}) REMOVE o.query_entity_label",
+        parameters={},
+        database=TENANT,
+    )
+    _reload(graph, tmp_path / "remapped", _remapped)
+    synced = await handle_sync(TENANT, {"entity_type": "relay-windows", "batch": [{"window_id": "window-1"}]})
+    assert synced["status"] == "success"
+
+    # The current mapping says RelayWindow, but no RelayWindow node links to the outcome: refused.
+    with pytest.raises(ValidationError, match="already recorded for another query entity"):
+        await _record("window-1", "depot-a", "success", outcome_id="out-remap-1")
+    [row] = await graph.execute_query(
+        "MATCH (o:DockingResult {outcome_id: 'out-remap-1'}) "
+        "OPTIONAL MATCH (r:RelayWindow)-->(o) "
+        "RETURN o.query_entity_label AS label, count(r) AS relay_links",
+        database=TENANT,
+    )
+    assert row == {"label": None, "relay_links": 0}

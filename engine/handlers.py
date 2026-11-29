@@ -3159,6 +3159,8 @@ def _build_outcome_write(
 
 _OUTCOME_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,127}$")
 _OUTCOME_STORED_FIELDS = ("match_id", "candidate_id", "outcome", "tenant")
+# What the keyed writer returns for the replay check: the identity plus the direction (CEG-15).
+_OUTCOME_REPLAY_FIELDS = ("match_id", "candidate_id", "outcome", "tenant", "match_direction")
 # CEG-03 / CEG-14: every property an outcome writer (both forms of _build_outcome_write),
 # the replay binding, the propagation claim or the counterfactual claim owns on the
 # outcome node. A preference-history SET on one would corrupt the observation, so the
@@ -3240,7 +3242,7 @@ def _keyed_outcome_write_cypher(outcome_label: str, unified: bool) -> str:
     if unified:
         fields += ["dimension_scores", "was_selected"]
     assignments = ",\n        ".join(f"o.{name} = ${name}" for name in fields)
-    stored = ", ".join(f"o.{name} AS stored_{name}" for name in _OUTCOME_STORED_FIELDS)
+    stored = ", ".join(f"o.{name} AS stored_{name}" for name in _OUTCOME_REPLAY_FIELDS)
     return f"""
     MERGE (o:{label} {{outcome_id: $outcome_id}})
     ON CREATE SET
@@ -3277,6 +3279,20 @@ def _keyed_outcome_replayed(
     if conflicts:
         raise ValidationError(
             f"outcome_id {expected['outcome_id']!r} is already recorded with different {', '.join(conflicts)}",
+            action="outcomes",
+            tenant=tenant,
+        )
+    from engine.config.settings import settings as _replay_settings
+
+    # CEG-15: the direction is part of the observation, checked here so a replay
+    # into a direction with no history plan (no claim) is refused as well.
+    stored_direction = row.get("stored_match_direction") or None
+    if _replay_settings.outcome_preference_history_enabled and stored_direction != (
+        expected.get("match_direction") or None
+    ):
+        raise ValidationError(
+            f"outcome_id {expected['outcome_id']!r} is already recorded under match direction "
+            f"{stored_direction!r}; a replay cannot change it",
             action="outcomes",
             tenant=tenant,
         )
@@ -3453,7 +3469,7 @@ def _preference_history_plan(
             + ")\n"
             "RETURN count(o) AS linked"
         )
-        params = {"success_value": success_value, "query_entity_label": query_label}
+        params = {"success_value": success_value, "query_entity_label": query_label, "query_entity_property": query_id}
         plan.append((dim.name, {"cypher": cypher, "params": params}))
     return plan
 
@@ -3466,25 +3482,35 @@ class _OutcomeWriteRefused(ExpectedWriteOutcome):
         self.error = error
 
 
-def _preference_claim_cypher(outcome_label: str) -> str:
+def _preference_claim_cypher(outcome_label: str, query_label: str, query_property: str) -> str:
     """Bind the outcome to its resolved query entity once; returns the one it was already bound to.
 
     CEG-04: the binding is the resolved graph identity, the query entity's label
     for the outcome's direction together with its declared id, so one local id
     under another label is another entity. A binding recorded before the label
-    was stored resolves by the outcome's own ``match_direction``: a replay in that
-    direction resolves the same label, which is backfilled; another direction
-    leaves it unresolved, so the replay is refused. CEG-15: the binding also
+    was stored resolves only from graph evidence: when the outcome is in this
+    direction and a ``query_label`` node with the stored id links to it (the link
+    its first write made), that label is backfilled. The current pack's mapping
+    alone never establishes it, so a revision that remapped the direction to
+    another label leaves it unresolved, and the replay is refused. CEG-15: the binding also
     carries the outcome's direction, ``o.match_direction`` written once with the
     outcome; one label can serve two directions with different history plans.
     """
     label = sanitize_label(outcome_label)
+    evidence_label = sanitize_label(query_label)
+    evidence_id = sanitize_label(query_property)
     return (
         "MATCH (o:" + label + " {outcome_id: $outcome_id})\n"
         "WITH o, o.query_entity_id AS prior,\n"
         "     o.match_direction AS prior_direction,\n"
         "     CASE WHEN o.query_entity_id IS NOT NULL AND o.query_entity_label IS NULL\n"
-        "               AND coalesce(o.match_direction, '') = coalesce($match_direction, '') THEN $query_entity_label\n"
+        "               AND coalesce(o.match_direction, '') = coalesce($match_direction, '')\n"
+        "               AND EXISTS { MATCH (q:"
+        + evidence_label
+        + ")-->(o) WHERE q."
+        + evidence_id
+        + " = o.query_entity_id }\n"
+        "          THEN $query_entity_label\n"
         "          ELSE o.query_entity_label END AS prior_label\n"
         "SET o.query_entity_id = coalesce(prior, $query_entity_id),\n"
         "    o.query_entity_label = CASE WHEN prior IS NULL THEN $query_entity_label ELSE prior_label END\n"
@@ -3511,7 +3537,12 @@ async def _write_outcome_with_preference_history(
     whether the write was a replay, and the dimensions linked.
     """
     cypher, parameters = outcome
-    claim = _preference_claim_cypher(_outcome_label(domain_spec, tenant, "outcomes", "an outcome write"))
+    first = plan[0][1]["params"]
+    claim = _preference_claim_cypher(
+        _outcome_label(domain_spec, tenant, "outcomes", "an outcome write"),
+        first["query_entity_label"],
+        first["query_entity_property"],
+    )
     # CEG-04: the resolved query entity (its label for this direction, every plan
     # statement carries the same one) is part of the binding, not only its local id.
     binding = {
