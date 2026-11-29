@@ -673,3 +673,36 @@ async def test_ceg04_the_outcomes_candidate_edge_never_relabels_a_legacy_binding
         database=TENANT,
     )
     assert row == {"label": None, "property": None, "depot_links": 1}
+
+
+async def test_ceg04_a_candidate_carrying_the_query_label_never_backfills_the_id_property(
+    graph: GraphDriver, tmp_path: Path
+) -> None:
+    from engine.handlers import ValidationError
+
+    # window-x is not in the graph: the only edge into the outcome is the candidate's.
+    await _record("window-x", "depot-a", "success", outcome_id="out-lbl-1")
+    await graph.execute_write(
+        cypher="MATCH (o:DockingResult {outcome_id: 'out-lbl-1'}) REMOVE o.query_entity_property",
+        parameters={},
+        database=TENANT,
+    )
+    # A foreign writer gives the candidate the query label and, under the property a later
+    # revision makes the id, the stored query id: raw Cypher models that writer.
+    await graph.execute_write(
+        cypher="MATCH (d:OrbitalDepot {depot_id: 'depot-a'}) SET d:LaunchWindow, d.external_id = 'window-x'",
+        parameters={},
+        database=TENANT,
+    )
+    _reload(graph, tmp_path / "external-id", _external_id)
+
+    # The candidate edge is the only evidence, and it cannot identify the query entity: refused.
+    with pytest.raises(ValidationError, match="already recorded for another query entity"):
+        await _record("window-x", "depot-a", "success", outcome_id="out-lbl-1")
+    [row] = await graph.execute_query(
+        "MATCH (o:DockingResult {outcome_id: 'out-lbl-1'}) "
+        "OPTIONAL MATCH (w:LaunchWindow)-[r]->(o) "
+        "RETURN o.query_entity_property AS property, count(r) AS window_edges",
+        database=TENANT,
+    )
+    assert row == {"property": None, "window_edges": 1}

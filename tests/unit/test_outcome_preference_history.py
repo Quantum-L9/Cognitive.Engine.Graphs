@@ -100,6 +100,8 @@ class _Graph:
         self.outcomes: dict[str, dict[str, Any]] = {}
         # outcome_id -> {(query label, query id)} that link to it (the history MERGEs).
         self.links: dict[str, set[tuple[str, Any]]] = {}
+        # outcome_id -> {(label, id)} of linking nodes that also carry the outcome's candidate id.
+        self.candidate_links: dict[str, set[tuple[str, Any]]] = {}
         self._linked = linked
         self._fail_history = fail_history
 
@@ -135,6 +137,7 @@ class _Graph:
                 and stored.get("match_direction") == parameters["match_direction"]
                 and (label, prior[1]) in self.links.get(key, set())
                 and prior[1] != stored.get("candidate_id")
+                and (label, prior[1]) not in self.candidate_links.get(key, set())
             ):
                 # A legacy binding resolves only from the link its first write made.
                 prior = self.bound[key] = (label, prior[1], prop)
@@ -675,3 +678,16 @@ async def test_the_outcomes_own_candidate_edge_is_never_legacy_evidence() -> Non
     with pytest.raises(ValidationError, match="already recorded for another query entity"):
         await handle_outcomes(TENANT, _payload(outcome_id="out-1", query_entity_id="depot-1"))
     assert graph.bound["out-1"] == (None, "depot-1", None)
+
+
+async def test_a_candidate_carrying_the_query_label_is_never_legacy_evidence() -> None:
+    graph = _wire(_spec(), _Graph())
+    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    # Label stored, id property not: the only LaunchWindow node linking with the stored id
+    # is the outcome's candidate (it carries the candidate id too), so nothing is backfilled.
+    graph.bound["out-1"] = ("LaunchWindow", "window-1", None)
+    graph.links["out-1"] = {("LaunchWindow", "window-1")}
+    graph.candidate_links["out-1"] = {("LaunchWindow", "window-1")}
+    with pytest.raises(ValidationError, match="already recorded for another query entity"):
+        await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    assert graph.bound["out-1"] == ("LaunchWindow", "window-1", None)
