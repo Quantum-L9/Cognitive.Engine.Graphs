@@ -415,6 +415,20 @@ class Settings(BaseSettings):
     # and no evidence edge is written, whatever the tenant spec declares; node
     # sync is unaffected either way. See docs/FEATURE_GATES.md §28.
     relationship_sync_enabled: bool = True
+    # ceg-scoring-audit L1 (D1): declared temporal value types. On (hardening:
+    # restores the declared type): node sync projects a declared datetime / date
+    # / duration to the driver-native value (Neo4j DateTime / Date / Duration)
+    # and refuses a timezone-naive datetime at ingress. Off: the ISO strings are
+    # stored as sent and a naive datetime is accepted. See docs/FEATURE_GATES.md
+    # "Declared temporal value types".
+    sync_temporal_native_values_enabled: bool = True
+    # D1 / ND-SERIAL: deflate_egress normalises Neo4j and Python temporals in
+    # engine_data to ISO-8601 once, in place, and raises EgressValueError for a
+    # non-finite float. Off: a temporal or Infinity crashes egress (legacy).
+    egress_value_normalisation_enabled: bool = True
+    # D1: a freshness gate on a date-declared property compares against date();
+    # off: always datetime(), which is null (fails) against a native Date.
+    freshness_gate_declared_temporal_enabled: bool = True
     # T05: a targetedge sync buffers its compliance mutation record only after the
     # write committed (checks still run first), so a refused or rolled-back batch
     # leaves no 'Sync ... batch_size=N' success entry. Off: recorded before the write.
@@ -438,6 +452,26 @@ class Settings(BaseSettings):
     # tenant `score:read` grant, a -reviewed/-production spec with relevance and
     # declared evidence types, and evidence_identity_per_type_enabled. §29.
     remote_score_enabled: bool = False
+    # SCR-06 (L8): the score evidence reader reports the edges it cannot parse;
+    # an entity whose only evidence is malformed, or whose malformed edge may
+    # share an identity with a valid one, abstains with `malformed_evidence`,
+    # and every entity carries `malformed_evidence_count`. Off: a malformed edge
+    # is dropped and its entity can read as `no_evidence`. FEATURE_GATES §38a.
+    score_malformed_evidence_abstention_enabled: bool = True
+    # SCR-13 (L8): admin score_feedback proposes a nudge for a dimension only
+    # when each outcome class holds at least feedback_min_samples_per_class
+    # scored outcomes. Off: one sample per class is enough. FEATURE_GATES §38a.
+    feedback_per_class_minimum_enabled: bool = True
+    feedback_min_samples_per_class: int = Field(default=5, ge=1)
+    # SCR-05 (L8): a GATE hop whose status carries no information (PENDING,
+    # DELEGATED, unknown) maps to trust 0.5, the value a symmetric Bayesian
+    # update treats as uninformative. Off: 0.60. Dormant module. §38a.
+    hop_trust_neutral_uninformative_enabled: bool = True
+    # SCR-11 (L8): ImportanceScorer.compute raises for a vertex absent from
+    # visit_counts (as documented) and the importance Cypher scores its
+    # default when $total_visits is null or <= 0. Off: an unknown vertex scores
+    # 0.0 and the division is unguarded. Dormant module. §38a.
+    importance_strict_inputs_enabled: bool = True
 
     # Correctness remediation lane A (plan 0d84ec8, RU-001..RU-060)
     # Each flag ships on (a correctness fix); off restores the pre-fix behaviour.
@@ -468,6 +502,11 @@ class Settings(BaseSettings):
     # after the domain loads; unknown weight keys are rejected (R1a-DEC-06).
     # Off: only the supplied keys are summed, before the domain loads.
     match_effective_weight_validation: bool = True
+    # SC-003 request part (ceg-scoring-audit L3, D3): request weights must be a
+    # mapping of finite numbers in [0, 1] (no str / bool / list / None / nan / inf),
+    # checked whatever score_clamp_enabled says. Off restores the clamp-gated
+    # float() coercion.
+    match_request_weight_strict_enabled: bool = True
     # RU-004 / CEG-COR-014: legacy resolve raises ValidationError when the CREATE
     # returned no row (source or target not found) instead of reporting
     # `resolved`. Off: `resolved` regardless of the result.
@@ -539,6 +578,12 @@ class Settings(BaseSettings):
     # applying once per outcome_id (requires propagation_single_application).
     # Off: server-minted ids and the unclaimed propagation query.
     outcome_idempotency_enabled: bool = True
+    # L8 item 3: an outcome whose payload names `query_entity_id` is also linked
+    # the way `preference_attention` reads it — (query entity)-[outcome_relation]
+    # ->(outcome), the outcome under the dimension's success property, the
+    # candidate's community copied onto it. Off: only the candidate's own outcome
+    # edge, which preference_attention never reads. FEATURE_GATES §30a.
+    outcome_preference_history_enabled: bool = True
     # FEEDBACK-PARTIAL-01: a ConvergenceLoop stage that raised escaped
     # handle_outcomes after the outcome node was written, so the caller got an
     # error with no record of what was applied. On: each stage is isolated and
@@ -582,6 +627,18 @@ class Settings(BaseSettings):
     # decision 2026-10-29): freight-matching keeps being served as on main
     # until the operator enables withholding.
     scoring_admission_check_enabled: bool = False
+    # CEG scoring audit L2 / D3 (operator decision 2026-11-26, option A): a
+    # structurally invalid scoring declaration is refused at the schema owner
+    # when the DomainSpec loads — a non-finite or negative defaultweight, a
+    # non-finite defaultwhennull, duplicate dimension names, an unknown key on
+    # a scoring dimension, aggregation: multiplicative (never compiled),
+    # preference_sample_size: auto (never resolved), an arbitration constraint
+    # naming an undeclared dimension, and preference_attention when no
+    # traversal step binds `qe`. Hardening that restores the declared scoring
+    # contract, so it ships ON. Off: such packs load as before (rollback).
+    # scoring_admission_check_enabled is unchanged: cross-reference defects
+    # (an unbound $_popmean_<dim>) stay under that default-off flag.
+    scoring_spec_strict_validation_enabled: bool = True
     # RU-039: a pack admission serves must execute for every declared match
     # direction. On: admission_defects also requires TraversalAssembler to
     # assemble each direction and every $parameter in gates, traversal and

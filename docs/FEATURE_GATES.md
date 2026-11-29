@@ -76,6 +76,7 @@ independently of the code default.
 | Graph Inference Feedback | `GRAPH_INFERENCE_FEEDBACK_ENABLED` (`graph_inference_feedback_enabled`) | `False` | unset | dormant; CEG → Gate → EIE `graph-inference-result` — see §13 |
 | Graph Inference Trigger | `GRAPH_INFERENCE_TRIGGER_ENABLED` (`graph_inference_trigger_enabled`) | `False` | unset | dormant; inference reads the node from the graph (not a caller `entity`), a committed node `sync` evaluates it, findings are recorded as `CegInferenceObligation` and delivered after the write; needs `graph_inference_feedback_enabled` and the tenant's `plugins.inference_rules` — see §13 |
 | Relationship Evidence Sync | `RELATIONSHIP_SYNC_ENABLED` (`relationship_sync_enabled`) | `True` | unset | active; `sync` to a `targetedge` endpoint writes typed evidence edges; requires Neo4j Enterprise 5.7+ — see §28 |
+| Declared Temporal Value Types | `SYNC_TEMPORAL_NATIVE_VALUES_ENABLED` (`sync_temporal_native_values_enabled`), `EGRESS_VALUE_NORMALISATION_ENABLED` (`egress_value_normalisation_enabled`), `FRESHNESS_GATE_DECLARED_TEMPORAL_ENABLED` (`freshness_gate_declared_temporal_enabled`) | `True` | unset | active (hardening, D1); declared datetime/date/duration stored as native Neo4j temporals, timezone-naive datetimes refused at sync; egress temporals → ISO-8601, non-finite floats → `EgressValueError`; freshness on a date property compares against `date()` — see "Declared temporal value types" |
 | Relationship Sync Audit On Commit | `RELATIONSHIP_SYNC_AUDIT_ON_COMMIT_ENABLED` (`relationship_sync_audit_on_commit_enabled`) | `True` | unset | active (hardening); refused/rolled-back batches leave no success audit record — see §28 |
 | Observed Association Required | `OBSERVED_ASSOCIATION_REQUIRED` (`observed_association_required`) | `False` | unset | staged (D-9, #386); a present `observed_association` is always checked; on, an observed row on an `observedfrom` endpoint must carry one — see §28 |
 | Evidence Identity Per Type | `EVIDENCE_IDENTITY_PER_TYPE_ENABLED` (`evidence_identity_per_type_enabled`) | `True` | unset | active; score dedupes on `(relationship_type, evidence_ref)`; `false` restores `evidence_ref` alone — see §28 |
@@ -94,6 +95,10 @@ independently of the code default.
 | Sync Declared Projection | `SYNC_DECLARED_PROJECTION_ENABLED` (`sync_declared_projection_enabled`) | `True` | unset | active (restores "the domain spec is the single source of truth"); node sync writes only the target node's declared, storable properties (`SET n += row.node`), each childsync child only what its item map and node declare (a `static` child on create only), a `list<scalar>` taxonomy field links one node per element; off restores `row{.*}` — see §31 |
 | Buyer Line Identity | `BUYER_LINE_IDENTITY_ENABLED` (`buyer_line_identity_enabled`) | `True` | unset | active (correctness, G02); a declared `edgeidentity` MERGEs one relationship per line and a traversal `edgepredicates` list is AND-ed in that same EXISTS; off restores an unkeyed relationship and a target-only traversal gate — see §38 |
 | Null Score Ineligible | `NULL_SCORE_INELIGIBLE_ENABLED` (`null_score_ineligible_enabled`) | `True` | unset | active; a null or non-finite match score stays null and ineligible. Off writes `0.0` after normalization so the rollback does not promote that missing score to `1.0` |
+| Malformed Evidence Abstention | `SCORE_MALFORMED_EVIDENCE_ABSTENTION_ENABLED` (`score_malformed_evidence_abstention_enabled`) | `True` | unset | active; a malformed evidence edge is never absent evidence — see §38a |
+| Feedback Per-Class Minimum | `FEEDBACK_PER_CLASS_MINIMUM_ENABLED` (`feedback_per_class_minimum_enabled`), `FEEDBACK_MIN_SAMPLES_PER_CLASS` (`feedback_min_samples_per_class`, `5`) | `True` | unset | active; score_feedback proposes only with the minimum in each class — see §38a |
+| Uninformative Neutral Hop Trust | `HOP_TRUST_NEUTRAL_UNINFORMATIVE_ENABLED` (`hop_trust_neutral_uninformative_enabled`) | `True` | unset | dormant module (no engine caller); neutral hop trust 0.5 — see §38a |
+| Importance Strict Inputs | `IMPORTANCE_STRICT_INPUTS_ENABLED` (`importance_strict_inputs_enabled`) | `True` | unset | dormant module (no engine caller); unknown vertex raises, `$total_visits` division guarded — see §38a |
 | Match Consumer Contract | `MATCH_CONSUMER_CONTRACT_ENABLED` (`match_consumer_contract_enabled`) | `True` | unset | active; match attaches eligibility, scale, rank, and missing-evidence fields. Off returns the scored rows without those consumer fields |
 | Sync Row Type Validation | `SYNC_ROW_TYPE_VALIDATION_ENABLED` (`sync_row_type_validation_enabled`) | `True` | unset | active; every node-sync row is validated against the spec's declared types before compliance logging or Cypher; any defect refuses the batch (`SyncRowRejectedError`, nothing written) listing every `row <i> <field>: expected <declared>, got <actual>` — see §31 |
 | Sync Undeclared Property Refusal | `SYNC_UNDECLARED_PROPERTY_REFUSAL_ENABLED` (`sync_undeclared_property_refusal_enabled`) | `False` | unset | staged; off, undeclared row keys are dropped by the projection and counted in `undeclared_properties`; on, they are row defects that refuse the batch — see §31 |
@@ -103,8 +108,10 @@ independently of the code default.
 | Monoculture Weighted Contribution | `MONOCULTURE_WEIGHTED_CONTRIBUTION` (`monoculture_weighted_contribution`) | `True` | unset | active (correctness, RU-032); the monoculture confidence check measures `weight × value` per dimension; dimensional agreement and the returned `dimension_scores` stay raw; off restores raw-value monoculture |
 | Query Defaults Before Derived | `QUERY_DEFAULTS_BEFORE_DERIVED` (`query_defaults_before_derived`) | `True` | unset | active (correctness, RU-016); match applies declared `queryschema` defaults before resolving derived parameters (caller values win); off restores resolve-then-backfill |
 | Match Effective Weight Validation | `MATCH_EFFECTIVE_WEIGHT_VALIDATION` (`match_effective_weight_validation`) | `True` | unset | active (correctness, RU-009; requires `SCORE_CLAMP_ENABLED`); the ≤ 1.0 ceiling is checked on the merged per-dimension weights scoring will apply, and unknown weight keys are rejected; off restores the supplied-keys-only sum |
+| Strict Request Weights | `MATCH_REQUEST_WEIGHT_STRICT_ENABLED` (`match_request_weight_strict_enabled`) | `True` | unset | active (hardening, SC-003 / D3); request `weights` must be a mapping of finite numbers in [0, 1], checked whatever `SCORE_CLAMP_ENABLED` says — see §36b |
 | Resolve Requires Created Edge | `RESOLVE_REQUIRES_CREATED_EDGE` (`resolve_requires_created_edge`) | `True` | unset | active (correctness, RU-004); legacy `resolve` raises a ValidationError when no `RESOLVED_FROM` edge was created; off restores an unconditional `resolved` |
 | Outcome Map JSON Encoding | `OUTCOME_MAP_JSON_ENCODING` (`outcome_map_json_encoding`) | `True` | unset | active (correctness, RU-005); `outcomes` stores `fingerprint.dimension_weights` as sorted-key JSON that counterfactual generation decodes (legacy repr strings read as empty, never eval'd); off restores the `str(dict)` writer |
+| Outcome Preference History | `OUTCOME_PREFERENCE_HISTORY_ENABLED` (`outcome_preference_history_enabled`) | `True` | unset | active; an outcome naming `query_entity_id` is written where `preference_attention` reads — see §30a |
 | Health Probe Domain Count Only | `HEALTH_PROBE_DOMAIN_COUNT_ONLY` (`health_probe_domain_count_only`) | `True` | unset | active (hardening, RU-013); `health` for a tenant without a pack reports `<N> domain packs`, not the loaded domain ids; off restores the id list |
 | Sync Count From Write Result | `SYNC_COUNT_FROM_WRITE_RESULT` (`sync_count_from_write_result`) | `True` | unset | active (correctness, RU-060); `UNWINDMATCHSET` sync returns `count(n) AS synced_count` and the response adds `unmatched_count`; `UNWINDMERGE` unchanged; off restores `synced_count = len(batch)` |
 | Admin Tenant-bound Domain | `ADMIN_TENANT_BOUND_DOMAIN` (`admin_tenant_bound_domain`) | `True` | unset | active (hardening, RU-003); every domain-bearing admin subaction rejects a `domain_id` other than the packet tenant before any load or query; `evaluate` matches as the tenant; off restores the caller-chosen `domain_id` |
@@ -124,6 +131,7 @@ independently of the code default.
 | Calibration NDCG Abstract Basis | `CALIBRATION_NDCG_ABSTRACT_BASIS_ENABLED` (`calibration_ndcg_abstract_basis_enabled`) | `True` | unset | active (hardening, D6); `run_calibration` with zero pairs is not a pass and `forward_simulate` NDCG uses the abstract ranking's top-k ideal; `false` restores both legacy behaviours exactly — see §4 |
 | Drift Insufficient-Data Status | `DRIFT_INSUFFICIENT_DATA_STATUS_ENABLED` (`drift_insufficient_data_status_enabled`) | `True` | unset | active (hardening, SCR-12); `detect_score_drift` and `check_score_drift` report `status` `insufficient_data` (no drift, statistics 0.0) when either sample has no finite value, `computed` otherwise, measured on finite values only, in both SI-29 states; `false` restores main (status `None`) — see §4 |
 | Scoring Admission Check | `SCORING_ADMISSION_CHECK_ENABLED` (`scoring_admission_check_enabled`) | `False` | unset | dormant (owner decision 2026-10-29: packs keep being served as on main until the operator enables withholding); when on, admission withholds a pack whose scoring refuses to compile, references an unbound `$parameter`, or declares an HGKR option with no producer — see §16 |
+| Scoring Spec Strict Validation | `SCORING_SPEC_STRICT_VALIDATION_ENABLED` (`scoring_spec_strict_validation_enabled`) | `True` | unset | active (CEG scoring audit L2, operator decision D3 2026-11-26): the schema refuses structurally invalid scoring declarations at load. Off: legacy loading (rollback) — see §16 "Scoring spec strict validation" |
 | Full-match Admission | `ADMISSION_CHECKS_FULL_MATCH` (`admission_checks_full_match`) | `False` | unset | dormant (owner decision 2026-10-29: packs keep being served as on main until the operator enables withholding); when on, admission requires every declared direction's traversal to assemble and every `$parameter` in gates, traversal and scoring to be bound — see §16 |
 | Exclusion Endpoint Validation | `EXCLUSION_ENDPOINT_VALIDATION` (`exclusion_endpoint_validation`) | `False` | unset | dormant (owner decision 2026-10-29: packs keep being served as on main until the operator enables withholding); when on, an exclusion gate declaring `fromnode`/`tonode`, or whose edge does not start at a candidate label of its direction, is refused instead of compiling to an always-true `NOT EXISTS` — see §16 |
 | Gate Null Operands From Predicate | `GATE_NULL_OPERANDS_FROM_PREDICATE` (`gate_null_operands_from_predicate`) | `True` | unset | active; a gate's `nullbehavior` applies to exactly the operands its predicate tests (range FAIL rejects NULL bounds; temporalrange null-handles its window per side) — see §21 |
@@ -564,6 +572,48 @@ way is not repaired by re-applying the file; it needs an operator-run repair.
 - Unset `POSTGRES_DSN` (or `PACKET_STORE_ENABLED=false`). Both pools are
   soft dependencies — the engine runs unaffected, audit flush/packet
   persistence simply no-op with a warning.
+
+---
+
+## 36b. Strict Request Weights (ceg-scoring-audit L3: SC-003 request part)
+
+**State**: Active (hardening; rollback switch)
+**Flag**: `MATCH_REQUEST_WEIGHT_STRICT_ENABLED` (`match_request_weight_strict_enabled`, default `True`)
+
+Before this flag, the match request-weight check (W1-02) ran only while
+`score_clamp_enabled` was on. It coerced each value with `float()`, so `"0.5"`
+and `True` passed. On the supplied-keys path it let `nan` through, because
+`nan < 0` and `nan > 1` are both false.
+
+With the flag on (`_strict_request_weight`, `_request_weights_mapping`,
+`engine/handlers.py`):
+
+* `weights` must be a mapping. An absent or `None` value is `{}`, and a list,
+  string or number is refused.
+* Each value must be an `int` or `float`: not `bool`, `str`, `None` or a
+  container. It must also be finite, which covers an `int` too large for a
+  float, and lie in [0, 1].
+* The effective sum keeps its 1.0 ceiling (`match_effective_weight_validation`).
+* The check runs whether `score_clamp_enabled` is on or off, on both the
+  effective-weight path and the supplied-keys path.
+* A refused request raises `ValidationError` before any query is sent.
+
+### Validation
+
+`tests/unit/test_match_request_weight_validation.py` covers the following:
+
+* str, bool, list, `None`, ±inf, `nan`, `10**400`, negative and >1 values are
+  refused, under clamp on and off and on both validation paths.
+* Non-mapping `weights` are refused.
+* Valid weights (`0`, `0.3`, `1`, …) are accepted, and empty or absent weights
+  are accepted.
+* The sum ceiling holds without the clamp.
+* Rollback restores the previous behaviour.
+
+### Rollback
+
+Set `MATCH_REQUEST_WEIGHT_STRICT_ENABLED=false`. The check returns to the
+clamp-gated `float()` coercion.
 
 ---
 
@@ -1178,6 +1228,48 @@ Rollback: `SCORING_ADMISSION_CHECK_ENABLED=false` (gate-only admission, the
 previous wording of the withholding reason), or
 `UNVALIDATED_DOMAIN_PACKS_ENABLED=true` to serve every validated pack.
 
+### Scoring spec strict validation (CEG scoring audit L2, D3)
+
+`SCORING_SPEC_STRICT_VALIDATION_ENABLED` (default `True` — operator decision
+D3, option A, 2026-11-26) refuses structurally invalid scoring declarations at
+the schema owner (`engine/config/schema.py`), so the `DomainSpec` fails to load
+with a pydantic `ValidationError` naming the defect:
+
+- a `defaultweight` that is non-finite (`.nan`, `.inf`) or negative;
+- a non-finite `defaultwhennull`;
+- two scoring dimensions with the same `name` (the name is the Cypher alias
+  and the learned-weight key, so the second silently shadowed the first);
+- an unknown key on a scoring dimension (`extra="forbid"` semantics);
+- `aggregation: multiplicative` (never compiled: the score is always the
+  additive weighted sum);
+- `preference_sample_size` that is not a positive integer (`auto` was never
+  resolved and crashed the compiler);
+- a `decision_arbitration.constraints[].dimension` naming an undeclared
+  scoring dimension;
+- a `preference_attention` dimension active in a match direction where no
+  traversal step applicable to that direction binds a `qe` node (its outcome
+  sample is matched from `qe`; unbound, the subquery matched every node);
+- a non-default value for an option no engine code reads: `normalization`,
+  `edge_type_strategy`, `entity_types`, `adaptive_sample_size`,
+  `preference_attention_feedback_blend`, Pareto `weight_hint`, arbitration
+  `optimization_method` and `policy_weights`;
+- an option whose input nothing produces (the producer rules under "Scoring
+  admission" above): `population_mean` without a `_popmean_<dim>` queryschema
+  field or derived parameter, `inherit_prior` / `structural_similarity`
+  without the candidate property they read.
+
+Every committed design pack loads with the flag on. This flag does not touch
+admission withholding: `SCORING_ADMISSION_CHECK_ENABLED` keeps its default
+(`False`). `tools/validate_domain.py --dry-run <pack-or-root>` reports,
+without serving anything, which published packs this flag would refuse, so
+operators can check them before deploy. Rollback:
+`SCORING_SPEC_STRICT_VALIDATION_ENABLED=false` (such packs load as before).
+
+Also in this lane (no new flag): `cypher_number` refuses `inf` / `-inf` /
+`nan`, which Python renders as identifiers Cypher cannot parse as numbers.
+
+Tests: `tests/unit/test_scoring_spec_strict_validation.py`.
+
 ### Full-match admission (RU-039)
 
 `ADMISSION_CHECKS_FULL_MATCH` (default `False` — owner decision 2026-10-29:
@@ -1438,6 +1530,36 @@ changes of this section: plasticos 1.4.0 declares `Facility.processed_polymers`
 as `list<map{code: string required}>`; the synthetic `orbital-logistics` 0.2.0
 fixture carries a `list<string>` property, a `list<string>` taxonomy field and a
 `list<map>` childsync.
+
+## Declared temporal value types (ceg-scoring-audit L1, operator decision D1, 2026-11-26)
+
+JSON has no temporal type, so a declared `datetime` / `date` / `duration`
+reaches `sync` as an ISO-8601 string. The node sync projection wrote that
+string, and every temporal expression the match query compiles —
+`duration.inDays(candidate.p, datetime())` in `temporalproximity`, the
+freshness gate's `candidate.p >= datetime() - duration(...)` — refuses or
+nulls a string (ND-TEMPORAL-SYNC). Once a value *was* native (a `datetime()`
+stamp such as the `n.updated_at = datetime()` UNWINDMATCHSET writes,
+`engine/sync/generator.py`), the response row carried a `neo4j.time.DateTime`
+that crashed `deflate_egress` with a raw `TypeError` (ND-SERIAL); a stored
+`Infinity` crashed it with a raw `ValueError` (SC-003, response part).
+
+| Flag | On (default) | Off |
+|---|---|---|
+| `sync_temporal_native_values_enabled` | `SyncRowContract.project` (`engine/sync/row_contract.py`) writes a declared `datetime` as an aware `datetime`, `date` as `date`, `duration` as `neo4j.time.Duration` (weeks and fractional units included), on the node, in `list<temporal>` and in childsync items — the driver stores Neo4j `DateTime` / `Date` / `Duration`. Ingress (`sync_row_type_validation_enabled`) refuses a timezone-naive datetime: `row 0 opened_at: expected datetime, got string (timezone-naive ISO-8601 datetime)`; a date-only string is not a datetime. Malformed values and non-finite floats stay refused; values are never echoed | The ISO strings are stored as sent; a naive datetime is accepted |
+| `egress_value_normalisation_enabled` | `deflate_egress` (`engine/packet/chassis_contract.py`) first runs `normalise_egress_values` on `engine_data`, **in place**, so the response packet and the dict `chassis/actions.py` returns carry the same values: Neo4j temporals → `iso_format()` (nanoseconds and offset kept), Python temporals → `isoformat()`, `timedelta` → ISO duration. A non-finite float, or any value with no JSON form, raises `EgressValueError` (a `ValueError`) naming its path (`data.candidates[0].candidate.rate_per_ton`), never the value | A temporal or a non-finite float crashes egress (legacy) |
+| `freshness_gate_declared_temporal_enabled` | A freshness gate whose `candidateprop` every applicable candidate label declares `date` compiles `candidate.p >= date() - duration({days: N})`; `datetime`-declared, undeclared (`updated_at`) or mixed keep `datetime()` | Always `datetime()`: a native `Date` compares null and fails every candidate |
+
+No historical data is converted (D1). The read-only audit of string-valued
+declared temporals ships separately (PR #565, `fix/scoring-l1b-temporal-storage-audit`,
+with its own runbook). Relationship-endpoint
+(`targetedge`) rows write only the fixed evidence keys of §28, never declared
+edge properties, so their `expires_at` (an offset-bearing ISO string, already
+refused when naive) is outside this section.
+
+Tests: `tests/unit/test_temporal_value_types.py`,
+`tests/unit/test_egress_value_normalisation.py`,
+`tests/integration/test_temporal_sync_match.py`.
 
 ## 32. Stage 2 follow-up — declared domain vocabulary (owner decisions 2026-11-11)
 
@@ -2362,6 +2484,28 @@ Gate: ownership of the action name with EIE is unchanged.
 
 Tests: `tests/unit/test_enrich_gate.py`, `tests/integration/test_enrich_gate.py`.
 
+## 30a. Outcome preference history (L8 item 3, 2026-11-26)
+
+Operator decision 2026-11-26 ("go with recommendations"), producer side of the
+`preference_attention` defect: the scorer reads
+`(qe)-[:<outcome_relation>]->(o:<outcome node>)` with `o.<success_property>`
+and `o.<outcome community property>` (`engine/scoring/assembler.py`
+`_compile_preference_attention`), while `handle_outcomes` wrote only
+`(candidate)-[:RESULTED_IN]->(o)` with `o.outcome` and no community, so no
+recorded outcome could reach the score.
+
+| Flag (env var) | Default | On | Off |
+|---|---|---|---|
+| `outcome_preference_history_enabled` (`OUTCOME_PREFERENCE_HISTORY_ENABLED`) | `true` | `handle_outcomes` with a payload `query_entity_id` (non-empty string or integer) also writes, for each `preference_attention` dimension of the outcome's direction (`fingerprint.match_direction`, or the pack's only query entity label): `MERGE (qe)-[:<metadata.outcome_relation, default feedbackloop.outcome_edge_type>]->(o)` from the direction's declared `queryentity` node matched on its declared id, `o.<metadata.success_property, default outcome_type>` = the dimension's `metadata.success_value` for a success (the value the reader compares against), the outcome itself otherwise; a `success_value` of `failure` or `partial` is refused and `o.<metadata.outcome_community_property, default candidateprop> = <candidate's candidateprop>`. The outcome, its binding to the query entity (`o.query_entity_id`) and every link are written in one transaction, so a failure leaves no outcome without its history and a retry is a first write. A malformed id (empty, boolean, or an integer outside signed 64-bit), an ambiguous query entity label (checked only when a dimension applies), or a dimension whose `metadata.outcome_node` is not the label outcomes are written under is refused before anything is written; a query entity absent from the graph links nothing. A keyed replay naming another query entity is refused and changes nothing, and so is one that names a query entity for an outcome first recorded without one (no query entity is part of the observation; replaying it without one stays a no-op); an unchanged replay re-MERGEs the same edge and keeps the community recorded with the outcome (`coalesce`). With `preference_attention_declared_community_enabled` off the community is written to `community_id`, the property the reader then reads. The response carries `preference_history: {query_entity_id, linked_dimensions}` | Only `(candidate)-[:RESULTED_IN]->(o)` with `o.outcome`: `preference_attention` never reads a recorded outcome |
+
+Not covered by this flag: the reader side. `handle_match` does not bind `qe` to
+the request's query entity (traversal patterns refuse `$params` and braces), so
+until a declared query-entity binding exists the scorer still cannot select
+this history by requester.
+
+Tests: `tests/unit/test_outcome_preference_history.py`,
+`tests/integration/test_outcome_preference_history.py`.
+
 ## 34. Feedback weight governance and the retired boost_factor (CEG-462)
 
 The outcome path applies only where the feedback loop runs: `feedback_enabled`
@@ -2502,6 +2646,32 @@ Off: the relationship is unkeyed, `fromrow` keys are undeclared, and
 non-empty form, on the same relationship as the polymer.
 
 Tests: `tests/unit/test_buyer_line_identity.py`.
+
+## 38a. Second-audit scoring fixes (L8, 2026-11-26)
+
+Operator decision 2026-11-26 ("go with recommendations"). Each flag ships on (a
+correctness fix); off restores the behaviour before the fix.
+
+| Flag (env var) | Default | Finding | On | Off |
+|---|---|---|---|---|
+| `score_malformed_evidence_abstention_enabled` (`SCORE_MALFORMED_EVIDENCE_ABSTENTION_ENABLED`) | `true` | SCR-06 | `GraphEvidenceBinding.read` reports every stamped evidence edge it cannot turn into an observation in `EvidenceRead.malformed`, with its identity (`relationship_type`, and `evidence_ref` when it is a non-empty string, else unknown). `score_cohort` then abstains an entity with detail `malformed_evidence` (reason `insufficient_evidence`, `score: null`) when its only evidence is malformed, or when a malformed edge may share an identity with a readable one (same identity under `evidence_identity_per_type_enabled`; an unknown ref may be any identity of its relationship type, or any at all under ref-only identity). A malformed edge under its own identity is counted and the entity scores on its readable evidence. When the read reports any malformed edge, every entity in the result carries `malformed_evidence_count`. Live through `handle_score_remote` (behind `REMOTE_SCORE_ENABLED`) | The edge is skipped with a warning: an entity whose only evidence is malformed reads as `no_evidence`, and a valid edge scores although an unreadable one may be the same evidence |
+| `feedback_per_class_minimum_enabled` (`FEEDBACK_PER_CLASS_MINIMUM_ENABLED`) with `feedback_min_samples_per_class` (`FEEDBACK_MIN_SAMPLES_PER_CLASS`, default `5`, `>= 1`) | `true` | SCR-13 | `OutcomeFeedback.compute_feedback` (admin `score_feedback`, over outcomes `handle_outcomes` recorded) proposes a nudge for a dimension only when each class (success and failure) holds at least the minimum of scored outcomes. A dimension below it is reported with `positive_count` / `negative_count` and no nudge; the result names `min_samples_per_class` and, with no proposal, says so. `MIN_OUTCOMES` (10 in total) still applies first | One scored outcome per class is enough: nine successes and one failure produce a weight proposal |
+| `hop_trust_neutral_uninformative_enabled` (`HOP_TRUST_NEUTRAL_UNINFORMATIVE_ENABLED`) | `true` | SCR-05 | `hop_trust_from_entry` maps PENDING, DELEGATED and unknown statuses to `TRUST_NEUTRAL = 0.5`, the value `bayesian_update`'s symmetric likelihood treats as uninformative, and the timeout penalty degrades a completed hop down to it (25 s of a 30 s timeout: 0.65; at the timeout: 0.5). Dormant: no engine caller | `TRUST_NEUTRAL_LEGACY = 0.60`, which raises every belief it updates (0.5 becomes 0.6) |
+| `importance_strict_inputs_enabled` (`IMPORTANCE_STRICT_INPUTS_ENABLED`) | `true` | SCR-11 | `ImportanceScorer.compute` raises `ValueError` for a vertex absent from `visit_counts`, as its docstring always said; `compile_importance_cypher` scores `default_when_null` when `$total_visits` is null or `<= 0` instead of dividing by it. Dormant: no engine caller | An unknown vertex scores 0.0; the Cypher divides by `$total_visits` unguarded |
+
+SCR-11 docstrings (no flag): `engine/scoring/helpfulness.py` and
+`engine/scoring/importance.py` now state that they are dormant — no
+`ComputationType` dispatches to them, nothing imports them, and no engine code
+writes the `similarity_score` / `visit_count_normalized` / `visit_count`
+properties they read. The `IMPORTANCE_BLOB` pin in
+`tests/unit/test_score_numeric_lifecycle.py` moves with the file.
+
+Tests: `tests/unit/test_score_malformed_evidence.py`,
+`tests/integration/test_score_malformed_evidence.py`,
+`tests/unit/test_feedback_per_class_minimum.py`,
+`tests/integration/test_feedback_per_class_minimum.py`,
+`tests/unit/test_hop_trust_neutral.py`,
+`tests/unit/test_importance.py`.
 
 ## 39. Value provenance precedence (#351 revision, 2026-11-24)
 
