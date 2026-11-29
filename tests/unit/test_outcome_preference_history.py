@@ -98,6 +98,10 @@ class _Graph:
         self.transactions = 0
         self.bound: dict[str, Any] = {}
         self.outcomes: dict[str, dict[str, Any]] = {}
+        # outcome_id -> {(query label, query id)} that link to it (the history MERGEs).
+        self.links: dict[str, set[tuple[str, Any]]] = {}
+        # The replay guard's verdict: by default the query entity resolves to one non-candidate node.
+        self.guard: dict[str, Any] = {"resolvable": True, "matched_count": 1}
         self._linked = linked
         self._fail_history = fail_history
 
@@ -110,15 +114,41 @@ class _Graph:
             stored = self.outcomes.setdefault(parameters["outcome_id"], dict(parameters))
             row = {"outcome_id": parameters["outcome_id"], "created": created}
             return [
-                row | {f"stored_{name}": stored.get(name) for name in ("match_id", "candidate_id", "outcome", "tenant")}
+                row
+                | {
+                    f"stored_{name}": stored.get(name)
+                    for name in ("match_id", "candidate_id", "outcome", "tenant", "match_direction")
+                }
             ]
         if "o.query_entity_id AS prior" in cypher:
-            prior = self.bound.get(parameters["outcome_id"])
-            self.bound.setdefault(parameters["outcome_id"], parameters["query_entity_id"])
-            return [{"prior": prior}]
+            # The binding is the resolved query entity: its label, id and id property (CEG-04).
+            key = parameters["outcome_id"]
+            label, entity_id, prop = (
+                parameters["query_entity_label"],
+                parameters["query_entity_id"],
+                parameters["query_entity_property"],
+            )
+            prior = self.bound.get(key)
+            stored = self.outcomes.get(key, {})
+            # A stored binding is returned as stored; a legacy one is never completed.
+            self.bound.setdefault(key, (label, entity_id, prop))
+            return [
+                {
+                    "prior": prior[1] if prior else None,
+                    "prior_label": prior[0] if prior else None,
+                    "prior_property": prior[2] if prior else None,
+                    "prior_direction": stored.get("match_direction") if prior else None,
+                }
+            ]
+        if "AS resolvable" in cypher:
+            return [dict(self.guard)]
         if "MERGE (qe)" in cypher:
             if self._fail_history:
                 raise RuntimeError("history write lost its connection")
+            import re
+
+            label = re.search(r"MATCH \(qe:(\w+)\)", cypher).group(1)  # type: ignore[union-attr]
+            self.links.setdefault(parameters["outcome_id"], set()).add((label, parameters["query_entity_id"]))
             return [{"linked": self._linked}]
         return []
 
@@ -139,11 +169,11 @@ class _Graph:
                 return _Result(graph._answer(cypher, parameters))
 
         # A refused or failed transaction rolls back: the binding and outcomes it wrote vanish.
-        bound, outcomes = dict(self.bound), dict(self.outcomes)
+        bound, outcomes, links = dict(self.bound), dict(self.outcomes), {k: set(v) for k, v in self.links.items()}
         try:
             return await work(_Tx())
         except BaseException:
-            self.bound, self.outcomes = bound, outcomes
+            self.bound, self.outcomes, self.links = bound, outcomes, links
             raise
 
 
@@ -197,6 +227,8 @@ async def test_the_outcome_is_linked_from_the_query_entity_in_the_read_shape() -
         "candidate_id": "depot-1",
         "query_entity_id": "window-1",
         "success_value": "success",
+        "query_entity_label": "LaunchWindow",
+        "query_entity_property": "window_id",
     }
     assert result["preference_history"] == {"query_entity_id": "window-1", "linked_dimensions": ["launch_preference"]}
     # The outcome node itself is written first, unchanged.
@@ -305,7 +337,7 @@ async def test_a_replay_naming_another_query_entity_is_refused() -> None:
     # The unchanged replay is accepted and re-links the same entity.
     result = await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
     assert result["preference_history"]["query_entity_id"] == "window-1"
-    assert graph.bound == {"out-1": "window-1"}
+    assert graph.bound == {"out-1": ("LaunchWindow", "window-1", "window_id")}
 
 
 async def test_no_applicable_dimension_needs_no_unambiguous_query_label() -> None:
@@ -420,3 +452,242 @@ async def test_a_replay_cannot_add_a_query_entity_to_an_outcome_recorded_without
     assert "preference_history" not in result
     assert graph.bound == {}
     assert _history(graph) == []
+
+
+# ── CEG-03: the history write set never touches a property the outcome owns ────
+
+
+def _assigned_outcome_properties(cypher: str) -> set[str]:
+    import re
+
+    assigned = set(re.findall(r"\bo\.([A-Za-z_][A-Za-z0-9_]*)\s*=", cypher))
+    for pattern in re.findall(r"(?:CREATE|MERGE) \(o:\w+ \{(.*?)\}\)", cypher, re.S):
+        assigned |= set(re.findall(r"([A-Za-z_][A-Za-z0-9_]*)\s*:", pattern))
+    return assigned
+
+
+@pytest.mark.parametrize("keyed", [False, True], ids=["create", "keyed-merge"])
+def test_every_property_an_outcome_writer_sets_is_reserved(keyed: bool) -> None:
+    from engine.handlers import _PREFERENCE_RESERVED_OUTCOME_FIELDS, _build_outcome_write
+
+    cypher, _ = _build_outcome_write(
+        _spec(),
+        TENANT,
+        outcome_id="out-1",
+        match_id="m-1",
+        candidate_id="depot-1",
+        outcome="success",
+        value=None,
+        fingerprint={"match_direction": DIRECTION},
+        create_resulted_in=True,
+        keyed=keyed,
+    )
+    assigned = _assigned_outcome_properties(cypher)
+    assert {"outcome_id", "created_at"} <= assigned
+    assert assigned <= _PREFERENCE_RESERVED_OUTCOME_FIELDS
+
+
+@pytest.mark.parametrize(
+    "owned",
+    ["created_at", "value", "domain_id", "match_direction", "propagated_at", "counterfactual_generated_at"],
+)
+async def test_a_success_property_naming_any_outcome_owned_property_is_refused(owned: str) -> None:
+    graph = _wire(_spec(_raw(success_property=owned, success_value="won")), _Graph())
+    with pytest.raises(ValidationError, match="outcome identity field"):
+        await handle_outcomes(TENANT, _payload())
+    assert graph.calls == []
+
+
+def _dimension(name: str, **metadata: Any) -> dict[str, Any]:
+    return {
+        "name": name,
+        "source": "computed",
+        "computation": "preference_attention",
+        "candidateprop": metadata.pop("candidateprop", "community_id"),
+        "weightkey": f"w_{name}",
+        "defaultweight": 0.0,
+        "metadata": {"success_value": "success", "success_property": "outcome_type", **metadata},
+    }
+
+
+async def test_one_dimensions_community_property_cannot_be_anothers_success_property() -> None:
+    raw = _raw()
+    raw["scoring"]["dimensions"].append(_dimension("other", success_property="cluster_seen"))
+    raw["scoring"]["dimensions"][-2]["metadata"]["outcome_community_property"] = "cluster_seen"
+    graph = _wire(_spec(raw), _Graph())
+    with pytest.raises(ValidationError, match="would both write it"):
+        await handle_outcomes(TENANT, _payload())
+    assert graph.calls == []
+
+
+async def test_one_community_property_fed_from_two_candidate_properties_is_refused() -> None:
+    raw = _raw()
+    nodes = {n["label"]: n for n in raw["ontology"]["nodes"]}
+    nodes["OrbitalDepot"]["properties"].append({"name": "region_id", "type": "int"})
+    raw["scoring"]["dimensions"].append(
+        _dimension("by_region", candidateprop="region_id", outcome_community_property="community_id")
+    )
+    graph = _wire(_spec(raw), _Graph())
+    with pytest.raises(ValidationError, match="would both write it"):
+        await handle_outcomes(TENANT, _payload())
+    assert graph.calls == []
+
+
+async def test_two_dimensions_with_disjoint_write_sets_both_link() -> None:
+    raw = _raw()
+    nodes = {n["label"]: n for n in raw["ontology"]["nodes"]}
+    nodes["OrbitalDepot"]["properties"].append({"name": "region_id", "type": "int"})
+    raw["scoring"]["dimensions"].append(
+        _dimension("by_region", candidateprop="region_id", success_property="region_outcome", success_value="won")
+    )
+    graph = _wire(_spec(raw), _Graph())
+    result = await handle_outcomes(TENANT, _payload())
+    assert result["preference_history"]["linked_dimensions"] == ["launch_preference", "by_region"]
+    assert len(_history(graph)) == 2
+
+
+# ── CEG-04: the binding is the resolved query entity, not its local id ─────────
+
+
+async def test_a_replay_whose_query_entity_resolves_under_another_label_is_refused() -> None:
+    graph = _wire(_spec(), _Graph())
+    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    # The same local id bound under another label: another entity.
+    graph.bound["out-1"] = ("OrbitClass", "window-1", "window_id")
+    with pytest.raises(ValidationError, match="already recorded for another query entity"):
+        await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    assert graph.bound["out-1"] == ("OrbitClass", "window-1", "window_id")
+
+
+@pytest.mark.parametrize(
+    "legacy",
+    [(None, "window-1", None), ("LaunchWindow", "window-1", None), (None, "window-1", "window_id")],
+    ids=["no-label-no-property", "no-property", "no-label"],
+)
+async def test_a_keyed_replay_of_a_legacy_binding_is_refused_and_writes_no_history(
+    legacy: tuple[str | None, str, str | None],
+) -> None:
+    graph = _wire(_spec(), _Graph())
+    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    # Written by the implementation that stored no label or id property: never completed
+    # from graph evidence, so the replay fails closed and changes nothing.
+    graph.bound["out-1"] = legacy
+    links, calls = {k: set(v) for k, v in graph.links.items()}, len(graph.calls)
+    with pytest.raises(ValidationError, match="before its query entity's label and id property were stored"):
+        await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    assert not [c for c in graph.calls[calls:] if "MERGE (qe)" in c[0]]
+    assert graph.links == links
+    assert graph.bound["out-1"] == legacy
+
+
+# ── CEG-14: every subsystem that claims the outcome node owns its properties ───
+
+
+def test_every_property_another_outcome_owner_claims_is_reserved() -> None:
+    """The propagation and counterfactual claims alias the outcome node ``claim``."""
+    import inspect
+    import re
+
+    from engine.causal import counterfactual
+    from engine.feedback import score_propagator
+    from engine.handlers import _PREFERENCE_RESERVED_OUTCOME_FIELDS
+
+    claimed: set[str] = set()
+    for owner in (counterfactual, score_propagator):
+        claimed |= set(re.findall(r"\bclaim\.([A-Za-z_][A-Za-z0-9_]*)\s*=", inspect.getsource(owner)))
+        claimed |= set(re.findall(r"(?:SET|REMOVE) claim\.([A-Za-z_][A-Za-z0-9_]*)", inspect.getsource(owner)))
+    assert {"counterfactual_generated_at", "_counterfactual_lock", "propagated_at", "_propagation_lock"} <= claimed
+    assert claimed <= _PREFERENCE_RESERVED_OUTCOME_FIELDS
+
+
+# ── CEG-15: the binding carries the outcome's direction ────────────────────────
+
+
+def _express_direction(raw: dict[str, Any]) -> dict[str, Any]:
+    """A second direction whose query entity is the same LaunchWindow label."""
+    raw["matchentities"]["candidate"].append({"label": "OrbitalDepot", "matchdirection": "express"})
+    raw["matchentities"]["queryentity"].append({"label": "LaunchWindow", "matchdirection": "express"})
+    raw["queryschema"]["matchdirections"].append("express")
+    raw["traversal"]["steps"][0]["matchdirections"].append("express")
+    return raw
+
+
+async def test_a_replay_under_another_direction_sharing_the_label_is_refused() -> None:
+    graph = _wire(_spec(_express_direction(_raw())), _Graph())
+    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    before = len(_history(graph))
+    with pytest.raises(ValidationError, match="under match direction 'window_to_depot'"):
+        await handle_outcomes(TENANT, _payload(outcome_id="out-1", fingerprint={"match_direction": "express"}))
+    assert len(_history(graph)) == before
+    # A same-direction replay is still accepted.
+    replay = await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    assert replay["preference_history"]["query_entity_id"] == "window-1"
+
+
+async def test_a_replay_into_a_direction_without_a_history_plan_is_refused() -> None:
+    raw = _express_direction(_raw())
+    raw["scoring"]["dimensions"][-1]["matchdirections"] = [DIRECTION]  # express has no preference dimension
+    graph = _wire(_spec(raw), _Graph())
+    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    calls = len(graph.calls)
+    with pytest.raises(ValidationError, match="under match direction 'window_to_depot'"):
+        await handle_outcomes(TENANT, _payload(outcome_id="out-1", fingerprint={"match_direction": "express"}))
+    assert not [c for c in graph.calls[calls:] if "MERGE (qe)" in c[0] or "AS prior" in c[0]]
+
+
+def test_the_replay_fields_are_the_stored_identity_plus_the_direction() -> None:
+    from engine import handlers
+
+    assert (*handlers._OUTCOME_STORED_FIELDS, "match_direction") == handlers._OUTCOME_REPLAY_FIELDS
+
+
+async def test_a_replay_whose_id_property_moved_is_refused() -> None:
+    graph = _wire(_spec(), _Graph())
+    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    # The first write resolved window-1 through LaunchWindow.window_id; a revision that
+    # moved the id to another property resolves the same value to another node.
+    graph.bound["out-1"] = ("LaunchWindow", "window-1", "external_id")
+    with pytest.raises(ValidationError, match="already recorded for another query entity"):
+        await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    assert graph.bound["out-1"] == ("LaunchWindow", "window-1", "external_id")
+
+
+def test_the_replay_guard_requires_exactly_one_non_candidate_query_node() -> None:
+    from engine.handlers import _preference_replay_guard_cypher
+
+    cypher = _preference_replay_guard_cypher("DockingResult", "LaunchWindow", "window_id")
+    assert "MATCH (o:DockingResult {outcome_id: $outcome_id})" in cypher
+    assert "OPTIONAL MATCH (qe:LaunchWindow) WHERE qe.window_id = $query_entity_id" in cypher
+    assert "WITH o, collect(qe) AS matched" in cypher
+    assert "size(matched) = 1" in cypher
+    assert "NOT any(k IN keys(matched[0]) WHERE matched[0][k] = o.candidate_id) AS resolvable" in cypher
+    assert "MERGE" not in cypher
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    [
+        {"resolvable": False, "matched_count": 0},
+        {"resolvable": False, "matched_count": 2},
+        {"resolvable": False, "matched_count": 1},  # the one node is the outcome's candidate
+    ],
+)
+async def test_a_replay_whose_query_entity_is_ambiguous_is_refused_before_any_history_write(
+    verdict: dict[str, Any],
+) -> None:
+    graph = _wire(_spec(), _Graph())
+    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    links, calls = {k: set(v) for k, v in graph.links.items()}, len(graph.calls)
+    graph.guard = verdict
+    with pytest.raises(ValidationError, match="does not resolve to exactly one node"):
+        await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    assert not [c for c in graph.calls[calls:] if "MERGE (qe)" in c[0]]
+    assert graph.links == links
+
+
+async def test_a_first_write_runs_no_replay_guard() -> None:
+    graph = _wire(_spec(), _Graph())
+    graph.guard = {"resolvable": False, "matched_count": 2}
+    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    assert not [c for c in graph.calls if "AS resolvable" in c[0]]
+    assert _history(graph)

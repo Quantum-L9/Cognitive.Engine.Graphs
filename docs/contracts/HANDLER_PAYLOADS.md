@@ -154,6 +154,7 @@ class OutcomesPayload(BaseModel):
     value: Any | None = None
     fingerprint: OutcomeFingerprint = OutcomeFingerprint()
     query_entity_id: str | int | None = None  # L8 item 3: optional, additive
+    outcome_id: str | None = None  # FEEDBACK-IDEMP-01: caller-supplied replay key; absent = a new outcome
 ```
 
 `query_entity_id` (optional, additive; `OUTCOME_PREFERENCE_HISTORY_ENABLED`,
@@ -166,9 +167,28 @@ dimension for that direction, `handle_outcomes` also `MERGE`s
 dimension can read the history. The outcome and its history are written in
 one transaction. A malformed id (empty, boolean, or an integer outside signed
 64-bit), an ambiguous label, or a dimension reading an outcome node the writer
-does not write raises `ValidationError` before anything is written; a keyed
-replay naming another query entity, or naming one for an outcome first
-recorded without one, raises `ValidationError` and changes nothing; a query entity absent from the graph links nothing; the response adds
+does not write raises `ValidationError` before anything is written. A keyed
+replay is the same observation, so it raises `ValidationError` and changes
+nothing when it names another query entity (its label for the direction, its
+id, and the id property that resolved it, so a pack revision that moves the
+label's id to another property cannot resolve the same value to another node),
+names one for an outcome first recorded without one, or names another
+`fingerprint.match_direction` than the first write, even with the same query
+label and id (the direction is checked on every keyed replay, with or without a
+history plan). A legacy binding, recorded before its label and id property
+were stored, fails closed: a keyed replay of it raises `ValidationError` and
+writes nothing, and it is never completed from graph evidence (that cannot tell
+the query entity from the candidate reliably). Record such an outcome again
+without `outcome_id`, or under a new `outcome_id` with the current pack. A keyed
+replay links history only when the query entity resolves to exactly one node of
+the direction's label and id property that does not carry the outcome's
+`candidate_id`; no match, several matches (an id property without a uniqueness
+constraint) or the candidate refuses the replay before any history edge is written. A pack whose history would write a property the outcome owns raises
+`ValidationError` before anything is written; two dimensions may write one
+property only in the same role from the same value or source (both the success
+property with the same `success_value`, or both the community from the same
+candidate property), and any other shared property is refused. A query entity
+absent from the graph links nothing; the response adds
 `preference_history: {query_entity_id, linked_dimensions}`. Omitted, null, or
 flag off: unchanged.
 
@@ -185,6 +205,64 @@ flag off: unchanged.
     "fingerprint": {"match_direction": "window_to_depot"},
     "query_entity_id": "window-1",
 }
+
+# WRONG: a keyed replay of out-1 (first recorded under window_to_depot) under another
+# direction that shares the LaunchWindow label; refused, nothing changes
+{
+    "outcome_id": "out-1",
+    "match_id": "m-1",
+    "candidate_id": "depot-1",
+    "outcome": "success",
+    "fingerprint": {"match_direction": "express_window_to_depot"},
+    "query_entity_id": "window-1",
+}
+
+# RIGHT: the replay repeats the first write's direction; a no-op
+{
+    "outcome_id": "out-1",
+    "match_id": "m-1",
+    "candidate_id": "depot-1",
+    "outcome": "success",
+    "fingerprint": {"match_direction": "window_to_depot"},
+    "query_entity_id": "window-1",
+}
+```
+
+Legacy binding (outcome out-2 recorded before its label and id property were stored):
+
+```python
+# WRONG: replay out-2 with its key and expect it to resolve to LaunchWindow window-2;
+# the binding stores no label or id property, so the replay raises ValidationError and writes nothing
+{
+    "outcome_id": "out-2",
+    "match_id": "m-2",
+    "candidate_id": "depot-1",
+    "outcome": "success",
+    "fingerprint": {"match_direction": "window_to_depot"},
+    "query_entity_id": "window-2",
+}
+
+# RIGHT: record the outcome again without a key (a new outcome), or under a new
+# outcome_id with the current pack, which stores the full binding
+{
+    "match_id": "m-2",
+    "candidate_id": "depot-1",
+    "outcome": "success",
+    "fingerprint": {"match_direction": "window_to_depot"},
+    "query_entity_id": "window-2",
+}
+```
+
+Replay resolution (keyed replay of out-1, query entity window-1 under `LaunchWindow.window_id`):
+
+```cypher
+// WRONG: two LaunchWindow nodes hold window_id "window-1", one of them the candidate;
+// the replay is refused and no history edge is written to either.
+(:LaunchWindow {window_id: "window-1"}), (:OrbitalDepot:LaunchWindow {depot_id: "depot-1", window_id: "window-1"})
+
+// RIGHT: exactly one LaunchWindow node holds window_id "window-1" and it is not the
+// candidate; the replay re-links that node only.
+(:LaunchWindow {window_id: "window-1"})
 ```
 
 RU-006 (`OUTCOME_SCHEMA_UNIFIED`, default on, R1a-DEC-02): `handle_outcomes` is
