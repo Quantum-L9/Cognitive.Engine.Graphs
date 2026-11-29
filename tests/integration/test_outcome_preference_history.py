@@ -573,3 +573,53 @@ async def test_ceg04_a_legacy_binding_is_not_relabelled_by_a_remapped_pack_revis
         database=TENANT,
     )
     assert row == {"label": None, "relay_links": 0}
+
+
+def _external_id(raw: dict[str, Any]) -> None:
+    """A later pack revision that moves LaunchWindow's id from window_id to external_id."""
+    window = next(n for n in raw["ontology"]["nodes"] if n["label"] == "LaunchWindow")
+    window["properties"].append({"name": "external_id", "type": "string"})
+    next(e for e in raw["sync"]["endpoints"] if e.get("targetnode") == "LaunchWindow")["idproperty"] = "external_id"
+
+
+async def test_ceg04_a_replay_whose_id_property_moved_is_refused_and_links_nothing(
+    graph: GraphDriver, tmp_path: Path
+) -> None:
+    from engine.handlers import ValidationError
+
+    await _record("window-1", "depot-a", "success", outcome_id="out-moved-1")
+    _reload(graph, tmp_path / "external-id", _external_id)
+    # Another window whose external_id holds the value the outcome was recorded under.
+    synced = await handle_sync(
+        TENANT, {"entity_type": "launch-windows", "batch": [{"window_id": "window-9", "external_id": "window-1"}]}
+    )
+    assert synced["status"] == "success"
+
+    # Same id value and label, but window-1 now resolves through external_id to another node: refused.
+    with pytest.raises(ValidationError, match="already recorded for another query entity"):
+        await _record("window-1", "depot-a", "success", outcome_id="out-moved-1")
+    rows = await graph.execute_query(
+        "MATCH (w:LaunchWindow)-->(o:DockingResult {outcome_id: 'out-moved-1'}) "
+        "RETURN w.window_id AS window, o.query_entity_property AS property",
+        database=TENANT,
+    )
+    assert rows == [{"window": "window-1", "property": "window_id"}]
+
+
+async def test_ceg04_a_binding_recorded_before_its_id_property_replays_from_link_evidence(
+    graph: GraphDriver,
+) -> None:
+    await _record("window-1", "depot-a", "success", outcome_id="out-noprop-1")
+    # An outcome bound before the id property was stored: raw Cypher models that writer.
+    await graph.execute_write(
+        cypher="MATCH (o:DockingResult {outcome_id: 'out-noprop-1'}) REMOVE o.query_entity_property",
+        parameters={},
+        database=TENANT,
+    )
+    replay = await _record("window-1", "depot-a", "success", outcome_id="out-noprop-1")
+    assert replay["preference_history"]["query_entity_id"] == "window-1"
+    [row] = await graph.execute_query(
+        "MATCH (o:DockingResult {outcome_id: 'out-noprop-1'}) RETURN o.query_entity_property AS property",
+        database=TENANT,
+    )
+    assert row == {"property": "window_id"}

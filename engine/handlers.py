@@ -3183,6 +3183,7 @@ _PREFERENCE_RESERVED_OUTCOME_FIELDS = frozenset(
         "_created_by_request",
         "query_entity_id",
         "query_entity_label",
+        "query_entity_property",
         # engine/feedback/score_propagator.py: the keyed propagation claim.
         "_propagation_lock",
         "propagated_at",
@@ -3492,29 +3493,43 @@ def _preference_claim_cypher(outcome_label: str, query_label: str, query_propert
     direction and a ``query_label`` node with the stored id links to it (the link
     its first write made), that label is backfilled. The current pack's mapping
     alone never establishes it, so a revision that remapped the direction to
-    another label leaves it unresolved, and the replay is refused. CEG-15: the binding also
+    another label leaves it unresolved, and the replay is refused. The id
+    property that resolved the id is bound the same way, so a revision that
+    moves the label's id to another property cannot resolve the same value to
+    another node. CEG-15: the binding also
     carries the outcome's direction, ``o.match_direction`` written once with the
     outcome; one label can serve two directions with different history plans.
     """
     label = sanitize_label(outcome_label)
     evidence_label = sanitize_label(query_label)
     evidence_id = sanitize_label(query_property)
-    return (
-        "MATCH (o:" + label + " {outcome_id: $outcome_id})\n"
-        "WITH o, o.query_entity_id AS prior,\n"
-        "     o.match_direction AS prior_direction,\n"
-        "     CASE WHEN o.query_entity_id IS NOT NULL AND o.query_entity_label IS NULL\n"
+    # Graph evidence for a legacy binding: same direction, no conflicting stored
+    # label, and a node of this label whose id property holds the stored id links
+    # to the outcome. Only then are the missing label and id property backfilled.
+    evidence = (
+        "o.query_entity_id IS NOT NULL\n"
         "               AND coalesce(o.match_direction, '') = coalesce($match_direction, '')\n"
+        "               AND coalesce(o.query_entity_label, $query_entity_label) = $query_entity_label\n"
         "               AND EXISTS { MATCH (q:"
         + evidence_label
         + ")-->(o) WHERE q."
         + evidence_id
-        + " = o.query_entity_id }\n"
+        + " = o.query_entity_id }"
+    )
+    return (
+        "MATCH (o:" + label + " {outcome_id: $outcome_id})\n"
+        "WITH o, o.query_entity_id AS prior,\n"
+        "     o.match_direction AS prior_direction,\n"
+        "     CASE WHEN o.query_entity_label IS NULL AND " + evidence + "\n"
         "          THEN $query_entity_label\n"
-        "          ELSE o.query_entity_label END AS prior_label\n"
+        "          ELSE o.query_entity_label END AS prior_label,\n"
+        "     CASE WHEN o.query_entity_property IS NULL AND " + evidence + "\n"
+        "          THEN $query_entity_property\n"
+        "          ELSE o.query_entity_property END AS prior_property\n"
         "SET o.query_entity_id = coalesce(prior, $query_entity_id),\n"
-        "    o.query_entity_label = CASE WHEN prior IS NULL THEN $query_entity_label ELSE prior_label END\n"
-        "RETURN prior, prior_label, prior_direction"
+        "    o.query_entity_label = CASE WHEN prior IS NULL THEN $query_entity_label ELSE prior_label END,\n"
+        "    o.query_entity_property = CASE WHEN prior IS NULL THEN $query_entity_property ELSE prior_property END\n"
+        "RETURN prior, prior_label, prior_property, prior_direction"
     )
 
 
@@ -3547,7 +3562,8 @@ async def _write_outcome_with_preference_history(
     # statement carries the same one) is part of the binding, not only its local id.
     binding = {
         **history,
-        "query_entity_label": plan[0][1]["params"]["query_entity_label"],
+        "query_entity_label": first["query_entity_label"],
+        "query_entity_property": first["query_entity_property"],
         "match_direction": parameters.get("match_direction"),
     }
 
@@ -3568,9 +3584,10 @@ async def _write_outcome_with_preference_history(
                     tenant=tenant,
                 )
             )
-        if prior is not None and (prior, bound.get("prior_label")) != (
+        if prior is not None and (prior, bound.get("prior_label"), bound.get("prior_property")) != (
             binding["query_entity_id"],
             binding["query_entity_label"],
+            binding["query_entity_property"],
         ):
             raise _OutcomeWriteRefused(
                 ValidationError(

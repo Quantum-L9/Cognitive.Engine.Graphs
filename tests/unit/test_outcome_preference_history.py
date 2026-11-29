@@ -119,25 +119,30 @@ class _Graph:
                 }
             ]
         if "o.query_entity_id AS prior" in cypher:
-            # The binding is the resolved query entity: its label and its id (CEG-04).
-            prior = self.bound.get(parameters["outcome_id"])
-            stored = self.outcomes.get(parameters["outcome_id"], {})
-            evidence = (parameters["query_entity_label"], prior[1] if prior else None)
+            # The binding is the resolved query entity: its label, id and id property (CEG-04).
+            key = parameters["outcome_id"]
+            label, entity_id, prop = (
+                parameters["query_entity_label"],
+                parameters["query_entity_id"],
+                parameters["query_entity_property"],
+            )
+            prior = self.bound.get(key)
+            stored = self.outcomes.get(key, {})
             if (
                 prior
-                and prior[0] is None
+                and None in (prior[0], prior[2])
+                and prior[0] in (None, label)
                 and stored.get("match_direction") == parameters["match_direction"]
-                and evidence in self.links.get(parameters["outcome_id"], set())
+                and (label, prior[1]) in self.links.get(key, set())
             ):
-                # A binding recorded before the label was stored resolves from the link its first write made.
-                prior = self.bound[parameters["outcome_id"]] = evidence
-            self.bound.setdefault(
-                parameters["outcome_id"], (parameters["query_entity_label"], parameters["query_entity_id"])
-            )
+                # A legacy binding resolves only from the link its first write made.
+                prior = self.bound[key] = (label, prior[1], prop)
+            self.bound.setdefault(key, (label, entity_id, prop))
             return [
                 {
                     "prior": prior[1] if prior else None,
                     "prior_label": prior[0] if prior else None,
+                    "prior_property": prior[2] if prior else None,
                     "prior_direction": stored.get("match_direction") if prior else None,
                 }
             ]
@@ -336,7 +341,7 @@ async def test_a_replay_naming_another_query_entity_is_refused() -> None:
     # The unchanged replay is accepted and re-links the same entity.
     result = await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
     assert result["preference_history"]["query_entity_id"] == "window-1"
-    assert graph.bound == {"out-1": ("LaunchWindow", "window-1")}
+    assert graph.bound == {"out-1": ("LaunchWindow", "window-1", "window_id")}
 
 
 async def test_no_applicable_dimension_needs_no_unambiguous_query_label() -> None:
@@ -552,19 +557,19 @@ async def test_a_replay_whose_query_entity_resolves_under_another_label_is_refus
     graph = _wire(_spec(), _Graph())
     await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
     # The same local id bound under another label: another entity.
-    graph.bound["out-1"] = ("OrbitClass", "window-1")
+    graph.bound["out-1"] = ("OrbitClass", "window-1", "window_id")
     with pytest.raises(ValidationError, match="already recorded for another query entity"):
         await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
-    assert graph.bound["out-1"] == ("OrbitClass", "window-1")
+    assert graph.bound["out-1"] == ("OrbitClass", "window-1", "window_id")
 
 
 async def test_a_binding_recorded_before_labels_were_stored_replays_in_its_own_direction() -> None:
     graph = _wire(_spec(), _Graph())
     await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
-    graph.bound["out-1"] = (None, "window-1")  # written by the implementation that stored no label
+    graph.bound["out-1"] = (None, "window-1", None)  # written by the implementation that stored no label
     result = await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
     assert result["preference_history"]["query_entity_id"] == "window-1"
-    assert graph.bound["out-1"] == ("LaunchWindow", "window-1")
+    assert graph.bound["out-1"] == ("LaunchWindow", "window-1", "window_id")
 
 
 # ── CEG-14: every subsystem that claims the outcome node owns its properties ───
@@ -626,14 +631,34 @@ async def test_a_binding_without_a_stored_label_and_no_link_evidence_is_refused(
     graph = _wire(_spec(), _Graph())
     await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
     # Legacy binding, and no LaunchWindow node links to the outcome: the label cannot be established.
-    graph.bound["out-1"] = (None, "window-1")
+    graph.bound["out-1"] = (None, "window-1", None)
     graph.links["out-1"] = set()
     with pytest.raises(ValidationError, match="already recorded for another query entity"):
         await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
-    assert graph.bound["out-1"] == (None, "window-1")
+    assert graph.bound["out-1"] == (None, "window-1", None)
 
 
 def test_the_replay_fields_are_the_stored_identity_plus_the_direction() -> None:
     from engine import handlers
 
     assert (*handlers._OUTCOME_STORED_FIELDS, "match_direction") == handlers._OUTCOME_REPLAY_FIELDS
+
+
+async def test_a_replay_whose_id_property_moved_is_refused() -> None:
+    graph = _wire(_spec(), _Graph())
+    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    # The first write resolved window-1 through LaunchWindow.window_id; a revision that
+    # moved the id to another property resolves the same value to another node.
+    graph.bound["out-1"] = ("LaunchWindow", "window-1", "external_id")
+    with pytest.raises(ValidationError, match="already recorded for another query entity"):
+        await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    assert graph.bound["out-1"] == ("LaunchWindow", "window-1", "external_id")
+
+
+async def test_a_labelled_binding_without_a_property_is_backfilled_from_link_evidence() -> None:
+    graph = _wire(_spec(), _Graph())
+    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    graph.bound["out-1"] = ("LaunchWindow", "window-1", None)
+    replay = await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    assert replay["preference_history"]["query_entity_id"] == "window-1"
+    assert graph.bound["out-1"] == ("LaunchWindow", "window-1", "window_id")

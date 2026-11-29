@@ -150,13 +150,15 @@ one transaction. A malformed id (empty, boolean, or an integer outside signed
 64-bit), an ambiguous label, or a dimension reading an outcome node the writer
 does not write raises `ValidationError` before anything is written. A keyed
 replay is the same observation, so it raises `ValidationError` and changes
-nothing when it names another query entity (its label for the direction and
-its id), names one for an outcome first recorded without one, or names another
+nothing when it names another query entity (its label for the direction, its
+id, and the id property that resolved it, so a pack revision that moves the
+label's id to another property cannot resolve the same value to another node),
+names one for an outcome first recorded without one, or names another
 `fingerprint.match_direction` than the first write, even with the same query
 label and id (the direction is checked on every keyed replay, with or without a
-history plan). A binding recorded before labels were stored is accepted only
-when a node of the direction's label with that id already links to the
-outcome. A pack whose history would write a property the outcome owns raises
+history plan). A binding recorded before its label or id property was stored
+is accepted only when a node of the direction's label with that id already
+links to the outcome; the missing parts are then backfilled. A pack whose history would write a property the outcome owns raises
 `ValidationError` before anything is written; two dimensions may write one
 property only in the same role from the same value or source (both the success
 property with the same `success_value`, or both the community from the same
