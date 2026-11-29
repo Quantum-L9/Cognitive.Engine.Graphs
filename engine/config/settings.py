@@ -76,6 +76,14 @@ class Settings(BaseSettings):
     # zero pairs is not a pass and NDCG is NDCG@k over the abstract ranking's
     # top-k relevances. Off: both behave exactly as before.
     calibration_ndcg_abstract_basis_enabled: bool = True
+    # SCR-12 (FEATURE_GATES §4): ScoreCalibrator.detect_score_drift and
+    # hgkr_utils.check_score_drift dropped ScoreDriftSignal.status and disagreed
+    # on a sample with no finite value (drift True / ks 1.0 versus no drift). On
+    # (default; hardening): both report status insufficient_data with
+    # drift_detected False and zeroed statistics whenever either sample has no
+    # finite value, in both drift_canonical_signals_enabled states, and status
+    # computed otherwise. Off: main exactly, status None.
+    drift_insufficient_data_status_enabled: bool = True
 
     # CEG-007: there was a `redis_url` here, and a redis service in both compose
     # files, and a redis dependency in requirements — and no `import redis`
@@ -519,6 +527,11 @@ class Settings(BaseSettings):
     # dimension (ScoringAssembler.last_effective_weights), its share of the score,
     # instead of raw dimension values. Off: raw values (annotate_candidates).
     monoculture_weighted_contribution: bool = True
+    # SCR-13 / ceg-scoring-audit L10 (operator decision 2026-11-27): both W2-03
+    # producers write `confidence_flag` as list[str] on every candidate they
+    # annotate: [] (no flag), [x] or [x, y], monoculture first. Off: a bare
+    # string for one flag, a list for two, the key absent for none.
+    confidence_flag_list_enabled: bool = True
     # RU-016 / CEG-COR-171: handle_match backfills queryschema defaults before
     # resolving derived parameters, so a derivation over an omitted defaulted
     # field sees its default. Off: resolve first, backfill after.
@@ -1084,8 +1097,10 @@ class Settings(BaseSettings):
     # sync drops them), so recency was capped at 0.6. On: only the auxiliary
     # signals the dimension declares in metadata contribute, recency takes the
     # remaining weight (1.0 when none is declared) and the frequency term is
-    # clamped to [0, 1]. Off (default, C-21): the legacy fixed 0.6/0.25/0.15.
-    temporalproximity_declared_signals_enabled: bool = False
+    # clamped to [0, 1]. Default on since SC-001 (audit L5, operator 2026-11-26):
+    # hardening that stops scoring reading undeclared properties. Off is the
+    # documented rollback only: the legacy fixed 0.6/0.25/0.15, text unchanged.
+    temporalproximity_declared_signals_enabled: bool = True
 
     # CEG-ENRICH-GATE: CEG's local `enrich` action (handle_enrich) runs
     # `MATCH (n:<label>) SET n.<prop> = <expr>` — a second writer of node
