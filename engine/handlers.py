@@ -3506,6 +3506,9 @@ def _preference_claim_cypher(outcome_label: str, query_label: str, query_propert
     # Graph evidence for a legacy binding: same direction, no conflicting stored
     # label, and a node of this label whose id property holds the stored id links
     # to the outcome. Only then are the missing label and id property backfilled.
+    # The outcome's own candidate edge is never evidence: a linking node whose id
+    # is the outcome's candidate id cannot be told apart from the candidate (a
+    # revision may map the query label to the candidate label), so it is refused.
     evidence = (
         "o.query_entity_id IS NOT NULL\n"
         "               AND coalesce(o.match_direction, '') = coalesce($match_direction, '')\n"
@@ -3514,7 +3517,9 @@ def _preference_claim_cypher(outcome_label: str, query_label: str, query_propert
         + evidence_label
         + ")-->(o) WHERE q."
         + evidence_id
-        + " = o.query_entity_id }"
+        + " = o.query_entity_id AND q."
+        + evidence_id
+        + " <> o.candidate_id }"
     )
     return (
         "MATCH (o:" + label + " {outcome_id: $outcome_id})\n"

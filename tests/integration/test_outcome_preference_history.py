@@ -623,3 +623,53 @@ async def test_ceg04_a_binding_recorded_before_its_id_property_replays_from_link
         database=TENANT,
     )
     assert row == {"property": "window_id"}
+
+
+def _depot_as_query(raw: dict[str, Any]) -> None:
+    """A later pack revision that maps the window direction's query entity to the candidate label."""
+    raw["matchentities"]["queryentity"] = [{"label": "OrbitalDepot", "matchdirection": DIRECTION}]
+    raw["ontology"]["edges"].append(
+        {
+            "type": "RELAYS_TO",
+            "from": "OrbitalDepot",
+            "to": "OrbitalDepot",
+            "direction": "DIRECTED",
+            "category": "transaction",
+            "managedby": "api",
+        }
+    )
+    raw["traversal"]["steps"] = [
+        {
+            "name": "bind_query_depot",
+            "pattern": "(qe:OrbitalDepot)-[:RELAYS_TO]->(candidate:OrbitalDepot)",
+            "required": False,
+            "matchdirections": [DIRECTION],
+        }
+    ]
+
+
+async def test_ceg04_the_outcomes_candidate_edge_never_relabels_a_legacy_binding(
+    graph: GraphDriver, tmp_path: Path
+) -> None:
+    from engine.handlers import ValidationError
+
+    # The query id equals the candidate id: the candidate's RESULTED_IN edge links
+    # (:OrbitalDepot {depot_id: 'depot-a'}) to the outcome.
+    await _record("depot-a", "depot-a", "success", outcome_id="out-cand-1")
+    await graph.execute_write(
+        cypher="MATCH (o:DockingResult {outcome_id: 'out-cand-1'}) REMOVE o.query_entity_label, o.query_entity_property",
+        parameters={},
+        database=TENANT,
+    )
+    _reload(graph, tmp_path / "depot-query", _depot_as_query)
+
+    # The candidate edge cannot be told apart from a query-entity link: refused, nothing relabelled.
+    with pytest.raises(ValidationError, match="already recorded for another query entity"):
+        await _record("depot-a", "depot-a", "success", outcome_id="out-cand-1")
+    [row] = await graph.execute_query(
+        "MATCH (o:DockingResult {outcome_id: 'out-cand-1'}) "
+        "OPTIONAL MATCH (d:OrbitalDepot)-->(o) "
+        "RETURN o.query_entity_label AS label, o.query_entity_property AS property, count(d) AS depot_links",
+        database=TENANT,
+    )
+    assert row == {"label": None, "property": None, "depot_links": 1}

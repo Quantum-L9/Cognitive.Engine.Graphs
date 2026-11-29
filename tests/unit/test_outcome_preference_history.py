@@ -134,6 +134,7 @@ class _Graph:
                 and prior[0] in (None, label)
                 and stored.get("match_direction") == parameters["match_direction"]
                 and (label, prior[1]) in self.links.get(key, set())
+                and prior[1] != stored.get("candidate_id")
             ):
                 # A legacy binding resolves only from the link its first write made.
                 prior = self.bound[key] = (label, prior[1], prop)
@@ -662,3 +663,15 @@ async def test_a_labelled_binding_without_a_property_is_backfilled_from_link_evi
     replay = await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
     assert replay["preference_history"]["query_entity_id"] == "window-1"
     assert graph.bound["out-1"] == ("LaunchWindow", "window-1", "window_id")
+
+
+async def test_the_outcomes_own_candidate_edge_is_never_legacy_evidence() -> None:
+    graph = _wire(_spec(), _Graph())
+    await handle_outcomes(TENANT, _payload(outcome_id="out-1", query_entity_id="depot-1"))
+    # Legacy binding whose id is the candidate's: a node of the label with that id links to
+    # the outcome, but it cannot be told apart from the candidate edge, so nothing is backfilled.
+    graph.bound["out-1"] = (None, "depot-1", None)
+    graph.links["out-1"] = {("LaunchWindow", "depot-1")}
+    with pytest.raises(ValidationError, match="already recorded for another query entity"):
+        await handle_outcomes(TENANT, _payload(outcome_id="out-1", query_entity_id="depot-1"))
+    assert graph.bound["out-1"] == (None, "depot-1", None)

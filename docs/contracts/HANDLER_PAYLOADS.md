@@ -158,7 +158,9 @@ names one for an outcome first recorded without one, or names another
 label and id (the direction is checked on every keyed replay, with or without a
 history plan). A binding recorded before its label or id property was stored
 is accepted only when a node of the direction's label with that id already
-links to the outcome; the missing parts are then backfilled. A pack whose history would write a property the outcome owns raises
+links to the outcome and is not the outcome's candidate (a node whose id is the
+outcome's `candidate_id` cannot be told apart from the candidate edge, so it is
+never evidence); the missing parts are then backfilled. A pack whose history would write a property the outcome owns raises
 `ValidationError` before anything is written; two dimensions may write one
 property only in the same role from the same value or source (both the success
 property with the same `success_value`, or both the community from the same
