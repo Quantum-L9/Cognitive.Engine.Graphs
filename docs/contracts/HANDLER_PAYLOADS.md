@@ -46,6 +46,24 @@ class MatchResponse(BaseModel):
     execution_time_ms: float
 ```
 
+> SCR-13 / L10 (`CONFIDENCE_FLAG_LIST_ENABLED`, default on): with `confidence_check_enabled`
+> on, every candidate carries `confidence_flag: list[str]` — `[]` when no check fired,
+> otherwise the flags in check order (`monoculture`, then `low_dimensional_agreement`).
+> `confidence_detail` appears only beside a non-empty list. Both producers (weighted and raw
+> monoculture) share this shape. With the checks off the key is absent. Off, the historical
+> shape returns: absent for none, a bare string for one flag, a list for two. That
+> rollback shape is outside the published contract: the draft schema and the native
+> `MatchCandidate` model are array-only. The native model holds `None` for a stage
+> that did not run and serializes it as no field, never as `[]` (CEG-16). See
+> `docs/FEATURE_GATES.md` §39a.
+>
+> ```python
+> # WRONG — in list mode a flagged candidate never equals a bare string
+> if candidate.get("confidence_flag") == "monoculture": ...
+> # RIGHT — test list membership; [] means the checks ran and nothing fired
+> if "monoculture" in candidate.get("confidence_flag", []): ...
+> ```
+
 > SI-06 (`PARETO_PRECUT_ENABLED`, default off): when on and the tenant's pack declares
 > `decision_arbitration` (`enabled: true`, at least one `pareto_config.objectives` entry),
 > which candidates fill `top_n` and their order are decided by Pareto front over the declared
@@ -135,6 +153,38 @@ class OutcomesPayload(BaseModel):
     outcome: Literal["success", "failure", "partial"]
     value: Any | None = None
     fingerprint: OutcomeFingerprint = OutcomeFingerprint()
+    query_entity_id: str | int | None = None  # L8 item 3: optional, additive
+```
+
+`query_entity_id` (optional, additive; `OUTCOME_PREFERENCE_HISTORY_ENABLED`,
+default on, FEATURE_GATES §30a): the declared id of the query entity the
+outcome answers, on the `fingerprint.match_direction`'s `queryentity` label (or
+the pack's only one). Given, and the pack declares a `preference_attention`
+dimension for that direction, `handle_outcomes` also `MERGE`s
+`(qe)-[:<outcome_relation>]->(o)`, stores the outcome under the dimension's
+`success_property` and copies the candidate's community onto `o`, so the
+dimension can read the history. The outcome and its history are written in
+one transaction. A malformed id (empty, boolean, or an integer outside signed
+64-bit), an ambiguous label, or a dimension reading an outcome node the writer
+does not write raises `ValidationError` before anything is written; a keyed
+replay naming another query entity, or naming one for an outcome first
+recorded without one, raises `ValidationError` and changes nothing; a query entity absent from the graph links nothing; the response adds
+`preference_history: {query_entity_id, linked_dimensions}`. Omitted, null, or
+flag off: unchanged.
+
+```python
+# WRONG: two query entity labels and no direction to choose one; refused before any write
+{"match_id": "m-1", "candidate_id": "depot-1", "outcome": "success", "query_entity_id": "window-1"}
+
+# RIGHT: fingerprint.match_direction names the direction whose queryentity label
+# (here LaunchWindow) holds the entity with window_id "window-1"
+{
+    "match_id": "m-1",
+    "candidate_id": "depot-1",
+    "outcome": "success",
+    "fingerprint": {"match_direction": "window_to_depot"},
+    "query_entity_id": "window-1",
+}
 ```
 
 RU-006 (`OUTCOME_SCHEMA_UNIFIED`, default on, R1a-DEC-02): `handle_outcomes` is
