@@ -15,8 +15,12 @@ Every ``GOOD_PAIRS`` and ``BAD_PAIRS`` pair is scored by the Cypher the
 scoring assembler emits for the benchmark spec, executed against Neo4j: each
 pair's candidate properties are a ``Facility`` node, its query values are the
 query parameters. The mean good-pair score must exceed the mean bad-pair score
-by more than 0.20 (Testing Rules: the scoring benchmark fails CI below 0.20).
-No Python re-implementation of the scoring math is involved.
+by more than 0.20. No Python re-implementation of the scoring math is involved.
+
+Integration tier (needs Neo4j): it runs with ``make test-integration`` and in
+the deep plan (``make test-deep``, ``.github/workflows/deep-plan.yml``, manual
+dispatch). It is not part of the unit tier the pull-request checks run, so a
+separation below 0.20 does not by itself fail a pull request.
 """
 
 from __future__ import annotations
