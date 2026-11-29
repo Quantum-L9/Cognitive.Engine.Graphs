@@ -706,3 +706,36 @@ async def test_ceg04_a_candidate_carrying_the_query_label_never_backfills_the_id
         database=TENANT,
     )
     assert row == {"property": None, "window_edges": 1}
+
+
+async def test_ceg04_a_replay_whose_query_id_also_names_the_candidate_is_refused_and_links_nothing(
+    graph: GraphDriver,
+) -> None:
+    from engine.handlers import ValidationError
+
+    await _record("window-1", "depot-a", "success", outcome_id="out-dup-1")
+
+    async def _edges() -> dict[str, int]:
+        rows = await graph.execute_query(
+            "MATCH (o:DockingResult {outcome_id: 'out-dup-1'}) "
+            "OPTIONAL MATCH (w:LaunchWindow {window_id: 'window-1'})-[rw]->(o) WHERE NOT w:OrbitalDepot "
+            "WITH o, count(rw) AS window_edges "
+            "OPTIONAL MATCH (d:OrbitalDepot {depot_id: 'depot-a'})-[rd]->(o) "
+            "RETURN window_edges, count(rd) AS depot_edges",
+            database=TENANT,
+        )
+        return rows[0]
+
+    before = await _edges()
+    assert before == {"window_edges": 1, "depot_edges": 1}  # the history edge and the candidate edge
+    # A foreign writer gives the candidate the query label and the same id value: window_id has
+    # no uniqueness constraint, so the history MATCH would now see two LaunchWindow nodes.
+    await graph.execute_write(
+        cypher="MATCH (d:OrbitalDepot {depot_id: 'depot-a'}) SET d:LaunchWindow, d.window_id = 'window-1'",
+        parameters={},
+        database=TENANT,
+    )
+
+    with pytest.raises(ValidationError, match="does not resolve to exactly one node"):
+        await _record("window-1", "depot-a", "success", outcome_id="out-dup-1")
+    assert await _edges() == before

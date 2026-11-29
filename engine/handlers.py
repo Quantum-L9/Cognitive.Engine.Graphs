@@ -3539,6 +3539,30 @@ def _preference_claim_cypher(outcome_label: str, query_label: str, query_propert
     )
 
 
+def _preference_replay_guard_cypher(outcome_label: str, query_label: str, query_property: str) -> str:
+    """On a keyed replay, whether the query entity resolves to exactly one node that is not the candidate.
+
+    The history statements ``MATCH`` every ``query_label`` node whose
+    ``query_property`` holds the id; on an id property without a uniqueness
+    constraint that can be several nodes, the outcome's candidate among them.
+    A replay links history only when the match is one node and that node does
+    not carry the outcome's ``candidate_id`` in any property (the rule the legacy
+    evidence uses); zero, several or the candidate refuse the replay before any
+    ``MERGE``.
+    """
+    label = sanitize_label(outcome_label)
+    query = sanitize_label(query_label)
+    query_id = sanitize_label(query_property)
+    return (
+        "MATCH (o:" + label + " {outcome_id: $outcome_id})\n"
+        "OPTIONAL MATCH (qe:" + query + ") WHERE qe." + query_id + " = $query_entity_id\n"
+        "WITH o, collect(qe) AS matched\n"
+        "RETURN size(matched) = 1\n"
+        "       AND NOT any(k IN keys(matched[0]) WHERE matched[0][k] = o.candidate_id) AS resolvable,\n"
+        "       size(matched) AS matched_count"
+    )
+
+
 async def _write_outcome_with_preference_history(
     graph_driver: GraphDriver,
     domain_spec: DomainSpec,
@@ -3560,6 +3584,11 @@ async def _write_outcome_with_preference_history(
     cypher, parameters = outcome
     first = plan[0][1]["params"]
     claim = _preference_claim_cypher(
+        _outcome_label(domain_spec, tenant, "outcomes", "an outcome write"),
+        first["query_entity_label"],
+        first["query_entity_property"],
+    )
+    guard = _preference_replay_guard_cypher(
         _outcome_label(domain_spec, tenant, "outcomes", "an outcome write"),
         first["query_entity_label"],
         first["query_entity_property"],
@@ -3614,6 +3643,19 @@ async def _write_outcome_with_preference_history(
                     tenant=tenant,
                 )
             )
+        if replayed:
+            # CEG-04: a replay links history from exactly one verified query node.
+            [verdict] = await (await tx.run(guard, binding)).data() or [{"resolvable": False, "matched_count": 0}]
+            if not verdict.get("resolvable"):
+                raise _OutcomeWriteRefused(
+                    ValidationError(
+                        f"outcome_id {parameters['outcome_id']!r}: the query entity does not resolve to exactly "
+                        f"one node other than the outcome's candidate ({verdict.get('matched_count')} matched); "
+                        "a replay cannot link its history",
+                        action="outcomes",
+                        tenant=tenant,
+                    )
+                )
         linked = []
         for name, statement in plan:
             result = await (await tx.run(statement["cypher"], {**history, **statement["params"]})).data()

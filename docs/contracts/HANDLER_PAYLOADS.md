@@ -161,7 +161,11 @@ history plan). A binding recorded before its label or id property was stored
 is accepted only when a node of the direction's label with that id already
 links to the outcome and is not the outcome's candidate (a node carrying the
 outcome's `candidate_id` in any property cannot be told apart from the candidate
-edge, so it is never evidence); the missing parts are then backfilled. A pack whose history would write a property the outcome owns raises
+edge, so it is never evidence); the missing parts are then backfilled. A keyed
+replay links history only when the query entity resolves to exactly one node of
+the direction's label and id property that does not carry the outcome's
+`candidate_id`; no match, several matches (an id property without a uniqueness
+constraint) or the candidate refuses the replay before any history edge is written. A pack whose history would write a property the outcome owns raises
 `ValidationError` before anything is written; two dimensions may write one
 property only in the same role from the same value or source (both the success
 property with the same `success_value`, or both the community from the same
@@ -220,6 +224,18 @@ Legacy evidence (an outcome recorded before its label or id property was stored)
 // and id property are backfilled; the replay proceeds.
 (:LaunchWindow {window_id: "window-1"})-[:RESULTED_IN]->
     (:DockingResult {outcome_id: "out-1", candidate_id: "depot-1", query_entity_id: "window-1"})
+```
+
+Replay resolution (keyed replay of out-1, query entity window-1 under `LaunchWindow.window_id`):
+
+```cypher
+// WRONG: two LaunchWindow nodes hold window_id "window-1", one of them the candidate;
+// the replay is refused and no history edge is written to either.
+(:LaunchWindow {window_id: "window-1"}), (:OrbitalDepot:LaunchWindow {depot_id: "depot-1", window_id: "window-1"})
+
+// RIGHT: exactly one LaunchWindow node holds window_id "window-1" and it is not the
+// candidate; the replay re-links that node only.
+(:LaunchWindow {window_id: "window-1"})
 ```
 
 RU-006 (`OUTCOME_SCHEMA_UNIFIED`, default on, R1a-DEC-02): `handle_outcomes` is

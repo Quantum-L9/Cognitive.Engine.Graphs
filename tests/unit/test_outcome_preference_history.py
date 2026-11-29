@@ -102,6 +102,8 @@ class _Graph:
         self.links: dict[str, set[tuple[str, Any]]] = {}
         # outcome_id -> {(label, id)} of linking nodes that also carry the outcome's candidate id.
         self.candidate_links: dict[str, set[tuple[str, Any]]] = {}
+        # The replay guard's verdict: by default the query entity resolves to one non-candidate node.
+        self.guard: dict[str, Any] = {"resolvable": True, "matched_count": 1}
         self._linked = linked
         self._fail_history = fail_history
 
@@ -150,6 +152,8 @@ class _Graph:
                     "prior_direction": stored.get("match_direction") if prior else None,
                 }
             ]
+        if "AS resolvable" in cypher:
+            return [dict(self.guard)]
         if "MERGE (qe)" in cypher:
             if self._fail_history:
                 raise RuntimeError("history write lost its connection")
@@ -691,3 +695,44 @@ async def test_a_candidate_carrying_the_query_label_is_never_legacy_evidence() -
     with pytest.raises(ValidationError, match="already recorded for another query entity"):
         await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
     assert graph.bound["out-1"] == ("LaunchWindow", "window-1", None)
+
+
+def test_the_replay_guard_requires_exactly_one_non_candidate_query_node() -> None:
+    from engine.handlers import _preference_replay_guard_cypher
+
+    cypher = _preference_replay_guard_cypher("DockingResult", "LaunchWindow", "window_id")
+    assert "MATCH (o:DockingResult {outcome_id: $outcome_id})" in cypher
+    assert "OPTIONAL MATCH (qe:LaunchWindow) WHERE qe.window_id = $query_entity_id" in cypher
+    assert "WITH o, collect(qe) AS matched" in cypher
+    assert "size(matched) = 1" in cypher
+    assert "NOT any(k IN keys(matched[0]) WHERE matched[0][k] = o.candidate_id) AS resolvable" in cypher
+    assert "MERGE" not in cypher
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    [
+        {"resolvable": False, "matched_count": 0},
+        {"resolvable": False, "matched_count": 2},
+        {"resolvable": False, "matched_count": 1},  # the one node is the outcome's candidate
+    ],
+)
+async def test_a_replay_whose_query_entity_is_ambiguous_is_refused_before_any_history_write(
+    verdict: dict[str, Any],
+) -> None:
+    graph = _wire(_spec(), _Graph())
+    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    links, calls = {k: set(v) for k, v in graph.links.items()}, len(graph.calls)
+    graph.guard = verdict
+    with pytest.raises(ValidationError, match="does not resolve to exactly one node"):
+        await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    assert not [c for c in graph.calls[calls:] if "MERGE (qe)" in c[0]]
+    assert graph.links == links
+
+
+async def test_a_first_write_runs_no_replay_guard() -> None:
+    graph = _wire(_spec(), _Graph())
+    graph.guard = {"resolvable": False, "matched_count": 2}
+    await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    assert not [c for c in graph.calls if "AS resolvable" in c[0]]
+    assert _history(graph)
