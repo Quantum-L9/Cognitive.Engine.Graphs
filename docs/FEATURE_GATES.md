@@ -2669,7 +2669,9 @@ does not declare it) `ScoringDimensionSpec` refuses `maxvalue <= 0` for
 lognormalized, pricealignment and temporalproximity (a divisor or scale),
 `decayconstant <= 0` for geodecay, and `minvalue >= maxvalue` for
 inverselinear, with the compiler defaults 0 and 100 for an undeclared bound.
-Every committed design and synthetic pack loads unchanged.
+Each of those scales and bounds must also be finite: a `.nan` or `.inf`
+`maxvalue`, `decayconstant`, `minvalue` is refused at load instead of failing
+in the compiler. Every committed design and synthetic pack loads unchanged.
 
 communitymatch's documented constants (0.5 for a null side, 0.2 for a
 mismatch, §32) are unchanged.

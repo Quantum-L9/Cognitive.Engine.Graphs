@@ -26,6 +26,7 @@ graph in ``tests/integration/test_scoring_compiler_defaults_real_graph.py``.
 from __future__ import annotations
 
 import copy
+import math
 from typing import Any
 
 import pytest
@@ -197,6 +198,13 @@ def test_absent_sources_reports_a_defaulted_candidateprop() -> None:
     assert "CASE WHEN candidate.value IS NULL THEN $absent_src_port_capacity ELSE NULL END" in expr
 
 
+def test_absent_sources_accepts_a_long_dimension_name() -> None:
+    """A valid 60-character name keeps its absent_src_ parameter past the 64-character label limit."""
+    name = "p" * 60
+    expr = _absent([_dim(), _ports(name=name, candidateprop=None)])
+    assert f"THEN $absent_src_{name} ELSE NULL END" in expr
+
+
 def test_absent_sources_flag_off_reports_declared_candidateprops_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "absent_sources_compiler_resolution_enabled", False)
     expr = _absent([_dim(), _ports(candidateprop=None)])
@@ -303,6 +311,18 @@ REFUSED_SCALES = [
         _dim(computation="inverselinear", minvalue=150.0),
         "inverselinear needs minvalue < maxvalue, got minvalue=150.0, maxvalue=100.0",
         id="inverselinear-min-above-default-max",
+    ),
+    pytest.param(_ports(maxvalue=math.nan), "maxvalue must be finite for lognormalized", id="lognormalized-max-nan"),
+    pytest.param(_ports(maxvalue=math.inf), "maxvalue must be finite for lognormalized", id="lognormalized-max-inf"),
+    pytest.param(
+        _dim(name="geo", source="computed", computation="geodecay", candidateprop="lat", decayconstant=math.inf),
+        "decayconstant must be finite for geodecay",
+        id="geodecay-k-inf",
+    ),
+    pytest.param(
+        _dim(computation="inverselinear", minvalue=-math.inf),
+        "inverselinear needs finite bounds",
+        id="inverselinear-min-neg-inf",
     ),
 ]
 

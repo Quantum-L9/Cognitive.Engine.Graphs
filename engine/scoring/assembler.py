@@ -353,7 +353,7 @@ class ScoringAssembler:
         predicate = self._source_missing_predicate(dim, include_confidence=True)
         if predicate is None:
             return None
-        param = sanitize_label("absent_src_" + name)
+        param = f"absent_src_{name}"  # name is a validated label; the fixed prefix adds no risk
         self._query_params[param] = name
         return f"CASE WHEN {predicate} THEN ${param} ELSE NULL END"
 
