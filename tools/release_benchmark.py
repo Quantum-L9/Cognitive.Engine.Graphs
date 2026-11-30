@@ -611,13 +611,12 @@ def main(argv: Sequence[str] | None = None, measure: Measure | None = None) -> i
 
     receipt = build_receipt(measurement, thresholds, breaches, dt.datetime.now(dt.UTC).isoformat())
     partial: Path | None = None
-    try:  # a fresh exclusive temp file, renamed whole: a failed write leaves no receipt and exits 2, never 1
+    try:  # exclusive mkstemp file (0600: owner-only), renamed whole; a failed write leaves no receipt, exits 2
         output.parent.mkdir(parents=True, exist_ok=True)
         fd, name = tempfile.mkstemp(dir=output.parent, prefix=f".{output.name}.", suffix=".partial")
         partial = Path(name)
         with os.fdopen(fd, "w") as handle:
             handle.write(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
-            os.fchmod(handle.fileno(), 0o644)  # through the descriptor: a swapped-in symlink is never followed
         partial.replace(output)
     except OSError as exc:
         with contextlib.suppress(OSError):
