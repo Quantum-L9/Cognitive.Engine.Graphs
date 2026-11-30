@@ -51,7 +51,11 @@ _VENV_PYTHON = """#!/usr/bin/env bash
 ENV="$(cd "$(dirname "$0")/.." && pwd)"
 echo "$*" >> "$ENV/calls.log"
 case "$1" in
-  -c) cat "$ENV/version" ;;
+  -c)
+    # with a pyproject path and a version: the requires-python check
+    if [[ $# -ge 4 ]]; then [[ "$4" == "$PIN"* ]]; exit; fi
+    cat "$ENV/version"
+    ;;
   -m)
     case "$2" in
       ensurepip) touch "$ENV/pip-present" ;;
@@ -62,7 +66,7 @@ case "$1" in
       uv)
         [[ -f "$ENV/uv-installed" ]] || { echo "No module named uv" >&2; exit 1; }
         case "$3" in
-          python) echo "$PINNED_PYTHON" ;;
+          python) [[ -z "${FIND_FAILS:-}" ]] || { echo "No interpreter found" >&2; exit 2; }; echo "$PINNED_PYTHON" ;;
           venv) rm -f "$ENV/uv-installed"; touch "$ENV/pip-present"; echo "$PIN" > "$ENV/version" ;;
           sync) [[ "$(cat "$ENV/version")" == "$PIN" ]] || { rm -f "$ENV/uv-installed" "$ENV/pip-present"; echo "$PIN" > "$ENV/version"; } ;;
         esac
@@ -84,7 +88,7 @@ def _executable(path: Path, body: str) -> None:
 
 
 def _run(
-    tmp_path: Path, env_minor: str, *, virtual: bool = True, pip: bool = True
+    tmp_path: Path, env_minor: str, *, virtual: bool = True, pip: bool = True, find_fails: bool = False
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     env_dir = tmp_path / "venv"
     _executable(env_dir / "bin" / "python", _VENV_PYTHON)
@@ -103,6 +107,8 @@ def _run(
         "PYTHON": str(env_dir / "bin" / "python"),
         "UV_PROJECT_ENVIRONMENT": str(env_dir),
     }
+    if find_fails:
+        environ["FIND_FAILS"] = "1"
     bash = shutil.which("bash")
     assert bash, "the installer is a bash script"
     # `tools` exits right after `uv sync`, before any Core-tools download.
@@ -121,7 +127,7 @@ def test_wrong_minor_venv_is_recreated_with_the_pin_before_sync(tmp_path: Path) 
     result, calls = _run(tmp_path, "3.13")
 
     assert result.returncode == 0, result.stderr
-    assert "runs Python 3.13; the project pins 3.12" in result.stderr
+    assert "runs Python 3.13, outside the project's requires-python" in result.stderr
     find = _index(calls, "-m uv python find --project")
     assert "--system" in calls[find]
     recreate = _index(calls, "-m uv venv --clear --seed --python")
@@ -138,7 +144,7 @@ def test_pinned_minor_venv_is_left_alone(tmp_path: Path) -> None:
     result, calls = _run(tmp_path, PIN)
 
     assert result.returncode == 0, result.stderr
-    assert not any(c.startswith("-m uv venv") for c in calls)
+    assert not any(c.startswith(("-m uv python find", "-m uv venv")) for c in calls)
     assert sum(c.startswith("-m pip install") for c in calls) == 1
     assert (tmp_path / "venv" / "uv-installed").exists()
 
@@ -160,3 +166,16 @@ def test_pipless_venv_left_by_an_earlier_failed_setup_gets_pip_back(tmp_path: Pa
     bootstrap = _index(calls, "-m pip install")
     assert ensurepip < bootstrap < _index(calls, "-m uv sync")
     assert (tmp_path / "venv" / "uv-installed").exists()
+
+
+def test_satisfying_venv_needs_no_interpreter_discovery(tmp_path: Path) -> None:
+    """An environment already on the pin syncs even when no system interpreter matches it.
+
+    Discovery (``uv python find --system``) runs only to replace an environment; a
+    compatible one built from an interpreter outside PATH must not fail on it.
+    """
+    result, calls = _run(tmp_path, PIN, find_fails=True)
+
+    assert result.returncode == 0, result.stderr
+    assert not any(c.startswith("-m uv python find") for c in calls)
+    assert any(c.startswith("-m uv sync") for c in calls)

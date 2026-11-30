@@ -74,16 +74,23 @@ export UV_PYTHON_DOWNLOADS=never
 # uv sync removes and recreates a project virtual environment whose interpreter
 # does not satisfy requires-python, and with it the uv installed into it above,
 # so every later "$PYTHON" -m uv fails with "No module named uv" (a host whose
-# python3 is not the pinned minor, e.g. 3.13 against ">=3.12,<3.13"). Recreate
-# such an environment first with the interpreter uv resolves from the project's
-# pin (the one uv sync would choose), then put uv back into it.
+# python3 is not the pinned minor, e.g. 3.13 against ">=3.12,<3.13"). When the
+# existing environment does not satisfy the pin, recreate it first with the
+# interpreter uv resolves from the project (the one uv sync would choose; with
+# --system so the wrong environment itself is not the answer), then put uv back
+# into it. An environment that satisfies the pin is left alone, and discovery
+# never runs for it. The check uses the specifier code pip vendors ("$PYTHON"
+# has pip above); if it cannot run, the environment counts as not satisfying.
 if [[ -f "$UV_PROJECT_ENVIRONMENT/pyvenv.cfg" ]]; then
-  pinned="$("$PYTHON" -m uv python find --project "$ROOT" --system)"
-  version='import sys; print("%d.%d" % sys.version_info[:2])'
-  have="$("$UV_PROJECT_ENVIRONMENT/bin/python" -c "$version")"
-  want="$("$pinned" -c "$version")"
-  if [[ "$have" != "$want" ]]; then
-    echo "install_locked: $UV_PROJECT_ENVIRONMENT runs Python $have; the project pins $want ($pinned): recreating it" >&2
+  have="$("$UV_PROJECT_ENVIRONMENT/bin/python" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')"
+  satisfies='import sys, tomllib
+from pip._vendor.packaging.specifiers import SpecifierSet
+with open(sys.argv[1], "rb") as f:
+    spec = tomllib.load(f)["project"]["requires-python"]
+sys.exit(0 if sys.argv[2] in SpecifierSet(spec) else 1)'
+  if ! "$PYTHON" -c "$satisfies" "$ROOT/pyproject.toml" "$have" 2>/dev/null; then
+    pinned="$("$PYTHON" -m uv python find --project "$ROOT" --system)"
+    echo "install_locked: $UV_PROJECT_ENVIRONMENT runs Python $have, outside the project's requires-python: recreating it with $pinned" >&2
     "$PYTHON" -m uv venv --clear --seed --python "$pinned" "$UV_PROJECT_ENVIRONMENT"
     if ! "$PYTHON" -m uv --version >/dev/null 2>&1; then
       "$PYTHON" -m pip install --disable-pip-version-check --quiet --no-deps --require-hashes -r "$ROOT/tools/deps/uv-bootstrap.txt"
