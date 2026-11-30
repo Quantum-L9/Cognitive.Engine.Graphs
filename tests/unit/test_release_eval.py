@@ -37,13 +37,7 @@ DATASET_DIR = ROOT / "tests" / "fixtures" / "eval" / "orbital-logistics"
 class FakeDriver:
     """Records every call; answers the four queries the runner issues."""
 
-    def __init__(
-        self,
-        *,
-        existing_nodes: int = 0,
-        provisioned: bool = True,
-        fail_on: str | None = None,
-    ) -> None:
+    def __init__(self, *, existing_nodes: int = 0, provisioned: bool = True, fail_on: str | None = None) -> None:
         self.existing_nodes = existing_nodes
         self.provisioned = provisioned
         self.fail_on = fail_on
@@ -51,7 +45,7 @@ class FakeDriver:
         self.closed = False
 
     async def connect(self) -> None:
-        return None
+        """No connection to open."""
 
     async def close(self) -> None:
         self.closed = True
@@ -151,11 +145,9 @@ def test_committed_dataset_matches_its_recorded_revision() -> None:
 
 
 def test_digest_ignores_formatting_but_not_content() -> None:
-    document = {"b": [1, 2], "a": {"x": 0.5}}
-    assert release_eval.canonical_digest(document) == release_eval.canonical_digest(
-        json.loads(json.dumps(document, indent=4))
-    )
-    assert release_eval.canonical_digest(document) != release_eval.canonical_digest({"b": [2, 1], "a": {"x": 0.5}})
+    digest, doc = release_eval.canonical_digest, {"b": [1, 2], "a": {"x": 0.5}}
+    assert digest(doc) == digest(json.loads(json.dumps(doc, indent=4)))
+    assert digest(doc) != digest({"b": [2, 1], "a": {"x": 0.5}})
 
 
 # ── measure mode ────────────────────────────────────────────────────────────
@@ -247,8 +239,9 @@ def test_threshold_breach_exits_one(workspace: Path, ranked_match: None) -> None
         ({"10": {"precision_at_k": 1.5}}, None),
         ({"10": {"precision_at_k": True}}, None),
         ({}, None),
+        ({"01": {"precision_at_k": 0.5}}, None),
     ],
-    ids=["other-revision", "unknown-k", "unknown-metric", "out-of-range", "bool", "empty"],
+    ids=["other-revision", "unknown-k", "unknown-metric", "out-of-range", "bool", "empty", "non-canonical-k"],
 )
 def test_malformed_or_unbound_thresholds_fail_closed(
     workspace: Path, ranked_match: None, minimums: dict[str, Any], revision: str | None
@@ -271,6 +264,22 @@ def test_missing_dataset_fails_closed(workspace: Path) -> None:
     assert code == release_eval.EXIT_FAILED
     assert receipt["failure"]["stage"] == "dataset"
     assert receipt["metrics"] is None
+
+
+def test_invalid_utf8_dataset_fails_closed(workspace: Path) -> None:
+    (workspace / "eval" / "dataset.json").write_bytes(b'{"schema": "\xff"}')
+    code, receipt = _run(workspace)
+    assert (code, receipt["failure"]["stage"]) == (release_eval.EXIT_FAILED, "dataset")
+
+
+def test_unexpected_error_still_writes_a_failed_receipt(workspace: Path) -> None:
+    def broken_factory() -> FakeDriver:
+        msg = "boom"
+        raise KeyError(msg)
+
+    code, receipt = _run(workspace, driver_factory=broken_factory)
+    assert (code, receipt["failure"]["stage"]) == (release_eval.EXIT_FAILED, "internal")
+    assert not list(workspace.glob(".receipt.json.partial"))
 
 
 def test_missing_revision_record_fails_closed(workspace: Path) -> None:
@@ -320,10 +329,11 @@ def test_absent_unprovisionable_database_fails_closed(workspace: Path, ranked_ma
     assert "could not be provisioned" in receipt["failure"]["reason"]
 
 
-def test_non_empty_database_without_reset_fails_closed(workspace: Path, ranked_match: None) -> None:
-    driver = FakeDriver(existing_nodes=3)
+def test_foreign_nodes_without_reset_fail_closed(workspace: Path, ranked_match: None) -> None:
+    driver = FakeDriver(existing_nodes=3)  # nodes that are not this dataset's seed nodes
     code, receipt = _run(workspace, driver=driver)
     assert code == release_eval.EXIT_FAILED
+    assert "3 non-dataset nodes" in receipt["failure"]["reason"]
     assert "--reset" in receipt["failure"]["reason"]
     assert not any("DETACH DELETE" in c[0] for c in driver.calls)
 

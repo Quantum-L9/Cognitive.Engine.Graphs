@@ -20,17 +20,15 @@ Modes:
 
 * measure (default): ``thresholds`` is null and metric values never fail the run.
 * enforce (``--thresholds <file>``): the file's minimum metrics, bound to the
-  dataset revision, are compared and any breach exits 1. Thresholds are signed
-  by the engine-team owner after a measured run; this tool never invents them.
+  dataset revision, are compared and any breach exits 1. The tool validates the
+  file's shape only; its authority comes from owner review of the file in the
+  repository (owner sign-off after a measured run). It never invents thresholds.
 
-Fail-closed: a missing or tampered dataset, an unset Neo4j URI, a seed failure,
-a handler error, or a case the handler skipped or could not evaluate exits 2
-with an explicit reason. It never reports a silent pass.
-
-Neo4j connection comes from the environment, as the integration tests read it:
-NEO4J_TEST_URI (required), NEO4J_TEST_USER (default neo4j), NEO4J_TEST_PASSWORD.
-Seeding writes into the database named after the dataset's domain id, which
-needs Neo4j Enterprise (one database per domain).
+Fail-closed (exit 2, explicit reason): a missing or tampered dataset, an unset
+NEO4J_TEST_URI, a seed failure, a handler error, or a case the handler skipped
+or could not evaluate. Seeding writes into the database named after the
+dataset's domain id (Neo4j Enterprise) and refuses one holding other nodes
+unless --reset is passed. Runs are not serialised: one database per run.
 
 Exit codes: 0 measured / thresholds met, 1 threshold breach, 2 failed closed.
 """
@@ -147,7 +145,7 @@ def _read_json(path: Path, stage: str) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError as exc:
         raise EvalFailedError(stage, f"{path} does not exist") from exc
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:  # ValueError: invalid JSON or invalid UTF-8
         raise EvalFailedError(stage, f"{path} is unreadable: {exc}") from exc
 
 
@@ -168,15 +166,12 @@ def load_dataset(path: Path) -> Dataset:
     for index, case in enumerate(cases):
         if not isinstance(case, dict) or not case.get("expected_ids") or not case.get("match_direction"):
             raise EvalFailedError("dataset", f"case {index} needs match_direction and a non-empty expected_ids")
-    seed = document["seed"]
-    if (
-        not isinstance(seed, dict)
-        or not seed.get("node_label")
-        or not seed.get("id_property")
-        or not isinstance(seed.get("nodes"), list)
-        or not seed["nodes"]
-    ):
+    seed = document["seed"] if isinstance(document["seed"], dict) else {}
+    nodes, id_property = seed.get("nodes"), seed.get("id_property")
+    if not seed.get("node_label") or not id_property or not isinstance(nodes, list) or not nodes:
         raise EvalFailedError("dataset", "seed needs node_label, id_property and a non-empty nodes list")
+    if not all(isinstance(node, dict) and node.get(id_property) for node in nodes):
+        raise EvalFailedError("dataset", f"every seed node needs a {id_property!r} value")
 
     digest = canonical_digest(document)
     revision_path = path.parent / REVISION_FILENAME
@@ -208,7 +203,7 @@ def load_thresholds(path: Path, dataset: Dataset) -> dict[str, Any]:
     if not isinstance(minimums, dict) or not minimums:
         raise EvalFailedError("thresholds", "'min' must be a non-empty mapping of K to metric minimums")
     for k, metrics in minimums.items():
-        if not str(k).isdigit() or int(k) not in dataset.k_values:
+        if not str(k).isdigit() or str(int(k)) != str(k) or int(k) not in dataset.k_values:
             raise EvalFailedError("thresholds", f"K {k!r} is not one of the dataset k_values {dataset.k_values}")
         if not isinstance(metrics, dict) or not metrics:
             raise EvalFailedError("thresholds", f"K {k}: minimums must be a non-empty mapping")
@@ -296,17 +291,23 @@ async def seed_dataset(driver: Driver, dataset: Dataset, candidate_labels: list[
         except Exception as exc:
             raise EvalFailedError("seed", f"seeding {database!r} failed{hint}: {exc}") from exc
 
-    existing = await query("MATCH (n) RETURN count(n) AS n", {})
-    count = int(existing[0]["n"]) if existing else 0
+    # Only this dataset's own seed nodes may already be present (a re-run); anything
+    # else means the database is not an evaluation database, and is never deleted
+    # without an explicit --reset.
+    seed_ids = [node[seed["id_property"]] for node in seed["nodes"]]
+    foreign = await query(
+        f"MATCH (n) WHERE NOT (n:{label} AND n.{id_property} IN $ids) RETURN count(n) AS n", {"ids": seed_ids}
+    )
+    count = int(foreign[0]["n"]) if foreign else 0
     if count and not reset:
         raise EvalFailedError(
-            "seed", f"database {database!r} already holds {count} nodes; pass --reset to clear it before seeding"
+            "seed", f"database {database!r} holds {count} non-dataset nodes; pass --reset to clear it before seeding"
         )
     if count:
         await query("MATCH (n) DETACH DELETE n", {})
     rows = await query(
         f"UNWIND $rows AS row MERGE (n:{label} {{{id_property}: row.{id_property}}}) "
-        "SET n += row RETURN count(n) AS written",
+        "SET n = row RETURN count(n) AS written",
         {"rows": seed["nodes"]},
     )
     written = int(rows[0]["written"]) if rows else 0
@@ -356,23 +357,15 @@ async def evaluate(handler: AdminHandler, dataset: Dataset) -> tuple[dict[str, d
 
 
 def _base_receipt(mode: str) -> dict[str, Any]:
-    return {
+    unset = ("dataset", "engine_commit", "engine_tree_dirty", "neo4j", "k_values", "metrics", "per_case")
+    return dict.fromkeys((*unset, "thresholds", "failure")) | {
         "schema": RECEIPT_SCHEMA,
         "tool": "tools/release_eval.py",
         "mode": mode,
         "verdict": "failed",
         "generated_at": datetime.now(UTC).isoformat(),
         "handler": HANDLER_PATH,
-        "dataset": None,
-        "engine_commit": None,
-        "engine_tree_dirty": None,
-        "neo4j": None,
-        "k_values": None,
-        "metrics": None,
-        "per_case": None,
-        "thresholds": None,
         "breaches": [],
-        "failure": None,
     }
 
 
@@ -494,9 +487,15 @@ def main(
         receipt["verdict"] = "failed"
         receipt["failure"] = {"stage": exc.stage, "reason": exc.reason}
         exit_code = EXIT_FAILED
+    except Exception as exc:  # any other error still yields a failed receipt
+        receipt["verdict"] = "failed"
+        receipt["failure"] = {"stage": "internal", "reason": f"{type(exc).__name__}: {exc}"}
+        exit_code = EXIT_FAILED
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(receipt, sort_keys=True, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+    partial = out.with_name(f".{out.name}.partial")  # atomic: never a half-written receipt
+    partial.write_text(json.dumps(receipt, sort_keys=True, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+    partial.replace(out)
     summary = {"receipt": str(out), "verdict": receipt["verdict"], "mode": receipt["mode"]}
     if receipt["failure"]:
         summary["failure"] = receipt["failure"]

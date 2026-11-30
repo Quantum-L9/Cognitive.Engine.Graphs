@@ -195,7 +195,8 @@ test-deep:	## Full plan once; missing Odoo mapper is NOT_RUN
 # runs the admin `evaluate` subaction through the engine handler path. Needs a
 # live Neo4j Enterprise (NEO4J_TEST_URI / NEO4J_TEST_USER / NEO4J_TEST_PASSWORD),
 # so it is not part of repo-test; nightly deep-plan wires it (L-EVAL-CI).
-# --reset clears only the synthetic orbital-logistics database before seeding.
+# It never deletes: a database holding nodes other than the dataset's own seed
+# nodes is refused (tools/release_eval.py --reset is an explicit manual step).
 # EVAL_THRESHOLDS=<owner-signed file> switches to enforce mode (breach exits 1);
 # without it the receipt records `thresholds: null` and metrics never fail.
 EVAL_RECEIPT ?= artifacts/eval/release_eval_receipt.json
@@ -203,7 +204,7 @@ EVAL_THRESHOLDS ?=
 
 .PHONY: eval
 eval:	## Release evaluation, measure mode (needs Neo4j: NEO4J_TEST_URI); receipt at $(EVAL_RECEIPT)
-	@PYTHONPATH="$${PYTHONPATH:-}:." $(REPO_PY) tools/release_eval.py --reset --out "$(EVAL_RECEIPT)" $(if $(strip $(EVAL_THRESHOLDS)),--thresholds "$(EVAL_THRESHOLDS)")
+	@PYTHONPATH="$${PYTHONPATH:-}:." $(REPO_PY) tools/release_eval.py --out "$(EVAL_RECEIPT)" $(if $(strip $(EVAL_THRESHOLDS)),--thresholds "$(EVAL_THRESHOLDS)")
 
 # ── Data Seeding ───────────────────────────────────────────
 
