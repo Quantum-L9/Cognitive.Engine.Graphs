@@ -1,0 +1,383 @@
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [test]
+tags: [test, unit, sync, provenance, two-writer]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+FROZEN two-writer contract v1 (L5, operator D14), without a database.
+
+Covers the generated Cypher of ``sync_writer_scoped_line_delete_enabled``
+(writer-scoped stale-line delete, per-writer ``sync_version``, F-L5-1 fill),
+its byte-identical flag-off output, the row admission and every refusal
+reason, the ``l9.ceg.sync-ack/v1`` shape (truncation included) and the
+start-up refusal. The witnesses on Neo4j are
+``tests/integration/test_two_writer_lines.py``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from engine.config.loader import DomainPackLoader
+from engine.config.schema import DomainSpec, SyncEndpointSpec, SyncStrategy
+from engine.config.settings import Settings, settings
+from engine.sync.generator import SyncGenerator
+from engine.sync.row_contract import (
+    REFUSAL_ITEM_PROVENANCE_ABSENT,
+    REFUSAL_LINE_ID_ABSENT,
+    REFUSAL_LINE_PROVENANCE_ABSENT,
+    REFUSAL_LINE_PROVENANCE_INVALID,
+    REFUSAL_LINE_PROVENANCE_MISMATCH,
+    REFUSAL_NODE_PROVENANCE_NOT_OBSERVED,
+    STALE_SYNC_VERSION,
+    SYNC_ACK_MAX_ROWS,
+    SYNC_ACK_SCHEMA,
+    SyncRowContract,
+    WriterRefusal,
+    endpoint_shape_defects,
+    sync_ack,
+    writer_admission,
+)
+
+pytestmark = pytest.mark.unit
+
+PACKS = Path(__file__).resolve().parents[1] / "fixtures" / "two_writer_packs"
+
+# sha256 of the Cypher main (d10d88b) generates for the twowriter sites endpoint,
+# keyed by sync_provenance_precedence_enabled. Captured from main's generator
+# over this pack without its line_provenance declaration (main's admission
+# refuses that declaration; the Cypher never reads it). Flag off must match.
+MAIN_CYPHER_SHA256 = {
+    False: "9fa65aa16d27e20c6312d04839ff8e14f0d7d2c9687d45ebd3afa59f4e960b44",
+    True: "e3e65a9417382a7e720d613bbb90097ba3526ad2f2655533a9a986b639742b6b",
+}
+
+
+@pytest.fixture
+def spec() -> DomainSpec:
+    return DomainPackLoader(config_path=str(PACKS)).load_domain("twowriter")
+
+
+@pytest.fixture
+def endpoint(spec: DomainSpec) -> SyncEndpointSpec:
+    return spec.sync.endpoints[0]
+
+
+@pytest.fixture
+def precedence_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
+
+
+@pytest.fixture
+def two_writer_on(monkeypatch: pytest.MonkeyPatch, precedence_on: None) -> None:
+    monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", True)
+
+
+def _cypher(spec: DomainSpec, endpoint: SyncEndpointSpec) -> str:
+    return SyncGenerator(spec).generate_sync_query(endpoint, [])
+
+
+def _line(line_id: str | None = "1", provenance: str | None = "observed", **extra: Any) -> dict[str, Any]:
+    item: dict[str, Any] = {"code": "K1", **extra}
+    if line_id is not None:
+        item["line_id"] = line_id
+    if provenance is not None:
+        item["provenance"] = provenance
+    return item
+
+
+def _row(site: str = "s-1", writer: str | None = "observed", **fields: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {"site_id": site, "sync_version": 1, **fields}
+    if writer is not None:
+        row["line_provenance"] = writer
+    return row
+
+
+# ── flag off: today's Cypher ──────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("precedence", [False, True])
+def test_flag_off_reproduces_mains_cypher_exactly(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, monkeypatch: pytest.MonkeyPatch, precedence: bool
+) -> None:
+    monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", precedence)
+    assert settings.sync_writer_scoped_line_delete_enabled is False
+    cypher = _cypher(spec, endpoint)
+    assert hashlib.sha256(cypher.encode()).hexdigest() == MAIN_CYPHER_SHA256[precedence]
+
+
+def test_flag_off_keeps_the_marker_an_ordinary_node_value(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, precedence_on: None
+) -> None:
+    rows, _ = SyncGenerator(spec).project_batch(endpoint, [_row(lines=[_line()])])
+    assert rows[0]["node"]["line_provenance"] == "observed"
+    assert set(rows[0]) == {"node", "children"}
+    assert writer_admission(spec, endpoint, [_row(writer=None)]).applies is False
+
+
+def test_the_marker_is_no_companion_with_precedence_on(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, precedence_on: None
+) -> None:
+    assert endpoint_shape_defects(spec, endpoint) == []
+    assert "line" not in SyncRowContract.from_spec(spec, endpoint).governed
+
+
+# ── flag on: generated Cypher ─────────────────────────────────────────────────
+
+
+def test_versions_are_per_writer(spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None) -> None:
+    cypher = _cypher(spec, endpoint)
+    assert (
+        "CASE row.line_provenance WHEN $provenance_observed THEN n.sync_version_observed "
+        "ELSE n.sync_version_enriched END AS stored_version"
+    ) in cypher
+    assert "coalesce(row.node.sync_version < stored_version, false) AS stale_write" in cypher
+    assert (
+        "n.sync_version_observed = CASE WHEN row.line_provenance = $provenance_observed "
+        "THEN coalesce(node_row.sync_version, n.sync_version_observed) ELSE n.sync_version_observed END"
+    ) in cypher
+    assert (
+        "n.sync_version_enriched = CASE WHEN row.line_provenance = $provenance_enriched "
+        "THEN coalesce(node_row.sync_version, n.sync_version_enriched) ELSE n.sync_version_enriched END"
+    ) in cypher
+    # The shared version is left as stored; the shared guard is gone.
+    assert "sync_version: n.sync_version}" in cypher
+    assert "n.sync_version, false" not in cypher
+
+
+def test_the_stale_line_delete_is_scoped_to_the_writer(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
+) -> None:
+    cypher = _cypher(spec, endpoint)
+    assert (
+        "[e IN absent WHERE coalesce(e.provenance, $provenance_observed) = row.line_provenance] AS removable" in cypher
+    )
+    assert "FOREACH (e IN removable | DELETE e)" in cypher
+    assert "DELETE stale" not in cypher
+    assert "size([e IN absent WHERE e.provenance IS NOT NULL AND e.provenance <> row.line_provenance])" in cypher
+    assert "size([e IN absent WHERE e.provenance IS NULL AND row.line_provenance <> $provenance_observed])" in cypher
+    # Unkeyed relationships are counted, never deleted.
+    assert "WHERE row.children.lines IS NOT NULL AND unkeyed.line_id IS NULL" in cypher
+    assert "DELETE unkeyed" not in cypher
+
+
+def test_enriched_fills_a_null_on_an_observed_line(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
+) -> None:
+    cypher = _cypher(spec, endpoint)
+    demoted = (
+        "(coalesce(child_row.provenance, $provenance_enriched) = $provenance_enriched "
+        "AND coalesce(rel.provenance, $provenance_observed) = $provenance_observed)"
+    )
+    assert (
+        f"rel.form = CASE WHEN child_row.form IS NULL OR ({demoted} AND rel.form IS NOT NULL) "
+        "THEN rel.form ELSE child_row.form END"
+    ) in cypher
+    # The provenance stays observed when an enriched item only filled a null.
+    assert (
+        f"rel.provenance = CASE WHEN (child_row.direction IS NULL AND child_row.form IS NULL) OR {demoted} "
+        "THEN rel.provenance ELSE coalesce(child_row.provenance, $provenance_enriched) END"
+    ) in cypher
+    # A line the MERGE creates carries the incoming provenance, so it is never legacy.
+    assert "ON CREATE SET rel.provenance = child_row.provenance" in cypher
+
+
+def test_node_values_fill_a_null_under_an_observed_companion(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
+) -> None:
+    cypher = _cypher(spec, endpoint)
+    assert (
+        "title: CASE WHEN (node_row.title IS NULL OR (coalesce(node_row.title_provenance, $provenance_enriched) = "
+        "$provenance_enriched AND n.title_provenance = $provenance_observed AND n.title IS NOT NULL)) "
+        "THEN n.title ELSE node_row.title END"
+    ) in cypher
+
+
+def test_one_result_row_per_batch_row(spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None) -> None:
+    last = _cypher(spec, endpoint).splitlines()[-1]
+    assert last == (
+        "RETURN row.node.site_id AS id, row.node.sync_version AS incoming_version, stale_write, stored_version, "
+        "lines_upserted, lines_removed_stale, lines_retained_foreign, lines_retained_legacy, lines_unkeyed_skipped"
+    )
+
+
+def test_the_projection_carries_the_writer_beside_the_node(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
+) -> None:
+    rows, _ = SyncGenerator(spec).project_batch(
+        endpoint, [_row(writer="enriched", lines=[_line(provenance="enriched")])]
+    )
+    assert rows[0]["line_provenance"] == "enriched"
+    assert "line_provenance" not in rows[0]["node"]
+
+
+@pytest.mark.parametrize(
+    "missing", ["sync_provenance_precedence_enabled", "sync_declared_projection_enabled", "buyer_line_identity_enabled"]
+)
+def test_the_generator_refuses_without_its_prerequisites(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    contract = SyncRowContract.from_spec(spec, endpoint)
+    monkeypatch.setattr(settings, missing, False)
+    with pytest.raises(ValueError, match=missing):
+        SyncGenerator(spec)._generate_writer_scoped_merge(endpoint, contract)
+
+
+def test_a_non_merge_endpoint_declaring_the_marker_is_an_admission_defect(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
+) -> None:
+    patch = endpoint.model_copy(update={"batchstrategy": SyncStrategy.UNWINDMATCHSET, "childsync": None})
+    defects = endpoint_shape_defects(spec, patch)
+    assert any("UNWINDMERGE only" in defect for defect in defects)
+
+
+# ── start-up refusal ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "missing", ["sync_provenance_precedence_enabled", "sync_declared_projection_enabled", "buyer_line_identity_enabled"]
+)
+def test_settings_refuse_to_start_without_a_prerequisite(missing: str) -> None:
+    flags = {
+        "sync_writer_scoped_line_delete_enabled": True,
+        "sync_provenance_precedence_enabled": True,
+        "sync_declared_projection_enabled": True,
+        "buyer_line_identity_enabled": True,
+        missing: False,
+    }
+    with pytest.raises(ValidationError, match=missing):
+        Settings(**flags)
+
+
+def test_settings_start_with_every_prerequisite() -> None:
+    config = Settings(sync_writer_scoped_line_delete_enabled=True, sync_provenance_precedence_enabled=True)
+    assert config.sync_writer_scoped_line_delete_enabled is True
+    assert Settings().sync_writer_scoped_line_delete_enabled is False
+
+
+# ── admission ─────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("row", "reason"),
+    [
+        (_row(writer=None, lines=[_line()]), REFUSAL_LINE_PROVENANCE_ABSENT),
+        (_row(writer=None, line_provenance=None), REFUSAL_LINE_PROVENANCE_ABSENT),
+        (_row(writer="consumer"), REFUSAL_LINE_PROVENANCE_INVALID),
+        (_row(writer=["observed"]), REFUSAL_LINE_PROVENANCE_INVALID),
+        (_row(lines=[_line(provenance="enriched")]), REFUSAL_LINE_PROVENANCE_MISMATCH),
+        (_row(writer="enriched", lines=[_line(provenance="observed")]), REFUSAL_LINE_PROVENANCE_MISMATCH),
+        (_row(lines=[_line(provenance=None)]), REFUSAL_ITEM_PROVENANCE_ABSENT),
+        (_row(lines=[_line(line_id=None)]), REFUSAL_LINE_ID_ABSENT),
+        (_row(lines=[_line(line_id="")]), REFUSAL_LINE_ID_ABSENT),
+        (_row(lines=[_line(line_id=" ")]), REFUSAL_LINE_ID_ABSENT),
+        (_row(title="Odoo"), REFUSAL_NODE_PROVENANCE_NOT_OBSERVED),
+        (_row(title="Odoo", title_provenance="enriched"), REFUSAL_NODE_PROVENANCE_NOT_OBSERVED),
+        (_row(title=None), REFUSAL_NODE_PROVENANCE_NOT_OBSERVED),
+    ],
+)
+def test_every_refusal_reason(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None, row: dict[str, Any], reason: str
+) -> None:
+    admission = writer_admission(spec, endpoint, [row])
+    assert admission.applies is True
+    assert admission.admitted == []
+    assert [(refusal.index, refusal.reason) for refusal in admission.refusals] == [(0, reason)]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        _row(title="Odoo", title_provenance="observed", lines=[_line()]),
+        _row(writer="enriched", title="EIE", lines=[_line(provenance="enriched")]),
+        _row(writer="enriched", title="EIE", title_provenance="observed"),
+        _row(),  # lines omitted: no line is touched
+        _row(lines=None),
+        _row(lines=[]),
+    ],
+)
+def test_well_formed_rows_are_admitted(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None, row: dict[str, Any]
+) -> None:
+    admission = writer_admission(spec, endpoint, [row])
+    assert admission.refusals == []
+    assert admission.admitted == [row]
+
+
+def test_refusal_is_whole_row_and_the_other_rows_proceed(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
+) -> None:
+    good = _row("s-1", lines=[_line()])
+    bad = _row("s-2", lines=[_line(provenance="enriched")])
+    admission = writer_admission(spec, endpoint, [bad, good, "not a row"])
+    assert admission.admitted == [good, "not a row"]  # a non-mapping row is the type check's to refuse
+    assert admission.refusals == [WriterRefusal(0, "s-2", REFUSAL_LINE_PROVENANCE_MISMATCH, 1)]
+
+
+def test_admission_does_not_apply_with_the_flag_off(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, precedence_on: None
+) -> None:
+    batch = [_row(writer=None)]
+    admission = writer_admission(spec, endpoint, batch)
+    assert (admission.applies, admission.admitted, admission.refusals) == (False, batch, [])
+
+
+# ── ack ───────────────────────────────────────────────────────────────────────
+
+
+def test_ack_shape() -> None:
+    refusals = [
+        WriterRefusal(3, "s-3", REFUSAL_LINE_ID_ABSENT, 7),
+        WriterRefusal(1, 42, REFUSAL_LINE_PROVENANCE_ABSENT, None),
+    ]
+    write_rows = [
+        {"id": "s-1", "incoming_version": 2, "stale_write": False, "stored_version": 1, "lines_upserted": 2,
+         "lines_removed_stale": 1, "lines_retained_foreign": 3, "lines_retained_legacy": 0, "lines_unkeyed_skipped": 1},
+        {"id": "s-2", "incoming_version": 1, "stale_write": True, "stored_version": 5, "lines_upserted": 0,
+         "lines_removed_stale": 0, "lines_retained_foreign": 0, "lines_retained_legacy": 0, "lines_unkeyed_skipped": 0},
+    ]  # fmt: skip
+    ack, stale = sync_ack(refusals, write_rows)
+    assert stale == 1
+    assert ack == {
+        "ack_schema": SYNC_ACK_SCHEMA,
+        "rows": [
+            {"id": "42", "outcome": "refused", "reason": REFUSAL_LINE_PROVENANCE_ABSENT, "stored_version": None,
+             "incoming_version": None},
+            {"id": "s-3", "outcome": "refused", "reason": REFUSAL_LINE_ID_ABSENT, "stored_version": None,
+             "incoming_version": 7},
+            {"id": "s-2", "outcome": "stale", "reason": STALE_SYNC_VERSION, "stored_version": 5,
+             "incoming_version": 1},
+        ],
+        "rows_truncated": False,
+        "lines": {"upserted": 2, "removed_stale": 1, "retained_foreign": 3, "retained_legacy": 0,
+                  "unkeyed_skipped": 1},
+    }  # fmt: skip
+    assert SYNC_ACK_SCHEMA == "l9.ceg.sync-ack/v1"
+
+
+def test_ack_rows_are_truncated_at_100() -> None:
+    refusals = [WriterRefusal(index, f"s-{index}", REFUSAL_LINE_ID_ABSENT, 1) for index in range(SYNC_ACK_MAX_ROWS)]
+    stale_row = {"id": "late", "incoming_version": 1, "stale_write": True, "stored_version": 2}
+    ack, stale = sync_ack(refusals, [stale_row])
+    assert SYNC_ACK_MAX_ROWS == 100
+    assert stale == 1
+    assert len(ack["rows"]) == 100
+    assert ack["rows_truncated"] is True
+    assert ack["rows"][-1]["id"] == "s-99"
+    exact, _ = sync_ack(refusals, [])
+    assert exact["rows_truncated"] is False
+
+
+def test_ack_versions_are_int_or_null() -> None:
+    ack, _ = sync_ack([WriterRefusal(0, "s", REFUSAL_LINE_ID_ABSENT, True)], [])
+    assert ack["rows"][0]["incoming_version"] is None
