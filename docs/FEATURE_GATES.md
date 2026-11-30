@@ -3046,21 +3046,28 @@ the row's `line_provenance`. On, per row:
 * **Versions.** The stale-write guard compares `sync_version` with the
   writer's own stored version, `sync_version_observed` or
   `sync_version_enriched` (F-L5-2, D11); the shared `sync_version` is left as
-  stored.
+  stored. On the first write under the flag an absent `sync_version_observed`
+  is seeded from the legacy shared `sync_version` (the previous single writer
+  was the system of record); `sync_version_enriched` starts absent (never
+  stale). Pending master decision (CTO recommendation).
 * **Admission.** A malformed row is refused whole (nothing written) and the
   other rows proceed: `line_provenance_absent`, `line_provenance_invalid`,
   `line_provenance_mismatch`, `item_provenance_absent`, `line_id_absent`,
-  `node_provenance_not_observed` (and the A1 reasons below). A non-`UNWINDMERGE` endpoint declaring the
-  marker is an admission defect.
+  `node_provenance_not_observed` (and the A1 reasons below). An enriched row
+  that sends any `X_provenance: observed` is refused `line_provenance_mismatch`:
+  only the system of record asserts an observed value (pending master
+  decision). A non-`UNWINDMERGE` endpoint declaring the marker is an admission
+  defect.
 * **Writer attestation (A1, Gate DG2 = C).** Gate keeps the payload opaque and
   attests the caller only through the re-signed packet's
   `provenance.original_source_node`. The chassis binds that node from the
   SDK-verified ingress packet (`chassis/handler_registration.py`) into the
   engine accessor `engine/sync/writer_context.py`; the admission checks every
   row's `line_provenance` against `sync_writer_node_provenance` (env
-  `SYNC_WRITER_NODE_PROVENANCE`, JSON; default
-  `{"odoo-plasticos-sync": "observed", "enrichment-engine": "enriched"}`;
-  values other than observed/enriched refuse start-up). A mapped node declaring
+  `SYNC_WRITER_NODE_PROVENANCE`, JSON; empty in code: it is deployment identity,
+  never domain vocabulary (ADR-112), so an unset map fails closed; values other
+  than observed/enriched, or a key with surrounding whitespace, refuse
+  start-up). A mapped node declaring
   the other value: `line_provenance_not_permitted_for_node`. No verified node,
   or one absent from the map: every row `writer_node_unmapped`, nothing written.
 * **Ack.** The sync result keeps `status`, `entity_type`, `synced_count`,
@@ -3078,10 +3085,10 @@ a list, including the other writer's. Supported procedure: pause both writers;
 pause the enrichment writer for good (its lines would be deleted by the next
 observed list); only then turn the flag off and resume the system of record.
 Re-enabling later starts each writer's version from its next write.
-Activation: a writer's version starts empty, so its first row is never stale
-(the shared `sync_version` is not consulted). Pause both writers while turning
-the flag on, and let no delayed snapshot from before activation through; how a
-stored shared version seeds a writer's watermark is an open contract question.
+Activation: the observed watermark is the stored `sync_version_observed`, else
+the legacy shared `sync_version`, so a delayed pre-activation observed snapshot
+is stale; the enriched writer starts with no version. Set
+`SYNC_WRITER_NODE_PROVENANCE` before turning the flag on.
 `sync_writer_scoped_line_delete_enabled` also requires
 `ingress_packet_audit_enabled`: the writer node is read from the verified
 ingress packet only the packet-aware wrapper receives. Tests:

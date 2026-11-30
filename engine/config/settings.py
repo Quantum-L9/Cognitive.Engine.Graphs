@@ -470,11 +470,11 @@ class Settings(BaseSettings):
     sync_writer_scoped_line_delete_enabled: bool = False
     # A1 writer attestation (FROZEN two-writer contract v1 addendum, Gate DG2 = C):
     # the verified packet's provenance.original_source_node -> the only
-    # line_provenance that node may declare. Deployment identity, not domain pack.
-    # Env SYNC_WRITER_NODE_PROVENANCE (JSON). Enforced only with the flag above.
-    sync_writer_node_provenance: dict[str, str] = Field(
-        default_factory=lambda: {"odoo-plasticos-sync": "observed", "enrichment-engine": "enriched"}
-    )
+    # line_provenance that node may declare. Deployment identity, not domain pack:
+    # empty in code, set by the deployment (env SYNC_WRITER_NODE_PROVENANCE, JSON).
+    # An unmapped node refuses every row (writer_node_unmapped), so an unset map
+    # fails closed. Enforced only with the flag above.
+    sync_writer_node_provenance: dict[str, str] = Field(default_factory=dict)
     # Null and non-finite match scores stay ineligible. Off restores the previous
     # wire, where a missing score was sent as 0.0 and could be ranked.
     null_score_ineligible_enabled: bool = True

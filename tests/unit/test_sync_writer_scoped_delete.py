@@ -96,6 +96,8 @@ def precedence_on(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def two_writer_on(monkeypatch: pytest.MonkeyPatch, precedence_on: None) -> None:
     monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", True)
+    # The deployment's writer map (empty in code).
+    monkeypatch.setattr(settings, "sync_writer_node_provenance", {ODOO_NODE: "observed", EIE_NODE: "enriched"})
 
 
 def _admit(spec: DomainSpec, endpoint: SyncEndpointSpec, batch: list[Any], node: str | None = "") -> WriterAdmission:
@@ -161,13 +163,15 @@ def test_the_marker_is_no_companion_under_the_contract(
 def test_versions_are_per_writer(spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None) -> None:
     cypher = _cypher(spec, endpoint)
     assert (
-        "CASE row.line_provenance WHEN $provenance_observed THEN n.sync_version_observed "
+        "CASE row.line_provenance WHEN $provenance_observed THEN coalesce(n.sync_version_observed, n.sync_version) "
         "ELSE n.sync_version_enriched END AS stored_version"
     ) in cypher
     assert "coalesce(row.node.sync_version < stored_version, false) AS stale_write" in cypher
+    # An absent observed version is seeded from the legacy shared one; the enriched one is not.
     assert (
         "n.sync_version_observed = CASE WHEN row.line_provenance = $provenance_observed "
-        "THEN coalesce(node_row.sync_version, n.sync_version_observed) ELSE n.sync_version_observed END"
+        "THEN coalesce(node_row.sync_version, coalesce(n.sync_version_observed, n.sync_version)) "
+        "ELSE coalesce(n.sync_version_observed, n.sync_version) END"
     ) in cypher
     assert (
         "n.sync_version_enriched = CASE WHEN row.line_provenance = $provenance_enriched "
@@ -323,6 +327,8 @@ def test_settings_start_with_every_prerequisite() -> None:
         (_row(lines={"code": "K1"}), REFUSAL_ITEM_PROVENANCE_ABSENT),
         (_row(title="Odoo"), REFUSAL_NODE_PROVENANCE_NOT_OBSERVED),
         (_row(title="Odoo", title_provenance="enriched"), REFUSAL_NODE_PROVENANCE_NOT_OBSERVED),
+        (_row(writer="enriched", title="EIE", title_provenance="observed"), REFUSAL_LINE_PROVENANCE_MISMATCH),
+        (_row(writer="enriched", capacity_provenance="observed"), REFUSAL_LINE_PROVENANCE_MISMATCH),
         (_row(title=None), REFUSAL_NODE_PROVENANCE_NOT_OBSERVED),
     ],
 )
@@ -340,7 +346,6 @@ def test_every_refusal_reason(
     [
         _row(title="Odoo", title_provenance="observed", lines=[_line()]),
         _row(writer="enriched", title="EIE", lines=[_line(provenance="enriched")]),
-        _row(writer="enriched", title="EIE", title_provenance="observed"),
         _row(),  # lines omitted: no line is touched
         _row(lines=None),
         _row(lines=[]),
@@ -473,12 +478,10 @@ def test_a1_the_map_is_read_from_settings(
 
 
 def test_a1_default_map_and_startup_validation() -> None:
-    assert Settings().sync_writer_node_provenance == {
-        "odoo-plasticos-sync": "observed",
-        "enrichment-engine": "enriched",
-    }
+    # Deployment identity: empty in code, so an unset map fails closed (writer_node_unmapped).
+    assert Settings().sync_writer_node_provenance == {}
     with pytest.raises(ValidationError, match="sync_writer_node_provenance"):
-        Settings(sync_writer_node_provenance={"odoo-plasticos-sync": "consumer"})
+        Settings(sync_writer_node_provenance={"erp-a": "consumer"})
 
 
 def test_a1_the_map_parses_from_its_json_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -578,3 +581,11 @@ def test_a_target_declaring_line_beside_the_marker_is_refused(
     )
     defects = endpoint_shape_defects(ambiguous, endpoint)
     assert any("declares both 'line' and 'line_provenance'" in defect for defect in defects)
+
+
+def test_an_unset_writer_map_refuses_every_row(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "sync_writer_node_provenance", {})
+    refusals = _admit(spec, endpoint, [_row(), _row(writer="enriched")], node=ODOO_NODE).refusals
+    assert [refusal.reason for refusal in refusals] == [REFUSAL_WRITER_NODE_UNMAPPED, REFUSAL_WRITER_NODE_UNMAPPED]

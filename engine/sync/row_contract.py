@@ -1105,6 +1105,12 @@ class SyncRowContract:
             for name in sorted(self.governed):
                 if name in row and row.get(provenance_companion(name)) != PROVENANCE_OBSERVED:
                     return REFUSAL_NODE_PROVENANCE_NOT_OBSERVED
+        else:
+            # Only the system of record asserts an observed value: an enriched row
+            # claiming one would overwrite it (CTO recommendation, pending master).
+            for name in sorted(self.governed):
+                if row.get(provenance_companion(name)) == PROVENANCE_OBSERVED:
+                    return REFUSAL_LINE_PROVENANCE_MISMATCH
         for child in self.children:
             if not child.keyed:
                 continue

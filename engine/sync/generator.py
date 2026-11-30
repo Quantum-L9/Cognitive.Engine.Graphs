@@ -436,7 +436,9 @@ class SyncGenerator:
         guard compares ``sync_version`` with that writer's own stored version
         (``sync_version_observed`` / ``sync_version_enriched``), so neither writer's
         sequence refuses the other's rows (F-L5-2); the shared ``sync_version``
-        is left as stored. A keyed line block deletes only absent lines of the
+        is left as stored. An absent observed version is seeded from the legacy
+        shared one on the first write under the flag (the previous single writer
+        was the system of record); the enriched version starts absent. A keyed line block deletes only absent lines of the
         row's own provenance (legacy unlabelled lines count as observed) and
         counts what it upserted, removed and retained. Each result row carries
         the row id, both versions, whether it was stale and its line counts.
@@ -454,6 +456,10 @@ class SyncGenerator:
         observed_version = sanitize_label(SYNC_VERSION_BY_WRITER[PROVENANCE_OBSERVED])
         enriched_version = sanitize_label(SYNC_VERSION_BY_WRITER[PROVENANCE_ENRICHED])
         governed = contract.governed
+        # Activation: the previous single writer was the system of record, so an
+        # absent observed version is seeded from the legacy shared one; the
+        # enriched version starts absent (never stale).
+        observed_watermark = f"coalesce(n.{observed_version}, n.{version})"
         # The shared version stays as stored: each writer's sequence lives in its own property.
         entries = [*_provenance_entries("node_row", "n", governed, fill_null=True), (version, f"n.{version}")]
         body = [
@@ -461,7 +467,7 @@ class SyncGenerator:
             f"SET n += {_projection('node_row', entries)}, n._tenant = $tenant,",
             (
                 f"  n.{observed_version} = CASE WHEN row.{writer} = $provenance_observed "
-                f"THEN coalesce(node_row.{version}, n.{observed_version}) ELSE n.{observed_version} END,"
+                f"THEN coalesce(node_row.{version}, {observed_watermark}) ELSE {observed_watermark} END,"
             ),
             (
                 f"  n.{enriched_version} = CASE WHEN row.{writer} = $provenance_enriched "
@@ -486,7 +492,7 @@ class SyncGenerator:
         body.append(f"RETURN {totals}")
         stats = ", ".join(f"lines_{stat}" for stat in _LINE_STATS)
         stored_version = (
-            f"CASE row.{writer} WHEN $provenance_observed THEN n.{observed_version} ELSE n.{enriched_version} END"
+            f"CASE row.{writer} WHEN $provenance_observed THEN {observed_watermark} ELSE n.{enriched_version} END"
         )
         return "\n".join(
             [

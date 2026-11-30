@@ -73,6 +73,8 @@ async def two_writer_deps(graph_driver: Any) -> AsyncGenerator[None, None]:
 def two_writer_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
     monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", True)
+    # The deployment's writer map (empty in code).
+    monkeypatch.setattr(settings, "sync_writer_node_provenance", {ODOO_NODE: OBSERVED, EIE_NODE: ENRICHED})
 
 
 def line(line_id: str, provenance: str, *, code: str = "K1", **values: Any) -> dict[str, Any]:
@@ -509,3 +511,46 @@ async def test_a1_each_mapped_node_writes_its_own_provenance(
     assert (observed["synced_count"], observed["rows"]) == (1, [])
     assert (enriched["synced_count"], enriched["rows"]) == (1, [])
     assert await keyed(graph_driver, "a1ok") == {"1": ("in", None, OBSERVED), "2": ("out", None, ENRICHED)}
+
+
+# ── activation ────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_activation_seeds_the_observed_watermark_from_the_legacy_version(
+    two_writer_deps: None, graph_driver: Any, two_writer_on: None
+) -> None:
+    """The previous single writer was the system of record: its legacy version guards the first observed row."""
+    await graph_driver.execute_write(
+        cypher=(
+            "CREATE (s:Site {site_id: 'act', sync_version: 100, _tenant: $tenant}) "
+            "MERGE (k:Kind {code: 'K1'}) CREATE (s)-[:HANDLES {line_id: 'L', direction: 'in', _tenant: $tenant}]->(k)"
+        ),
+        parameters={"tenant": DOMAIN},
+        database=DOMAIN,
+    )
+    # A delayed pre-activation observed snapshot is stale against the seeded watermark: nothing deleted.
+    stale = await sync(odoo("act", 90, []))
+    assert (stale["synced_count"], stale["stale_count"]) == (0, 1)
+    assert stale["rows"][0]["stored_version"] == 100
+    assert set(await keyed(graph_driver, "act")) == {"L"}
+    # The enriched writer starts absent (never stale) and seeds the observed watermark it does not own.
+    enriched = await sync(eie("act", 1, [line("E", ENRICHED, direction="out")]))
+    assert (enriched["synced_count"], enriched["stale_count"]) == (1, 0)
+    props = await site_props(graph_driver, "act")
+    assert (props["sync_version_observed"], props["sync_version_enriched"], props["sync_version"]) == (100, 1, 100)
+    observed = await sync(odoo("act", 101, [line("L", OBSERVED, direction="in")]))
+    assert (observed["synced_count"], observed["stale_count"]) == (1, 0)
+    assert (await site_props(graph_driver, "act"))["sync_version_observed"] == 101
+
+
+@pytest.mark.asyncio
+async def test_an_enriched_row_asserting_an_observed_value_is_refused(
+    two_writer_deps: None, graph_driver: Any, two_writer_on: None
+) -> None:
+    await sync(odoo("eo", 1, title="Odoo"))
+    forged = {**eie("eo", 1), "title": "EIE", "title_provenance": OBSERVED}
+    result = await sync(forged)
+    assert [entry["reason"] for entry in result["rows"]] == ["line_provenance_mismatch"]
+    props = await site_props(graph_driver, "eo")
+    assert (props["title"], props["title_provenance"]) == ("Odoo", OBSERVED)
