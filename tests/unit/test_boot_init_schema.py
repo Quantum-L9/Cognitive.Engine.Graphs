@@ -1,4 +1,15 @@
-"""Unit tests — init_schema at boot (lane l-schema, operator decision D8).
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [test]
+tags: [test, unit, boot, schema]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+Unit tests — init_schema at boot (lane l-schema, operator decision D8).
 
 Flag ``init_schema_at_boot_enabled`` on/off, the boot failure policy, and the
 ``_init_schema`` changes (edition-aware property-existence constraints, retry of

@@ -1,4 +1,15 @@
-"""Integration witnesses — init_schema runs at boot (lane l-schema, operator decision D8).
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [test]
+tags: [test, integration, boot, schema]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+Integration witnesses — init_schema runs at boot (lane l-schema, operator decision D8).
 
 Real Neo4j (the session testcontainer: neo4j:5.18-enterprise, as every other
 integration test here). The engine is booted through ``GraphLifecycle.startup``
