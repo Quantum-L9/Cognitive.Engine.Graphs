@@ -483,3 +483,55 @@ async def test_best_effort_makes_one_attempt_per_statement(monkeypatch: pytest.M
     driver = FakeDriver(failures={"title IS NOT NULL": [_transient(), _transient()]})
     await _init_schema(driver, _spec())  # type: ignore[arg-type]
     assert sum("title IS NOT NULL" in s for s in driver.statements) == 1
+
+
+# ── _init_schema: breaker cases from the CodeRabbit follow-up on #603 ──────
+
+
+async def _seed_streak(driver: BreakerDriver, failures: int) -> None:
+    """Leave the real breaker with ``failures`` consecutive counted failures, as a previous domain would."""
+
+    async def _deadlock() -> None:
+        raise _transient()
+
+    for _ in range(failures):
+        with pytest.raises(TransientError):
+            await driver.circuit_breaker.call(_deadlock)
+
+
+@pytest.mark.asyncio
+async def test_edition_probe_honours_the_breaker_after_a_previous_domain(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A streak of threshold - 1 left by an earlier domain: the probe is not sent and the breaker stays closed."""
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
+    driver = BreakerDriver(failures={"dbms.components": [_transient()]})
+    await _seed_streak(driver, settings.neo4j_circuit_threshold - 1)
+    with pytest.raises(RuntimeError, match="schema DDL not sent"):
+        await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
+    assert not any("dbms.components" in s for s in driver.statements)
+    assert driver.statements == []  # nothing reached the server
+    assert driver.circuit_breaker.is_closed
+
+
+@pytest.mark.asyncio
+async def test_threshold_one_opens_on_the_first_counted_failure_as_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Decided policy: a statement from a clean streak is ordinary traffic.
+
+    With NEO4J_CIRCUIT_THRESHOLD=1 the breaker is configured to open on any
+    single counted failure; the first DDL statement can open it, nothing further
+    is sent past the open breaker, and strict boot reports every statement.
+    """
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
+    monkeypatch.setattr(settings, "neo4j_circuit_threshold", 1)
+    driver = BreakerDriver(failures={"station_id IS NOT NULL": [_transient()]})
+    with pytest.raises(RuntimeError, match="schema DDL not sent: Neo4j circuit breaker is open") as info:
+        await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
+    assert driver.circuit_breaker.is_open
+    ddl = _ddl(driver)
+    assert ddl == ["CREATE CONSTRAINT IF NOT EXISTS FOR (n:Station) REQUIRE n.station_id IS NOT NULL"]
+    assert "Station.title IS NOT NULL" in str(info.value)

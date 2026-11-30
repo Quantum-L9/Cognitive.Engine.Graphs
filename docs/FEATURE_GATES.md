@@ -1110,11 +1110,15 @@ handler dependencies are wired and before Gate registration.
   (`Neo.TransientError.Transaction.DeadlockDetected`). At boot, `init_schema`
   retries a transient error up to 4 attempts with jitter. Boot runs domains one
   after another before the engine serves, so no other schema DDL in the process
-  overlaps it. `admin init_schema` makes one attempt per statement, as before. Schema DDL never opens the
-  process-wide Neo4j circuit breaker. Before each attempt it reads the
-  breaker's failure streak, which carries across statements. When one more
-  counted failure would reach `NEO4J_CIRCUIT_THRESHOLD`, the statement is not
-  sent and fails as `schema DDL not sent: Neo4j circuit breaker at N/T`.
+  overlaps it. `admin init_schema` makes one attempt per statement, as before.
+- **Circuit breaker.** Schema DDL never pushes an existing failure streak of the
+  process-wide Neo4j breaker to `NEO4J_CIRCUIT_THRESHOLD`. Before every
+  statement, including the edition probe, it reads the breaker's streak, which
+  carries across statements and domains. When one more counted failure would
+  reach the threshold, or the breaker is open, the statement is not sent and
+  fails as `schema DDL not sent: …`. A statement from a clean streak is
+  ordinary traffic: with `NEO4J_CIRCUIT_THRESHOLD=1` the breaker is configured
+  to open on any single counted failure, schema DDL included.
 - **Required properties.** Each `required: true` ontology property gets a
   property-existence constraint (`REQUIRE n.<prop> IS NOT NULL`) where the
   server enforces one: Neo4j Enterprise. On Community Edition, which has no

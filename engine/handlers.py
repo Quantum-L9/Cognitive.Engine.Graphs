@@ -3190,6 +3190,24 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
     _driver_breaker = getattr(driver, "circuit_breaker", None)
     breaker = _driver_breaker if isinstance(_driver_breaker, _SchemaBreaker) else None
 
+    def breaker_refusal() -> str | None:
+        # Every statement init_schema sends (DDL and the edition probe) passes
+        # this check: it never extends an existing failure streak to
+        # neo4j_circuit_threshold. A statement from a clean streak is ordinary
+        # traffic; with a threshold of 1 the breaker is configured to open on
+        # any single counted failure, schema DDL included.
+        if breaker is None:
+            return None
+        if breaker.is_open:
+            return "schema DDL not sent: Neo4j circuit breaker is open"
+        streak = breaker.get_metrics().consecutive_failures
+        if streak > 0 and streak + 1 >= breaker.failure_threshold:
+            return (
+                f"schema DDL not sent: Neo4j circuit breaker at {streak}/{breaker.failure_threshold} "
+                "consecutive failures; one more would open it"
+            )
+        return None
+
     async def ensure(cypher: str) -> None:
         # Concurrent schema DDL from engines booting at once deadlocks in Neo4j
         # (Neo.TransientError.Transaction.DeadlockDetected); IF NOT EXISTS makes a
@@ -3205,14 +3223,9 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
         # (admin) keeps one attempt per statement, as before D8.
         attempts = 4 if strict else 1
         for attempt in range(attempts):
-            if breaker is not None:
-                streak = breaker.get_metrics().consecutive_failures
-                if streak > 0 and streak + 1 >= breaker.failure_threshold:
-                    msg = (
-                        f"schema DDL not sent: Neo4j circuit breaker at {streak}/{breaker.failure_threshold} "
-                        "consecutive failures; one more would open it"
-                    )
-                    raise RuntimeError(msg)
+            refusal = breaker_refusal()
+            if refusal is not None:
+                raise RuntimeError(refusal)
             try:
                 await driver.execute_query(cypher, database=db)
             except Exception as exc:
@@ -3230,7 +3243,10 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
         if prop.required
     ]
     edition = ""
-    if required:
+    probe_refusal = breaker_refusal() if required else None
+    if probe_refusal is not None:
+        logger.warning("init_schema: Neo4j edition probe skipped for %s: %s", db, probe_refusal)
+    elif required:
         try:
             rows = await driver.execute_query("CALL dbms.components() YIELD edition RETURN edition", database=db)
             edition = str(rows[0].get("edition", "")).lower() if rows and isinstance(rows[0], dict) else ""
