@@ -67,6 +67,7 @@ from engine.config.schema import (
     PropertySpec,
     PropertyType,
     SyncEndpointSpec,
+    SyncStrategy,
     TaxonomyEdgeSpec,
     render_declared_type,
 )
@@ -143,6 +144,37 @@ PROVENANCE_OBSERVED = "observed"
 PROVENANCE_ENRICHED = "enriched"
 PROVENANCE_VALUES = frozenset({PROVENANCE_OBSERVED, PROVENANCE_ENRICHED})
 
+# ── two writers (L5, FROZEN two-writer contract v1) ───────────────────────────
+#
+# A node sync target that declares ``line_provenance: enum[observed|enriched]``
+# names its writer on every row (Odoo ``observed``, EIE ``enriched``). It is a
+# row marker, never a companion of a ``line`` property, and is never stored on
+# the node. With ``sync_writer_scoped_line_delete_enabled`` each writer has its
+# own stored version and removes only keyed lines of its own provenance.
+LINE_PROVENANCE = "line_provenance"
+SYNC_VERSION_BY_WRITER = {
+    PROVENANCE_OBSERVED: "sync_version_observed",
+    PROVENANCE_ENRICHED: "sync_version_enriched",
+}
+# Refusal reasons of the l9.ceg.sync-ack/v1 ``rows`` entries.
+REFUSAL_LINE_PROVENANCE_ABSENT = "line_provenance_absent"
+REFUSAL_LINE_PROVENANCE_INVALID = "line_provenance_invalid"
+REFUSAL_LINE_PROVENANCE_MISMATCH = "line_provenance_mismatch"
+REFUSAL_ITEM_PROVENANCE_ABSENT = "item_provenance_absent"
+REFUSAL_LINE_ID_ABSENT = "line_id_absent"
+REFUSAL_NODE_PROVENANCE_NOT_OBSERVED = "node_provenance_not_observed"
+STALE_SYNC_VERSION = "stale_sync_version"
+
+
+@dataclass(frozen=True)
+class WriterRefusal:
+    """One row refused whole by the two-writer admission; nothing of it is written."""
+
+    index: int
+    id: Any
+    reason: str
+    incoming_version: Any
+
 
 def provenance_companion(name: str) -> str:
     """The declared property that carries ``name``'s provenance."""
@@ -174,7 +206,9 @@ def provenance_defects(owner: str, properties: Sequence[PropertySpec]) -> list[s
         if not name.endswith(PROVENANCE_SUFFIX):
             continue
         base = by_name.get(name[: -len(PROVENANCE_SUFFIX)])
-        if base is None or base.wire_only:
+        # The row's writer marker (L5) is no companion: only its declaration is checked.
+        marker = name == LINE_PROVENANCE and base is None
+        if not marker and (base is None or base.wire_only):
             defects.append(
                 f"{owner} property {name!r}: provenance companion of no storable property declared beside it"
             )
@@ -509,6 +543,19 @@ def _provenance_scope_defects(scope: _EndpointScope, endpoint: SyncEndpointSpec)
         defects.append(
             f"{scope.where}: {scope.target.label} property {SYNC_VERSION!r} must be declared int, "
             f"found {version.declared_type}"
+        )
+    from engine.config.settings import settings
+
+    marker = scope.props.get(LINE_PROVENANCE)
+    if (
+        settings.sync_writer_scoped_line_delete_enabled
+        and marker is not None
+        and _is_provenance_declaration(marker)
+        and endpoint.batchstrategy is not SyncStrategy.UNWINDMERGE
+    ):
+        defects.append(
+            f"{scope.where}: {scope.target.label} declares {LINE_PROVENANCE!r}; the two-writer line "
+            "contract writes it through batchstrategy UNWINDMERGE only"
         )
     governed = provenance_governed(scope.target.properties)
     updated = set(endpoint.fieldsupdated or [])
@@ -850,6 +897,7 @@ class ChildProjection:
     # child node both declare it) and on the line edge (item and edge do).
     governed_node: frozenset[str] = frozenset()
     governed_edge: frozenset[str] = frozenset()
+    identity: str | None = None  # the childsync edgeidentity (a buyer line's key)
 
     @classmethod
     def from_spec(
@@ -882,8 +930,22 @@ class ChildProjection:
         ):
             governed_edge = edge_keys - {ITEM_PROVENANCE, child.edgeidentity or ""}
         return cls(
-            child.field, child.targetid, item, writable, static, edge_keys, fromrow, governed_node, governed_edge
+            child.field,
+            child.targetid,
+            item,
+            writable,
+            static,
+            edge_keys,
+            fromrow,
+            governed_node,
+            governed_edge,
+            child.edgeidentity,
         )
+
+    @property
+    def keyed(self) -> bool:
+        """The block writes keyed buyer lines (an edge identity among its edge keys)."""
+        return self.identity is not None and self.identity in self.edge_keys
 
     def carried_prop(self, key: str) -> PropertySpec | None:
         """The item declaration of a parent-row key this child copies onto its edge."""
@@ -972,6 +1034,65 @@ class SyncRowContract:
         """Stored target-node properties whose provenance companion is declared (never the id)."""
         governed = provenance_governed(list(self.properties.values())) - {self.idproperty}
         return frozenset(name for name in governed if provenance_companion(name) in self.stored)
+
+    @property
+    def declares_line_provenance(self) -> bool:
+        """The target node declares the writer marker ``line_provenance: enum[observed|enriched]``."""
+        declared = self.properties.get(LINE_PROVENANCE)
+        return declared is not None and _is_provenance_declaration(declared)
+
+    @property
+    def writer_scoped(self) -> bool:
+        """The two-writer line contract applies: its flag is on and the target declares the marker."""
+        from engine.config.settings import settings
+
+        return settings.sync_writer_scoped_line_delete_enabled and self.declares_line_provenance
+
+    def _row_refusal(self, row: dict[str, Any]) -> str | None:
+        """Why the two-writer admission refuses ``row`` whole, else None (first reason wins)."""
+        writer = row.get(LINE_PROVENANCE)
+        if writer is None:
+            return REFUSAL_LINE_PROVENANCE_ABSENT
+        if not isinstance(writer, str) or writer not in PROVENANCE_VALUES:
+            return REFUSAL_LINE_PROVENANCE_INVALID
+        if writer == PROVENANCE_OBSERVED:
+            for name in sorted(self.governed):
+                if name in row and row.get(provenance_companion(name)) != PROVENANCE_OBSERVED:
+                    return REFUSAL_NODE_PROVENANCE_NOT_OBSERVED
+        for child in self.children:
+            if not child.keyed:
+                continue
+            items = row.get(child.field)
+            if not isinstance(items, list):
+                continue  # omitted or null: no line is touched; a non-list is a type defect
+            for item in items:
+                if not isinstance(item, dict):
+                    continue  # a type defect, reported by ``defects``
+                provenance = item.get(ITEM_PROVENANCE)
+                if provenance is None:
+                    return REFUSAL_ITEM_PROVENANCE_ABSENT
+                if provenance != writer:
+                    return REFUSAL_LINE_PROVENANCE_MISMATCH
+                line_id = item.get(child.identity or "")
+                if line_id is None or (isinstance(line_id, str) and not line_id.strip()):
+                    return REFUSAL_LINE_ID_ABSENT
+        return None
+
+    def writer_refusals(self, batch: list[Any]) -> list[WriterRefusal]:
+        """Rows the two-writer admission refuses whole; empty when the contract does not apply.
+
+        Non-mapping rows are left to the type validation that already refuses them.
+        """
+        if not self.writer_scoped:
+            return []
+        refusals: list[WriterRefusal] = []
+        for index, row in enumerate(batch):
+            if not isinstance(row, dict):
+                continue
+            reason = self._row_refusal(row)
+            if reason is not None:
+                refusals.append(WriterRefusal(index, row.get(self.idproperty), reason, row.get(SYNC_VERSION)))
+        return refusals
 
     def _walk_field(self, walk: _Walk, index: int, key: str, value: Any) -> None:
         """One top-level key of a row: undeclared, null, or a value to check."""
@@ -1070,7 +1191,11 @@ class SyncRowContract:
         """
         dropped = self._walk(batch, refuse_undeclared=False).undeclared
         stored = self.stored
-        rows = [
+        writer_scoped = self.writer_scoped
+        if writer_scoped:
+            # The writer marker leaves the node: it names the row's writer, it is no node value.
+            stored = stored - {LINE_PROVENANCE}
+        rows: list[dict[str, Any]] = [
             {
                 "node": {key: native_value(self.properties[key], value) for key, value in row.items() if key in stored},
                 "children": {
@@ -1080,4 +1205,101 @@ class SyncRowContract:
             }
             for row in batch
         ]
+        if writer_scoped:
+            for projected, row in zip(rows, batch, strict=True):
+                projected[LINE_PROVENANCE] = row.get(LINE_PROVENANCE)
         return rows, dict(sorted(dropped.items()))
+
+
+# ── two-writer admission and ack (FROZEN two-writer contract v1, L5) ──────────
+
+SYNC_ACK_SCHEMA = "l9.ceg.sync-ack/v1"
+SYNC_ACK_MAX_ROWS = 100
+SYNC_ACK_LINE_STATS = ("upserted", "removed_stale", "retained_foreign", "retained_legacy", "unkeyed_skipped")
+
+
+@dataclass(frozen=True)
+class WriterAdmission:
+    """The batch the write receives, the rows refused whole, and whether the contract applies."""
+
+    admitted: list[Any]
+    refusals: list[WriterRefusal]
+    applies: bool
+
+
+def writer_admission(domain_spec: DomainSpec, endpoint: SyncEndpointSpec, batch: list[Any]) -> WriterAdmission:
+    """Apply the two-writer row admission; a refused row is dropped, the others proceed.
+
+    The contract applies to a node sync endpoint whose target declares
+    ``line_provenance`` while ``sync_writer_scoped_line_delete_enabled`` is on.
+    Anything else (flag off, relationship endpoint, undeclared marker, an
+    endpoint whose shape the spec does not declare, which ``_check_sync_rows``
+    refuses) passes through unchanged.
+    """
+    from engine.config.settings import settings
+
+    if not settings.sync_writer_scoped_line_delete_enabled or endpoint.targetedge:
+        return WriterAdmission(batch, [], applies=False)
+    try:
+        contract = SyncRowContract.from_spec(domain_spec, endpoint)
+    except ValueError:
+        return WriterAdmission(batch, [], applies=False)
+    if not contract.writer_scoped:
+        return WriterAdmission(batch, [], applies=False)
+    refusals = contract.writer_refusals(batch)
+    refused = {refusal.index for refusal in refusals}
+    admitted = [row for index, row in enumerate(batch) if index not in refused]
+    return WriterAdmission(admitted, refusals, applies=True)
+
+
+def _ack_version(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _ack_id(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def sync_ack(refusals: list[WriterRefusal], write_rows: list[Any]) -> tuple[dict[str, Any], int]:
+    """The ``l9.ceg.sync-ack/v1`` fields and the stale row count, from refusals and the write's result rows.
+
+    ``write_rows`` are the writer-scoped statement's records (one per admitted
+    row). ``rows`` lists refused rows (batch order) then stale rows, at most
+    ``SYNC_ACK_MAX_ROWS``; ``lines`` sums the line counts of the rows written.
+    """
+    rows: list[dict[str, Any]] = [
+        {
+            "id": _ack_id(refusal.id),
+            "outcome": "refused",
+            "reason": refusal.reason,
+            "stored_version": None,
+            "incoming_version": _ack_version(refusal.incoming_version),
+        }
+        for refusal in sorted(refusals, key=lambda item: item.index)
+    ]
+    lines = dict.fromkeys(SYNC_ACK_LINE_STATS, 0)
+    stale = 0
+    for record in write_rows:
+        if not isinstance(record, dict):
+            continue
+        if record.get("stale_write"):
+            stale += 1
+            rows.append(
+                {
+                    "id": _ack_id(record.get("id")),
+                    "outcome": "stale",
+                    "reason": STALE_SYNC_VERSION,
+                    "stored_version": _ack_version(record.get("stored_version")),
+                    "incoming_version": _ack_version(record.get("incoming_version")),
+                }
+            )
+            continue
+        for stat in SYNC_ACK_LINE_STATS:
+            lines[stat] += int(record.get(f"lines_{stat}") or 0)
+    ack = {
+        "ack_schema": SYNC_ACK_SCHEMA,
+        "rows": rows[:SYNC_ACK_MAX_ROWS],
+        "rows_truncated": len(rows) > SYNC_ACK_MAX_ROWS,
+        "lines": lines,
+    }
+    return ack, stale

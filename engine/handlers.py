@@ -1818,6 +1818,17 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             tenant=tenant,
         )
 
+    # L5 two-writer admission (FROZEN two-writer contract v1): a row whose
+    # writer marker or line provenance is malformed is refused alone, before
+    # anything is recorded; the other rows proceed.
+    from engine.sync.row_contract import sync_ack, writer_admission
+
+    admission = writer_admission(domain_spec, endpoint_spec, batch)
+    batch = admission.admitted
+    if admission.applies and not batch:
+        ack, _ = sync_ack(admission.refusals, [])
+        return {"status": "success", "entity_type": entity_type, "synced_count": 0, "stale_count": 0, **ack}
+
     # Typed sync contract: a node row is checked against the types CEG's own
     # copy of the tenant spec declares before compliance records the request
     # or anything touches the graph. One defect refuses the whole batch.
@@ -1910,7 +1921,13 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     # Stale-write guard (#351): a versioned write RETURNs the rows it refused as stale.
     # They are counted, never an error, and are not part of synced_count.
     stale = 0
-    if write_rows and isinstance(write_rows[0], dict) and "stale_count" in write_rows[0]:
+    if admission.applies:
+        # FROZEN two-writer contract v1: one record per admitted row.
+        ack, stale = sync_ack(admission.refusals, list(write_rows or []))
+        result["stale_count"] = stale
+        result["synced_count"] = len(batch) - stale
+        result.update(ack)
+    elif write_rows and isinstance(write_rows[0], dict) and "stale_count" in write_rows[0]:
         stale = int(write_rows[0].get("stale_count") or 0)
         result["stale_count"] = stale
         result["synced_count"] = len(batch) - stale

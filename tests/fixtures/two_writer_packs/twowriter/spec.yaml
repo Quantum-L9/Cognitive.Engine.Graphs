@@ -1,0 +1,123 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: domain-specific
+# engine: graph
+# layer: [config]
+# tags: [domains, twowriter, test-only]
+# owner: domain-team
+# status: active
+# --- /L9_META ---
+# --- TEST_ONLY PACK (LAST-MILE-MATCHING-2026-11-30, lane l-l5) ---
+# label:   TEST_ONLY — synthetic, domain-neutral tenant for the FROZEN
+#          two-writer contract v1 (operator D14). Never deployment material.
+# shape:   one sync-managed node (Site) whose rows name their writer in
+#          line_provenance: enum[observed|enriched] (observed: the system of
+#          record; enriched: the enrichment writer), carry sync_version, a
+#          governed field beside its companion, and a list<map> childsync of
+#          keyed lines (edgeidentity line_id) with one item-level provenance,
+#          stored on the HANDLES relationship. Kind is a static taxonomy.
+# used by: tests/integration/test_two_writer_lines.py,
+#          tests/unit/test_sync_writer_scoped_delete.py
+# --- end TEST_ONLY header ---
+domain:
+  id: twowriter
+  name: Two Writer Witness
+  version: 0.1.0
+  description: TEST_ONLY synthetic tenant for the two-writer line contract.
+ontology:
+  nodes:
+  - label: Site
+    managedby: sync
+    candidate: true
+    matchdirection: request_to_site
+    properties:
+    - {name: site_id, type: string, required: true}
+    - {name: sync_version, type: int}
+    - {name: line_provenance, type: enum, values: [observed, enriched]}
+    - {name: title, type: string}
+    - {name: title_provenance, type: enum, values: [observed, enriched]}
+    - {name: capacity, type: float}
+    - {name: capacity_provenance, type: enum, values: [observed, enriched]}
+    - name: lines
+      type: list
+      items:
+        type: map
+        properties:
+        - {name: code, type: string, required: true}
+        - {name: line_id, type: string}
+        - {name: direction, type: string}
+        - {name: form, type: string}
+        - {name: provenance, type: enum, values: [observed, enriched]}
+  - label: Kind
+    managedby: static
+    taxonomy: true
+    properties:
+    - {name: code, type: string, required: true}
+  - label: Request
+    managedby: api
+    queryentity: true
+    matchdirection: request_to_site
+    properties:
+    - {name: request_id, type: string, required: true}
+    - {name: kind_code, type: string}
+  edges:
+  - type: HANDLES
+    from: Site
+    to: Kind
+    direction: DIRECTED
+    category: capability
+    managedby: sync
+    properties:
+    - {name: line_id, type: string}
+    - {name: direction, type: string}
+    - {name: form, type: string}
+    - {name: provenance, type: enum, values: [observed, enriched]}
+matchentities:
+  candidate:
+  - {label: Site, matchdirection: request_to_site}
+  queryentity:
+  - {label: Request, matchdirection: request_to_site}
+queryschema:
+  matchdirections: [request_to_site]
+  fields:
+  - {name: kind_code, type: string, required: true}
+traversal:
+  steps: []
+gates:
+- name: kind_capability_gate
+  type: traversal
+  edgetype: HANDLES
+  tonode: Kind
+  candidateprop: code
+  queryparam: kind_code
+  nullbehavior: fail
+  matchdirections: [request_to_site]
+  edgepredicates:
+  - {property: direction, equals: in}
+scoring:
+  dimensions:
+  - name: capacity_headroom
+    source: candidateproperty
+    computation: lognormalized
+    candidateprop: capacity
+    maxvalue: 1000.0
+    weightkey: w_capacity
+    defaultweight: 0.5
+    matchdirections: [request_to_site]
+sync:
+  endpoints:
+  - path: /v1/sync/sites
+    targetnode: Site
+    idproperty: site_id
+    batchstrategy: UNWINDMERGE
+    childsync:
+    - field: lines
+      targetnode: Kind
+      targetid: code
+      edgetype: HANDLES
+      edgedirection: parenttochild
+      edgeidentity: line_id
+      edgeproperties: [line_id, direction, form, provenance]
+capabilities:
+- {name: tenant_match_read, actions: ["match:read"], allowed_subjects: [twowriter]}
+- {name: tenant_sync_write, actions: ["sync:write"], allowed_subjects: [twowriter]}
