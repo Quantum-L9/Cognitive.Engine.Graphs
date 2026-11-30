@@ -3078,6 +3078,10 @@ a list, including the other writer's. Supported procedure: pause both writers;
 pause the enrichment writer for good (its lines would be deleted by the next
 observed list); only then turn the flag off and resume the system of record.
 Re-enabling later starts each writer's version from its next write.
+Activation: a writer's version starts empty, so its first row is never stale
+(the shared `sync_version` is not consulted). Pause both writers while turning
+the flag on, and let no delayed snapshot from before activation through; how a
+stored shared version seeds a writer's watermark is an open contract question.
 `sync_writer_scoped_line_delete_enabled` also requires
 `ingress_packet_audit_enabled`: the writer node is read from the verified
 ingress packet only the packet-aware wrapper receives. Tests:
