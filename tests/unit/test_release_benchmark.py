@@ -37,7 +37,10 @@ from tools import release_benchmark as rb  # noqa: E402
 pytestmark = pytest.mark.unit
 
 
-# ── Statistics ────────────────────────────────────────────────────────────────
+@pytest.fixture(autouse=True)
+def _cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runner confines --output and --thresholds to the working directory."""
+    monkeypatch.chdir(tmp_path)
 
 
 def test_nearest_rank_uses_rank_ceil_q_n() -> None:
@@ -47,9 +50,6 @@ def test_nearest_rank_uses_rank_ceil_q_n() -> None:
     assert rb.nearest_rank(ordered, 0.99) == 99.0
     assert rb.nearest_rank([7.0], 0.99) == 7.0
     assert rb.nearest_rank([1.0, 2.0, 3.0], 0.5) == 2.0  # ceil(1.5) = 2
-
-
-def test_nearest_rank_rejects_empty_and_out_of_range() -> None:
     with pytest.raises(ValueError):
         rb.nearest_rank([], 0.5)
     with pytest.raises(ValueError):
@@ -61,11 +61,7 @@ def test_binomial_cdf_matches_exact_sum() -> None:
     for k in range(-1, n + 1):
         exact = sum(math.comb(n, i) * q**i * (1 - q) ** (n - i) for i in range(k + 1)) if k >= 0 else 0.0
         assert rb.binomial_cdf(k, n, q) == pytest.approx(min(exact, 1.0), abs=1e-12)
-
-
-def test_binomial_cdf_is_stable_for_large_n() -> None:
-    value = rb.binomial_cdf(500, 1000, 0.5)
-    assert 0.5 < value < 0.55
+    assert 0.5 < rb.binomial_cdf(500, 1000, 0.5) < 0.55  # log-space: no overflow at large n
 
 
 def test_median_ci_matches_the_published_order_statistic_ranks() -> None:
@@ -97,9 +93,6 @@ def test_ci_bound_is_null_with_a_reason_when_samples_are_too_few() -> None:
     assert ci["lower"] is not None
     assert ci["achieved_level"] is None
     assert any(reason.startswith("upper:") for reason in ci["insufficient"])
-
-
-def test_ci_rejects_invalid_level() -> None:
     with pytest.raises(ValueError):
         rb.quantile_ci([1.0, 2.0], 0.5, 1.0)
 
@@ -115,9 +108,6 @@ def test_summarize_shape() -> None:
 def test_summarize_of_nothing_fails_closed() -> None:
     with pytest.raises(rb.SetupError):
         rb.summarize([], 0.95)
-
-
-# ── Dataset ───────────────────────────────────────────────────────────────────
 
 
 def test_dataset_is_deterministic_and_rows_pass_the_pack_gates() -> None:
@@ -141,14 +131,9 @@ def test_dataset_revision_tracks_rows_and_pack(tmp_path: Path) -> None:
     assert rb.build_dataset(11, 5, pack)["meta"]["revision"] != base
     (pack / "spec.yaml").write_text("a: 2\n")
     assert rb.build_dataset(10, 5, pack)["meta"]["revision"] != base
-
-
-def test_missing_pack_fails_closed(tmp_path: Path) -> None:
+    absent = tmp_path / "absent"
     with pytest.raises(rb.SetupError):
-        rb.build_dataset(1, 1, tmp_path / "absent")
-
-
-# ── Environment ───────────────────────────────────────────────────────────────
+        rb.build_dataset(1, 1, absent)
 
 
 def test_neo4j_settings_require_uri_and_password() -> None:
@@ -157,6 +142,9 @@ def test_neo4j_settings_require_uri_and_password() -> None:
     with pytest.raises(rb.SetupError, match="NEO4J_PASSWORD"):
         rb.neo4j_settings({"NEO4J_URI": "bolt://h:7687"})
     assert rb.neo4j_settings({"NEO4J_URI": "bolt://h:7687", "NEO4J_PASSWORD": "x"})["username"] == "neo4j"
+    assert rb.ci_context({}) is None
+    ci = rb.ci_context({"GITHUB_RUN_ID": "42", "GITHUB_SHA": "abc"}) or {}
+    assert (ci["provider"], ci["run_id"], ci["sha"], ci["workflow"]) == ("github-actions", "42", "abc", None)
 
 
 def test_hardware_unknown_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -168,16 +156,6 @@ def test_hardware_unknown_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_engine_revision_outside_git_fails_closed(tmp_path: Path) -> None:
     with pytest.raises(rb.SetupError):
         rb.engine_revision(tmp_path)
-
-
-def test_ci_context() -> None:
-    assert rb.ci_context({}) is None
-    ci = rb.ci_context({"GITHUB_RUN_ID": "42", "GITHUB_SHA": "abc"})
-    assert ci is not None
-    assert (ci["run_id"], ci["sha"]) == ("42", "abc")
-
-
-# ── Thresholds ────────────────────────────────────────────────────────────────
 
 
 def _thresholds(tmp_path: Path, limits: Any, **extra: Any) -> Path:
@@ -220,17 +198,15 @@ def test_malformed_thresholds_fail_closed(tmp_path: Path, mutate: Any) -> None:
         rb.load_thresholds(path)
 
 
-def test_non_finite_bound_fails_closed(tmp_path: Path) -> None:
+def test_non_finite_or_unreadable_thresholds_fail_closed(tmp_path: Path) -> None:
     path = tmp_path / "t.json"
     limit = '{"scenario": "s", "path": "warm", "metric": "m", "max": NaN}'
     path.write_text(f'{{"schema": "{rb.THRESHOLDS_SCHEMA}", "signed_by": "o", "limits": [{limit}]}}')
     with pytest.raises(rb.ThresholdError):
         rb.load_thresholds(path)
-
-
-def test_unreadable_thresholds_fail_closed(tmp_path: Path) -> None:
+    absent = tmp_path / "absent.json"
     with pytest.raises(rb.ThresholdError):
-        rb.load_thresholds(tmp_path / "absent.json")
+        rb.load_thresholds(absent)
     bad = tmp_path / "bad.json"
     bad.write_text("{not json")
     with pytest.raises(rb.ThresholdError):
@@ -239,19 +215,10 @@ def test_unreadable_thresholds_fail_closed(tmp_path: Path) -> None:
 
 def _scenarios(warm_ms: float = 10.0, eps: float = 3000.0) -> dict[str, Any]:
     level = 0.95
+    match = {"cold": [warm_ms * 20] * 5, "warm": [warm_ms] * 5}
     return {
-        "match_declared": {
-            "paths": {
-                "cold": {"latency_ms": rb.summarize([warm_ms * 20] * 5, level)},
-                "warm": {"latency_ms": rb.summarize([warm_ms] * 5, level)},
-            }
-        },
-        "sync_unwind_merge": {
-            "paths": {
-                "cold": {"throughput_eps": rb.summarize([eps] * 5, level)},
-                "warm": {"throughput_eps": rb.summarize([eps] * 5, level)},
-            }
-        },
+        "match_declared": {"paths": {p: {"latency_ms": rb.summarize(v, level)} for p, v in match.items()}},
+        "sync_unwind_merge": {"paths": {p: {"throughput_eps": rb.summarize([eps] * 5, level)} for p in rb.PATHS}},
     }
 
 
@@ -278,11 +245,9 @@ def test_evaluate_thresholds_reports_max_and_min_breaches() -> None:
     ],
 )
 def test_unresolvable_limit_fails_closed(limit: dict[str, Any]) -> None:
+    scenarios = _scenarios()
     with pytest.raises(rb.ThresholdError):
-        rb.evaluate_thresholds(_scenarios(), [limit])
-
-
-# ── main: receipt shape and exit codes ────────────────────────────────────────
+        rb.evaluate_thresholds(scenarios, [limit])
 
 
 def _fake_measure(warm_ms: float, calls: list[int] | None = None) -> Any:
@@ -307,31 +272,21 @@ def test_measure_mode_never_fails_on_values_and_records_null_thresholds(tmp_path
     code = rb.main(_argv(tmp_path), measure=_fake_measure(warm_ms=1e9))
     assert code == rb.EXIT_OK
     receipt = json.loads((tmp_path / "out" / "receipt.json").read_text())
-    assert receipt["schema"] == rb.RECEIPT_SCHEMA
-    assert receipt["contract_id"] == rb.CONTRACT_ID
-    assert receipt["mode"] == "measure"
-    assert receipt["thresholds"] is None
-    assert receipt["verdict"] == "measured"
-    assert receipt["breaches"] == []
+    head = tuple(receipt[k] for k in ("schema", "contract_id", "mode", "thresholds", "verdict", "breaches"))
+    assert head == (rb.RECEIPT_SCHEMA, rb.CONTRACT_ID, "measure", None, "measured", [])
     assert set(receipt) >= {"environment", "dataset", "method", "scenarios", "generated_at", "ci"}
     assert receipt["dataset"]["match_candidates"] == 30
     assert "binomial" in receipt["method"]["confidence"]["method"]
 
 
-def test_enforce_mode_breach_exits_one_and_records_it(tmp_path: Path) -> None:
-    code = rb.main(_argv(tmp_path, "--thresholds", str(_thresholds(tmp_path, [P95_MAX]))), measure=_fake_measure(500.0))
-    assert code == rb.EXIT_BREACH
+@pytest.mark.parametrize(("warm_ms", "code", "verdict"), [(500.0, rb.EXIT_BREACH, "breach"), (5.0, rb.EXIT_OK, "pass")])
+def test_enforce_mode_exit_code_and_verdict(tmp_path: Path, warm_ms: float, code: int, verdict: str) -> None:
+    argv = _argv(tmp_path, "--thresholds", str(_thresholds(tmp_path, [P95_MAX])))
+    assert rb.main(argv, measure=_fake_measure(warm_ms)) == code
     receipt = json.loads((tmp_path / "out" / "receipt.json").read_text())
-    assert receipt["mode"] == "enforce"
-    assert receipt["verdict"] == "breach"
+    assert (receipt["mode"], receipt["verdict"]) == ("enforce", verdict)
     assert receipt["thresholds"]["signed_by"] == "ceg-eval-owner"
-    assert receipt["breaches"][0]["observed"] == 500.0
-
-
-def test_enforce_mode_pass_exits_zero(tmp_path: Path) -> None:
-    code = rb.main(_argv(tmp_path, "--thresholds", str(_thresholds(tmp_path, [P95_MAX]))), measure=_fake_measure(5.0))
-    assert code == rb.EXIT_OK
-    assert json.loads((tmp_path / "out" / "receipt.json").read_text())["verdict"] == "pass"
+    assert [b["observed"] for b in receipt["breaches"]] == ([500.0] if verdict == "breach" else [])
 
 
 def test_bad_thresholds_fail_before_measuring_and_write_no_receipt(tmp_path: Path) -> None:
@@ -366,5 +321,14 @@ def test_live_path_without_neo4j_environment_fails_closed(tmp_path: Path, monkey
 
 
 def test_top_n_beyond_candidates_is_rejected(tmp_path: Path) -> None:
+    argv = ["--output", str(tmp_path / "r.json"), "--candidates", "10", "--top-n", "25"]
     with pytest.raises(SystemExit):
-        rb.parse_args(["--output", str(tmp_path / "r.json"), "--candidates", "10", "--top-n", "25"])
+        rb.parse_args(argv)
+
+
+@pytest.mark.parametrize("flag", ["--output", "--thresholds"])
+def test_paths_outside_the_working_directory_fail_closed(tmp_path: Path, flag: str) -> None:
+    calls: list[int] = []
+    argv = [*_argv(tmp_path), flag, str(tmp_path.parent / "outside.json")]
+    assert rb.main(argv, measure=_fake_measure(5.0, calls)) == rb.EXIT_SETUP
+    assert calls == []

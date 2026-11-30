@@ -10,45 +10,24 @@ status: active
 --- /L9_META ---
 
 tools/release_benchmark.py — release benchmark runner (CEG #440, Phase A of
-docs/contracts/eval/benchmarks.yaml).
+docs/contracts/eval/benchmarks.yaml). It measures and records; it sets no thresholds.
 
-It measures and records. It sets no thresholds: the owner signs those after the
-first measured run. Without ``--thresholds`` the receipt carries
-``"thresholds": null`` and ``"mode": "measure"`` and the run never fails on a
-measured value. With ``--thresholds <file>`` every declared limit is enforced
-and a breach exits 1.
+Without ``--thresholds`` the receipt has ``"thresholds": null``, ``"mode": "measure"``
+and the run never fails on a value; with an owner-signed file a breach exits 1.
+Neo4j comes from ``NEO4J_URI`` / ``NEO4J_USERNAME`` / ``NEO4J_PASSWORD``.
 
-What is measured, against a Neo4j given by the environment (``NEO4J_URI``,
-``NEO4J_USERNAME``, ``NEO4J_PASSWORD``):
+* ``match_declared``: ``handle_match`` on the synthetic orbital-logistics pack over a
+  graph written by ``handle_sync``. Cold: EngineState reset + ``db.clearQueryCaches()``
+  before each sample. Warm: after an untimed warm-up.
+* ``sync_unwind_merge``: ``handle_sync`` of one batch. Cold: every row creates (nodes
+  deleted, untimed, first). Warm: every row merges onto an existing node.
 
-* ``match_declared`` — ``engine.handlers.handle_match`` on the synthetic
-  orbital-logistics pack, over a graph written by ``handle_sync`` (the engine's
-  own path: validation, gate/scoring compilation, the emitted Cypher, result
-  shaping). Cold samples each follow an EngineState reset and
-  ``db.clearQueryCaches()``; warm samples follow an untimed warm-up.
-* ``sync_unwind_merge`` — ``engine.handlers.handle_sync`` of one batch of
-  depots. Cold samples create every node (the batch's nodes are deleted,
-  untimed, before each sample); warm samples MERGE onto nodes that already
-  exist after an untimed warm-up. Throughput is entities per second per sample.
+Percentiles are nearest-rank, each with a distribution-free order-statistic (binomial)
+confidence interval; a bound that n is too small to support is null with its reason.
+The dataset is generated here; its revision hashes the generator, pack files and rows.
 
-Statistics: percentiles are nearest-rank. Each percentile carries a
-distribution-free confidence interval from order statistics (the binomial
-method): ranks l < u are chosen so that P(l <= B <= u - 1) >= level for
-B ~ Binomial(n, q), which bounds the true q-quantile between the l-th and u-th
-smallest samples. When n is too small for a bound to exist at the requested
-level (p99 needs roughly n >= 370 at 95%), that bound is null and the reason is
-recorded, never estimated.
-
-The dataset is generated here, deterministically; its revision is the sha256 of
-the generator version, the pack files and every generated row.
-
-Fail closed: a missing environment variable, an unreachable or non-enterprise
-Neo4j, a non-empty target database, a sync that does not land every row, a match
-that does not return a full page, an unreadable or malformed thresholds file, or
-a limit naming a statistic the receipt does not hold, exits 2 and writes no
-receipt.
-
-Exit codes: 0 measured (or every limit held), 1 a limit breached, 2 setup error.
+Exit codes: 0 measured (or every limit held), 1 a limit breached, 2 setup or
+measurement error (no receipt written).
 """
 
 from __future__ import annotations
@@ -82,6 +61,18 @@ SYNC_ENTITY = "orbital-depots"
 
 PERCENTILES: tuple[tuple[str, float], ...] = (("p50", 0.50), ("p95", 0.95), ("p99", 0.99))
 PATHS = ("cold", "warm")
+# Cold p95 needs n >= 72 for a 95% upper bound; warm p99 needs n >= 368.
+SIZE_DEFAULTS = {
+    "candidates": 200,
+    "top-n": 25,
+    "sync-batch-size": 1000,
+    "match-warmup": 20,
+    "match-samples": 400,
+    "match-cold-samples": 80,
+    "sync-warmup": 3,
+    "sync-samples": 80,
+    "sync-cold-samples": 80,
+}
 
 EXIT_OK = 0
 EXIT_BREACH = 1
@@ -94,9 +85,6 @@ class SetupError(Exception):
 
 class ThresholdError(SetupError):
     """The thresholds file is unreadable, malformed, or names a statistic the receipt lacks."""
-
-
-# ── Statistics ────────────────────────────────────────────────────────────────
 
 
 def nearest_rank(ordered: Sequence[float], q: float) -> float:
@@ -117,10 +105,8 @@ def binomial_cdf(k: int, n: int, q: float) -> float:
         return 1.0
     log_q, log_1q = math.log(q), math.log1p(-q)
     log_n = math.lgamma(n + 1)
-    total = 0.0
-    for i in range(k + 1):
-        total += math.exp(log_n - math.lgamma(i + 1) - math.lgamma(n - i + 1) + i * log_q + (n - i) * log_1q)
-    return min(total, 1.0)
+    terms = (log_n - math.lgamma(i + 1) - math.lgamma(n - i + 1) + i * log_q + (n - i) * log_1q for i in range(k + 1))
+    return min(math.fsum(math.exp(t) for t in terms), 1.0)
 
 
 def quantile_ci(ordered: Sequence[float], q: float, level: float) -> dict[str, Any]:
@@ -136,25 +122,25 @@ def quantile_ci(ordered: Sequence[float], q: float, level: float) -> dict[str, A
         raise ValueError(f"quantile {q} outside (0, 1)")
     n = len(ordered)
     alpha = 1.0 - level
-    cdf = [binomial_cdf(r - 1, n, q) for r in range(1, n + 1)]  # cdf[r-1] = P(B <= r-1)
+    cdf = [binomial_cdf(r - 1, n, q) for r in range(1, n + 1)]  # P(B <= r - 1) for each rank r
     lower_rank = max((r for r in range(1, n + 1) if cdf[r - 1] <= alpha / 2), default=None)
     upper_rank = min((r for r in range(1, n + 1) if cdf[r - 1] >= 1 - alpha / 2), default=None)
-    result: dict[str, Any] = {
+    achieved = None
+    if lower_rank is not None and upper_rank is not None:
+        achieved = round(binomial_cdf(upper_rank - 1, n, q) - binomial_cdf(lower_rank - 1, n, q), 6)
+    return {
         "level": level,
         "lower": None if lower_rank is None else float(ordered[lower_rank - 1]),
         "upper": None if upper_rank is None else float(ordered[upper_rank - 1]),
         "lower_rank": lower_rank,
         "upper_rank": upper_rank,
-        "achieved_level": None,
-        "insufficient": [],
+        "achieved_level": achieved,
+        "insufficient": [
+            f"{side}: too few samples for a {side} bound at this level"
+            for side, rank in (("lower", lower_rank), ("upper", upper_rank))
+            if rank is None
+        ],
     }
-    if lower_rank is None:
-        result["insufficient"].append("lower: too few samples for a lower bound at this level")
-    if upper_rank is None:
-        result["insufficient"].append("upper: too few samples for an upper bound at this level")
-    if lower_rank is not None and upper_rank is not None:
-        result["achieved_level"] = round(binomial_cdf(upper_rank - 1, n, q) - binomial_cdf(lower_rank - 1, n, q), 6)
-    return result
 
 
 def summarize(values: Sequence[float], level: float) -> dict[str, Any]:
@@ -172,9 +158,6 @@ def summarize(values: Sequence[float], level: float) -> dict[str, Any]:
         summary[name] = nearest_rank(ordered, q)
     summary["ci"] = {name: quantile_ci(ordered, q, level) for name, q in PERCENTILES}
     return summary
-
-
-# ── Dataset ───────────────────────────────────────────────────────────────────
 
 
 def depot_rows(prefix: str, count: int) -> list[dict[str, Any]]:
@@ -228,9 +211,6 @@ def build_dataset(candidates: int, sync_batch_size: int, pack_dir: Path = PACK_R
     }
 
 
-# ── Environment ───────────────────────────────────────────────────────────────
-
-
 def _cpu_model() -> str | None:
     cpuinfo = Path("/proc/cpuinfo")
     if cpuinfo.is_file():
@@ -265,19 +245,13 @@ def collect_hardware() -> dict[str, Any]:
 
 def engine_revision(repo: Path = REPO_ROOT) -> dict[str, Any]:
     """The engine commit and whether the tree differs from it."""
+
+    def git(*argv: str) -> str:
+        return subprocess.run(["git", "-C", str(repo), *argv], check=True, capture_output=True, text=True).stdout
+
     try:
-        commit = subprocess.run(
-            ["git", "-C", str(repo), "rev-parse", "HEAD"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        status = subprocess.run(
-            ["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=no"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
+        commit = git("rev-parse", "HEAD").strip()
+        status = git("status", "--porcelain", "--untracked-files=no")
     except (OSError, subprocess.CalledProcessError) as exc:
         raise SetupError(f"engine commit could not be determined: {exc}") from exc
     if not commit:
@@ -290,14 +264,8 @@ def ci_context(environ: dict[str, str] | None = None) -> dict[str, Any] | None:
     env = os.environ if environ is None else environ
     if not env.get("GITHUB_RUN_ID"):
         return None
-    return {
-        "provider": "github-actions",
-        "repository": env.get("GITHUB_REPOSITORY"),
-        "workflow": env.get("GITHUB_WORKFLOW"),
-        "run_id": env.get("GITHUB_RUN_ID"),
-        "run_attempt": env.get("GITHUB_RUN_ATTEMPT"),
-        "sha": env.get("GITHUB_SHA"),
-    }
+    keys = ("repository", "workflow", "run_id", "run_attempt", "sha")
+    return {"provider": "github-actions", **{key: env.get(f"GITHUB_{key.upper()}") for key in keys}}
 
 
 def neo4j_settings(environ: dict[str, str] | None = None) -> dict[str, str]:
@@ -313,18 +281,10 @@ def neo4j_settings(environ: dict[str, str] | None = None) -> dict[str, str]:
     }
 
 
-# ── Thresholds ────────────────────────────────────────────────────────────────
-
-
 def load_thresholds(path: Path) -> dict[str, Any]:
-    """Read and validate a thresholds file. Shape:
+    """Read and validate ``{"schema", "signed_by", "limits": [{scenario, path, metric, max|min}]}``.
 
-    {"schema": "l9.ceg.release-benchmark-thresholds/v1",
-     "signed_by": "<owner>",
-     "limits": [{"scenario": "match_declared", "path": "warm", "metric": "latency_ms.p95", "max": 200.0}, ...]}
-
-    Each limit names a scenario, a path (cold|warm), a dotted metric in that
-    path's summaries, and at least one numeric bound (``max`` and/or ``min``).
+    ``metric`` is dotted into the path's summaries, e.g. ``latency_ms.p95``.
     """
     try:
         raw = path.read_bytes()
@@ -339,27 +299,30 @@ def load_thresholds(path: Path) -> dict[str, Any]:
     if not isinstance(limits, list) or not limits:
         raise ThresholdError("thresholds file must declare a non-empty 'limits' list")
     for index, limit in enumerate(limits):
-        where = f"limits[{index}]"
-        if not isinstance(limit, dict):
-            raise ThresholdError(f"{where} is not an object")
-        for key in ("scenario", "path", "metric"):
-            if not isinstance(limit.get(key), str) or not limit[key]:
-                raise ThresholdError(f"{where}.{key} must be a non-empty string")
-        if limit["path"] not in PATHS:
-            raise ThresholdError(f"{where}.path must be one of {PATHS}")
-        bounds = [b for b in ("max", "min") if b in limit]
-        if not bounds:
-            raise ThresholdError(f"{where} declares neither 'max' nor 'min'")
-        for bound in bounds:
-            value = limit[bound]
-            if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
-                raise ThresholdError(f"{where}.{bound} must be a finite number")
+        _validate_limit(f"limits[{index}]", limit)
     return {
         "path": str(path),
         "sha256": hashlib.sha256(raw).hexdigest(),
         "signed_by": doc["signed_by"],
         "limits": limits,
     }
+
+
+def _validate_limit(where: str, limit: Any) -> None:
+    if not isinstance(limit, dict):
+        raise ThresholdError(f"{where} is not an object")
+    for key in ("scenario", "path", "metric"):
+        if not isinstance(limit.get(key), str) or not limit[key]:
+            raise ThresholdError(f"{where}.{key} must be a non-empty string")
+    if limit["path"] not in PATHS:
+        raise ThresholdError(f"{where}.path must be one of {PATHS}")
+    bounds = [b for b in ("max", "min") if b in limit]
+    if not bounds:
+        raise ThresholdError(f"{where} declares neither 'max' nor 'min'")
+    for bound in bounds:
+        value = limit[bound]
+        if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+            raise ThresholdError(f"{where}.{bound} must be a finite number")
 
 
 def _metric_value(scenarios: dict[str, Any], limit: dict[str, Any]) -> float:
@@ -400,9 +363,6 @@ def evaluate_thresholds(scenarios: dict[str, Any], limits: list[dict[str, Any]])
     return breaches
 
 
-# ── Receipt ───────────────────────────────────────────────────────────────────
-
-
 def build_receipt(
     measurement: dict[str, Any],
     thresholds: dict[str, Any] | None,
@@ -430,13 +390,30 @@ def build_receipt(
     }
 
 
-# ── Measurement (live Neo4j) ──────────────────────────────────────────────────
-
-
 async def _clock_ms(call: Callable[[], Awaitable[Any]]) -> tuple[float, Any]:
     start = time.perf_counter_ns()
     result = await call()
     return (time.perf_counter_ns() - start) / 1e6, result
+
+
+async def _probe_neo4j(driver: Any, uri: str) -> dict[str, Any]:
+    """Neo4j version and edition; creates the per-domain database and requires it empty."""
+    components = await driver.execute_query(
+        "CALL dbms.components() YIELD name, versions, edition RETURN name, versions, edition", database="system"
+    )
+    kernel = next((c for c in components if c.get("name") == "Neo4j Kernel"), None)
+    if kernel is None or not kernel.get("versions"):
+        raise SetupError(f"Neo4j version could not be determined: {components!r}")
+    info = {"version": kernel["versions"][0], "edition": kernel.get("edition"), "uri_scheme": uri.split("://", 1)[0]}
+    if info["edition"] != "enterprise":
+        raise SetupError(f"Neo4j edition {info['edition']!r}: the engine's per-domain database needs enterprise")
+    await driver.execute_query(f"CREATE DATABASE `{DOMAIN_ID}` IF NOT EXISTS WAIT", database="system")
+    existing = await driver.execute_query("MATCH (n) RETURN count(n) AS n", database=DOMAIN_ID)
+    if existing[0]["n"] != 0:
+        raise SetupError(
+            f"database {DOMAIN_ID!r} holds {existing[0]['n']} nodes; the controlled dataset needs it empty"
+        )
+    return info
 
 
 async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> dict[str, Any]:
@@ -454,28 +431,7 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
 
     owned = False
     try:
-        components = await driver.execute_query(
-            "CALL dbms.components() YIELD name, versions, edition RETURN name, versions, edition", database="system"
-        )
-        kernel = next((c for c in components if c.get("name") == "Neo4j Kernel"), None)
-        if kernel is None or not kernel.get("versions"):
-            raise SetupError(f"Neo4j version could not be determined: {components!r}")
-        neo4j_info = {
-            "version": kernel["versions"][0],
-            "edition": kernel.get("edition"),
-            "uri_scheme": settings["uri"].split("://", 1)[0],
-        }
-        if neo4j_info["edition"] != "enterprise":
-            raise SetupError(
-                f"Neo4j edition {neo4j_info['edition']!r}: the engine routes to a per-domain database, which needs enterprise"
-            )
-        await driver.execute_query(f"CREATE DATABASE `{DOMAIN_ID}` IF NOT EXISTS WAIT", database="system")
-
-        existing = await driver.execute_query("MATCH (n) RETURN count(n) AS n", database=DOMAIN_ID)
-        if existing[0]["n"] != 0:
-            raise SetupError(
-                f"database {DOMAIN_ID!r} holds {existing[0]['n']} nodes; the controlled dataset needs it empty"
-            )
+        neo4j_info = await _probe_neo4j(driver, settings["uri"])
         owned = True
 
         loader = DomainPackLoader(config_path=str(PACK_ROOT))
@@ -562,6 +518,7 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
     def throughput(latencies: list[float]) -> list[float]:
         return [batch / (ms / 1000.0) for ms in latencies if ms > 0]
 
+    level, batch = args.confidence, len(sync_rows)
     return {
         "environment": {
             "hardware": collect_hardware(),
@@ -576,17 +533,8 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
                 "action": "engine.handlers.handle_match",
                 "payload": match_payload,
                 "paths": {
-                    "cold": {
-                        "warmup": 0,
-                        "samples": args.match_cold_samples,
-                        "preparation": "EngineState reset + db.clearQueryCaches() before each sample",
-                        "latency_ms": summarize(match_cold, level),
-                    },
-                    "warm": {
-                        "warmup": args.match_warmup,
-                        "samples": args.match_samples,
-                        "latency_ms": summarize(match_warm, level),
-                    },
+                    "cold": _path(0, match_cold, level, "EngineState reset + db.clearQueryCaches() before each sample"),
+                    "warm": _path(args.match_warmup, match_warm, level, "after an untimed warm-up"),
                 },
             },
             "sync_unwind_merge": {
@@ -594,24 +542,27 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
                 "entity_type": SYNC_ENTITY,
                 "batch_size": batch,
                 "paths": {
-                    "cold": {
-                        "warmup": 0,
-                        "samples": args.sync_cold_samples,
-                        "preparation": "the batch's nodes deleted (untimed) before each sample: every row is a create",
-                        "latency_ms": summarize(sync_cold, level),
-                        "throughput_eps": summarize(throughput(sync_cold), level),
-                    },
-                    "warm": {
-                        "warmup": args.sync_warmup,
-                        "samples": args.sync_samples,
-                        "preparation": "the batch's nodes already exist: every row merges onto an existing node",
-                        "latency_ms": summarize(sync_warm, level),
-                        "throughput_eps": summarize(throughput(sync_warm), level),
-                    },
+                    "cold": _path(0, sync_cold, level, "batch nodes deleted (untimed) first: every row creates", batch),
+                    "warm": _path(args.sync_warmup, sync_warm, level, "batch nodes exist: every row merges", batch),
                 },
             },
         },
     }
+
+
+def _path(
+    warmup: int, latencies: list[float], level: float, preparation: str, batch: int | None = None
+) -> dict[str, Any]:
+    """One measured path; with ``batch``, also entities per second per sample."""
+    entry: dict[str, Any] = {
+        "warmup": warmup,
+        "samples": len(latencies),
+        "preparation": preparation,
+        "latency_ms": summarize(latencies, level),
+    }
+    if batch is not None:
+        entry["throughput_eps"] = summarize([batch / (ms / 1000.0) for ms in latencies if ms > 0], level)
+    return entry
 
 
 def _method(args: argparse.Namespace) -> dict[str, Any]:
@@ -624,9 +575,6 @@ def _method(args: argparse.Namespace) -> dict[str, Any]:
         },
         "throughput": "batch_size / sample seconds, per sample",
     }
-
-
-# ── CLI ───────────────────────────────────────────────────────────────────────
 
 
 def _positive_int(text: str) -> int:
@@ -647,15 +595,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1] if __doc__ else None)
     parser.add_argument("--output", type=Path, required=True, help="where to write the JSON receipt")
     parser.add_argument("--thresholds", type=Path, help="owner-signed limits; without it the run only measures")
-    parser.add_argument("--candidates", type=_positive_int, default=200)
-    parser.add_argument("--top-n", type=_positive_int, default=25)
-    parser.add_argument("--sync-batch-size", type=_positive_int, default=1000)
-    parser.add_argument("--match-warmup", type=_positive_int, default=20)
-    parser.add_argument("--match-samples", type=_positive_int, default=400)
-    parser.add_argument("--match-cold-samples", type=_positive_int, default=80)
-    parser.add_argument("--sync-warmup", type=_positive_int, default=3)
-    parser.add_argument("--sync-samples", type=_positive_int, default=80)
-    parser.add_argument("--sync-cold-samples", type=_positive_int, default=80)
+    for flag, default in SIZE_DEFAULTS.items():
+        parser.add_argument(f"--{flag}", type=_positive_int, default=default)
     parser.add_argument("--confidence", type=_level, default=0.95)
     args = parser.parse_args(argv)
     if args.top_n > args.candidates:
@@ -666,10 +607,20 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 Measure = Callable[[argparse.Namespace, dict[str, Any]], Coroutine[Any, Any, dict[str, Any]]]
 
 
+def _confined(path: Path, flag: str) -> Path:
+    """``path`` resolved under the working directory; anything resolving outside it fails closed."""
+    base = Path.cwd().resolve()
+    resolved = (base / path).resolve()
+    if not resolved.is_relative_to(base):
+        raise SetupError(f"{flag} {path} resolves outside the working directory {base}")
+    return resolved
+
+
 def main(argv: Sequence[str] | None = None, measure: Measure | None = None) -> int:
     args = parse_args(argv)
     try:
-        thresholds = load_thresholds(args.thresholds) if args.thresholds is not None else None
+        output = _confined(args.output, "--output")
+        thresholds = load_thresholds(_confined(args.thresholds, "--thresholds")) if args.thresholds else None
         dataset = build_dataset(args.candidates, args.sync_batch_size)
         measurement = asyncio.run((measure or _measure_live)(args, dataset))
         breaches = evaluate_thresholds(measurement["scenarios"], thresholds["limits"]) if thresholds else []
@@ -681,10 +632,10 @@ def main(argv: Sequence[str] | None = None, measure: Measure | None = None) -> i
         return EXIT_SETUP
 
     receipt = build_receipt(measurement, thresholds, breaches, dt.datetime.now(dt.UTC).isoformat())
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
     sys.stdout.write(
-        json.dumps({"receipt": str(args.output), "mode": receipt["mode"], "verdict": receipt["verdict"]}) + "\n"
+        json.dumps({"receipt": str(output), "mode": receipt["mode"], "verdict": receipt["verdict"]}) + "\n"
     )
     for breach in breaches:
         sys.stderr.write(
