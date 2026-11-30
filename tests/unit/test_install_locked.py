@@ -61,13 +61,13 @@ case "$1" in
       ensurepip) touch "$ENV/pip-present" ;;
       pip)
         [[ -f "$ENV/pip-present" ]] || { echo "No module named pip" >&2; exit 1; }
-        [[ "$3" == install ]] && touch "$ENV/uv-installed"
+        [[ "$3" != install ]] || touch "$ENV/uv-installed"
         ;;
       uv)
         [[ -f "$ENV/uv-installed" ]] || { echo "No module named uv" >&2; exit 1; }
         case "$3" in
           python) [[ -z "${FIND_FAILS:-}" ]] || { echo "No interpreter found" >&2; exit 2; }; echo "$PINNED_PYTHON" ;;
-          venv) rm -f "$ENV/uv-installed"; touch "$ENV/pip-present"; echo "$PIN" > "$ENV/version" ;;
+          venv) rm -f "$ENV/uv-installed" "$ENV/pip-present"; echo "$PIN" > "$ENV/version" ;;
           sync) [[ "$(cat "$ENV/version")" == "$PIN" ]] || { rm -f "$ENV/uv-installed" "$ENV/pip-present"; echo "$PIN" > "$ENV/version"; } ;;
         esac
         ;;
@@ -130,12 +130,13 @@ def test_wrong_minor_venv_is_recreated_with_the_pin_before_sync(tmp_path: Path) 
     assert "runs Python 3.13, outside the project's requires-python" in result.stderr
     find = _index(calls, "-m uv python find --project")
     assert "--system" in calls[find]
-    recreate = _index(calls, "-m uv venv --clear --seed --python")
+    recreate = _index(calls, "-m uv venv --clear --python")
+    assert "--seed" not in calls[recreate], "pip comes from ensurepip, not an unpinned seed download"
     sync = _index(calls, "-m uv sync")
     reinstall = [i for i, c in enumerate(calls) if c.startswith("-m pip install") and "--require-hashes" in c]
     assert find < recreate < sync
     assert len(reinstall) == 2, "uv is installed once up front and once into the recreated environment"
-    assert recreate < reinstall[1] < sync
+    assert recreate < _index(calls[recreate:], "-m ensurepip") + recreate < reinstall[1] < sync
     # The uv later steps run survives the sync.
     assert (tmp_path / "venv" / "uv-installed").exists()
 
@@ -144,7 +145,7 @@ def test_pinned_minor_venv_is_left_alone(tmp_path: Path) -> None:
     result, calls = _run(tmp_path, PIN)
 
     assert result.returncode == 0, result.stderr
-    assert not any(c.startswith(("-m uv python find", "-m uv venv")) for c in calls)
+    assert not any(c.startswith(("-m uv python find", "-m uv venv", "-m ensurepip")) for c in calls)
     assert sum(c.startswith("-m pip install") for c in calls) == 1
     assert (tmp_path / "venv" / "uv-installed").exists()
 
@@ -179,3 +180,33 @@ def test_satisfying_venv_needs_no_interpreter_discovery(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert not any(c.startswith("-m uv python find") for c in calls)
     assert any(c.startswith("-m uv sync") for c in calls)
+
+
+def test_unusable_venv_interpreter_is_rebuilt_not_fatal(tmp_path: Path) -> None:
+    """A rebuild interrupted earlier can leave pyvenv.cfg beside an interpreter that cannot run."""
+    env_dir = tmp_path / "venv"
+    _executable(env_dir / "bin" / "python", _VENV_PYTHON)
+    _executable(tmp_path / "pinned" / "bin" / "python", _PINNED_PYTHON)
+    (env_dir / "pyvenv.cfg").write_text("home = /stub\n", encoding="utf-8")
+    (env_dir / "pip-present").touch()
+    (env_dir / "version").write_text("3.12\n", encoding="utf-8")
+    broken = tmp_path / "broken-env"
+    _executable(broken / "bin" / "python", "#!/usr/bin/env bash\nexit 127\n")
+    (broken / "pyvenv.cfg").write_text("home = /stub\n", encoding="utf-8")
+    bash = shutil.which("bash")
+    assert bash
+    environ = {
+        **os.environ,
+        "PIN": PIN,
+        "PINNED_PYTHON": str(tmp_path / "pinned" / "bin" / "python"),
+        "PYTHON": str(env_dir / "bin" / "python"),
+        "UV_PROJECT_ENVIRONMENT": str(broken),
+    }
+    result = subprocess.run(  # noqa: S603 - fixed script path, test-owned stubs
+        [bash, str(SCRIPT), "tools"], env=environ, capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "runs Python unusable" in result.stderr
+    calls = (env_dir / "calls.log").read_text(encoding="utf-8").splitlines()
+    assert _index(calls, "-m uv venv --clear --python") < _index(calls, "-m uv sync")

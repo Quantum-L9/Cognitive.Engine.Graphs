@@ -80,9 +80,11 @@ export UV_PYTHON_DOWNLOADS=never
 # --system so the wrong environment itself is not the answer), then put uv back
 # into it. An environment that satisfies the pin is left alone, and discovery
 # never runs for it. The check uses the specifier code pip vendors ("$PYTHON"
-# has pip above); if it cannot run, the environment counts as not satisfying.
+# has pip above); if it cannot run, or the environment's interpreter cannot (a
+# rebuild interrupted earlier), the environment counts as not satisfying. pip
+# comes back from the new interpreter's own ensurepip, not a download.
 if [[ -f "$UV_PROJECT_ENVIRONMENT/pyvenv.cfg" ]]; then
-  have="$("$UV_PROJECT_ENVIRONMENT/bin/python" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])')"
+  have="$("$UV_PROJECT_ENVIRONMENT/bin/python" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null)" || have=unusable
   satisfies='import sys, tomllib
 from pip._vendor.packaging.specifiers import SpecifierSet
 with open(sys.argv[1], "rb") as f:
@@ -91,8 +93,9 @@ sys.exit(0 if sys.argv[2] in SpecifierSet(spec) else 1)'
   if ! "$PYTHON" -c "$satisfies" "$ROOT/pyproject.toml" "$have" 2>/dev/null; then
     pinned="$("$PYTHON" -m uv python find --project "$ROOT" --system)"
     echo "install_locked: $UV_PROJECT_ENVIRONMENT runs Python $have, outside the project's requires-python: recreating it with $pinned" >&2
-    "$PYTHON" -m uv venv --clear --seed --python "$pinned" "$UV_PROJECT_ENVIRONMENT"
+    "$PYTHON" -m uv venv --clear --python "$pinned" "$UV_PROJECT_ENVIRONMENT"
     if ! "$PYTHON" -m uv --version >/dev/null 2>&1; then
+      "$PYTHON" -m ensurepip --default-pip >/dev/null
       "$PYTHON" -m pip install --disable-pip-version-check --quiet --no-deps --require-hashes -r "$ROOT/tools/deps/uv-bootstrap.txt"
     fi
   fi
