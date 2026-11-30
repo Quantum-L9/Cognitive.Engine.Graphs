@@ -83,10 +83,8 @@ class ThresholdError(SetupError):
 
 def nearest_rank(ordered: Sequence[float], q: float) -> float:
     """Nearest-rank q-quantile of ascending ``ordered`` (rank ceil(q*n), 1-indexed)."""
-    if not ordered:
-        raise ValueError("nearest_rank of an empty sample")
-    if not 0.0 < q <= 1.0:
-        raise ValueError(f"quantile {q} outside (0, 1]")
+    if not ordered or not 0.0 < q <= 1.0:
+        raise ValueError(f"nearest_rank needs a sample and q in (0, 1]; got n={len(ordered)}, q={q}")
     rank = max(1, math.ceil(q * len(ordered)))
     return float(ordered[rank - 1])
 
@@ -295,20 +293,14 @@ def _validate_limit(where: str, limit: Any) -> None:
 
 
 def _metric_value(scenarios: dict[str, Any], limit: dict[str, Any]) -> float:
-    node: Any = scenarios.get(limit["scenario"])
-    if node is None:
-        raise ThresholdError(f"limit names unknown scenario {limit['scenario']!r}")
-    node = node.get("paths", {}).get(limit["path"])
-    if node is None:
-        raise ThresholdError(f"scenario {limit['scenario']!r} has no path {limit['path']!r}")
+    where = f"{limit['scenario']}/{limit['path']} {limit['metric']!r}"
+    node: Any = scenarios.get(limit["scenario"], {}).get("paths", {}).get(limit["path"])
     for part in limit["metric"].split("."):
         if not isinstance(node, dict) or part not in node:
-            raise ThresholdError(
-                f"limit names unknown metric {limit['metric']!r} on {limit['scenario']}/{limit['path']}"
-            )
+            raise ThresholdError(f"limit names a statistic the receipt does not hold: {where}")
         node = node[part]
     if isinstance(node, bool) or not isinstance(node, int | float):
-        raise ThresholdError(f"metric {limit['metric']!r} on {limit['scenario']}/{limit['path']} is not a number")
+        raise ThresholdError(f"limit names a statistic that is not a number: {where}")
     return float(node)
 
 

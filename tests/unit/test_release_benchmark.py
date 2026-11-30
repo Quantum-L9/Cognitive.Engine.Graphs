@@ -157,9 +157,7 @@ P95_MAX = {"scenario": "match_declared", "path": "warm", "metric": "latency_ms.p
 
 def test_load_thresholds_records_digest_and_signer(tmp_path: Path) -> None:
     loaded = rb.load_thresholds(_thresholds(tmp_path, [P95_MAX]))
-    assert loaded["signed_by"] == "ceg-eval-owner"
-    assert len(loaded["sha256"]) == 64
-    assert loaded["limits"] == [P95_MAX]
+    assert (loaded["signed_by"], len(loaded["sha256"]), loaded["limits"]) == ("ceg-eval-owner", 64, [P95_MAX])
 
 
 @pytest.mark.parametrize(
@@ -325,32 +323,42 @@ def test_unwritable_receipt_is_a_setup_error_not_a_breach(tmp_path: Path) -> Non
 
 
 class _LeaseDriver:
-    def __init__(self, lease_taken: bool, nodes: int) -> None:  # nodes < 0: the empty check itself fails
-        self.lease_taken, self.nodes, self.calls = lease_taken, nodes, []
+    # Lease nodes by run_id; mode: held | commit_then_fail | dirty (3 nodes) | check_fails | ok
+
+    def __init__(self, mode: str) -> None:
+        self.mode, self.leases = mode, {"other-run"} if mode == "held" else set()
 
     async def execute_query(self, cypher: str, parameters: Any = None, database: Any = None) -> list[dict[str, int]]:
-        self.calls.append(cypher)
-        if cypher == rb.LEASE_CREATE and self.lease_taken:
-            raise RuntimeError("ConstraintValidationFailed")
-        if "count(n)" in cypher and self.nodes < 0:
-            raise ConnectionError("bolt reset")
-        return [{"n": self.nodes}] if "count(n)" in cypher else []
+        run_id = (parameters or {}).get("run_id")
+        if cypher == rb.LEASE_CREATE:
+            if self.leases:
+                raise RuntimeError("ConstraintValidationFailed")
+            self.leases.add(run_id)
+            if self.mode == "commit_then_fail":
+                raise ConnectionError("connection reset after commit")
+        elif cypher == rb.LEASE_RELEASE:
+            self.leases.discard(run_id)
+        elif "count(n)" in cypher:
+            if self.mode == "check_fails":
+                raise ConnectionError("bolt reset")
+            return [{"n": 3 if self.mode == "dirty" else 0}]
+        return []
 
 
 @pytest.mark.parametrize(
-    ("lease_taken", "nodes", "error", "released"),
+    ("mode", "error", "leases_after"),
     [
-        (True, 0, rb.SetupError, True),
-        (False, 3, rb.SetupError, True),
-        (False, -1, ConnectionError, True),
-        (False, 0, None, False),
+        ("held", rb.SetupError, {"other-run"}),  # a competing run's lease survives our refusal
+        ("commit_then_fail", rb.SetupError, set()),  # our committed lease is dropped before refusing
+        ("dirty", rb.SetupError, set()),
+        ("check_fails", ConnectionError, set()),
+        ("ok", None, {"run-1"}),  # acquired and held
     ],
 )
-def test_lease_is_exclusive_and_refusals_release_what_they_took(
-    lease_taken: bool, nodes: int, error: type[Exception] | None, released: bool
+def test_lease_is_exclusive_and_refusals_release_only_their_own(
+    mode: str, error: type[Exception] | None, leases_after: set[str]
 ) -> None:
-    # held elsewhere (our own run_id is still released, in case it committed) / not empty / check fails / acquired
-    driver = _LeaseDriver(lease_taken, nodes)
+    driver = _LeaseDriver(mode)
     with pytest.raises(error) if error else contextlib.nullcontext():
         asyncio.run(rb._acquire_lease(driver, "run-1"))
-    assert (rb.LEASE_CREATE in driver.calls, rb.LEASE_RELEASE in driver.calls) == (True, released)
+    assert driver.leases == leases_after
