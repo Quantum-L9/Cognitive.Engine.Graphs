@@ -317,10 +317,12 @@ def _resolve_trace_id(request: ExecuteRequest, headers: Mapping[str, str] | None
 def _header_safe(value: str) -> bool:
     """True when ``value`` can be sent verbatim as an HTTP header value.
 
-    Printable ASCII only: a body ``trace_id`` is caller text, and a non-Latin-1
-    or control character would fail response encoding or split the header.
+    Printable ASCII only, with no leading or trailing whitespace: a body
+    ``trace_id`` is caller text, and a non-Latin-1 or control character would
+    fail response encoding or split the header, while h11 refuses a field value
+    with surrounding whitespace at serialization, after the action has run.
     """
-    return all(" " <= ch <= "~" for ch in value)
+    return value == value.strip() and all(" " <= ch <= "~" for ch in value)
 
 
 async def _execute_route(

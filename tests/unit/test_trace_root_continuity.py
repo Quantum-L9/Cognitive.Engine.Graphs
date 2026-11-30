@@ -250,7 +250,7 @@ def test_flag_off_error_response_has_no_trace_header(
     assert "X-Trace-ID" not in response.headers
 
 
-@pytest.mark.parametrize("body_trace", ["trace-東京", "trace-\r\nX-Injected: 1"])
+@pytest.mark.parametrize("body_trace", ["trace-東京", "trace-\r\nX-Injected: 1", " trace-padded", "trace-padded "])
 def test_body_trace_that_is_not_a_header_value_is_not_echoed(
     client: TestClient, hook: _RecordingHook, body_trace: str
 ) -> None:
