@@ -3049,15 +3049,18 @@ the row's `line_provenance`. On, per row:
   stored. On the first write under the flag an absent `sync_version_observed`
   is seeded from the legacy shared `sync_version` (the previous single writer
   was the system of record); `sync_version_enriched` starts absent (never
-  stale). Pending master decision (CTO recommendation).
+  stale) (master decision A1.1 (3)). Rows apply in batch position: two rows
+  for one node id in a batch are two sequential writes, the later judged
+  against what the earlier stored.
 * **Admission.** A malformed row is refused whole (nothing written) and the
   other rows proceed: `line_provenance_absent`, `line_provenance_invalid`,
   `line_provenance_mismatch`, `item_provenance_absent`, `line_id_absent`,
   `node_provenance_not_observed` (and the A1 reasons below). An enriched row
   that sends any `X_provenance: observed` is refused `line_provenance_mismatch`:
-  only the system of record asserts an observed value (pending master
-  decision). A non-`UNWINDMERGE` endpoint declaring the marker is an admission
-  defect.
+  only the system of record asserts an observed value (master decision A1.1
+  (2)). Admission runs before the D-13 ref-namespace check, which then sees
+  only admitted rows. A non-`UNWINDMERGE` endpoint declaring the marker is an
+  admission defect.
 * **Writer attestation (A1, Gate DG2 = C).** Gate keeps the payload opaque and
   attests the caller only through the re-signed packet's
   `provenance.original_source_node`. The chassis binds that node from the
@@ -3081,18 +3084,38 @@ Off: today's Cypher, byte for byte. That restores today's statements, not the
 state they expect, so turning the flag off after writers have used it is **not
 a safe in-place rollback**: the shared `sync_version` stopped advancing (the
 legacy guard reads it), and today's delete removes every keyed line absent from
-a list, including the other writer's. Supported procedure: pause both writers;
-pause the enrichment writer for good (its lines would be deleted by the next
-observed list); only then turn the flag off and resume the system of record.
-Re-enabling later starts each writer's version from its next write.
+a list, including the other writer's. Supported procedure, in order:
+
+1. Pause both writers.
+2. Stop every producer sending `line_provenance` (and item `provenance` that
+   only the flag gives meaning to), and publish a legacy-compatible pack that
+   no longer declares the `line_provenance` marker: with the flag off a pack
+   declaring it is refused at admission (`provenance_defects`), so turning the
+   flag off first would withhold the pack.
+3. Keep the enrichment writer paused for good: today's delete removes every
+   keyed line absent from an observed list, so its lines would be deleted by
+   the next observed list.
+4. Turn the flag off and resume the system of record.
+
+Re-enabling after writes made with the flag off is **not supported as is**:
+the per-writer watermarks do not reset. `sync_version_observed` keeps its value
+from before the rollback while the legacy writes advanced only the shared
+`sync_version`, and the first-activation seed applies only while
+`sync_version_observed` is absent; `sync_version_enriched` likewise keeps its
+old value. Before re-enabling, reconcile both on every affected node against
+the writers' authoritative sequences (at least `sync_version_observed` set to
+the shared `sync_version` the legacy writes reached, and
+`sync_version_enriched` to the enrichment writer's last applied sequence or
+removed), with both writers paused.
 Activation: the observed watermark is the stored `sync_version_observed`, else
 the legacy shared `sync_version`, so a delayed pre-activation observed snapshot
 is stale; the enriched writer starts with no version. Set
 `SYNC_WRITER_NODE_PROVENANCE` before turning the flag on.
 `sync_writer_scoped_line_delete_enabled` also requires
 `ingress_packet_audit_enabled`: the writer node is read from the verified
-ingress packet only the packet-aware wrapper receives. Tests:
-`tests/unit/test_sync_writer_scoped_delete.py`,
+ingress packet only the packet-aware wrapper receives. Tests (land
+in the stacked PRs on this one: #606 for the unit suite, #607 for the
+witnesses): `tests/unit/test_sync_writer_scoped_delete.py`,
 `tests/integration/test_two_writer_lines.py` (W1-W6, W5 concurrent).
 
 ## 39a. Confidence flag is always a list (SCR-13 / L10, 2026-11-27)
