@@ -34,7 +34,9 @@ import os
 import platform
 import subprocess
 import sys
+import tempfile
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from pathlib import Path
 from typing import Any
@@ -53,6 +55,9 @@ SYNC_ENTITY = "orbital-depots"
 
 PERCENTILES: tuple[tuple[str, float], ...] = (("p50", 0.50), ("p95", 0.95), ("p99", 0.99))
 PATHS = ("cold", "warm")
+MATCH_TOP_N_MAX = 1000  # handle_match clamps top_n to this (engine/handlers.py)
+LEASE_CREATE = "CREATE (:ReleaseBenchmarkLease {key: 'lease', run_id: $run_id})"
+LEASE_RELEASE = "MATCH (l:ReleaseBenchmarkLease {run_id: $run_id}) DELETE l"
 # Cold p95 needs n >= 72 for a 95% upper bound; warm p99 needs n >= 368.
 SIZE_DEFAULTS = {
     "candidates": 200,
@@ -66,9 +71,7 @@ SIZE_DEFAULTS = {
     "sync-cold-samples": 80,
 }
 
-EXIT_OK = 0
-EXIT_BREACH = 1
-EXIT_SETUP = 2
+EXIT_OK, EXIT_BREACH, EXIT_SETUP = 0, 1, 2
 
 
 class SetupError(Exception):
@@ -91,10 +94,8 @@ def nearest_rank(ordered: Sequence[float], q: float) -> float:
 
 def binomial_cdf(k: int, n: int, q: float) -> float:
     """P(B <= k) for B ~ Binomial(n, q), summed in log space so large n does not overflow."""
-    if k < 0:
-        return 0.0
-    if k >= n:
-        return 1.0
+    if k < 0 or k >= n:
+        return 0.0 if k < 0 else 1.0
     log_q, log_1q = math.log(q), math.log1p(-q)
     log_n = math.lgamma(n + 1)
     terms = (log_n - math.lgamma(i + 1) - math.lgamma(n - i + 1) + i * log_q + (n - i) * log_1q for i in range(k + 1))
@@ -140,12 +141,8 @@ def summarize(values: Sequence[float], level: float) -> dict[str, Any]:
     if not values:
         raise SetupError("a measured path produced no samples")
     ordered = sorted(float(v) for v in values)
-    summary: dict[str, Any] = {
-        "n": len(ordered),
-        "min": ordered[0],
-        "max": ordered[-1],
-        "mean": math.fsum(ordered) / len(ordered),
-    }
+    n = len(ordered)
+    summary: dict[str, Any] = {"n": n, "min": ordered[0], "max": ordered[-1], "mean": math.fsum(ordered) / n}
     for name, q in PERCENTILES:
         summary[name] = nearest_rank(ordered, q)
     summary["ci"] = {name: quantile_ci(ordered, q, level) for name, q in PERCENTILES}
@@ -184,23 +181,11 @@ def build_dataset(candidates: int, sync_batch_size: int, pack_dir: Path = PACK_R
     match_rows = depot_rows("relbench-match", candidates)
     sync_rows = depot_rows("relbench-sync", sync_batch_size)
     pack_sha = pack_digest(pack_dir)
-    canonical = json.dumps(
-        {"generator": GENERATOR_VERSION, "pack_sha256": pack_sha, "match": match_rows, "sync": sync_rows},
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return {
-        "match_rows": match_rows,
-        "sync_rows": sync_rows,
-        "meta": {
-            "generator": GENERATOR_VERSION,
-            "domain_pack": DOMAIN_ID,
-            "domain_pack_sha256": pack_sha,
-            "match_candidates": candidates,
-            "sync_batch_size": sync_batch_size,
-            "revision": hashlib.sha256(canonical.encode()).hexdigest(),
-        },
-    }
+    content = {"generator": GENERATOR_VERSION, "pack_sha256": pack_sha, "match": match_rows, "sync": sync_rows}
+    revision = hashlib.sha256(json.dumps(content, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    meta: dict[str, Any] = {"generator": GENERATOR_VERSION, "domain_pack": DOMAIN_ID, "domain_pack_sha256": pack_sha}
+    meta |= {"match_candidates": candidates, "sync_batch_size": sync_batch_size, "revision": revision}
+    return {"match_rows": match_rows, "sync_rows": sync_rows, "meta": meta}
 
 
 def _cpu_model() -> str | None:
@@ -266,11 +251,8 @@ def neo4j_settings(environ: dict[str, str] | None = None) -> dict[str, str]:
     missing = [name for name in ("NEO4J_URI", "NEO4J_PASSWORD") if not env.get(name)]
     if missing:
         raise SetupError(f"required environment variable(s) unset: {', '.join(missing)}")
-    return {
-        "uri": env["NEO4J_URI"],
-        "username": env.get("NEO4J_USERNAME") or "neo4j",
-        "password": env["NEO4J_PASSWORD"],
-    }
+    username = env.get("NEO4J_USERNAME") or "neo4j"
+    return {"uri": env["NEO4J_URI"], "username": username, "password": env["NEO4J_PASSWORD"]}
 
 
 def load_thresholds(path: Path) -> dict[str, Any]:
@@ -292,12 +274,8 @@ def load_thresholds(path: Path) -> dict[str, Any]:
         raise ThresholdError("thresholds file must declare a non-empty 'limits' list")
     for index, limit in enumerate(limits):
         _validate_limit(f"limits[{index}]", limit)
-    return {
-        "path": str(path),
-        "sha256": hashlib.sha256(raw).hexdigest(),
-        "signed_by": doc["signed_by"],
-        "limits": limits,
-    }
+    sha256 = hashlib.sha256(raw).hexdigest()
+    return {"path": str(path), "sha256": sha256, "signed_by": doc["signed_by"], "limits": limits}
 
 
 def _validate_limit(where: str, limit: Any) -> None:
@@ -342,16 +320,8 @@ def evaluate_thresholds(scenarios: dict[str, Any], limits: list[dict[str, Any]])
         observed = _metric_value(scenarios, limit)
         for bound, breached in (("max", lambda o, b: o > b), ("min", lambda o, b: o < b)):
             if bound in limit and breached(observed, float(limit[bound])):
-                breaches.append(
-                    {
-                        "scenario": limit["scenario"],
-                        "path": limit["path"],
-                        "metric": limit["metric"],
-                        "bound": bound,
-                        "limit": float(limit[bound]),
-                        "observed": observed,
-                    }
-                )
+                where = {key: limit[key] for key in ("scenario", "path", "metric")}
+                breaches.append({**where, "bound": bound, "limit": float(limit[bound]), "observed": observed})
     return breaches
 
 
@@ -388,8 +358,8 @@ async def _clock_ms(call: Callable[[], Awaitable[Any]]) -> tuple[float, Any]:
     return (time.perf_counter_ns() - start) / 1e6, result
 
 
-async def _probe_neo4j(driver: Any, uri: str) -> dict[str, Any]:
-    """Neo4j version and edition; creates the per-domain database and requires it empty."""
+async def _probe_neo4j(driver: Any, uri: str, run_id: str) -> dict[str, Any]:
+    """Neo4j version, edition and resources; then the lease on an empty per-domain database."""
     components = await driver.execute_query(
         "CALL dbms.components() YIELD name, versions, edition RETURN name, versions, edition", database="system"
     )
@@ -399,12 +369,6 @@ async def _probe_neo4j(driver: Any, uri: str) -> dict[str, Any]:
     info = {"version": kernel["versions"][0], "edition": kernel.get("edition"), "uri_scheme": uri.split("://", 1)[0]}
     if info["edition"] != "enterprise":
         raise SetupError(f"Neo4j edition {info['edition']!r}: the engine's per-domain database needs enterprise")
-    await driver.execute_query(f"CREATE DATABASE `{DOMAIN_ID}` IF NOT EXISTS WAIT", database="system")
-    existing = await driver.execute_query("MATCH (n) RETURN count(n) AS n", database=DOMAIN_ID)
-    if existing[0]["n"] != 0:
-        raise SetupError(
-            f"database {DOMAIN_ID!r} holds {existing[0]['n']} nodes; the controlled dataset needs it empty"
-        )
     jmx = await driver.execute_query(
         "CALL dbms.queryJmx('java.lang:type=OperatingSystem') YIELD attributes "
         "RETURN attributes.AvailableProcessors.value AS cpus, attributes.TotalMemorySize.value AS memory",
@@ -420,7 +384,28 @@ async def _probe_neo4j(driver: Any, uri: str) -> dict[str, Any]:
     }
     if info["server"]["available_processors"] is None or info["server"]["memory_bytes"] is None:
         raise SetupError(f"Neo4j server resources could not be determined: {jmx!r}")
+    await _acquire_lease(driver, run_id)
     return info
+
+
+async def _acquire_lease(driver: Any, run_id: str) -> None:
+    """One run at a time: a uniquely constrained lease node, taken before the empty check, released at teardown."""
+    await driver.execute_query(f"CREATE DATABASE `{DOMAIN_ID}` IF NOT EXISTS WAIT", database="system")
+    await driver.execute_query(
+        "CREATE CONSTRAINT relbench_lease IF NOT EXISTS FOR (l:ReleaseBenchmarkLease) REQUIRE l.key IS UNIQUE",
+        database=DOMAIN_ID,
+    )
+    try:
+        await driver.execute_query(LEASE_CREATE, parameters={"run_id": run_id}, database=DOMAIN_ID)
+    except Exception as exc:
+        msg = f"another run holds the benchmark lease in {DOMAIN_ID!r} (a killed run leaves it; delete it by hand)"
+        raise SetupError(msg) from exc
+    rows = await driver.execute_query(
+        "MATCH (n) WHERE NOT n:ReleaseBenchmarkLease RETURN count(n) AS n", database=DOMAIN_ID
+    )
+    if rows[0]["n"] != 0:
+        await driver.execute_query(LEASE_RELEASE, parameters={"run_id": run_id}, database=DOMAIN_ID)
+        raise SetupError(f"database {DOMAIN_ID!r} holds {rows[0]['n']} nodes; the controlled dataset needs it empty")
 
 
 async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> dict[str, Any]:
@@ -436,9 +421,10 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
     except Exception as exc:
         raise SetupError(f"Neo4j unreachable: {type(exc).__name__}: {exc}") from exc
 
-    owned = False
+    owned, run_id = False, uuid.uuid4().hex
     try:
-        neo4j_info = await _probe_neo4j(driver, settings["uri"])
+        neo4j_info = await _probe_neo4j(driver, settings["uri"], run_id)
+        owned = True  # the lease is held and the database was empty: relbench- nodes are this run's
 
         loader = DomainPackLoader(config_path=str(PACK_ROOT))
 
@@ -463,7 +449,6 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
                 database=DOMAIN_ID,
             )
 
-        owned = True  # nothing is written before this point
         # ── sync_unwind_merge ──
         sync_rows = dataset["sync_rows"]
 
@@ -510,8 +495,9 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
         match_warm = [await match_once() for _ in range(args.match_samples)]
     finally:
         try:
-            if owned:  # only this run's nodes: a concurrent writer's data is never touched
+            if owned:  # only this run's nodes, then its lease
                 await delete("relbench-")
+                await driver.execute_query(LEASE_RELEASE, parameters={"run_id": run_id}, database=DOMAIN_ID)
         finally:
             get_state().reset()
             await driver.close()
@@ -552,12 +538,8 @@ def _path(
     warmup: int, latencies: list[float], level: float, preparation: str, batch: int | None = None
 ) -> dict[str, Any]:
     """One measured path; with ``batch``, also entities per second per sample."""
-    entry: dict[str, Any] = {
-        "warmup": warmup,
-        "samples": len(latencies),
-        "preparation": preparation,
-        "latency_ms": summarize(latencies, level),
-    }
+    entry: dict[str, Any] = {"warmup": warmup, "samples": len(latencies), "preparation": preparation}
+    entry["latency_ms"] = summarize(latencies, level)
     if batch is not None:
         entry["throughput_eps"] = summarize([batch / (ms / 1000.0) for ms in latencies if ms > 0], level)
     return entry
@@ -597,6 +579,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.top_n > args.candidates:
         parser.error("--top-n cannot exceed --candidates: a full page is how a sample proves it did the work")
+    if args.top_n > MATCH_TOP_N_MAX:
+        parser.error(f"--top-n cannot exceed {MATCH_TOP_N_MAX}: handle_match clamps the page to it")
     return args
 
 
@@ -628,14 +612,19 @@ def main(argv: Sequence[str] | None = None, measure: Measure | None = None) -> i
         return EXIT_SETUP
 
     receipt = build_receipt(measurement, thresholds, breaches, dt.datetime.now(dt.UTC).isoformat())
-    partial = output.with_name(output.name + ".partial")
-    try:  # written whole then renamed: a failed write leaves no receipt and is a setup error, never a breach
+    partial: Path | None = None
+    try:  # a fresh exclusive temp file, renamed whole: a failed write leaves no receipt and exits 2, never 1
         output.parent.mkdir(parents=True, exist_ok=True)
-        partial.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+        fd, name = tempfile.mkstemp(dir=output.parent, prefix=f".{output.name}.", suffix=".partial")
+        partial = Path(name)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+        partial.chmod(0o644)
         partial.replace(output)
     except OSError as exc:
         with contextlib.suppress(OSError):
-            partial.unlink(missing_ok=True)
+            if partial is not None:
+                partial.unlink(missing_ok=True)
         sys.stderr.write(f"release_benchmark: setup error: receipt not written: {exc}\n")
         return EXIT_SETUP
     sys.stdout.write(

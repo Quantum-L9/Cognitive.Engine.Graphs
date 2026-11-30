@@ -20,6 +20,8 @@ runner itself against a real Neo4j, not here.
 from __future__ import annotations
 
 import argparse
+import asyncio
+import contextlib
 import json
 import math
 import sys
@@ -103,9 +105,6 @@ def test_summarize_shape() -> None:
     assert (summary["n"], summary["min"], summary["max"], summary["mean"]) == (4, 1.0, 4.0, 2.5)
     assert summary["p50"] == 2.0
     assert set(summary["ci"]) == {"p50", "p95", "p99"}
-
-
-def test_summarize_of_nothing_fails_closed() -> None:
     with pytest.raises(rb.SetupError):
         rb.summarize([], 0.95)
 
@@ -143,13 +142,10 @@ def test_neo4j_settings_require_uri_and_password() -> None:
     assert (ci["provider"], ci["run_id"], ci["sha"], ci["workflow"]) == ("github-actions", "42", "abc", None)
 
 
-def test_hardware_unknown_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_unknown_hardware_or_engine_commit_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rb.os, "cpu_count", lambda: None)
     with pytest.raises(rb.SetupError, match="logical_cores"):
         rb.collect_hardware()
-
-
-def test_engine_revision_outside_git_fails_closed(tmp_path: Path) -> None:
     with pytest.raises(rb.SetupError):
         rb.engine_revision(tmp_path)
 
@@ -285,19 +281,14 @@ def test_enforce_mode_exit_code_and_verdict(tmp_path: Path, warm_ms: float, code
     assert [b["observed"] for b in receipt["breaches"]] == ([500.0] if verdict == "breach" else [])
 
 
-def test_bad_thresholds_fail_before_measuring_and_write_no_receipt(tmp_path: Path) -> None:
-    calls: list[int] = []
-    bad = _thresholds(tmp_path, [{**P95_MAX, "path": "x"}])
-    assert rb.main(_argv(tmp_path, "--thresholds", str(bad)), measure=_fake_measure(5.0, calls)) == rb.EXIT_SETUP
-    assert calls == []
-    assert not (tmp_path / "out" / "receipt.json").exists()
-
-
-def test_unresolvable_limit_after_measuring_writes_no_receipt(tmp_path: Path) -> None:
-    limits = [{**P95_MAX, "scenario": "absent"}]
-    code = rb.main(_argv(tmp_path, "--thresholds", str(_thresholds(tmp_path, limits))), measure=_fake_measure(5.0))
-    assert code == rb.EXIT_SETUP
-    assert not (tmp_path / "out" / "receipt.json").exists()
+@pytest.mark.parametrize(("bad", "measured"), [({"path": "x"}, []), ({"scenario": "absent"}, [1])])
+def test_bad_or_unresolvable_limits_exit_two_with_no_receipt(
+    tmp_path: Path, bad: dict[str, str], measured: list[int]
+) -> None:
+    calls: list[int] = []  # malformed: refused before measuring; unresolvable: refused after
+    argv = _argv(tmp_path, "--thresholds", str(_thresholds(tmp_path, [{**P95_MAX, **bad}])))
+    assert rb.main(argv, measure=_fake_measure(5.0, calls)) == rb.EXIT_SETUP
+    assert (calls, (tmp_path / "out" / "receipt.json").exists()) == (measured, False)
 
 
 @pytest.mark.parametrize("error", [rb.SetupError("database not empty"), RuntimeError("bolt reset")])
@@ -316,8 +307,9 @@ def test_live_path_without_neo4j_environment_fails_closed(tmp_path: Path, monkey
     assert not (tmp_path / "out" / "receipt.json").exists()
 
 
-def test_top_n_beyond_candidates_is_rejected(tmp_path: Path) -> None:
-    argv = ["--output", str(tmp_path / "r.json"), "--candidates", "10", "--top-n", "25"]
+@pytest.mark.parametrize(("candidates", "top_n"), [("10", "25"), ("2000", "1001")])
+def test_top_n_beyond_candidates_or_the_handler_cap_is_rejected(tmp_path: Path, candidates: str, top_n: str) -> None:
+    argv = ["--output", str(tmp_path / "r.json"), "--candidates", candidates, "--top-n", top_n]
     with pytest.raises(SystemExit):
         rb.parse_args(argv)
 
@@ -333,3 +325,27 @@ def test_paths_outside_the_working_directory_fail_closed(tmp_path: Path, flag: s
 def test_unwritable_receipt_is_a_setup_error_not_a_breach(tmp_path: Path) -> None:
     (tmp_path / "out").write_text("a file where the receipt directory should be")
     assert rb.main(_argv(tmp_path), measure=_fake_measure(5.0)) == rb.EXIT_SETUP
+
+
+class _LeaseDriver:
+    def __init__(self, lease_taken: bool, nodes: int) -> None:
+        self.lease_taken, self.nodes, self.calls = lease_taken, nodes, []
+
+    async def execute_query(self, cypher: str, parameters: Any = None, database: Any = None) -> list[dict[str, int]]:
+        self.calls.append(cypher)
+        if cypher == rb.LEASE_CREATE and self.lease_taken:
+            raise RuntimeError("ConstraintValidationFailed")
+        return [{"n": self.nodes}] if "count(n)" in cypher else []
+
+
+@pytest.mark.parametrize(
+    ("lease_taken", "nodes", "match", "released"),
+    [(True, 0, "holds the benchmark lease", False), (False, 3, "3 nodes", True), (False, 0, None, False)],
+)
+def test_lease_is_exclusive_and_refusals_release_what_they_took(
+    lease_taken: bool, nodes: int, match: str | None, released: bool
+) -> None:
+    driver = _LeaseDriver(lease_taken, nodes)
+    with pytest.raises(rb.SetupError, match=match) if match else contextlib.nullcontext():
+        asyncio.run(rb._acquire_lease(driver, "run-1"))
+    assert (rb.LEASE_CREATE in driver.calls, rb.LEASE_RELEASE in driver.calls) == (True, released)
