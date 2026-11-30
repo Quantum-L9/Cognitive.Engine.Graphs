@@ -14,7 +14,8 @@ the graph (never a caller ``entity``), recorded as a durable obligation and
 delivered to EIE after the write (A3). Full contract: docs/FEATURE_GATES.md §13.
 
 1. **evaluate** — tenant-scoped node read; ``evidence_revision`` digests its first-party
-   properties, ``rule_revision`` the authorized rules, their parameters and the spec version.
+   properties less the ``sync_version`` counters, ``rule_revision`` the authorized rules, their
+   parameters and the spec version.
 2. **decide** — against the entity's ``CegInferenceObligation``: unchanged revisions, a value the
    graph already holds (EIE echo) or the last accepted finding set send nothing.
 3. **deliver** — after the source write, one ``graph-inference-result`` via ``engine.gate_egress``;
@@ -35,12 +36,14 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from engine.config.settings import settings
 from engine.inference_rule_registry import (
     InferenceContext,
     InferenceResult,
     authorized_rules,
     execute_rule,
 )
+from engine.sync.row_contract import PROVENANCE_ENRICHED, PROVENANCE_OBSERVED, SYNC_VERSION
 from engine.utils.security import sanitize_label
 
 logger = logging.getLogger(__name__)
@@ -54,6 +57,12 @@ MAX_INFLIGHT_DELIVERIES = 64
 
 # Properties that move on every write and say nothing about the entity.
 _VOLATILE_PROPERTIES = frozenset({"updated_at", "created_at"})
+# Write-ordering metadata, not evidence (A8 P22): the stale-write guard's counter rises on every
+# write of unchanged facts. The per-writer names are D11's, frozen ahead of the writer that sets them.
+# Excluded from ``evidence_revision`` only while ``graph_inference_evidence_excludes_sync_version_enabled``.
+_SYNC_VERSION_PROPERTIES = frozenset(
+    {SYNC_VERSION, f"{SYNC_VERSION}_{PROVENANCE_OBSERVED}", f"{SYNC_VERSION}_{PROVENANCE_ENRICHED}"}
+)
 
 # Not-accepted statuses a retry may re-send (gate_egress.classify_intake_ack names them all).
 STATUS_PENDING = "pending"
@@ -95,9 +104,26 @@ def first_party_properties(props: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in props.items() if not k.startswith("_") and k not in _VOLATILE_PROPERTIES}
 
 
-def evidence_revision(props: Mapping[str, Any]) -> str:
-    """Revision of the graph evidence a rule reads: digest of first-party properties."""
-    return _digest(first_party_properties(props))
+def evidence_properties(props: Mapping[str, Any], *, exclude_sync_version: bool | None = None) -> dict[str, Any]:
+    """The properties ``evidence_revision`` digests: first-party ones, less the sync-version counters.
+
+    ``exclude_sync_version`` None reads ``graph_inference_evidence_excludes_sync_version_enabled``;
+    False digests every first-party property, the digest before A8 P22.
+    """
+    exclude = (
+        settings.graph_inference_evidence_excludes_sync_version_enabled
+        if exclude_sync_version is None
+        else exclude_sync_version
+    )
+    evidence = first_party_properties(props)
+    if exclude:
+        return {k: v for k, v in evidence.items() if k not in _SYNC_VERSION_PROPERTIES}
+    return evidence
+
+
+def evidence_revision(props: Mapping[str, Any], *, exclude_sync_version: bool | None = None) -> str:
+    """Revision of the graph evidence a rule reads: digest of ``evidence_properties``."""
+    return _digest(evidence_properties(props, exclude_sync_version=exclude_sync_version))
 
 
 def rule_revision(domain_spec: Any, rules: Sequence[str]) -> str:
