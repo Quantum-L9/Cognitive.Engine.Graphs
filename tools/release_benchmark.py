@@ -17,8 +17,7 @@ never fails on a value. Neo4j comes from ``NEO4J_URI`` / ``NEO4J_USERNAME`` / ``
 Scenarios (``handle_match``, ``handle_sync`` on the orbital-logistics pack, cold and warm)
 and statistics (nearest-rank, order-statistic confidence intervals) are described in the receipt.
 
-Exit codes: 0 measured or every limit held; 1 a limit breached; 2 setup or measurement
-error, no receipt written.
+Exit codes: 0 measured or limits held; 1 a limit breached; 2 setup/measurement error, no receipt.
 """
 
 from __future__ import annotations
@@ -395,12 +394,14 @@ async def _acquire_lease(driver: Any, run_id: str) -> None:
         "CREATE CONSTRAINT relbench_lease IF NOT EXISTS FOR (l:ReleaseBenchmarkLease) REQUIRE l.key IS UNIQUE",
         database=DOMAIN_ID,
     )
+    release = {"parameters": {"run_id": run_id}, "database": DOMAIN_ID}
     try:
-        await driver.execute_query(LEASE_CREATE, parameters={"run_id": run_id}, database=DOMAIN_ID)
-    except Exception as exc:
+        await driver.execute_query(LEASE_CREATE, **release)
+    except Exception as exc:  # the server may have committed our lease before the client failed: drop only ours
+        with contextlib.suppress(Exception):
+            await driver.execute_query(LEASE_RELEASE, **release)
         msg = f"another run holds the benchmark lease in {DOMAIN_ID!r} (a killed run leaves it; delete it by hand)"
         raise SetupError(msg) from exc
-    release = {"parameters": {"run_id": run_id}, "database": DOMAIN_ID}
     try:  # the lease is ours from here: a failed check releases it before refusing
         rows = await driver.execute_query(
             "MATCH (n) WHERE NOT n:ReleaseBenchmarkLease RETURN count(n) AS n", database=DOMAIN_ID
@@ -498,9 +499,11 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
         match_warm = [await match_once() for _ in range(args.match_samples)]
     finally:
         try:
-            if owned:  # only this run's nodes, then its lease
-                await delete("relbench-")
-                await driver.execute_query(LEASE_RELEASE, parameters={"run_id": run_id}, database=DOMAIN_ID)
+            if owned:  # only this run's nodes, then its lease, even when the delete fails
+                try:
+                    await delete("relbench-")
+                finally:
+                    await driver.execute_query(LEASE_RELEASE, parameters={"run_id": run_id}, database=DOMAIN_ID)
         finally:
             get_state().reset()
             await driver.close()

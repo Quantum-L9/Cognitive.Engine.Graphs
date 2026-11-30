@@ -9,12 +9,8 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-tools/release_benchmark.py without Neo4j: the percentile and confidence-interval
-math, the controlled dataset's revision, the receipt shape in measure and
-enforce modes, the breach exit code, and every fail-closed path (missing
-environment, unreadable or malformed thresholds, a limit the receipt cannot
-resolve, a measurement that raises). The live measurement is exercised by the
-runner itself against a real Neo4j, not here.
+tools/release_benchmark.py without Neo4j: statistics, dataset revision, receipt shape,
+exit codes, the run lease and every fail-closed path. Live measurement needs Neo4j.
 """
 
 from __future__ import annotations
@@ -41,7 +37,6 @@ pytestmark = pytest.mark.unit
 
 @pytest.fixture(autouse=True)
 def _cwd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The runner confines --output and --thresholds to the working directory."""
     monkeypatch.chdir(tmp_path)
 
 
@@ -345,7 +340,7 @@ class _LeaseDriver:
 @pytest.mark.parametrize(
     ("lease_taken", "nodes", "error", "released"),
     [
-        (True, 0, rb.SetupError, False),
+        (True, 0, rb.SetupError, True),
         (False, 3, rb.SetupError, True),
         (False, -1, ConnectionError, True),
         (False, 0, None, False),
@@ -354,7 +349,8 @@ class _LeaseDriver:
 def test_lease_is_exclusive_and_refusals_release_what_they_took(
     lease_taken: bool, nodes: int, error: type[Exception] | None, released: bool
 ) -> None:
-    driver = _LeaseDriver(lease_taken, nodes)  # held elsewhere / not empty / empty check fails / acquired
+    # held elsewhere (our own run_id is still released, in case it committed) / not empty / check fails / acquired
+    driver = _LeaseDriver(lease_taken, nodes)
     with pytest.raises(error) if error else contextlib.nullcontext():
         asyncio.run(rb._acquire_lease(driver, "run-1"))
     assert (rb.LEASE_CREATE in driver.calls, rb.LEASE_RELEASE in driver.calls) == (True, released)
