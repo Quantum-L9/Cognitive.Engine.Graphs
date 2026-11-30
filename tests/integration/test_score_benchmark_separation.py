@@ -18,13 +18,13 @@ query parameters. The mean good-pair score must exceed the mean bad-pair score
 by more than 0.20. No Python re-implementation of the scoring math is involved.
 
 Integration tier (needs Neo4j): it runs with ``make test-integration`` and in
-the deep plan (``make test-deep``, ``.github/workflows/deep-plan.yml``, manual
-dispatch). It is not part of the unit tier the pull-request checks run, so a
+the deep plan (``make test-deep``, ``.github/workflows/deep-plan.yml``,
+contract ``ceg-deep/v1``), which Core's nightly deep dispatch runs on main
+after a change (Quantum-L9/l9-ci-core ``docs/nightly-deep-consumer-contract.md``).
+It does not gate pull requests: pull-request gating is the unit tier, so a
 separation below 0.20 does not by itself fail a pull request. Under operator
 decision D7, pull-request gating comes from the unit tests plus a real-Neo4j
-CTO receipt, and the deep plan runs on main. Quantum-L9/l9-ci-core#377 tracks
-the Core-owned, service-backed test phase that will let this benchmark gate
-pull requests.
+CTO receipt, and the deep plan runs on main.
 """
 
 from __future__ import annotations
