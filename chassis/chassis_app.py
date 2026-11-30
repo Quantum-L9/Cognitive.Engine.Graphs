@@ -275,9 +275,11 @@ def _raise_for_status_hint(hint: dict[str, Any]) -> None:
     raise HTTPException(status_code=status, detail=detail, headers=headers)
 
 
-# W3C trace context: version-traceid-parentid-flags; the trace-id is 32 lowercase
-# hex digits and all-zero is invalid.
-_TRACEPARENT = re.compile(r"^[0-9a-f]{2}-(?P<trace_id>[0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$")
+# W3C trace context: version-traceid-parentid-flags, lowercase hex. Version ff
+# and an all-zero trace-id or parent-id are invalid.
+_TRACEPARENT = re.compile(
+    r"^(?P<version>[0-9a-f]{2})-(?P<trace_id>[0-9a-f]{32})-(?P<parent_id>[0-9a-f]{16})-[0-9a-f]{2}$"
+)
 
 
 def _caller_trace_id(headers: Mapping[str, str]) -> str | None:
@@ -286,7 +288,7 @@ def _caller_trace_id(headers: Mapping[str, str]) -> str | None:
     if explicit:
         return explicit
     match = _TRACEPARENT.match(headers.get("traceparent", "").strip())
-    if match and match["trace_id"] != "0" * 32:
+    if match and match["version"] != "ff" and match["trace_id"] != "0" * 32 and match["parent_id"] != "0" * 16:
         return match["trace_id"]
     return None
 
@@ -319,12 +321,25 @@ async def _execute_route(
     response: Response | None = None,
 ) -> ExecuteResponse | JSONResponse:
     """Execute handler body — delegates to the lifecycle hook."""
-    trace_id = _resolve_trace_id(request, headers)
-    if response is not None:
-        from engine.config.settings import settings as engine_settings
+    from engine.config.settings import settings as engine_settings
 
-        if engine_settings.trace_root_continuity_enabled:
-            response.headers["X-Trace-ID"] = trace_id
+    trace_id = _resolve_trace_id(request, headers)
+    echo_trace = response is not None and engine_settings.trace_root_continuity_enabled
+    if response is not None and echo_trace:
+        response.headers["X-Trace-ID"] = trace_id
+    try:
+        return await _execute_under_trace(request, hook, trace_id)
+    except HTTPException as exc:
+        # The error response is built from the exception, not from `response`.
+        if echo_trace:
+            exc.headers = {**(exc.headers or {}), "X-Trace-ID": trace_id}
+        raise
+
+
+async def _execute_under_trace(
+    request: ExecuteRequest, hook: LifecycleHook, trace_id: str
+) -> ExecuteResponse | JSONResponse:
+    """Run the action on the lifecycle hook and map its result to HTTP."""
     try:
         result = await hook.execute(
             action=request.action,

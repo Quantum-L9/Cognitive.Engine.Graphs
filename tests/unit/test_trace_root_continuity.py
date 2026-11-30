@@ -133,6 +133,7 @@ def test_reconstructed_wrapper_dispatch_form(monkeypatch: pytest.MonkeyPatch, co
 class _RecordingHook(LifecycleHook):
     def __init__(self) -> None:
         self.trace_ids: list[str] = []
+        self.error: Exception | None = None
 
     async def startup(self) -> None:
         return None
@@ -142,6 +143,8 @@ class _RecordingHook(LifecycleHook):
 
     async def execute(self, action: str, payload: dict, tenant: str, trace_id: str) -> dict:
         self.trace_ids.append(trace_id)
+        if self.error is not None:
+            raise self.error
         return {"status": "success", "action": action, "tenant": tenant, "data": {}, "meta": {"trace_id": trace_id}}
 
 
@@ -193,6 +196,8 @@ def test_legacy_route_propagates_caller_correlation(
         "garbage",
         f"00-{'0' * 32}-00f067aa0ba902b7-01",  # all-zero trace-id is invalid (W3C)
         f"00-{_TRACEPARENT_ID.upper()}-00f067aa0ba902b7-01",  # upper-case hex is invalid (W3C)
+        f"ff-{_TRACEPARENT_ID}-00f067aa0ba902b7-01",  # version ff is invalid (W3C)
+        f"00-{_TRACEPARENT_ID}-{'0' * 16}-01",  # all-zero parent-id is invalid (W3C)
     ],
 )
 def test_malformed_traceparent_is_not_propagated(client: TestClient, hook: _RecordingHook, traceparent: str) -> None:
@@ -222,3 +227,24 @@ def test_flag_off_restores_legacy_route(
     assert _MINTED.fullmatch(hook.trace_ids[1])
     assert "X-Trace-ID" not in body.headers
     assert "X-Trace-ID" not in header_only.headers
+
+
+@pytest.mark.parametrize(("error", "status"), [(ValueError("bad action"), 400), (RuntimeError("boom"), 500)])
+def test_error_response_carries_the_trace(
+    client: TestClient, hook: _RecordingHook, error: Exception, status: int
+) -> None:
+    hook.error = error
+    response = _post(client, headers={"X-Trace-ID": "trace-header"})
+    assert response.status_code == status
+    # The error response is built from the HTTPException; it must still name the root.
+    assert response.headers["X-Trace-ID"] == "trace-header"
+
+
+def test_flag_off_error_response_has_no_trace_header(
+    monkeypatch: pytest.MonkeyPatch, client: TestClient, hook: _RecordingHook
+) -> None:
+    monkeypatch.setattr(settings, "trace_root_continuity_enabled", False)
+    hook.error = ValueError("bad action")
+    response = _post(client, "trace-body")
+    assert response.status_code == 400
+    assert "X-Trace-ID" not in response.headers
