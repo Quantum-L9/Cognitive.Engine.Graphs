@@ -79,7 +79,6 @@ DOMAIN_ID = "orbital-logistics"
 DIRECTION = "window_to_depot"
 PACK_ROOT = REPO_ROOT / "tests" / "fixtures" / "domains"
 SYNC_ENTITY = "orbital-depots"
-DEPOT_LABEL = "OrbitalDepot"
 
 PERCENTILES: tuple[tuple[str, float], ...] = (("p50", 0.50), ("p95", 0.95), ("p99", 0.99))
 PATHS = ("cold", "warm")
@@ -489,7 +488,7 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
 
         async def count(prefix: str) -> int:
             rows = await driver.execute_query(
-                f"MATCH (d:{DEPOT_LABEL}) WHERE d.depot_id STARTS WITH $prefix RETURN count(d) AS n",
+                "MATCH (d:OrbitalDepot) WHERE d.depot_id STARTS WITH $prefix RETURN count(d) AS n",
                 parameters={"prefix": prefix},
                 database=DOMAIN_ID,
             )
@@ -497,7 +496,7 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
 
         async def delete(prefix: str) -> None:
             await driver.execute_query(
-                f"MATCH (d:{DEPOT_LABEL}) WHERE d.depot_id STARTS WITH $prefix DETACH DELETE d",
+                "MATCH (d:OrbitalDepot) WHERE d.depot_id STARTS WITH $prefix DETACH DELETE d",
                 parameters={"prefix": prefix},
                 database=DOMAIN_ID,
             )
