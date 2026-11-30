@@ -60,7 +60,6 @@ ALL_ARCH = frozenset(
 OPEN_GAPS: dict[str, str] = {
     "eval/eval-pipeline.yaml": "Quantum-L9/Cognitive.Engine.Graphs#440",
     "eval/benchmarks.yaml": "Quantum-L9/Cognitive.Engine.Graphs#440",
-    "feedback/convergence-loop.yaml": "Quantum-L9/Cognitive.Engine.Graphs#462 (owner decision on learned_weight_auto_apply_enabled + CI receipt)",
     "observability/otel-traces.yaml": "Quantum-L9/Cognitive.Engine.Graphs#441, Quantum-L9/Gate_SDK#75",
     "observability/slo-definitions.yaml": "Quantum-L9/Cognitive.Engine.Graphs#441, Quantum-L9/Gate_SDK#75",
     "auth/rbac-policy.yaml": "Quantum-L9/Constellation.Gate#37 (Gate caller-policy evidence; CEG side verified by CAP-TENANT-01)",
@@ -68,7 +67,21 @@ OPEN_GAPS: dict[str, str] = {
 
 # path -> behaviour test node ids ("tests/...py::Class::test" or "tests/...py::test")
 # that the contract's runtime_test_receipt must list.
-CLOSED_GAPS: dict[str, tuple[str, ...]] = {}
+CLOSED_GAPS: dict[str, tuple[str, ...]] = {
+    # Closed on operator decision D1 = candidate_only (ceg-known-gaps-01, #462): recalculations
+    # stay unapplied DimensionWeightChange records; applying a candidate is not built.
+    # The regressions the retired probe checked (no weight applied without an approved policy,
+    # no boost_factor write) stay pinned by the unit tests below, outside any xfail.
+    "feedback/convergence-loop.yaml": (
+        "tests/integration/test_feedback_weight_governance.py::test_default_records_candidates_and_moves_no_weight",
+        "tests/integration/test_feedback_weight_governance.py::test_unapplied_recalculation_is_not_repeated_by_the_next_outcome",
+        "tests/integration/test_feedback_weight_governance.py::test_auto_apply_writes_the_weight_and_records_its_prior",
+        "tests/integration/test_feedback_weight_governance.py::test_concurrent_applied_recalculations_never_record_a_stale_prior",
+        "tests/unit/test_feedback_weight_governance.py::TestUnappliedCandidateByDefault::test_defaults",
+        "tests/unit/test_feedback_weight_governance.py::TestUnappliedCandidateByDefault::test_recalculation_records_candidates_and_never_writes_the_weight",
+        "tests/unit/test_feedback_weight_governance.py::TestBoostPropagationRetired::test_loop_writes_no_boost_factor_and_reports_not_applied",
+    ),
+}
 
 ARCH = tuple(sorted(OPEN_GAPS))
 
@@ -126,62 +139,6 @@ def _wire_engine(capabilities: list[Any], *, feedback_enabled: bool = False) -> 
     return driver
 
 
-async def _probe_feedback_convergence(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Remaining blocking item: owner admission of the weight-governance policy (#462).
-
-    Replay identity, partial-outcome truth and tenant scoping are proven
-    (convergence-loop.yaml ``partial_proof``). CEG-462 landed the mechanism: by
-    default a recalculation is an append-only, unapplied DimensionWeightChange
-    record and DimensionWeight.weight is not written; the stage that wrote the
-    unread ``boost_factor`` is off. Those defaults are checked here first and
-    pinned outside this xfail by tests/unit/test_feedback_weight_governance.py.
-    Still open: the operator's decision on ``learned_weight_auto_apply_enabled``
-    and a CI receipt; the probe passes only once the contract records both.
-    """
-    from engine.config.settings import settings
-    from engine.feedback.convergence import ConvergenceLoop
-    from tests.fixtures.domain_contracts import synthetic_loader
-
-    spec = synthetic_loader().load_domain("orbital-logistics")
-    fl = spec.feedbackloop
-    spec = spec.model_copy(
-        update={
-            "feedbackloop": fl.model_copy(
-                update={"enabled": True, "signal_weights": fl.signal_weights.model_copy(update={"enabled": True})}
-            )
-        }
-    )
-    cyphers: list[str] = []
-
-    async def _driver(cypher: str, parameters: dict[str, Any] | None = None, **_: Any) -> list[dict[str, Any]]:
-        cyphers.append(cypher)
-        if "AS new_outcomes" in cypher:
-            return [{"new_outcomes": 1000}]
-        if "AS dim_total" in cypher:
-            return [{"dim_total": 10, "dim_wins": 9}]
-        if "AS total" in cypher:
-            return [{"total": 20, "wins": 10}]
-        return [{"dimension": (parameters or {}).get("dimension")}]
-
-    driver = MagicMock()
-    driver.execute_query = AsyncMock(side_effect=_driver)
-    metadata = await ConvergenceLoop(driver, spec).on_outcome_recorded(
-        {"outcome_id": "probe-1", "candidate_id": "c-probe", "outcome": "success"}
-    )
-    if settings.learned_weight_auto_apply_enabled is False:
-        if metadata["weights_applied"] or any(re.search(r"SET\s+dw\.weight\b", c) for c in cyphers):
-            msg = "the convergence loop applied recalculated weights with no approved policy"
-            raise RuntimeError(msg)  # a regression, not the open gap: fail CI, never xfail
-    if any("boost_factor" in c for c in cyphers) and not settings.feedback_boost_propagation_enabled:
-        msg = "the retired propagation stage wrote boost_factor"
-        raise RuntimeError(msg)
-
-    governance = _contract("feedback/convergence-loop.yaml")["weight_governance"]
-    assert governance["owner_decision"]["status"] == "decided", (
-        "weight-recalculation policy awaits the operator decision (issue #462, Decision 1)"
-    )
-
-
 async def _probe_otel_trace_continuity(monkeypatch: pytest.MonkeyPatch) -> None:
     """otel-traces.yaml: no second root on either ingress path, and spans exist."""
     from constellation_node_sdk.runtime.execution import _invoke_handler  # dispatch the SDK uses
@@ -215,7 +172,6 @@ async def _probe_otel_trace_continuity(monkeypatch: pytest.MonkeyPatch) -> None:
 PROBES: dict[str, Callable[[pytest.MonkeyPatch], Awaitable[None]]] = {
     "eval/eval-pipeline.yaml": _contract_flag_probe("eval/eval-pipeline.yaml"),
     "eval/benchmarks.yaml": _contract_flag_probe("eval/benchmarks.yaml"),
-    "feedback/convergence-loop.yaml": _probe_feedback_convergence,
     "observability/otel-traces.yaml": _probe_otel_trace_continuity,
     "observability/slo-definitions.yaml": _contract_flag_probe("observability/slo-definitions.yaml"),
     # CEG-side revoke/audit binding is proven (tests/unit/test_capability_tenant_binding.py);

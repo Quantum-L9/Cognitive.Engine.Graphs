@@ -15,7 +15,7 @@ baseline:
 authority: candidate_extracted_from_source
 schema: l9.ceg.feedback.convergence/v1
 owner: CEG feedback domain owner
-status: replay_partial_tenant_and_governance_mechanism_proven_owner_admission_open
+status: operational_verified
 source_refs:
 - path: engine/feedback/convergence.py
   symbol: ConvergenceLoop.on_outcome_recorded
@@ -101,12 +101,14 @@ blocking_validation:
 - item: failure during propagation must report partial outcome truth
   status: verified_local
 - item: weight recalculation governance and replay admission
-  status: open
-  mechanism_status: verified_local (CEG-462); remaining is owner admission of the policy and a CI receipt
+  status: closed
+  closed_by: operator decision candidate_only (2026-11-30, ceg-known-gaps-01 D1) + CI run 46373646146 on d10d88b (nightly deep plan)
+  evidence: weight_governance.owner_decision, weight_governance.proof.CI_run_id, operational_proof.runtime_test_receipt
+  mechanism_status: verified_local (CEG-462); verified in CI run 46373646146
   mechanism: once feedbackloop.signal_weights.min_outcomes_for_recalculation new outcomes accumulate, ConvergenceLoop calls SignalWeightCalculator.recalculate_weights, which writes DimensionWeight.weight with no approval; ScoringAssembler.load_learned_weights then applies it. The governed path (admin score_feedback -> apply_weight_proposal) is bypassed.
   required_disposition: owner decision on whether the loop may write learned weights, or must emit a proposal for apply_weight_proposal
   superseded_mechanism: before CEG-462 the loop overwrote DimensionWeight.weight with no approval and no history; see weight_governance
-  probe: tests/contracts/test_known_gaps.py::_probe_feedback_convergence
+  probe: retired at closure; its regression checks stay pinned by tests/unit/test_feedback_weight_governance.py::TestUnappliedCandidateByDefault and ::TestBoostPropagationRetired
 partial_proof:
   scope: replay identity, partial-outcome truth, tenant scoping; not weight governance
   tests:
@@ -123,12 +125,16 @@ partial_proof:
 weight_governance:
   issue: Quantum-L9/Cognitive.Engine.Graphs#462
   owner_decision:
-    status: pending
-    decision_owner: operator (issue #462 Decision 1, deferred 2026-11-11)
+    status: decided
+    decision: candidate_only
+    date: '2026-11-30'
+    decider: operator (via master CTO, campaign LAST-MILE-MATCHING-2026-11-30, objective ceg-known-gaps-01, decision D1)
+    effect: learned_weight_auto_apply_enabled stays false (default); a recalculation stays an append-only, unapplied DimensionWeightChange record and DimensionWeight.weight does not move
+    caveat: applying a candidate is NOT built; apply_weight_proposal persists nothing, so no recorded candidate can currently be admitted into DimensionWeight.weight
+    decision_owner: operator (issue #462 Decision 1, deferred 2026-11-11, decided 2026-11-30)
     options:
       approved_automatic_recalculation: set learned_weight_auto_apply_enabled=true (issue option b); each write appends an applied DimensionWeightChange
       candidate_only: keep the default; recalculations stay unapplied records (no weight moves); applying one is a separate, not yet built step (apply_weight_proposal persists nothing)
-    record_when_decided: set status to decided with the decision, date and decider; the known-gap probe then passes and the path moves to CLOSED_GAPS with a CI receipt
   mechanism: docs/FEATURE_GATES.md §34 (append-only DimensionWeightChange per dimension; one transaction per recalculation; only learned_weight_auto_apply_enabled writes a weight)
   lost_update_guard: CI run 43130108743 on e56f973 recorded a stale prior (planner cached dw.weight before the lock; 16/20 local concurrent runs); fixed by locking in its own statement (0/20); the regression test fails on the old statement
   known_limit: two concurrent first writes of a MISSING DimensionWeight can each MERGE a node (no (dimension, tenant) uniqueness constraint; pre-existing)
@@ -146,10 +152,30 @@ weight_governance:
       command: CEG_REQUIRE_INTEGRATION=1 pytest tests/integration/test_feedback_weight_governance.py tests/integration/test_feedback_convergence_closure.py tests/integration/test_score_propagator_integration.py tests/integration/test_dimension_weight_roundtrip.py tests/integration/test_outcomes_handler.py tests/integration/test_outcomes_causal_integrity.py
       result: 24 passed
       date: '2026-11-12'
-    CI_run_id: null
+    CI_run_id: 46373646146
+    CI_head: d10d88b54021d7633d34ca0aab3f55fc3af1da4d
+    CI_job: Deep plan (make test-deep, CEG_REQUIRE_INTEGRATION=1, Neo4j + PostgreSQL services) - tests/integration/test_feedback_weight_governance.py 4 passed, tests/integration/test_feedback_convergence_closure.py 7 passed, tests/unit/test_feedback_weight_governance.py 18 passed, tests/unit/test_feedback_convergence_closure.py 24 passed; 6480 passed, 10 skipped (none in these files), 6 xfailed in job
 operational_proof:
-  observed_in_this_pack: false
-  runtime_test_receipt: null
-  CI_run_id: null
-  blocked_until: owner decision recorded in weight_governance.owner_decision (mechanism proven locally, CEG-462); then a CI receipt naming the behaviour tests
+  status: operational_verified
+  observed_in_this_pack: true
+  CI_run_id: 46373646146
+  CI_head: d10d88b54021d7633d34ca0aab3f55fc3af1da4d
+  CI_workflow: .github/workflows/deep-plan.yml (nightly deep plan; integration tests run only there since #588)
+  scope: candidate_only weight governance (D1) plus replay identity, partial-outcome truth and tenant scoping; applying a candidate is not built and is not claimed
+  runtime_test_receipt:
+    run_url: https://github.com/Quantum-L9/Cognitive.Engine.Graphs/actions/runs/46373646146
+    job: Deep plan
+    tests:
+    - tests/integration/test_feedback_weight_governance.py::test_default_records_candidates_and_moves_no_weight
+    - tests/integration/test_feedback_weight_governance.py::test_unapplied_recalculation_is_not_repeated_by_the_next_outcome
+    - tests/integration/test_feedback_weight_governance.py::test_auto_apply_writes_the_weight_and_records_its_prior
+    - tests/integration/test_feedback_weight_governance.py::test_concurrent_applied_recalculations_never_record_a_stale_prior
+    - tests/integration/test_feedback_convergence_closure.py::test_gated_off_writes_the_outcome_and_moves_no_weight
+    - tests/integration/test_feedback_convergence_closure.py::test_replayed_outcome_applies_once_and_records_one_node
+    - tests/integration/test_feedback_convergence_closure.py::test_failed_propagation_reports_partial_and_a_retry_applies_once
+    - tests/integration/test_feedback_convergence_closure.py::test_propagation_never_touches_another_tenants_weights
+    - tests/unit/test_feedback_weight_governance.py::TestUnappliedCandidateByDefault::test_defaults
+    - tests/unit/test_feedback_weight_governance.py::TestUnappliedCandidateByDefault::test_recalculation_records_candidates_and_never_writes_the_weight
+    - tests/unit/test_feedback_weight_governance.py::TestBoostPropagationRetired::test_loop_writes_no_boost_factor_and_reports_not_applied
+    - tests/unit/test_feedback_weight_governance.py::test_change_records_are_append_only
 contract_status_is_not_runtime_status: true
