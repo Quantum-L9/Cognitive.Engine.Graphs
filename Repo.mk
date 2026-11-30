@@ -59,8 +59,8 @@ PAYLOAD_COMPILER_ARGS := --stdout-only --domains-root tests/fixtures/domains \
 
 # ── Core Repository Execution V2 phases (make-v2 ABI) ──────
 
-repo-setup:	## Create $(VENV) if absent; install the full profile (project + every group) from uv.lock
-	@test -x "$(VENV)/bin/python" || python3 -m venv "$(VENV)"
+repo-setup:	## Create $(VENV) if absent or its interpreter cannot run; install the full profile (project + every group) from uv.lock
+	@"$(VENV)/bin/python" -c '' 2>/dev/null || python3 -m venv --clear "$(VENV)"
 	@UV_PROJECT_ENVIRONMENT="$(abspath $(VENV))" PYTHON="$(VENV)/bin/python" bash tools/deps/install_locked.sh full
 
 repo-validate:	## Action refs, contract files + scan, payload contract compiler, C-18 L9_META headers, compliance layout, PacketEnvelope ledger, uv lock --check

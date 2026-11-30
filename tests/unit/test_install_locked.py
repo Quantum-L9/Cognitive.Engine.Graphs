@@ -67,7 +67,12 @@ case "$1" in
         [[ -f "$ENV/uv-installed" ]] || { echo "No module named uv" >&2; exit 1; }
         case "$3" in
           python) [[ -z "${FIND_FAILS:-}" ]] || { echo "No interpreter found" >&2; exit 2; }; echo "$PINNED_PYTHON" ;;
-          venv) rm -f "$ENV/uv-installed" "$ENV/pip-present"; echo "$PIN" > "$ENV/version" ;;
+          venv)
+            dest="${@: -1}"
+            mkdir -p "$dest/bin"
+            [[ "$dest/bin/python" -ef "$0" ]] || cp "$0" "$dest/bin/python"
+            rm -f "$dest/uv-installed" "$dest/pip-present"; echo "$PIN" > "$dest/version"
+            ;;
           sync) [[ "$(cat "$ENV/version")" == "$PIN" ]] || { rm -f "$ENV/uv-installed" "$ENV/pip-present"; echo "$PIN" > "$ENV/version"; } ;;
         esac
         ;;
@@ -209,4 +214,12 @@ def test_unusable_venv_interpreter_is_rebuilt_not_fatal(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "runs Python unusable" in result.stderr
     calls = (env_dir / "calls.log").read_text(encoding="utf-8").splitlines()
-    assert _index(calls, "-m uv venv --clear --python") < _index(calls, "-m uv sync")
+    recreate = _index(calls, "-m uv venv --clear --python")
+    assert recreate < _index(calls, "-m uv sync")
+    assert calls[recreate].endswith(str(broken)), "the requested target is rebuilt, not the bootstrap environment"
+    # The broken target now has a working interpreter on the pin.
+    probe = subprocess.run(  # noqa: S603 - test-owned stub
+        [str(broken / "bin" / "python"), "-c", "version"], capture_output=True, text=True, check=False
+    )
+    assert probe.returncode == 0
+    assert probe.stdout.strip() == PIN
