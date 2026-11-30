@@ -268,6 +268,6 @@ def test_repo_setup_repair_keeps_unrelated_files_and_earlier_backups(tmp_path: P
     assert len(moved) == 1, moved
     assert (venv / "bin" / moved[0]).read_text(encoding="utf-8") == broken
     probe = subprocess.run(  # noqa: S603 - the interpreter repo-setup just created
-        [str(venv / "bin" / "python"), "-c", "print('ok')"], capture_output=True, text=True, check=False
+        [str(venv / "bin" / "python"), "-c", "import sys; sys.exit(0)"], capture_output=True, text=True, check=False
     )
-    assert probe.stdout.strip() == "ok"
+    assert probe.returncode == 0, probe.stderr
