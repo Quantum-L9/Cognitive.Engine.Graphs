@@ -381,3 +381,17 @@ def test_ack_rows_are_truncated_at_100() -> None:
 def test_ack_versions_are_int_or_null() -> None:
     ack, _ = sync_ack([WriterRefusal(0, "s", REFUSAL_LINE_ID_ABSENT, True)], [])
     assert ack["rows"][0]["incoming_version"] is None
+
+
+def test_an_explicit_null_list_is_omitted_under_the_contract(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
+) -> None:
+    rows, _ = SyncGenerator(spec).project_batch(endpoint, [_row(lines=None), _row(lines=[]), _row()])
+    assert [row["children"]["lines"] for row in rows] == [None, [], None]
+
+
+def test_an_explicit_null_list_keeps_todays_projection_with_the_flag_off(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, precedence_on: None
+) -> None:
+    rows, _ = SyncGenerator(spec).project_batch(endpoint, [_row(lines=None)])
+    assert rows[0]["children"]["lines"] == []

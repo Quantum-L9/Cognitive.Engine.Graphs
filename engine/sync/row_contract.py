@@ -1187,6 +1187,7 @@ class SyncRowContract:
         an explicit null still removes one). ``children`` keeps, per childsync
         field, each item's properties the child node declares. An omitted child
         field is null and does not replace keyed relationships; a present list does.
+        Under the two-writer contract an explicit null child field is omitted too.
         Declared temporals are written driver-native (``native_value``).
         """
         dropped = self._walk(batch, refuse_undeclared=False).undeclared
@@ -1199,7 +1200,9 @@ class SyncRowContract:
             {
                 "node": {key: native_value(self.properties[key], value) for key, value in row.items() if key in stored},
                 "children": {
-                    child.field: None if child.field not in row else child.project(row[child.field], row)
+                    child.field: None
+                    if child.field not in row or (writer_scoped and row[child.field] is None)
+                    else child.project(row[child.field], row)
                     for child in self.children
                 },
             }
