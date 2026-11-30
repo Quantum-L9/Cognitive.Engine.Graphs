@@ -3185,12 +3185,29 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
     count = 0
     failed: list[str] = []
 
+    from engine.graph.circuit_breaker import CircuitBreaker as _SchemaBreaker
+
+    _driver_breaker = getattr(driver, "circuit_breaker", None)
+    breaker = _driver_breaker if isinstance(_driver_breaker, _SchemaBreaker) else None
+
     async def ensure(cypher: str) -> None:
         # Concurrent schema DDL from engines booting at once deadlocks in Neo4j
         # (Neo.TransientError.Transaction.DeadlockDetected); IF NOT EXISTS makes a
-        # retry safe. 4 attempts keep at most 3 consecutive breaker failures,
-        # below the default neo4j_circuit_threshold of 5.
+        # retry safe. Schema DDL honors the process-wide Neo4j breaker and never
+        # opens it: before every attempt it reads the breaker's live failure
+        # streak, and when one more counted failure would reach
+        # neo4j_circuit_threshold it does not send the statement (the streak
+        # carries across statements, so a retry budget per statement alone is
+        # not enough). The refusal is an ordinary failure of that statement.
         for attempt in range(4):
+            if breaker is not None:
+                streak = breaker.get_metrics().consecutive_failures
+                if streak > 0 and streak + 1 >= breaker.failure_threshold:
+                    msg = (
+                        f"schema DDL not sent: Neo4j circuit breaker at {streak}/{breaker.failure_threshold} "
+                        "consecutive failures; one more would open it"
+                    )
+                    raise RuntimeError(msg)
             try:
                 await driver.execute_query(cypher, database=db)
             except Exception as exc:
@@ -3245,16 +3262,23 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
     # Created only while the trigger that writes those nodes is enabled.
     from engine.config.settings import settings as _schema_settings
 
-    if strict and failed:
-        msg = f"init_schema failed for {len(failed)} constraint(s) in database {db}: " + "; ".join(failed)
-        raise RuntimeError(msg)
     if _schema_settings.graph_inference_trigger_enabled:
         from engine.feedback.graph_inference_trigger import obligation_constraint_cypher
 
         # Propagated, not logged: without the constraint the trigger refuses to
-        # write obligations, so a silent failure would leave it inert.
-        await ensure(obligation_constraint_cypher())
-        count += 1
+        # write obligations, so a silent failure would leave it inert. Attempted
+        # before any strict failure is raised; under strict it joins them.
+        try:
+            await ensure(obligation_constraint_cypher())
+            count += 1
+        except Exception as exc:
+            if not strict:
+                raise
+            logger.warning("Obligation constraint failed in %s: %s", db, exc)
+            failed.append(f"ceg_inference_obligation_key: {type(exc).__name__}: {exc}")
+    if strict and failed:
+        msg = f"init_schema failed for {len(failed)} constraint(s) in database {db}: " + "; ".join(failed)
+        raise RuntimeError(msg)
     return count
 
 

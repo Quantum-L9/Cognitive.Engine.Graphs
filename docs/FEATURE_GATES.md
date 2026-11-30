@@ -1108,15 +1108,19 @@ handler dependencies are wired and before Gate registration.
   engines booting against one database at once both succeed and leave one
   constraint each. Concurrent schema DDL deadlocks in Neo4j
   (`Neo.TransientError.Transaction.DeadlockDetected`). `init_schema` retries a
-  transient error up to 4 attempts with jitter. That is at most 3 consecutive
-  breaker failures, below the default `NEO4J_CIRCUIT_THRESHOLD` of 5.
+  transient error up to 4 attempts with jitter. Schema DDL never opens the
+  process-wide Neo4j circuit breaker. Before each attempt it reads the
+  breaker's failure streak, which carries across statements. When one more
+  counted failure would reach `NEO4J_CIRCUIT_THRESHOLD`, the statement is not
+  sent and fails as `schema DDL not sent: Neo4j circuit breaker at N/T`.
 - **Required properties.** Each `required: true` ontology property gets a
   property-existence constraint (`REQUIRE n.<prop> IS NOT NULL`) where the
   server enforces one: Neo4j Enterprise. On Community Edition, which has no
   property-existence constraint, they are skipped and logged as `property
   existence constraints not enforceable on Neo4j community edition`, naming
   each `Label.property`. Uniqueness and the obligation constraint are still
-  created. If the edition probe fails, the constraints are attempted as before.
+  created. The obligation constraint is attempted before any strict
+  failure is raised; in strict mode its own failure is reported with the rest. If the edition probe fails, the constraints are attempted as before.
 - **Failure policy.** A domain whose schema cannot be initialised while Neo4j
   is reachable fails startup with `SchemaInitAtBootError`. The error names every
   failed domain, and the other domains are still attempted. Boot runs

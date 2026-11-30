@@ -334,3 +334,91 @@ async def test_strict_keeps_the_community_existence_skip(monkeypatch: pytest.Mon
     monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
     driver = FakeDriver("community")
     assert await _init_schema(driver, _spec(), strict=True) == 1  # type: ignore[arg-type]
+
+
+# ── _init_schema: the real Neo4j circuit breaker (CodeRabbit on #603) ──────
+
+
+class BreakerDriver(FakeDriver):
+    """FakeDriver whose every statement passes the real CircuitBreaker, as GraphDriver.execute_query does."""
+
+    def __init__(self, failures: dict[str, list[Exception]] | None = None) -> None:
+        from engine.graph.circuit_breaker import CircuitBreaker
+        from engine.graph.driver import _is_breaker_failure
+
+        super().__init__("enterprise", failures)
+        self.circuit_breaker = CircuitBreaker(
+            name="neo4j",
+            failure_threshold=settings.neo4j_circuit_threshold,
+            recovery_timeout=settings.neo4j_circuit_cooldown,
+            is_failure=_is_breaker_failure,
+        )
+
+    async def execute_query(self, cypher: str, parameters: Any = None, database: str | None = None) -> list[Any]:
+        return await self.circuit_breaker.call(super().execute_query, cypher, parameters, database)
+
+
+def test_default_breaker_threshold_is_five() -> None:
+    """The scenarios below are written against the shipped default."""
+    assert Settings.model_fields["neo4j_circuit_threshold"].default == 5
+
+
+@pytest.mark.asyncio
+async def test_deadlocks_across_two_constraints_recover_with_the_breaker_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
+    driver = BreakerDriver(
+        failures={
+            "title IS NOT NULL": [_transient(), _transient(), _transient()],
+            "station_id IS UNIQUE": [_transient(), _transient(), _transient()],
+        }
+    )
+    count = await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
+    assert count == 4
+    assert driver.circuit_breaker.is_closed
+
+
+@pytest.mark.asyncio
+async def test_persistent_deadlock_never_opens_the_breaker_and_fails_strict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Schema DDL stops at threshold - 1 consecutive failures; it reports, it does not trip the breaker."""
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
+    driver = BreakerDriver(failures={"IS NOT NULL": [_transient() for _ in range(20)]})
+    with pytest.raises(RuntimeError, match="schema DDL not sent: Neo4j circuit breaker at 4/5") as info:
+        await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
+    assert driver.circuit_breaker.is_closed
+    assert driver.circuit_breaker.get_metrics().consecutive_failures == 4
+    assert "ceg_inference_obligation_key" in str(info.value)  # attempted (and refused), not skipped
+
+
+# ── _init_schema: obligation constraint under strict (CodeRabbit on #603) ──
+
+
+@pytest.mark.asyncio
+async def test_strict_attempts_the_obligation_constraint_before_raising(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
+    driver = FakeDriver(failures={"title IS NOT NULL": [ClientError("refused")]})
+    with pytest.raises(RuntimeError, match=r"1 constraint\(s\)"):
+        await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
+    assert any("ceg_inference_obligation_key" in s for s in _ddl(driver))
+
+
+@pytest.mark.asyncio
+async def test_strict_collects_an_obligation_failure_with_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
+    driver = FakeDriver(
+        failures={"title IS NOT NULL": [ClientError("refused")], "ceg_inference_obligation_key": [ClientError("no")]}
+    )
+    with pytest.raises(RuntimeError, match=r"2 constraint\(s\)") as info:
+        await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
+    assert "ceg_inference_obligation_key: ClientError" in str(info.value)
