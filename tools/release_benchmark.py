@@ -12,28 +12,20 @@ status: active
 tools/release_benchmark.py — release benchmark runner (CEG #440, Phase A of
 docs/contracts/eval/benchmarks.yaml). It measures and records; it sets no thresholds.
 
-Without ``--thresholds`` the receipt has ``"thresholds": null``, ``"mode": "measure"``
-and the run never fails on a value; with an owner-signed file a breach exits 1.
-Neo4j comes from ``NEO4J_URI`` / ``NEO4J_USERNAME`` / ``NEO4J_PASSWORD``.
+Without ``--thresholds`` the receipt has ``"thresholds": null``, ``"mode": "measure"`` and
+never fails on a value. Neo4j comes from ``NEO4J_URI`` / ``NEO4J_USERNAME`` / ``NEO4J_PASSWORD``.
+Scenarios (``handle_match``, ``handle_sync`` on the orbital-logistics pack, cold and warm)
+and statistics (nearest-rank, order-statistic confidence intervals) are described in the receipt.
 
-* ``match_declared``: ``handle_match`` on the synthetic orbital-logistics pack over a
-  graph written by ``handle_sync``. Cold: EngineState reset + ``db.clearQueryCaches()``
-  before each sample. Warm: after an untimed warm-up.
-* ``sync_unwind_merge``: ``handle_sync`` of one batch. Cold: every row creates (nodes
-  deleted, untimed, first). Warm: every row merges onto an existing node.
-
-Percentiles are nearest-rank, each with a distribution-free order-statistic (binomial)
-confidence interval; a bound that n is too small to support is null with its reason.
-The dataset is generated here; its revision hashes the generator, pack files and rows.
-
-Exit codes: 0 measured (or every limit held), 1 a limit breached, 2 setup or
-measurement error (no receipt written).
+Exit codes: 0 measured or every limit held; 1 a limit breached; 2 setup or measurement
+error, no receipt written.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -413,6 +405,21 @@ async def _probe_neo4j(driver: Any, uri: str) -> dict[str, Any]:
         raise SetupError(
             f"database {DOMAIN_ID!r} holds {existing[0]['n']} nodes; the controlled dataset needs it empty"
         )
+    jmx = await driver.execute_query(
+        "CALL dbms.queryJmx('java.lang:type=OperatingSystem') YIELD attributes "
+        "RETURN attributes.AvailableProcessors.value AS cpus, attributes.TotalMemorySize.value AS memory",
+        database="system",
+    )
+    settings = await driver.execute_query(
+        "SHOW SETTINGS YIELD name, value WHERE name STARTS WITH 'server.memory.' RETURN name, value", database="system"
+    )
+    info["server"] = {
+        "available_processors": jmx[0]["cpus"] if jmx else None,
+        "memory_bytes": jmx[0]["memory"] if jmx else None,  # the JVM's view: a container limit, not the host's
+        "memory_settings": {row["name"]: row["value"] for row in settings},
+    }
+    if info["server"]["available_processors"] is None or info["server"]["memory_bytes"] is None:
+        raise SetupError(f"Neo4j server resources could not be determined: {jmx!r}")
     return info
 
 
@@ -432,7 +439,6 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
     owned = False
     try:
         neo4j_info = await _probe_neo4j(driver, settings["uri"])
-        owned = True
 
         loader = DomainPackLoader(config_path=str(PACK_ROOT))
 
@@ -457,12 +463,14 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
                 database=DOMAIN_ID,
             )
 
+        owned = True  # nothing is written before this point
         # ── sync_unwind_merge ──
         sync_rows = dataset["sync_rows"]
-        sync_payload = {"entity_type": SYNC_ENTITY, "batch": sync_rows}
 
-        async def sync_once() -> float:
-            elapsed, result = await _clock_ms(lambda: handle_sync(DOMAIN_ID, sync_payload))
+        async def sync_once(rows: list[dict[str, Any]] = sync_rows) -> float:
+            elapsed, result = await _clock_ms(
+                lambda: handle_sync(DOMAIN_ID, {"entity_type": SYNC_ENTITY, "batch": rows})
+            )
             if result.get("status") != "success":
                 raise SetupError(f"handle_sync did not succeed: {result!r}")
             return elapsed
@@ -480,9 +488,7 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
         await delete("relbench-sync-")
 
         # ── match_declared ──
-        seed = await handle_sync(DOMAIN_ID, {"entity_type": SYNC_ENTITY, "batch": dataset["match_rows"]})
-        if seed.get("status") != "success":
-            raise SetupError(f"match seed handle_sync did not succeed: {seed!r}")
+        await sync_once(dataset["match_rows"])
         seeded = await count("relbench-match-")
         if seeded != len(dataset["match_rows"]):
             raise SetupError(f"match seed landed {seeded} of {len(dataset['match_rows'])} rows")
@@ -490,10 +496,8 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
 
         async def match_once() -> float:
             elapsed, result = await _clock_ms(lambda: handle_match(DOMAIN_ID, match_payload))
-            if len(result.get("candidates", [])) != args.top_n:
-                raise SetupError(
-                    f"handle_match returned {len(result.get('candidates', []))} candidates, expected a full page of {args.top_n}"
-                )
+            if (got := len(result.get("candidates", []))) != args.top_n:
+                raise SetupError(f"handle_match returned {got} candidates, not a full page of {args.top_n}")
             return elapsed
 
         match_cold: list[float] = []
@@ -506,22 +510,16 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
         match_warm = [await match_once() for _ in range(args.match_samples)]
     finally:
         try:
-            if owned:
-                await driver.execute_query("MATCH (n) DETACH DELETE n", database=DOMAIN_ID)
+            if owned:  # only this run's nodes: a concurrent writer's data is never touched
+                await delete("relbench-")
         finally:
             get_state().reset()
             await driver.close()
 
-    level = args.confidence
-    batch = len(sync_rows)
-
-    def throughput(latencies: list[float]) -> list[float]:
-        return [batch / (ms / 1000.0) for ms in latencies if ms > 0]
-
     level, batch = args.confidence, len(sync_rows)
     return {
         "environment": {
-            "hardware": collect_hardware(),
+            "client_hardware": collect_hardware(),  # the runner; Neo4j's own resources are under neo4j.server
             "python": {"version": platform.python_version(), "implementation": platform.python_implementation()},
             "neo4j": neo4j_info,
             "engine": engine_revision(),
@@ -566,13 +564,11 @@ def _path(
 
 
 def _method(args: argparse.Namespace) -> dict[str, Any]:
+    ci = "distribution-free order-statistic interval (binomial): P(l <= B <= u-1) >= level, B ~ Binomial(n, q)"
     return {
         "clock": "time.perf_counter_ns, wall time around one awaited handler call",
-        "percentile": "nearest-rank (rank ceil(q*n))",
-        "confidence": {
-            "method": "distribution-free order-statistic interval (binomial): P(l <= B <= u-1) >= level, B ~ Binomial(n, q)",
-            "level": args.confidence,
-        },
+        "percentile": "nearest-rank (rank ceil(q*n)); a CI bound too few samples support is null, with its reason",
+        "confidence": {"method": ci, "level": args.confidence},
         "throughput": "batch_size / sample seconds, per sample",
     }
 
@@ -632,8 +628,16 @@ def main(argv: Sequence[str] | None = None, measure: Measure | None = None) -> i
         return EXIT_SETUP
 
     receipt = build_receipt(measurement, thresholds, breaches, dt.datetime.now(dt.UTC).isoformat())
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+    partial = output.with_name(output.name + ".partial")
+    try:  # written whole then renamed: a failed write leaves no receipt and is a setup error, never a breach
+        output.parent.mkdir(parents=True, exist_ok=True)
+        partial.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+        partial.replace(output)
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            partial.unlink(missing_ok=True)
+        sys.stderr.write(f"release_benchmark: setup error: receipt not written: {exc}\n")
+        return EXIT_SETUP
     sys.stdout.write(
         json.dumps({"receipt": str(output), "mode": receipt["mode"], "verdict": receipt["verdict"]}) + "\n"
     )

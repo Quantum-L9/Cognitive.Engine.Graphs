@@ -112,15 +112,11 @@ def test_summarize_of_nothing_fails_closed() -> None:
 
 def test_dataset_is_deterministic_and_rows_pass_the_pack_gates() -> None:
     first = rb.build_dataset(10, 5)
-    second = rb.build_dataset(10, 5)
-    assert first == second
-    assert len(first["match_rows"]) == 10
-    assert len(first["sync_rows"]) == 5
+    assert first == rb.build_dataset(10, 5)
+    assert (len(first["match_rows"]), len(first["sync_rows"])) == (10, 5)
     assert all(row["accepts_hazmat"] and row["docking_ports"] >= 2 for row in first["match_rows"])
     assert not {r["depot_id"] for r in first["match_rows"]} & {r["depot_id"] for r in first["sync_rows"]}
-    meta = first["meta"]
-    assert meta["domain_pack"] == rb.DOMAIN_ID
-    assert len(meta["revision"]) == 64
+    assert (first["meta"]["domain_pack"], len(first["meta"]["revision"])) == (rb.DOMAIN_ID, 64)
 
 
 def test_dataset_revision_tracks_rows_and_pack(tmp_path: Path) -> None:
@@ -332,3 +328,8 @@ def test_paths_outside_the_working_directory_fail_closed(tmp_path: Path, flag: s
     argv = [*_argv(tmp_path), flag, str(tmp_path.parent / "outside.json")]
     assert rb.main(argv, measure=_fake_measure(5.0, calls)) == rb.EXIT_SETUP
     assert calls == []
+
+
+def test_unwritable_receipt_is_a_setup_error_not_a_breach(tmp_path: Path) -> None:
+    (tmp_path / "out").write_text("a file where the receipt directory should be")
+    assert rb.main(_argv(tmp_path), measure=_fake_measure(5.0)) == rb.EXIT_SETUP
