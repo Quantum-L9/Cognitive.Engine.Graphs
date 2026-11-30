@@ -456,7 +456,7 @@ class Settings(BaseSettings):
     sync_provenance_precedence_enabled: bool = False
     # Two-writer buyer lines (L5, FROZEN two-writer contract v1, operator D14).
     # On: a node sync target that declares line_provenance: enum[observed|enriched]
-    # names its writer per row (Odoo observed, EIE enriched). The stale-line delete
+    # names its writer per row (system of record observed, enrichment writer enriched). The stale-line delete
     # removes only keyed lines of the row's own provenance (legacy unlabelled lines
     # count as observed), each writer has its own version (sync_version_observed /
     # sync_version_enriched), enriched may fill a null value on an observed line,

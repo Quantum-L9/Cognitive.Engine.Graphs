@@ -147,7 +147,7 @@ PROVENANCE_VALUES = frozenset({PROVENANCE_OBSERVED, PROVENANCE_ENRICHED})
 # ── two writers (L5, FROZEN two-writer contract v1) ───────────────────────────
 #
 # A node sync target that declares ``line_provenance: enum[observed|enriched]``
-# names its writer on every row (Odoo ``observed``, EIE ``enriched``). It is a
+# names its writer on every row (system of record ``observed``, enrichment writer ``enriched``). It is a
 # row marker, never a companion of a ``line`` property, and is never stored on
 # the node. With ``sync_writer_scoped_line_delete_enabled`` each writer has its
 # own stored version and removes only keyed lines of its own provenance.
