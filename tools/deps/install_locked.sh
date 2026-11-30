@@ -108,7 +108,7 @@ sys.exit(0 if sys.argv[2] in SpecifierSet(spec) else 1)'
     for f in "$UV_PROJECT_ENVIRONMENT/pyvenv.cfg" "$UV_PROJECT_ENVIRONMENT/.gitignore" \
       "$UV_PROJECT_ENVIRONMENT/CACHEDIR.TAG" "$UV_PROJECT_ENVIRONMENT"/bin/activate* \
       "$UV_PROJECT_ENVIRONMENT"/bin/{Activate.ps1,deactivate.bat,pydoc.bat}; do
-      case "$f" in *.unusable*) continue ;; esac
+      case "$f" in *.unusable*) continue ;; *) ;; esac
       if [[ -e "$f" || -L "$f" ]]; then
         mv -n "$f" "$f.$stamp" && [[ ! -e "$f" && ! -L "$f" ]] \
           || { echo "install_locked: cannot move $f aside" >&2; exit 1; }
