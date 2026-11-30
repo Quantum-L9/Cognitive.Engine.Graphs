@@ -135,7 +135,7 @@ def test_wrong_minor_venv_is_recreated_with_the_pin_before_sync(tmp_path: Path) 
     assert "runs Python 3.13, outside the project's requires-python" in result.stderr
     find = _index(calls, "-m uv python find --project")
     assert "--system" in calls[find]
-    recreate = _index(calls, "-m uv venv --clear --python")
+    recreate = _index(calls, "-m uv venv --allow-existing --python")
     assert "--seed" not in calls[recreate], "pip comes from ensurepip, not an unpinned seed download"
     sync = _index(calls, "-m uv sync")
     reinstall = [i for i, c in enumerate(calls) if c.startswith("-m pip install") and "--require-hashes" in c]
@@ -214,7 +214,7 @@ def test_unusable_venv_interpreter_is_rebuilt_not_fatal(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "runs Python unusable" in result.stderr
     calls = (env_dir / "calls.log").read_text(encoding="utf-8").splitlines()
-    recreate = _index(calls, "-m uv venv --clear --python")
+    recreate = _index(calls, "-m uv venv --allow-existing --python")
     assert recreate < _index(calls, "-m uv sync")
     assert calls[recreate].endswith(str(broken)), "the requested target is rebuilt, not the bootstrap environment"
     # The broken target now has a working interpreter on the pin.

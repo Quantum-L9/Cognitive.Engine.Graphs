@@ -93,7 +93,9 @@ sys.exit(0 if sys.argv[2] in SpecifierSet(spec) else 1)'
   if ! "$PYTHON" -c "$satisfies" "$ROOT/pyproject.toml" "$have" 2>/dev/null; then
     pinned="$("$PYTHON" -m uv python find --project "$ROOT" --system)"
     echo "install_locked: $UV_PROJECT_ENVIRONMENT runs Python $have, outside the project's requires-python: recreating it with $pinned" >&2
-    "$PYTHON" -m uv venv --clear --python "$pinned" "$UV_PROJECT_ENVIRONMENT"
+    # --allow-existing replaces the interpreter links and pyvenv.cfg in place and deletes
+    # nothing else: the directory may hold files that are not the environment's.
+    "$PYTHON" -m uv venv --allow-existing --python "$pinned" "$UV_PROJECT_ENVIRONMENT"
     if ! "$PYTHON" -m uv --version >/dev/null 2>&1; then
       "$PYTHON" -m ensurepip --default-pip >/dev/null
       "$PYTHON" -m pip install --disable-pip-version-check --quiet --no-deps --require-hashes -r "$ROOT/tools/deps/uv-bootstrap.txt"
