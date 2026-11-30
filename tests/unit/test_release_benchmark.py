@@ -307,9 +307,11 @@ def test_live_path_without_neo4j_environment_fails_closed(tmp_path: Path, monkey
     assert not (tmp_path / "out" / "receipt.json").exists()
 
 
-@pytest.mark.parametrize(("candidates", "top_n"), [("10", "25"), ("2000", "1001")])
-def test_top_n_beyond_candidates_or_the_handler_cap_is_rejected(tmp_path: Path, candidates: str, top_n: str) -> None:
-    argv = ["--output", str(tmp_path / "r.json"), "--candidates", candidates, "--top-n", top_n]
+@pytest.mark.parametrize(
+    ("candidates", "top_n", "level"), [("10", "25", "0.95"), ("2000", "1001", "0.95"), ("30", "5", "1")]
+)
+def test_bad_sizes_or_confidence_are_rejected(tmp_path: Path, candidates: str, top_n: str, level: str) -> None:
+    argv = ["--output", str(tmp_path / "r.json"), "--candidates", candidates, "--top-n", top_n, "--confidence", level]
     with pytest.raises(SystemExit):
         rb.parse_args(argv)
 
@@ -328,24 +330,31 @@ def test_unwritable_receipt_is_a_setup_error_not_a_breach(tmp_path: Path) -> Non
 
 
 class _LeaseDriver:
-    def __init__(self, lease_taken: bool, nodes: int) -> None:
+    def __init__(self, lease_taken: bool, nodes: int) -> None:  # nodes < 0: the empty check itself fails
         self.lease_taken, self.nodes, self.calls = lease_taken, nodes, []
 
     async def execute_query(self, cypher: str, parameters: Any = None, database: Any = None) -> list[dict[str, int]]:
         self.calls.append(cypher)
         if cypher == rb.LEASE_CREATE and self.lease_taken:
             raise RuntimeError("ConstraintValidationFailed")
+        if "count(n)" in cypher and self.nodes < 0:
+            raise ConnectionError("bolt reset")
         return [{"n": self.nodes}] if "count(n)" in cypher else []
 
 
 @pytest.mark.parametrize(
-    ("lease_taken", "nodes", "match", "released"),
-    [(True, 0, "holds the benchmark lease", False), (False, 3, "3 nodes", True), (False, 0, None, False)],
+    ("lease_taken", "nodes", "error", "released"),
+    [
+        (True, 0, rb.SetupError, False),
+        (False, 3, rb.SetupError, True),
+        (False, -1, ConnectionError, True),
+        (False, 0, None, False),
+    ],
 )
 def test_lease_is_exclusive_and_refusals_release_what_they_took(
-    lease_taken: bool, nodes: int, match: str | None, released: bool
+    lease_taken: bool, nodes: int, error: type[Exception] | None, released: bool
 ) -> None:
-    driver = _LeaseDriver(lease_taken, nodes)
-    with pytest.raises(rb.SetupError, match=match) if match else contextlib.nullcontext():
+    driver = _LeaseDriver(lease_taken, nodes)  # held elsewhere / not empty / empty check fails / acquired
+    with pytest.raises(error) if error else contextlib.nullcontext():
         asyncio.run(rb._acquire_lease(driver, "run-1"))
     assert (rb.LEASE_CREATE in driver.calls, rb.LEASE_RELEASE in driver.calls) == (True, released)

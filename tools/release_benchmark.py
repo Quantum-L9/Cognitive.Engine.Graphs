@@ -400,11 +400,16 @@ async def _acquire_lease(driver: Any, run_id: str) -> None:
     except Exception as exc:
         msg = f"another run holds the benchmark lease in {DOMAIN_ID!r} (a killed run leaves it; delete it by hand)"
         raise SetupError(msg) from exc
-    rows = await driver.execute_query(
-        "MATCH (n) WHERE NOT n:ReleaseBenchmarkLease RETURN count(n) AS n", database=DOMAIN_ID
-    )
+    release = {"parameters": {"run_id": run_id}, "database": DOMAIN_ID}
+    try:  # the lease is ours from here: a failed check releases it before refusing
+        rows = await driver.execute_query(
+            "MATCH (n) WHERE NOT n:ReleaseBenchmarkLease RETURN count(n) AS n", database=DOMAIN_ID
+        )
+    except BaseException:
+        await driver.execute_query(LEASE_RELEASE, **release)
+        raise
     if rows[0]["n"] != 0:
-        await driver.execute_query(LEASE_RELEASE, parameters={"run_id": run_id}, database=DOMAIN_ID)
+        await driver.execute_query(LEASE_RELEASE, **release)
         raise SetupError(f"database {DOMAIN_ID!r} holds {rows[0]['n']} nodes; the controlled dataset needs it empty")
 
 
@@ -422,6 +427,11 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
         raise SetupError(f"Neo4j unreachable: {type(exc).__name__}: {exc}") from exc
 
     owned, run_id = False, uuid.uuid4().hex
+
+    async def delete(prefix: str) -> None:  # bound before setup so teardown can always call it
+        cypher = "MATCH (d:OrbitalDepot) WHERE d.depot_id STARTS WITH $prefix DETACH DELETE d"
+        await driver.execute_query(cypher, parameters={"prefix": prefix}, database=DOMAIN_ID)
+
     try:
         neo4j_info = await _probe_neo4j(driver, settings["uri"], run_id)
         owned = True  # the lease is held and the database was empty: relbench- nodes are this run's
@@ -441,13 +451,6 @@ async def _measure_live(args: argparse.Namespace, dataset: dict[str, Any]) -> di
                 database=DOMAIN_ID,
             )
             return int(rows[0]["n"])
-
-        async def delete(prefix: str) -> None:
-            await driver.execute_query(
-                "MATCH (d:OrbitalDepot) WHERE d.depot_id STARTS WITH $prefix DETACH DELETE d",
-                parameters={"prefix": prefix},
-                database=DOMAIN_ID,
-            )
 
         # ── sync_unwind_merge ──
         sync_rows = dataset["sync_rows"]
@@ -562,23 +565,18 @@ def _positive_int(text: str) -> int:
     return value
 
 
-def _level(text: str) -> float:
-    value = float(text)
-    if not 0.0 < value < 1.0:
-        raise argparse.ArgumentTypeError(f"must be in (0, 1), got {value}")
-    return value
-
-
 def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1] if __doc__ else None)
     parser.add_argument("--output", type=Path, required=True, help="where to write the JSON receipt")
     parser.add_argument("--thresholds", type=Path, help="owner-signed limits; without it the run only measures")
     for flag, default in SIZE_DEFAULTS.items():
         parser.add_argument(f"--{flag}", type=_positive_int, default=default)
-    parser.add_argument("--confidence", type=_level, default=0.95)
+    parser.add_argument("--confidence", type=float, default=0.95)
     args = parser.parse_args(argv)
     if args.top_n > args.candidates:
         parser.error("--top-n cannot exceed --candidates: a full page is how a sample proves it did the work")
+    if not 0.0 < args.confidence < 1.0:
+        parser.error(f"--confidence must be in (0, 1), got {args.confidence}")
     if args.top_n > MATCH_TOP_N_MAX:
         parser.error(f"--top-n cannot exceed {MATCH_TOP_N_MAX}: handle_match clamps the page to it")
     return args
@@ -619,7 +617,7 @@ def main(argv: Sequence[str] | None = None, measure: Measure | None = None) -> i
         partial = Path(name)
         with os.fdopen(fd, "w") as handle:
             handle.write(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
-        partial.chmod(0o644)
+            os.fchmod(handle.fileno(), 0o644)  # through the descriptor: a swapped-in symlink is never followed
         partial.replace(output)
     except OSError as exc:
         with contextlib.suppress(OSError):
