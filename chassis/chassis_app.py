@@ -276,9 +276,11 @@ def _raise_for_status_hint(hint: dict[str, Any]) -> None:
 
 
 # W3C trace context: version-traceid-parentid-flags, lowercase hex. Version ff
-# and an all-zero trace-id or parent-id are invalid.
+# and an all-zero trace-id or parent-id are invalid. Version 00 is exactly these
+# four fields; a higher version may append "-"-prefixed fields, which are ignored.
 _TRACEPARENT = re.compile(
-    r"^(?P<version>[0-9a-f]{2})-(?P<trace_id>[0-9a-f]{32})-(?P<parent_id>[0-9a-f]{16})-[0-9a-f]{2}$"
+    r"^(?P<version>[0-9a-f]{2})-(?P<trace_id>[0-9a-f]{32})-(?P<parent_id>[0-9a-f]{16})-[0-9a-f]{2}"
+    r"(?P<extension>-.*)?$"
 )
 
 
@@ -288,7 +290,13 @@ def _caller_trace_id(headers: Mapping[str, str]) -> str | None:
     if explicit:
         return explicit
     match = _TRACEPARENT.match(headers.get("traceparent", "").strip())
-    if match and match["version"] != "ff" and match["trace_id"] != "0" * 32 and match["parent_id"] != "0" * 16:
+    if (
+        match
+        and match["version"] != "ff"
+        and not (match["version"] == "00" and match["extension"])
+        and match["trace_id"] != "0" * 32
+        and match["parent_id"] != "0" * 16
+    ):
         return match["trace_id"]
     return None
 
@@ -514,6 +522,8 @@ def create_app(
             allow_credentials=False,
             allow_methods=["POST", "GET"],
             allow_headers=["*"],
+            # CEG #441: let browser callers read the trace the request ran under.
+            expose_headers=["X-Trace-ID"],
         )
 
     # --- POST /v1/execute  (single ingress) ---------------------------------

@@ -198,6 +198,7 @@ def test_legacy_route_propagates_caller_correlation(
         f"00-{_TRACEPARENT_ID.upper()}-00f067aa0ba902b7-01",  # upper-case hex is invalid (W3C)
         f"ff-{_TRACEPARENT_ID}-00f067aa0ba902b7-01",  # version ff is invalid (W3C)
         f"00-{_TRACEPARENT_ID}-{'0' * 16}-01",  # all-zero parent-id is invalid (W3C)
+        f"00-{_TRACEPARENT_ID}-00f067aa0ba902b7-01-extra",  # version 00 has exactly four fields
     ],
 )
 def test_malformed_traceparent_is_not_propagated(client: TestClient, hook: _RecordingHook, traceparent: str) -> None:
@@ -284,3 +285,23 @@ def test_body_trace_at_the_echo_cap_is_echoed(client: TestClient, hook: _Recordi
     response = _post(client, trace)
     assert response.status_code == 200
     assert response.headers["X-Trace-ID"] == trace
+
+
+@pytest.mark.parametrize(
+    "traceparent",
+    [
+        f"01-{_TRACEPARENT_ID}-00f067aa0ba902b7-01-extension",  # higher version: extra fields ignored (W3C)
+        f"01-{_TRACEPARENT_ID}-00f067aa0ba902b7-01",
+    ],
+)
+def test_higher_version_traceparent_is_propagated(client: TestClient, hook: _RecordingHook, traceparent: str) -> None:
+    response = _post(client, headers={"traceparent": traceparent})
+    assert response.status_code == 200
+    assert hook.trace_ids == [_TRACEPARENT_ID]
+
+
+def test_cors_exposes_the_trace_header(hook: _RecordingHook) -> None:
+    app = create_app(lifecycle_hook=hook, settings=ChassisSettings(cors_origins=["https://app.example"]))
+    response = _post(TestClient(app), headers={"Origin": "https://app.example", "X-Trace-ID": "trace-header"})
+    assert response.headers["X-Trace-ID"] == "trace-header"
+    assert "x-trace-id" in response.headers["access-control-expose-headers"].lower()
