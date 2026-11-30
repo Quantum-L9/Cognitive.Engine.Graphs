@@ -539,6 +539,30 @@ def _item_provenance_store_defect(scope: _EndpointScope, child: ChildSyncSpec, e
     )
 
 
+def _keyed_line_provenance_defects(scope: _EndpointScope, endpoint: SyncEndpointSpec) -> list[str]:
+    """Two-writer contract: every keyed line declares its item ``provenance`` and stores it on the edge.
+
+    Without it a writer's line would be written unlabelled, so the other writer's
+    delete and value precedence could not tell whose line it is.
+    """
+    defects: list[str] = []
+    for child in endpoint.childsync or []:
+        if child.edgeidentity is None:
+            continue
+        item = _item_properties(scope.props.get(child.field))
+        edges = childsync_edges(scope.domain_spec, scope.target.label, child)
+        stored = ITEM_PROVENANCE in (child.edgeproperties or []) and any(
+            item_provenance_declared(edge.properties) for edge in edges
+        )
+        if not item_provenance_declared(item) or not stored:
+            defects.append(
+                f"{scope.where}: childsync {child.field!r} is a keyed line under {LINE_PROVENANCE!r}; its items "
+                f"must declare {ITEM_PROVENANCE!r} enum[observed|enriched], list it in edgeproperties and "
+                f"edge {child.edgetype} must declare it"
+            )
+    return defects
+
+
 def _provenance_scope_defects(scope: _EndpointScope, endpoint: SyncEndpointSpec) -> list[str]:
     """Provenance companions on the target node, each childsync item map, child node and edge."""
     defects = provenance_defects(f"{scope.where}: {scope.target.label}", scope.target.properties)
@@ -561,6 +585,8 @@ def _provenance_scope_defects(scope: _EndpointScope, endpoint: SyncEndpointSpec)
             f"{scope.where}: {scope.target.label} declares {LINE_PROVENANCE!r}; the two-writer line "
             "contract writes it through batchstrategy UNWINDMERGE only"
         )
+    if settings.sync_writer_scoped_line_delete_enabled and marker is not None and _is_provenance_declaration(marker):
+        defects.extend(_keyed_line_provenance_defects(scope, endpoint))
     governed = provenance_governed(scope.target.properties)
     updated = set(endpoint.fieldsupdated or [])
     for name in sorted(governed):

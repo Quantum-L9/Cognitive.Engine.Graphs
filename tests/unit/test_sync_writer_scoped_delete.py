@@ -493,3 +493,36 @@ async def test_a1_the_chassis_binds_the_verified_packets_source_node(monkeypatch
     await wrapped("t", {}, packet)
     assert seen == [EIE_NODE]
     assert current_writer_node() is None
+
+
+# ── review findings (#604) ────────────────────────────────────────────────────
+
+
+def test_a_keyed_line_without_a_stored_item_provenance_is_refused_at_admission(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
+) -> None:
+    child = endpoint.childsync[0]
+    unlabelled = endpoint.model_copy(
+        update={"childsync": [child.model_copy(update={"edgeproperties": ["line_id", "direction", "form"]})]}
+    )
+    defects = endpoint_shape_defects(spec, unlabelled)
+    assert any("is a keyed line under 'line_provenance'" in defect for defect in defects)
+    assert endpoint_shape_defects(spec, endpoint) == []
+
+
+def test_a_line_governing_no_value_still_keeps_its_owner(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
+) -> None:
+    child = endpoint.childsync[0]
+    bare = endpoint.model_copy(
+        update={"childsync": [child.model_copy(update={"edgeproperties": ["line_id", "provenance"]})]}
+    )
+    contract = SyncRowContract.from_spec(spec, bare)
+    assert contract.children[0].governed_edge == frozenset()
+    cypher = SyncGenerator(spec)._generate_writer_scoped_merge(bare, contract)
+    assert "SET rel.line_id = child_row.line_id, rel.provenance = child_row.provenance" not in cypher
+    assert (
+        "rel.provenance = CASE WHEN coalesce(child_row.provenance, $provenance_enriched) = $provenance_enriched "
+        "AND coalesce(rel.provenance, $provenance_observed) = $provenance_observed THEN rel.provenance "
+        "ELSE coalesce(child_row.provenance, $provenance_enriched) END"
+    ) in cypher

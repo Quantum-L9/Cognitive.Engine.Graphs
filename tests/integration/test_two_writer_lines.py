@@ -446,7 +446,7 @@ async def test_a_stale_row_is_refused_by_its_own_writers_version_only(
 async def test_flag_off_keeps_todays_delete_and_ack(two_writer_deps: None, graph_driver: Any, monkeypatch) -> None:
     """Today's statement: a keyed list replaces every keyed line, whoever wrote it."""
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
-    assert settings.sync_writer_scoped_line_delete_enabled is False
+    monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", False)
     await sync(odoo("off", 1, [line("A", OBSERVED, direction="in")]))
     await sync(eie("off", 2, [line("C", ENRICHED, direction="out")]))
     result = await sync(odoo("off", 3, [line("A", OBSERVED, direction="in")]))

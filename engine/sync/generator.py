@@ -134,6 +134,20 @@ def _item_provenance_entries(
     return entries
 
 
+def _line_owner_kept(incoming: str, stored: str) -> str:
+    """A line's item provenance under the two-writer contract when it governs no value.
+
+    Enriched (or unlabelled) over a stored observed or legacy line keeps the stored
+    provenance; anything else takes the incoming one.
+    """
+    marker = sanitize_label(ITEM_PROVENANCE)
+    return (
+        f"CASE WHEN coalesce({incoming}.{marker}, $provenance_enriched) = $provenance_enriched "
+        f"AND coalesce({stored}.{marker}, $provenance_observed) = $provenance_observed "
+        f"THEN {stored}.{marker} ELSE coalesce({incoming}.{marker}, $provenance_enriched) END"
+    )
+
+
 def _versioned_write(head: list[str], body: list[str], tail: str) -> list[str]:
     """Wrap a row write in the stale-write guard: compare-and-set inside one statement.
 
@@ -530,6 +544,10 @@ class SyncGenerator:
         node_names = [name for name in names if name != child_id]
         overrides = ", ".join(f"{name}: null" for name in node_names)
         edge_entries = _item_provenance_entries("child_row", "rel", projection.governed_edge, two_writer=True)
+        if not edge_entries:
+            # No governed line value: the provenance still never moves from observed
+            # (or legacy) to enriched, so the other writer's delete cannot claim the line.
+            edge_entries = [(marker, _line_owner_kept("child_row", "rel"))]
         governed_edge_keys = {sanitize_label(key) for key, _ in edge_entries}
         rel_items = [f"rel.{name} = child_row.{name}" for name in names if name not in governed_edge_keys]
         rel_items.extend(f"rel.{sanitize_label(key)} = {value}" for key, value in edge_entries)
