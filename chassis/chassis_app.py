@@ -35,13 +35,14 @@ import importlib
 import logging
 import math
 import os
+import re
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -274,9 +275,56 @@ def _raise_for_status_hint(hint: dict[str, Any]) -> None:
     raise HTTPException(status_code=status, detail=detail, headers=headers)
 
 
-async def _execute_route(request: ExecuteRequest, hook: LifecycleHook) -> ExecuteResponse | JSONResponse:
+# W3C trace context: version-traceid-parentid-flags; the trace-id is 32 lowercase
+# hex digits and all-zero is invalid.
+_TRACEPARENT = re.compile(r"^[0-9a-f]{2}-(?P<trace_id>[0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}$")
+
+
+def _caller_trace_id(headers: Mapping[str, str]) -> str | None:
+    """The caller's correlation from X-Trace-ID, else the traceparent trace-id."""
+    explicit = headers.get("x-trace-id", "").strip()
+    if explicit:
+        return explicit
+    match = _TRACEPARENT.match(headers.get("traceparent", "").strip())
+    if match and match["trace_id"] != "0" * 32:
+        return match["trace_id"]
+    return None
+
+
+def _resolve_trace_id(request: ExecuteRequest, headers: Mapping[str, str] | None) -> str:
+    """The request's single root trace (CEG #441).
+
+    ``trace_root_continuity_enabled``: the body ``trace_id``, else the caller's
+    header correlation, else an engine-assigned root that is logged and returned
+    in ``X-Trace-ID``. Off restores the body-or-uuid4 behaviour.
+    """
+    if request.trace_id:
+        return request.trace_id
+    from engine.config.settings import settings as engine_settings
+
+    if engine_settings.trace_root_continuity_enabled:
+        caller = _caller_trace_id(headers or {})
+        if caller:
+            return caller
+        assigned = f"trace_{uuid.uuid4().hex[:12]}"
+        logger.info("No caller trace correlation on /v1/execute; engine-assigned root %s", assigned)
+        return assigned
+    return f"trace_{uuid.uuid4().hex[:12]}"
+
+
+async def _execute_route(
+    request: ExecuteRequest,
+    hook: LifecycleHook,
+    headers: Mapping[str, str] | None = None,
+    response: Response | None = None,
+) -> ExecuteResponse | JSONResponse:
     """Execute handler body — delegates to the lifecycle hook."""
-    trace_id = request.trace_id or f"trace_{uuid.uuid4().hex[:12]}"
+    trace_id = _resolve_trace_id(request, headers)
+    if response is not None:
+        from engine.config.settings import settings as engine_settings
+
+        if engine_settings.trace_root_continuity_enabled:
+            response.headers["X-Trace-ID"] = trace_id
     try:
         result = await hook.execute(
             action=request.action,
@@ -440,7 +488,9 @@ def create_app(
             503: {"description": "Circuit breaker open (Retry-After header)"},
         },
     )
-    async def execute(request: ExecuteRequest, http_request: Request) -> ExecuteResponse | JSONResponse:
+    async def execute(
+        request: ExecuteRequest, http_request: Request, response: Response
+    ) -> ExecuteResponse | JSONResponse:
         """
         Universal action endpoint — single ingress for every engine action.
 
@@ -458,7 +508,7 @@ def create_app(
         execute_action's hint; off restores the keyword mapping.
         """
         _enforce_token_tenant(request.tenant, http_request)
-        return await _execute_route(request, hook)
+        return await _execute_route(request, hook, http_request.headers, response)
 
     # --- GET /v1/health  (unauthenticated) ----------------------------------
 

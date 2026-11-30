@@ -261,6 +261,14 @@ class Settings(BaseSettings):
     # reconstruction. Hardening; read at handler registration. See
     # docs/FEATURE_GATES.md §19.
     ingress_packet_audit_enabled: bool = True
+    # CEG #441 (D4): CEG never starts a second root trace. The SDK audit
+    # wrapper's reconstructed request (ingress_packet_audit_enabled=False)
+    # carries the inbound packet's trace_id, and the legacy /v1/execute route
+    # takes the caller's correlation (body trace_id, then X-Trace-ID, then the
+    # W3C traceparent trace-id) before assigning one, which it returns in the
+    # X-Trace-ID response header. Off restores the uuid4 roots. See
+    # docs/FEATURE_GATES.md "Trace-root continuity".
+    trace_root_continuity_enabled: bool = True
 
     # --- Wave 3: Capability & Access Control (seL4-inspired) ---
     tenant_auth_enabled: bool = True  # W3-01: JWT allowed_tenants enforcement

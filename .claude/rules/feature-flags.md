@@ -206,3 +206,9 @@ settings and the boot assertion over them were retired (Stage 2).
 | gds_prune_failure_partial_enabled | True | A cooccurrence/reinforcement prune failure after the write makes the job `partial` with `prune_error`; off logs it and reports `success` |
 | gds_cooccurrence_owned_edges_enabled | True | Cooccurrence pairs only the job's label, MERGEs on owner marker `gds_job`, prunes only owned edges; off restores unscoped pairing and prune |
 | gds_health_last_attempt_enabled | True | Admin `gds_health` and the boot GDS probe judge each declared job with `engine.gds.staleness.assess_gds_health`: healthy only when the latest attempt is `success` and the latest success is fresh; `never_run` and any non-success attempt are not healthy; off restores the newest-entry verdict |
+
+## CEG #441 trace-root continuity (D4)
+
+| Flag | Default | Effect |
+|---|---|---|
+| trace_root_continuity_enabled | True | CEG never starts a second root trace: the SDK audit wrapper's reconstructed request (`ingress_packet_audit_enabled=False`) carries the inbound packet's trace_id; `/v1/execute` uses body trace_id → `X-Trace-ID` → W3C `traceparent` trace-id, assigns a logged root only when none is supplied, and returns it in `X-Trace-ID`; off restores the uuid4 roots |
