@@ -116,7 +116,8 @@ async def _startup(
                 msg = "neo4j down"
                 raise ConnectionError(msg)
 
-    async def _fake_init_schema(_driver: Any, spec: Any) -> int:
+    async def _fake_init_schema(_driver: Any, spec: Any, *, strict: bool = False) -> int:
+        assert strict, "boot must call _init_schema(strict=True)"
         ran.append(spec.domain.id)
         if refuse:
             msg = "refused"
@@ -162,7 +163,7 @@ async def test_schema_failure_with_neo4j_reachable_fails_startup_naming_each_dom
 
     attempted: list[str] = []
 
-    async def _init_schema(_driver: Any, spec: Any) -> int:
+    async def _init_schema(_driver: Any, spec: Any, *, strict: bool = False) -> int:
         attempted.append(spec.domain.id)
         if spec.domain.id == "alpha":
             msg = "database alpha not provisioned"
@@ -295,3 +296,41 @@ async def test_non_transient_error_is_not_retried(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(ClientError):
         await _init_schema(driver, _spec())  # type: ignore[arg-type]
     assert sum("ceg_inference_obligation_key" in s for s in driver.statements) == 1
+
+
+# ── _init_schema: strict (boot) vs best-effort (admin) ─────────────────────
+
+
+@pytest.mark.asyncio
+async def test_strict_raises_on_a_constraint_failure_after_attempting_every_statement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Codex P1 on #603: with the trigger off, boot must not swallow a failed constraint."""
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
+    refused = ClientError("database synthneutral does not exist")
+    driver = FakeDriver(failures={"title IS NOT NULL": [refused], "IS UNIQUE": [ClientError("no privilege")]})
+    with pytest.raises(RuntimeError, match=r"2 constraint\(s\)") as info:
+        await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
+    assert "Station.title IS NOT NULL" in str(info.value)
+    assert "Station.station_id IS UNIQUE" in str(info.value)
+    assert any("station_id IS NOT NULL" in s for s in _ddl(driver))  # the rest was still attempted
+
+
+@pytest.mark.asyncio
+async def test_best_effort_default_keeps_the_admin_behaviour(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
+    driver = FakeDriver(failures={"title IS NOT NULL": [ClientError("refused")]})
+    assert await _init_schema(driver, _spec()) == 2  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_strict_keeps_the_community_existence_skip(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
+    driver = FakeDriver("community")
+    assert await _init_schema(driver, _spec(), strict=True) == 1  # type: ignore[arg-type]

@@ -1092,7 +1092,11 @@ handler dependencies are wired and before Gate registration.
   created. If the edition probe fails, the constraints are attempted as before.
 - **Failure policy.** A domain whose schema cannot be initialised while Neo4j
   is reachable fails startup with `SchemaInitAtBootError`. The error names every
-  failed domain, and the other domains are still attempted. When Neo4j is
+  failed domain, and the other domains are still attempted. Boot runs
+  `init_schema` strictly: any constraint that cannot be created fails the
+  domain. That covers a missing tenant database, a missing privilege, and
+  existing data that violates the constraint. `admin init_schema` still logs
+  and skips such failures, and the Community existence skip applies to both. When Neo4j is
   unreachable at connect, the existing boot contract stands: the container
   comes up and health reports `neo4j=error`. The skip is logged at ERROR with
   the domains to run `admin init_schema` for.

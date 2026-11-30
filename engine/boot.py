@@ -167,7 +167,9 @@ class GraphLifecycle(LifecycleHook):
         Idempotent (``CREATE ... IF NOT EXISTS``), so several engines booting
         against one database at once each succeed. Failure policy: a domain whose
         schema cannot be initialised while Neo4j is reachable fails startup with
-        ``SchemaInitAtBootError`` naming every failed domain. When Neo4j was
+        ``SchemaInitAtBootError`` naming every failed domain. ``strict=True``
+        makes every constraint failure count (admin ``init_schema`` logs and
+        skips them), except the Community-edition existence skip. When Neo4j was
         unreachable at connect, the boot contract above stands (the container
         comes up; health reports neo4j=error): the skip is logged at ERROR and
         ``admin init_schema`` remains the way to run it once Neo4j is back.
@@ -187,7 +189,7 @@ class GraphLifecycle(LifecycleHook):
         for domain_id in domain_ids:
             try:
                 spec = self._domain_loader.load_domain(domain_id)
-                count = await _init_schema(self._graph_driver, spec)
+                count = await _init_schema(self._graph_driver, spec, strict=True)
             except Exception as exc:
                 failures[domain_id] = f"{type(exc).__name__}: {exc}"
                 logger.error("D8: init_schema at boot failed for domain=%s: %s", domain_id, exc)

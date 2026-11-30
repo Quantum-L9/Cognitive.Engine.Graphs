@@ -191,3 +191,33 @@ async def test_two_engines_booting_at_once_both_succeed_with_one_constraint_each
     finally:
         for lifecycle in lifecycles:
             await lifecycle.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_boot_fails_when_a_domain_database_is_missing_with_the_trigger_off(boot_env, tmp_path, monkeypatch):
+    """Codex P1 on #603: a reachable Neo4j without the tenant database fails startup.
+
+    With the trigger off nothing propagated before ``strict``: every constraint
+    failure was logged and boot served without a schema.
+    """
+    from engine.boot import SchemaInitAtBootError
+    from engine.config.settings import settings
+
+    absent = "synthneutral-absent"
+    await boot_env.execute_query(cypher=f"DROP DATABASE `{absent}` IF EXISTS WAIT", parameters={}, database="system")
+    root = tmp_path / "absent-domains"
+    (root / absent).mkdir(parents=True)
+    text = SYNTHNEUTRAL_SPEC.read_text(encoding="utf-8").replace("id: synthneutral\n", f"id: {absent}\n", 1)
+    (root / absent / "spec.yaml").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(settings, "domains_root", root)
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
+    monkeypatch.setattr(settings, "auto_create_domain_database", False)
+
+    from engine.boot import GraphLifecycle
+
+    lifecycle = GraphLifecycle()
+    try:
+        with pytest.raises(SchemaInitAtBootError, match=absent):
+            await lifecycle.startup()
+    finally:
+        await lifecycle.shutdown()

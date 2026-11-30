@@ -3158,7 +3158,7 @@ async def _handle_evaluate(
     }
 
 
-async def _init_schema(driver: GraphDriver, spec: DomainSpec) -> int:
+async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = False) -> int:
     """Create Neo4j constraints and indexes from ontology.
 
     Idempotent: every statement is ``CREATE CONSTRAINT ... IF NOT EXISTS``, so
@@ -3167,6 +3167,12 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec) -> int:
     property-existence constraint where the server enforces one (Neo4j
     Enterprise). On Community Edition they are reported as not enforceable and
     skipped rather than failed: Community has no property-existence constraint.
+
+    ``strict`` (boot): a required-property or uniqueness constraint that cannot
+    be created raises once every statement has been attempted, instead of being
+    logged and skipped (missing tenant database, missing privilege, data that
+    violates the constraint). ``admin init_schema`` keeps the best-effort default.
+    The Community-edition skip applies either way.
     """
     import asyncio as _schema_asyncio
     import random as _schema_random
@@ -3175,6 +3181,7 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec) -> int:
 
     db = spec.domain.id
     count = 0
+    failed: list[str] = []
 
     async def ensure(cypher: str) -> None:
         # Concurrent schema DDL from engines booting at once deadlocks in Neo4j
@@ -3219,6 +3226,7 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec) -> int:
                 count += 1
             except Exception as exc:
                 logger.warning("Constraint failed for %s.%s: %s", label, name, exc)
+                failed.append(f"{label}.{name} IS NOT NULL: {type(exc).__name__}: {exc}")
     for node in spec.ontology.nodes:
         label = sanitize_label(node.label)
         id_props = [p for p in node.properties if p.required and "id" in p.name.lower()]
@@ -3229,11 +3237,15 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec) -> int:
                 count += 1
             except Exception as exc:
                 logger.warning("Uniqueness constraint failed %s.%s: %s", label, prop.name, exc)
+                failed.append(f"{label}.{prop.name} IS UNIQUE: {type(exc).__name__}: {exc}")
     # A3: one graph-inference obligation per (tenant, entity_type, entity_id), so
     # two concurrent syncs of one entity cannot MERGE two obligation nodes.
     # Created only while the trigger that writes those nodes is enabled.
     from engine.config.settings import settings as _schema_settings
 
+    if strict and failed:
+        msg = f"init_schema failed for {len(failed)} constraint(s) in database {db}: " + "; ".join(failed)
+        raise RuntimeError(msg)
     if _schema_settings.graph_inference_trigger_enabled:
         from engine.feedback.graph_inference_trigger import obligation_constraint_cypher
 
