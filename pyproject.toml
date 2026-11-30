@@ -7,12 +7,12 @@ authors = [{ name = "L9", email = "eng@l9.dev" }]
 requires-python = ">=3.12,<3.13"
 # Runtime dependencies: what the images install (tools/deps/install_locked.sh runtime).
 dependencies = [
-    "fastapi>=0.135.1,<0.164.0",
+    "fastapi>=0.135.1,<0.166.0",
     "uvicorn[standard]>=0.42,<0.55",
     "neo4j>=5.25.0,<6.0.0",
     "pydantic>=2.10.0,<3.0.0",
     "pydantic-settings>=2.6.0,<3.0.0",
-    "pyyaml>=6.0,<7.0",
+    "pyyaml<7.0,>=6.0",
     "types-PyYAML>=6.0",
     "python-multipart>=0.0.9,<1.0.0",
     "apscheduler>=3.10.0,<4.0.0",
@@ -61,7 +61,7 @@ ci = [
     "pip-licenses>=5.5.5",
 ]
 tools = [
-    "pyyaml==6.0.3",
+    "pyyaml==6.0.4",
     "yamllint==1.38.0",
 ]
 licenses = [
