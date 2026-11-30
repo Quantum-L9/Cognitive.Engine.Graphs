@@ -1,0 +1,162 @@
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [test]
+tags: [test, unit, ci, dependencies, supply-chain]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+tools/deps/install_locked.sh keeps the uv it installs alive across ``uv sync``.
+
+``uv sync`` removes and recreates a project virtual environment whose
+interpreter does not satisfy ``requires-python``. On a host whose ``python3`` is
+not the pinned minor (3.13 against ``>=3.12,<3.13``), ``make setup`` created
+``.venv`` with that ``python3``, installed uv into it, and ``uv sync`` then
+replaced the environment and the uv inside it: the Core-tools step failed with
+``.venv/bin/python: No module named uv``. CI runners use 3.12, so CI never saw it.
+
+The script now recreates a mismatched virtual environment with the interpreter
+uv resolves from the project's pin before syncing, and puts uv back into it.
+These tests run the real script against stub interpreters (no network, no
+installs) and check the order of what it asks them to do.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests.contracts._constants import REPO_ROOT
+
+pytestmark = pytest.mark.unit
+
+SCRIPT = REPO_ROOT / "tools" / "deps" / "install_locked.sh"
+PIN = "3.12"
+
+# A stand-in for both the venv interpreter and the uv it runs. State lives in
+# the environment directory: ``version`` (the interpreter minor),
+# ``pip-present`` (whether ``-m pip`` resolves) and ``uv-installed`` (whether
+# ``-m uv`` resolves). It simulates the uv behaviour that matters here: ``uv
+# sync`` against an environment whose minor is not the pin recreates it, which
+# loses the uv and the pip inside it.
+_VENV_PYTHON = """#!/usr/bin/env bash
+ENV="$(cd "$(dirname "$0")/.." && pwd)"
+echo "$*" >> "$ENV/calls.log"
+case "$1" in
+  -c) cat "$ENV/version" ;;
+  -m)
+    case "$2" in
+      ensurepip) touch "$ENV/pip-present" ;;
+      pip)
+        [[ -f "$ENV/pip-present" ]] || { echo "No module named pip" >&2; exit 1; }
+        [[ "$3" == install ]] && touch "$ENV/uv-installed"
+        ;;
+      uv)
+        [[ -f "$ENV/uv-installed" ]] || { echo "No module named uv" >&2; exit 1; }
+        case "$3" in
+          python) echo "$PINNED_PYTHON" ;;
+          venv) rm -f "$ENV/uv-installed"; touch "$ENV/pip-present"; echo "$PIN" > "$ENV/version" ;;
+          sync) [[ "$(cat "$ENV/version")" == "$PIN" ]] || { rm -f "$ENV/uv-installed" "$ENV/pip-present"; echo "$PIN" > "$ENV/version"; } ;;
+        esac
+        ;;
+    esac
+    ;;
+esac
+"""
+
+_PINNED_PYTHON = """#!/usr/bin/env bash
+echo "$PIN"
+"""
+
+
+def _executable(path: Path, body: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+def _run(
+    tmp_path: Path, env_minor: str, *, virtual: bool = True, pip: bool = True
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    env_dir = tmp_path / "venv"
+    _executable(env_dir / "bin" / "python", _VENV_PYTHON)
+    (env_dir / "version").write_text(f"{env_minor}\n", encoding="utf-8")
+    if pip:
+        (env_dir / "pip-present").touch()
+    if virtual:
+        (env_dir / "pyvenv.cfg").write_text("home = /stub\n", encoding="utf-8")
+    pinned = tmp_path / "pinned" / "bin" / "python"
+    _executable(pinned, _PINNED_PYTHON)
+
+    environ = {
+        **os.environ,
+        "PIN": PIN,
+        "PINNED_PYTHON": str(pinned),
+        "PYTHON": str(env_dir / "bin" / "python"),
+        "UV_PROJECT_ENVIRONMENT": str(env_dir),
+    }
+    bash = shutil.which("bash")
+    assert bash, "the installer is a bash script"
+    # `tools` exits right after `uv sync`, before any Core-tools download.
+    result = subprocess.run(  # noqa: S603 - fixed script path, test-owned stubs
+        [bash, str(SCRIPT), "tools"], env=environ, capture_output=True, text=True, check=False
+    )
+    calls = (env_dir / "calls.log").read_text(encoding="utf-8").splitlines()
+    return result, calls
+
+
+def _index(calls: list[str], prefix: str) -> int:
+    return next(i for i, c in enumerate(calls) if c.startswith(prefix))
+
+
+def test_wrong_minor_venv_is_recreated_with_the_pin_before_sync(tmp_path: Path) -> None:
+    result, calls = _run(tmp_path, "3.13")
+
+    assert result.returncode == 0, result.stderr
+    assert "runs Python 3.13; the project pins 3.12" in result.stderr
+    find = _index(calls, "-m uv python find --project")
+    assert "--system" in calls[find]
+    recreate = _index(calls, "-m uv venv --clear --seed --python")
+    sync = _index(calls, "-m uv sync")
+    reinstall = [i for i, c in enumerate(calls) if c.startswith("-m pip install") and "--require-hashes" in c]
+    assert find < recreate < sync
+    assert len(reinstall) == 2, "uv is installed once up front and once into the recreated environment"
+    assert recreate < reinstall[1] < sync
+    # The uv later steps run survives the sync.
+    assert (tmp_path / "venv" / "uv-installed").exists()
+
+
+def test_pinned_minor_venv_is_left_alone(tmp_path: Path) -> None:
+    result, calls = _run(tmp_path, PIN)
+
+    assert result.returncode == 0, result.stderr
+    assert not any(c.startswith("-m uv venv") for c in calls)
+    assert sum(c.startswith("-m pip install") for c in calls) == 1
+    assert (tmp_path / "venv" / "uv-installed").exists()
+
+
+def test_non_virtual_environment_is_never_recreated(tmp_path: Path) -> None:
+    """A system prefix (e.g. a runner's Python) is not a venv uv sync would replace."""
+    result, calls = _run(tmp_path, "3.13", virtual=False)
+
+    assert result.returncode == 0, result.stderr
+    assert not any(c.startswith(("-m uv python find", "-m uv venv")) for c in calls)
+
+
+def test_pipless_venv_left_by_an_earlier_failed_setup_gets_pip_back(tmp_path: Path) -> None:
+    """The .venv the old failure left behind was created by uv sync and has no pip."""
+    result, calls = _run(tmp_path, PIN, pip=False)
+
+    assert result.returncode == 0, result.stderr
+    ensurepip = _index(calls, "-m ensurepip")
+    bootstrap = _index(calls, "-m pip install")
+    assert ensurepip < bootstrap < _index(calls, "-m uv sync")
+    assert (tmp_path / "venv" / "uv-installed").exists()

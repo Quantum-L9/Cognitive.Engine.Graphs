@@ -54,6 +54,12 @@ case "${1:-}" in
   *) echo "usage: $0 ci|full|runtime|tools|uv" >&2; exit 2 ;;
 esac
 
+# An environment uv created (uv venv, or uv sync replacing one) carries no pip;
+# a .venv left by an interrupted earlier setup is one. Restore pip from the
+# interpreter's own ensurepip so the hash-pinned uv bootstrap below can run.
+if ! "$PYTHON" -m pip --version >/dev/null 2>&1; then
+  "$PYTHON" -m ensurepip --default-pip >/dev/null
+fi
 # Keep --require-hashes on this command line. Scorecard's pin probe does not
 # follow a bash array, so a split `pip install "${args[@]}"` is an unpinned pipCommand.
 "$PYTHON" -m pip install --disable-pip-version-check --quiet --no-deps --require-hashes -r "$ROOT/tools/deps/uv-bootstrap.txt"
@@ -64,6 +70,26 @@ if [[ -z "${UV_PROJECT_ENVIRONMENT:-}" ]]; then
 fi
 export UV_PROJECT_ENVIRONMENT
 export UV_PYTHON_DOWNLOADS=never
+
+# uv sync removes and recreates a project virtual environment whose interpreter
+# does not satisfy requires-python, and with it the uv installed into it above,
+# so every later "$PYTHON" -m uv fails with "No module named uv" (a host whose
+# python3 is not the pinned minor, e.g. 3.13 against ">=3.12,<3.13"). Recreate
+# such an environment first with the interpreter uv resolves from the project's
+# pin (the one uv sync would choose), then put uv back into it.
+if [[ -f "$UV_PROJECT_ENVIRONMENT/pyvenv.cfg" ]]; then
+  pinned="$("$PYTHON" -m uv python find --project "$ROOT" --system)"
+  version='import sys; print("%d.%d" % sys.version_info[:2])'
+  have="$("$UV_PROJECT_ENVIRONMENT/bin/python" -c "$version")"
+  want="$("$pinned" -c "$version")"
+  if [[ "$have" != "$want" ]]; then
+    echo "install_locked: $UV_PROJECT_ENVIRONMENT runs Python $have; the project pins $want ($pinned): recreating it" >&2
+    "$PYTHON" -m uv venv --clear --seed --python "$pinned" "$UV_PROJECT_ENVIRONMENT"
+    if ! "$PYTHON" -m uv --version >/dev/null 2>&1; then
+      "$PYTHON" -m pip install --disable-pip-version-check --quiet --no-deps --require-hashes -r "$ROOT/tools/deps/uv-bootstrap.txt"
+    fi
+  fi
+fi
 
 # --inexact keeps what the target already holds (pip, uv itself, a runner's
 # own packages); --locked refuses a uv.lock that pyproject.toml has outgrown.
