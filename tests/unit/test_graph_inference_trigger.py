@@ -329,3 +329,60 @@ async def test_shutdown_forgets_constraint_confirmations(gate: FakeGate) -> None
     state._initialized = True
     await state.shutdown()
     assert state.inference_constraint_databases == set()
+
+
+# ── A8 P22: the sync-version counters are not evidence (#591) ──────────────────
+
+_FACTS = {"cave_id": "c1", "employee_count": 40, "name_provenance": "observed", "_tenant": TENANT}
+_SYNC_VERSIONS = ("sync_version", "sync_version_observed", "sync_version_enriched")
+
+
+@pytest.mark.parametrize("key", _SYNC_VERSIONS)
+def test_flag_on_a_higher_sync_version_keeps_the_evidence_revision(key: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.config.settings import settings
+
+    monkeypatch.setattr(settings, "graph_inference_evidence_excludes_sync_version_enabled", True)
+    assert trigger.evidence_revision({**_FACTS, key: 1}) == trigger.evidence_revision({**_FACTS, key: 2})
+    assert trigger.evidence_revision({**_FACTS, key: 1}) == trigger.evidence_revision(_FACTS)
+    assert key not in trigger.evidence_properties({**_FACTS, key: 1})
+
+
+def test_flag_on_a_fact_or_its_provenance_still_moves_the_revision(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.config.settings import settings
+
+    monkeypatch.setattr(settings, "graph_inference_evidence_excludes_sync_version_enabled", True)
+    base = trigger.evidence_revision(_FACTS)
+    assert trigger.evidence_revision({**_FACTS, "employee_count": 41}) != base
+    assert trigger.evidence_revision({**_FACTS, "name_provenance": "enriched"}) != base
+
+
+@pytest.mark.parametrize("key", _SYNC_VERSIONS)
+def test_flag_off_restores_the_previous_digest(key: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.config.settings import settings
+
+    monkeypatch.setattr(settings, "graph_inference_evidence_excludes_sync_version_enabled", False)
+    props = {**_FACTS, key: 7}
+    # Today's digest, byte for byte: every first-party property, the counter included.
+    assert trigger.evidence_revision(props) == trigger._digest(trigger.first_party_properties(props))
+    assert trigger.evidence_revision({**_FACTS, key: 1}) != trigger.evidence_revision({**_FACTS, key: 2})
+
+
+def test_the_flag_defaults_on() -> None:
+    from engine.config.settings import Settings
+
+    assert Settings.model_fields["graph_inference_evidence_excludes_sync_version_enabled"].default is True
+
+
+@pytest.mark.asyncio
+async def test_flag_on_a_version_only_resync_writes_no_evaluation(gate: FakeGate) -> None:
+    graph, spec = FakeGraph(), _spec([SIZE])
+    _node(graph, employee_count=40, sync_version=1)
+    await _run(graph, spec)
+    revision = graph.obligations["c1"]["evidence_revision"]
+    graph.nodes["c1"]["sync_version"] = 2
+    graph.statements.clear()
+    report = await _run(graph, spec)
+    assert report.decisions == {"unchanged": 1}
+    assert graph.obligations["c1"]["evidence_revision"] == revision
+    assert "// ceg:inference:record_evaluations" not in graph.statements
+    assert len(gate.sent) == 1
