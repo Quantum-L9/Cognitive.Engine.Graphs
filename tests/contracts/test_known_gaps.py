@@ -242,6 +242,21 @@ def test_closed_capability_carries_ci_receipt_and_real_tests(path: str) -> None:
         assert re.search(rf"^\s*(async )?def {m.group(3)}\b", source, re.M), node_id
 
 
+def test_feedback_closure_rests_on_the_recorded_candidate_only_decision() -> None:
+    """The convergence-loop closure is valid only under operator decision D1 (#462).
+
+    Reverting the decision, or changing it away from candidate_only, must reopen the
+    gap rather than leave a verified receipt standing on a decision that no longer holds.
+    """
+    from engine.config.settings import settings
+
+    decision = _contract("feedback/convergence-loop.yaml")["weight_governance"]["owner_decision"]
+    assert decision["status"] == "decided"
+    assert decision["decision"] == "candidate_only"
+    assert "apply_weight_proposal persists nothing" in decision["caveat"]
+    assert settings.learned_weight_auto_apply_enabled is False, "candidate_only requires the default to stay off"
+
+
 def test_security_gap_is_explicit_not_relabelled_ready() -> None:
     r = _contract("auth/rbac-policy.yaml")
     assert r["release_ready"] is False
