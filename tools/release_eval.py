@@ -296,7 +296,8 @@ async def seed_dataset(driver: Driver, dataset: Dataset, candidate_labels: list[
     # without an explicit --reset.
     seed_ids = [node[seed["id_property"]] for node in seed["nodes"]]
     foreign = await query(
-        f"MATCH (n) WHERE NOT (n:{label} AND n.{id_property} IN $ids) RETURN count(n) AS n", {"ids": seed_ids}
+        "MATCH (n) WHERE NOT ($label IN labels(n) AND n[$id_property] IN $ids) RETURN count(n) AS n",
+        {"label": label, "id_property": id_property, "ids": seed_ids},
     )
     count = int(foreign[0]["n"]) if foreign else 0
     if count and not reset:
