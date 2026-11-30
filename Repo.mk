@@ -61,12 +61,16 @@ PAYLOAD_COMPILER_ARGS := --stdout-only --domains-root tests/fixtures/domains \
 
 repo-setup:	## Create $(VENV) if absent or repair its interpreter if it cannot run; install the full profile (project + every group) from uv.lock
 	@test -n "$(VENV)" || { echo "repo-setup: VENV is empty" >&2; exit 2; }
-	@# An interpreter that cannot start: rename only its entries aside (nothing is deleted, and the
-	@# directory may hold other files) and recreate them with a python3 found outside $(VENV).
+	@# An interpreter that cannot start: rename only its entries aside, each to a new unique name
+	@# (nothing is deleted or overwritten, and the directory may hold other files), and recreate
+	@# them with a python3 found outside $(VENV).
 	@"$(VENV)/bin/python" -c '' 2>/dev/null || { \
 	  if [ -f "$(VENV)/pyvenv.cfg" ]; then \
+	    stamp="unusable-$$(date +%Y%m%dT%H%M%S)-$$$$"; \
 	    for f in "$(VENV)/bin/python" "$(VENV)/bin/python3" "$(VENV)"/bin/python3.[0-9]*; do \
-	      if [ -e "$$f" ] || [ -L "$$f" ]; then mv -f "$$f" "$$f.unusable"; fi; \
+	      case "$$f" in *.unusable*) continue ;; esac; \
+	      if [ -e "$$f" ] || [ -L "$$f" ]; then mv -n "$$f" "$$f.$$stamp" && [ ! -e "$$f" ] && [ ! -L "$$f" ] \
+	        || { echo "repo-setup: cannot move $$f aside" >&2; exit 1; }; fi; \
 	    done; \
 	  fi; \
 	  PATH="$$(printf '%s' "$$PATH" | tr ':' '\n' | grep -vxF "$(abspath $(VENV))/bin" | paste -sd: -)" python3 -m venv "$(VENV)"; }

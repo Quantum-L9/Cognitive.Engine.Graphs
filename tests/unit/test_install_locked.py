@@ -223,3 +223,51 @@ def test_unusable_venv_interpreter_is_rebuilt_not_fatal(tmp_path: Path) -> None:
     )
     assert probe.returncode == 0
     assert probe.stdout.strip() == PIN
+
+
+# ── Repo.mk repo-setup: repairing an interpreter that cannot start ──────────
+
+
+def _repo_setup_repair_script(venv: Path) -> str:
+    """The repo-setup commands that run before install_locked.sh, as make renders them."""
+    make = shutil.which("make")
+    assert make, "repo-setup is a make recipe"
+    rendered = subprocess.run(  # noqa: S603 - fixed make target, test-owned VENV
+        [make, "-n", "--no-print-directory", "repo-setup", f"VENV={venv}"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    before_install, marker, _ = rendered.partition("UV_PROJECT_ENVIRONMENT=")
+    assert marker, rendered
+    return before_install
+
+
+def test_repo_setup_repair_keeps_unrelated_files_and_earlier_backups(tmp_path: Path) -> None:
+    """A broken interpreter is moved aside under a new name: nothing is deleted or overwritten."""
+    venv = tmp_path / "venv"
+    broken = "#!/bin/sh\nexit 127\n"
+    _executable(venv / "bin" / "python", broken)
+    _executable(venv / "bin" / "python3", broken)
+    (venv / "pyvenv.cfg").write_text("home = /nowhere\n", encoding="utf-8")
+    (venv / "keep.txt").write_text("unrelated\n", encoding="utf-8")
+    earlier = venv / "bin" / "python.unusable"
+    earlier.write_text("an earlier backup\n", encoding="utf-8")
+    bash = shutil.which("bash")
+    assert bash
+
+    result = subprocess.run(  # noqa: S603 - script rendered from the repository's own recipe
+        [bash, "-c", _repo_setup_repair_script(venv)], capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (venv / "keep.txt").read_text(encoding="utf-8") == "unrelated\n"
+    assert earlier.read_text(encoding="utf-8") == "an earlier backup\n", "an earlier backup is never overwritten"
+    moved = sorted(p.name for p in (venv / "bin").glob("python.unusable-*"))
+    assert len(moved) == 1, moved
+    assert (venv / "bin" / moved[0]).read_text(encoding="utf-8") == broken
+    probe = subprocess.run(  # noqa: S603 - the interpreter repo-setup just created
+        [str(venv / "bin" / "python"), "-c", "print('ok')"], capture_output=True, text=True, check=False
+    )
+    assert probe.stdout.strip() == "ok"
