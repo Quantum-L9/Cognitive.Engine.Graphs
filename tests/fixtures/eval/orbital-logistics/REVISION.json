@@ -1,0 +1,17 @@
+{
+  "_l9_meta": {
+    "l9_schema": 1,
+    "origin": "engine-specific",
+    "engine": "graph",
+    "layer": ["test"],
+    "tags": ["test", "fixtures", "evaluation", "synthetic"],
+    "owner": "engine-team",
+    "status": "active"
+  },
+  "schema": "l9.ceg.eval.dataset_revision/v1",
+  "dataset": "dataset.json",
+  "version": "1.0.0",
+  "content_sha256": "12d85c275b047ddba7246253c5952ebdc87fd557f81212fc59f69e67ad3aa71a",
+  "digest_method": "sha256 over canonical JSON (sort_keys, separators=(',', ':'), ensure_ascii)",
+  "note": "Any edit to dataset.json changes this digest; bump version and record the new digest in the same change. Thresholds are bound to '<version>+sha256:<digest>'."
+}
