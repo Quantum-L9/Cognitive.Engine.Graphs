@@ -82,6 +82,7 @@ independently of the code default.
 | Dormant Domain Packs | `DORMANT_DOMAIN_PACKS_ENABLED` (`dormant_domain_packs_enabled`) | `False` | unset | dormant; serve packs that declare `domain.activation: dormant` (replaces the per-domain `idea_portfolio_enabled`) — see §16 |
 | Graph Inference Feedback | `GRAPH_INFERENCE_FEEDBACK_ENABLED` (`graph_inference_feedback_enabled`) | `False` | unset | dormant; CEG → Gate → EIE `graph-inference-result` — see §13 |
 | Graph Inference Trigger | `GRAPH_INFERENCE_TRIGGER_ENABLED` (`graph_inference_trigger_enabled`) | `False` | unset | dormant; inference reads the node from the graph (not a caller `entity`), a committed node `sync` evaluates it, findings are recorded as `CegInferenceObligation` and delivered after the write; needs `graph_inference_feedback_enabled` and the tenant's `plugins.inference_rules` — see §13 |
+| Graph Inference Evidence Excludes Sync Version | `GRAPH_INFERENCE_EVIDENCE_EXCLUDES_SYNC_VERSION_ENABLED` (`graph_inference_evidence_excludes_sync_version_enabled`) | `True` | unset | active (correctness, A8 P22); `sync_version` / `sync_version_observed` / `sync_version_enriched` are left out of the obligation's `evidence_revision`, so an identical resync keeps it; off restores the previous digest — see §13 |
 | Relationship Evidence Sync | `RELATIONSHIP_SYNC_ENABLED` (`relationship_sync_enabled`) | `True` | unset | active; `sync` to a `targetedge` endpoint writes typed evidence edges; requires Neo4j Enterprise 5.7+ — see §28 |
 | Declared Temporal Value Types | `SYNC_TEMPORAL_NATIVE_VALUES_ENABLED` (`sync_temporal_native_values_enabled`), `EGRESS_VALUE_NORMALISATION_ENABLED` (`egress_value_normalisation_enabled`), `FRESHNESS_GATE_DECLARED_TEMPORAL_ENABLED` (`freshness_gate_declared_temporal_enabled`) | `True` | unset | active (hardening, D1); declared datetime/date/duration stored as native Neo4j temporals, timezone-naive datetimes refused at sync; egress temporals → ISO-8601, non-finite floats → `EgressValueError`; freshness on a date property compares against `date()` — see "Declared temporal value types" |
 | ISO 8601 Duration Grammar | `ISO8601_DURATION_STRICT_ENABLED` (`iso8601_duration_strict_enabled`) | `True` | unset | active (hardening, L1-duration); a declared duration accepts exactly ISO 8601 `P[nY][nM][nW][nD][T[nH][nM][nS]]`, with a fraction only on the last component; off restores the legacy regex — see "ISO 8601 duration grammar" |
@@ -1022,6 +1023,32 @@ Activation: set both flags, declare the tenant's `plugins.inference_rules`,
 run `admin init_schema`, ensure Gate's caller policy lets CEG originate
 `graph-inference-result`. Rollback: set this flag off; obligation nodes stay
 inert and the admin subaction returns to its caller-entity form.
+
+### Sync-version counters are not evidence (A8 P22, `GRAPH_INFERENCE_EVIDENCE_EXCLUDES_SYNC_VERSION_ENABLED`, default on)
+
+Added 2026-11-30 (#591). `evidence_revision` digested every first-party
+property, and that included `sync_version`, the stale-write guard's per-subject
+counter that EIE raises on every row. A resync of identical facts with a higher
+`sync_version` therefore moved the revision: the obligation was re-evaluated
+and rewritten (no resend, since the finding set equalled the accepted one), and
+P22 — an identical resync changes nothing — failed on Neo4j
+(`tests/integration/test_inference_resync_identity.py`).
+
+- **On (default).** `sync_version` and the per-writer `sync_version_observed` /
+  `sync_version_enriched` (decision D11 names, frozen ahead of the writer that
+  sets them) are left out of the digest. They order writes; they assert nothing
+  about the entity. The rules still read the node's properties unchanged.
+- **Kept as evidence.** Every fact and every `<field>_provenance` companion. A
+  companion records who supplied the fact, and an observed fact replacing an
+  enriched one of the same value is a change in support. Sync precedence keeps
+  the stored companion when a row omits it, so an identical resync does not move
+  it (witness case `companions_omitted`). Item-level `provenance` lives on the
+  line relationship, not the node, and was never digested.
+- **Off.** Today's digest, byte for byte.
+
+Turning it on changes the stored revision of any obligation written before:
+the next sync of each such entity re-evaluates it once and resends nothing whose
+findings were already accepted. Rollback: set it to `false`.
 
 ---
 

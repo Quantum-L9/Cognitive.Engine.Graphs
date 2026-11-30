@@ -3034,7 +3034,9 @@ async def _handle_evaluate(
           "expected_ids" (list[str] of known-good candidate entity_ids)
         - k: int — top-K for evaluation (default 10)
         - weights: dict — optional scoring weight overrides
-        - ablation: dict — optional dimension ablation overrides
+
+    There is no ``ablation`` key: dimension ablation is not implemented here,
+    and an ``ablation`` value in the payload is ignored.
     """
     import math
 
