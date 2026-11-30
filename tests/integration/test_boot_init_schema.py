@@ -160,8 +160,14 @@ async def test_boot_flag_off_creates_nothing(boot_env, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_two_engines_booting_at_once_both_succeed_with_one_constraint_each(boot_env):
-    """Concurrent witness: idempotent schema init, no duplicate-constraint error."""
+@pytest.mark.parametrize("round_no", range(3))
+async def test_two_engines_booting_at_once_both_succeed_with_one_constraint_each(boot_env, round_no):
+    """Concurrent witness: idempotent schema init, no duplicate-constraint error.
+
+    Concurrent schema DDL deadlocks in Neo4j (DeadlockDetected); before the
+    retry in ``_init_schema`` this failed 4 of 5 runs. Three rounds, each from an
+    empty schema.
+    """
     graph_driver = boot_env
     lifecycles = await asyncio.gather(_boot(), _boot())
     try:

@@ -1,0 +1,286 @@
+"""Unit tests — init_schema at boot (lane l-schema, operator decision D8).
+
+Flag ``init_schema_at_boot_enabled`` on/off, the boot failure policy, and the
+``_init_schema`` changes (edition-aware property-existence constraints, retry of
+concurrent-DDL deadlocks). Real-Neo4j witnesses: tests/integration/test_boot_init_schema.py.
+"""
+
+from __future__ import annotations
+
+import logging
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from neo4j.exceptions import ClientError, TransientError
+
+from engine.config.settings import Settings, settings
+
+pytestmark = pytest.mark.unit
+
+DEADLOCK = "Neo.TransientError.Transaction.DeadlockDetected"
+
+
+def _transient() -> TransientError:
+    exc = TransientError("deadlock")
+    exc.code = DEADLOCK  # type: ignore[misc]
+    return exc
+
+
+def _spec(domain_id: str = "synthneutral") -> Any:
+    """A DomainSpec-shaped object: Station with required station_id and title."""
+    props = [
+        SimpleNamespace(name="station_id", required=True),
+        SimpleNamespace(name="title", required=True),
+        SimpleNamespace(name="band", required=False),
+    ]
+    return SimpleNamespace(
+        domain=SimpleNamespace(id=domain_id),
+        ontology=SimpleNamespace(nodes=[SimpleNamespace(label="Station", properties=props)]),
+    )
+
+
+class FakeDriver:
+    """Records statements; ``edition`` answers dbms.components(); ``failures`` maps a substring to raises."""
+
+    def __init__(self, edition: str = "enterprise", failures: dict[str, list[Exception]] | None = None) -> None:
+        self.edition = edition
+        self.failures = failures or {}
+        self.statements: list[str] = []
+
+    async def execute_query(self, cypher: str, parameters: Any = None, database: str | None = None) -> list[Any]:
+        self.statements.append(cypher)
+        for needle, queue in self.failures.items():
+            if needle in cypher and queue:
+                raise queue.pop(0)
+        if "dbms.components" in cypher:
+            return [{"edition": self.edition}]
+        return []
+
+
+def _ddl(driver: FakeDriver) -> list[str]:
+    return [s for s in driver.statements if s.startswith("CREATE CONSTRAINT")]
+
+
+@pytest.fixture(autouse=True)
+def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _instant(_: float) -> None:
+        return None
+
+    monkeypatch.setattr("asyncio.sleep", _instant)
+
+
+# ── flag ───────────────────────────────────────────────────────────────────
+
+
+def test_flag_defaults_on() -> None:
+    assert Settings.model_fields["init_schema_at_boot_enabled"].default is True
+
+
+class _Loader:
+    def __init__(self, domains: list[str]) -> None:
+        self.domains = domains
+
+    def list_domains(self) -> list[str]:
+        return list(self.domains)
+
+    def load_domain(self, domain_id: str) -> Any:
+        return _spec(domain_id)
+
+
+async def _startup(
+    monkeypatch: pytest.MonkeyPatch, *, enabled: bool, connect_fails: bool = False, refuse: bool = False
+) -> list[str]:
+    """Run GraphLifecycle.startup with every dependency faked; return the domains init_schema ran on."""
+    from engine import boot, handlers
+
+    ran: list[str] = []
+
+    class _Driver:
+        def __init__(self, **_: Any) -> None:
+            pass
+
+        async def connect(self) -> None:
+            if connect_fails:
+                msg = "neo4j down"
+                raise ConnectionError(msg)
+
+    async def _fake_init_schema(_driver: Any, spec: Any) -> int:
+        ran.append(spec.domain.id)
+        if refuse:
+            msg = "refused"
+            raise RuntimeError(msg)
+        return 1
+
+    monkeypatch.setattr(boot, "GraphDriver", _Driver)
+    monkeypatch.setattr(boot, "DomainPackLoader", lambda **_: _Loader(["alpha", "beta"]))
+    monkeypatch.setattr(boot, "init_dependencies", lambda *a, **k: None)
+    monkeypatch.setattr(handlers, "_init_schema", _fake_init_schema)
+    monkeypatch.setattr(settings, "init_schema_at_boot_enabled", enabled)
+    monkeypatch.setattr(settings, "gds_enabled", False)
+    monkeypatch.setattr(settings, "postgres_dsn", None)
+    monkeypatch.setattr(settings, "sdk_participation_enabled", True)
+
+    lifecycle = boot.GraphLifecycle()
+    try:
+        await lifecycle.startup()
+    finally:
+        if lifecycle._compliance_flush_task is not None:
+            lifecycle._compliance_flush_task.cancel()
+    return ran
+
+
+@pytest.mark.asyncio
+async def test_flag_on_runs_init_schema_for_every_loaded_domain(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert await _startup(monkeypatch, enabled=True) == ["alpha", "beta"]
+
+
+@pytest.mark.asyncio
+async def test_flag_off_restores_the_pre_d8_boot(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert await _startup(monkeypatch, enabled=False) == []
+
+
+# ── failure policy ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_schema_failure_with_neo4j_reachable_fails_startup_naming_each_domain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from engine import boot, handlers
+
+    attempted: list[str] = []
+
+    async def _init_schema(_driver: Any, spec: Any) -> int:
+        attempted.append(spec.domain.id)
+        if spec.domain.id == "alpha":
+            msg = "database alpha not provisioned"
+            raise RuntimeError(msg)
+        return 3
+
+    monkeypatch.setattr(handlers, "_init_schema", _init_schema)
+    lifecycle = boot.GraphLifecycle()
+    lifecycle._domain_loader = _Loader(["alpha", "beta"])  # type: ignore[assignment]
+    lifecycle._graph_driver = object()  # type: ignore[assignment]
+    lifecycle._neo4j_connected = True
+    with pytest.raises(boot.SchemaInitAtBootError, match="alpha: RuntimeError: database alpha not provisioned") as info:
+        await lifecycle._init_domain_schemas()
+    assert attempted == ["alpha", "beta"]  # one failed domain does not hide another's result
+    assert set(info.value.failures) == {"alpha"}
+    assert "INIT_SCHEMA_AT_BOOT_ENABLED=false" in str(info.value)
+
+
+@pytest.mark.asyncio
+async def test_startup_propagates_the_schema_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine import boot
+
+    with pytest.raises(boot.SchemaInitAtBootError, match="alpha: RuntimeError: refused"):
+        await _startup(monkeypatch, enabled=True, refuse=True)
+
+
+@pytest.mark.asyncio
+async def test_neo4j_unreachable_keeps_the_boot_contract_and_logs_error(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.ERROR, logger="engine.boot"):
+        ran = await _startup(monkeypatch, enabled=True, connect_fails=True)
+    assert ran == []
+    assert any("init_schema at boot skipped" in r.message and "alpha, beta" in r.message for r in caplog.records)
+
+
+# ── _init_schema: property-existence constraints by edition ────────────────
+
+
+@pytest.mark.asyncio
+async def test_enterprise_creates_existence_constraints_for_required_properties(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
+    driver = FakeDriver("enterprise")
+    count = await _init_schema(driver, _spec())  # type: ignore[arg-type]
+    ddl = _ddl(driver)
+    assert "CREATE CONSTRAINT IF NOT EXISTS FOR (n:Station) REQUIRE n.title IS NOT NULL" in ddl
+    assert "CREATE CONSTRAINT IF NOT EXISTS FOR (n:Station) REQUIRE n.station_id IS NOT NULL" in ddl
+    assert not any("band" in s for s in ddl)
+    assert count == 3  # two existence + station_id uniqueness
+
+
+@pytest.mark.asyncio
+async def test_community_reports_existence_not_enforceable_and_still_creates_the_rest(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
+    driver = FakeDriver("community")
+    with caplog.at_level(logging.WARNING, logger="engine.handlers"):
+        count = await _init_schema(driver, _spec())  # type: ignore[arg-type]
+    ddl = _ddl(driver)
+    assert not any("IS NOT NULL" in s for s in ddl)
+    assert any("station_id IS UNIQUE" in s for s in ddl)
+    assert any("ceg_inference_obligation_key" in s for s in ddl)
+    assert count == 2
+    assert any(
+        "not enforceable on Neo4j community" in r.message and "Station.title" in r.message for r in caplog.records
+    )
+
+
+@pytest.mark.asyncio
+async def test_unknown_edition_attempts_existence_constraints(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed probe keeps the pre-D8 behaviour: attempt, and log a refusal."""
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
+    driver = FakeDriver(failures={"dbms.components": [RuntimeError("no procedure")]})
+    await _init_schema(driver, _spec())  # type: ignore[arg-type]
+    assert any("title IS NOT NULL" in s for s in _ddl(driver))
+
+
+# ── _init_schema: concurrent DDL deadlocks ─────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_deadlock_on_obligation_constraint_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
+    driver = FakeDriver(failures={"ceg_inference_obligation_key": [_transient(), _transient()]})
+    count = await _init_schema(driver, _spec())  # type: ignore[arg-type]
+    assert sum("ceg_inference_obligation_key" in s for s in driver.statements) == 3
+    assert count == 4
+
+
+@pytest.mark.asyncio
+async def test_deadlock_on_existence_constraint_is_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
+    driver = FakeDriver(failures={"title IS NOT NULL": [_transient()]})
+    count = await _init_schema(driver, _spec())  # type: ignore[arg-type]
+    assert sum("title IS NOT NULL" in s for s in driver.statements) == 2
+    assert count == 3
+
+
+@pytest.mark.asyncio
+async def test_persistent_deadlock_gives_up_after_four_attempts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Bounded: 4 attempts keep consecutive breaker failures below the default threshold of 5."""
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
+    driver = FakeDriver(failures={"ceg_inference_obligation_key": [_transient() for _ in range(10)]})
+    with pytest.raises(TransientError):
+        await _init_schema(driver, _spec())  # type: ignore[arg-type]
+    assert sum("ceg_inference_obligation_key" in s for s in driver.statements) == 4
+
+
+@pytest.mark.asyncio
+async def test_non_transient_error_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
+    driver = FakeDriver(failures={"ceg_inference_obligation_key": [ClientError("unsupported")]})
+    with pytest.raises(ClientError):
+        await _init_schema(driver, _spec())  # type: ignore[arg-type]
+    assert sum("ceg_inference_obligation_key" in s for s in driver.statements) == 1

@@ -3159,26 +3159,73 @@ async def _handle_evaluate(
 
 
 async def _init_schema(driver: GraphDriver, spec: DomainSpec) -> int:
-    """Create Neo4j constraints and indexes from ontology."""
+    """Create Neo4j constraints and indexes from ontology.
+
+    Idempotent: every statement is ``CREATE CONSTRAINT ... IF NOT EXISTS``, so
+    boot (D8, ``init_schema_at_boot_enabled``) and ``admin init_schema`` may both
+    run it, concurrently included. Spec-required properties get a
+    property-existence constraint where the server enforces one (Neo4j
+    Enterprise). On Community Edition they are reported as not enforceable and
+    skipped rather than failed: Community has no property-existence constraint.
+    """
+    import asyncio as _schema_asyncio
+    import random as _schema_random
+
+    from neo4j.exceptions import TransientError as _SchemaTransientError
+
     db = spec.domain.id
     count = 0
+
+    async def ensure(cypher: str) -> None:
+        # Concurrent schema DDL from engines booting at once deadlocks in Neo4j
+        # (Neo.TransientError.Transaction.DeadlockDetected); IF NOT EXISTS makes a
+        # retry safe. 4 attempts keep at most 3 consecutive breaker failures,
+        # below the default neo4j_circuit_threshold of 5.
+        for attempt in range(4):
+            try:
+                await driver.execute_query(cypher, database=db)
+                return
+            except Exception as exc:
+                transient = isinstance(exc, _SchemaTransientError) or isinstance(exc.__cause__, _SchemaTransientError)
+                if not transient or attempt == 3:
+                    raise
+                await _schema_asyncio.sleep(_schema_random.uniform(0.05, 0.25) * (attempt + 1))  # noqa: S311 - jitter
+
+    required = [
+        (sanitize_label(node.label), sanitize_label(prop.name))
+        for node in spec.ontology.nodes
+        for prop in node.properties
+        if prop.required
+    ]
+    edition = ""
+    if required:
+        try:
+            rows = await driver.execute_query("CALL dbms.components() YIELD edition RETURN edition", database=db)
+            edition = str(rows[0].get("edition", "")).lower() if rows and isinstance(rows[0], dict) else ""
+        except Exception as exc:
+            logger.warning("init_schema: Neo4j edition probe failed for %s: %s", db, exc)
+    if edition == "community":
+        logger.warning(
+            "init_schema: property existence constraints not enforceable on Neo4j community edition "
+            "(database=%s): %s",
+            db,
+            ", ".join(f"{label}.{name}" for label, name in required),
+        )
+    else:
+        for label, name in required:
+            cypher = f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:{label}) REQUIRE n.{name} IS NOT NULL"
+            try:
+                await ensure(cypher)
+                count += 1
+            except Exception as exc:
+                logger.warning("Constraint failed for %s.%s: %s", label, name, exc)
     for node in spec.ontology.nodes:
         label = sanitize_label(node.label)
-        for prop in node.properties:
-            if prop.required:
-                cypher = (
-                    f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:{label}) REQUIRE n.{sanitize_label(prop.name)} IS NOT NULL"
-                )
-                try:
-                    await driver.execute_query(cypher, database=db)
-                    count += 1
-                except Exception as exc:
-                    logger.warning("Constraint failed for %s.%s: %s", label, prop.name, exc)
         id_props = [p for p in node.properties if p.required and "id" in p.name.lower()]
         for prop in id_props:
             cypher = f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:{label}) REQUIRE n.{sanitize_label(prop.name)} IS UNIQUE"
             try:
-                await driver.execute_query(cypher, database=db)
+                await ensure(cypher)
                 count += 1
             except Exception as exc:
                 logger.warning("Uniqueness constraint failed %s.%s: %s", label, prop.name, exc)
@@ -3192,7 +3239,7 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec) -> int:
 
         # Propagated, not logged: without the constraint the trigger refuses to
         # write obligations, so a silent failure would leave it inert.
-        await driver.execute_query(obligation_constraint_cypher(), database=db)
+        await ensure(obligation_constraint_cypher())
         count += 1
     return count
 

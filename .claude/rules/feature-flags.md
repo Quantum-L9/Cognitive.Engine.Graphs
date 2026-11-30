@@ -53,6 +53,7 @@ All in Settings class, controllable via env vars. Contract 21: every behavioral 
 | graph_inference_feedback_enabled | False | Emit `graph-inference-result` to EIE through Gate (EIE-008 / CEG-006) |
 | graph_inference_trigger_enabled | False | A3: inference reads the node from the graph (not a caller `entity`); a committed node `sync` evaluates it, records a `CegInferenceObligation`, delivers after the write; accepted only on EIE's complete intake ack (FEATURE_GATES §13) |
 | auto_create_domain_database | False | Provision the tenant domain database on first use (CEG-008; Enterprise-only CREATE DATABASE) |
+| init_schema_at_boot_enabled | True | D8: boot runs `init_schema` for every loaded domain (idempotent, deadlock-retried); a schema failure with Neo4j reachable fails startup; required properties get existence constraints on Enterprise, reported not enforceable on Community (FEATURE_GATES §14a) |
 | health_api_enabled | True | Expose engine/health/api.py via the `health-assess` action (CEG-006); on since 2026-11-15 for EIE's enrichment trigger. CEG's own trigger and `auto_enrich_via_gate` were retired 2026-11-15: CEG sends no `enrich` |
 | packet_store_packet_identity_dedup_enabled | True | PacketStore `content_hash` = SDK `transport_hash`; a duplicate-skipped packet writes no child rows (RU-078) |
 | packet_store_rls_tenant_session_enabled | True | PacketStore sets transaction-local `app.current_tenant` before each write so the RLS policies admit an `l9_product` DSN (RU-079) |

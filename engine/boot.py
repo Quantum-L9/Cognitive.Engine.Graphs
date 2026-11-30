@@ -40,6 +40,18 @@ logger = logging.getLogger(__name__)
 # engine-wide weight set: scoring dimensions are the domain's declaration.
 
 
+class SchemaInitAtBootError(RuntimeError):
+    """D8: one or more domains' schema could not be initialised at boot."""
+
+    def __init__(self, failures: dict[str, str]) -> None:
+        self.failures = dict(failures)
+        detail = "; ".join(f"{domain}: {reason}" for domain, reason in sorted(failures.items()))
+        super().__init__(
+            f"init_schema at boot failed for {len(failures)} domain(s): {detail} "
+            "(INIT_SCHEMA_AT_BOOT_ENABLED=false restores the pre-D8 boot)"
+        )
+
+
 class GraphLifecycle(LifecycleHook):
     """
     Wires Neo4j, domain packs, handler dependencies, and GDS scheduler
@@ -53,6 +65,7 @@ class GraphLifecycle(LifecycleHook):
         self._compliance_flush_task: asyncio.Task[None] | None = None
         self._gate_reregistration_task: asyncio.Task[None] | None = None
         self._db_pool: Any | None = None
+        self._neo4j_connected = False
 
     # --- lifecycle ----------------------------------------------------------
 
@@ -68,6 +81,7 @@ class GraphLifecycle(LifecycleHook):
         )
         try:
             await self._graph_driver.connect()
+            self._neo4j_connected = True
             logger.info("GraphLifecycle.startup → Neo4j connected")
         except Exception as exc:
             # Neo4j unreachable at startup — container comes up anyway.
@@ -94,6 +108,10 @@ class GraphLifecycle(LifecycleHook):
             logger.info("POSTGRES_DSN not set — compliance audit flush disabled")
 
         init_dependencies(self._graph_driver, self._domain_loader, db_pool=self._db_pool)
+
+        # D8: schema before serving or registering with Gate.
+        if settings.init_schema_at_boot_enabled:
+            await self._init_domain_schemas()
 
         # SDK participation is the default (L9-PARTICIPATION-01). The CEG loop
         # runs only when an operator turns that flag off.
@@ -142,6 +160,41 @@ class GraphLifecycle(LifecycleHook):
             self._register_gds_health_probe()
 
         logger.info("GraphLifecycle.startup complete")
+
+    async def _init_domain_schemas(self) -> None:
+        """D8: run ``init_schema`` for every loaded domain at startup.
+
+        Idempotent (``CREATE ... IF NOT EXISTS``), so several engines booting
+        against one database at once each succeed. Failure policy: a domain whose
+        schema cannot be initialised while Neo4j is reachable fails startup with
+        ``SchemaInitAtBootError`` naming every failed domain. When Neo4j was
+        unreachable at connect, the boot contract above stands (the container
+        comes up; health reports neo4j=error): the skip is logged at ERROR and
+        ``admin init_schema`` remains the way to run it once Neo4j is back.
+        """
+        from engine.handlers import _init_schema
+
+        if self._domain_loader is None or self._graph_driver is None:
+            return
+        domain_ids = self._domain_loader.list_domains()
+        if not self._neo4j_connected:
+            logger.error(
+                "D8: init_schema at boot skipped, Neo4j unavailable; run admin init_schema for: %s",
+                ", ".join(domain_ids) or "(no domains)",
+            )
+            return
+        failures: dict[str, str] = {}
+        for domain_id in domain_ids:
+            try:
+                spec = self._domain_loader.load_domain(domain_id)
+                count = await _init_schema(self._graph_driver, spec)
+            except Exception as exc:
+                failures[domain_id] = f"{type(exc).__name__}: {exc}"
+                logger.error("D8: init_schema at boot failed for domain=%s: %s", domain_id, exc)
+                continue
+            logger.info("D8: init_schema at boot for domain=%s (%d constraints ensured)", domain_id, count)
+        if failures:
+            raise SchemaInitAtBootError(failures)
 
     def _start_domain_scheduler(self, domain_id: str, spec: Any, scheduler_cls: Any) -> bool:
         """Start one domain's GDS scheduler and record it; False if already registered.
