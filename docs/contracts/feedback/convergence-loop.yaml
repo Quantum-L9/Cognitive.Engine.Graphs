@@ -105,9 +105,10 @@ blocking_validation:
   closed_by: operator decision candidate_only (2026-11-30, ceg-known-gaps-01 D1) + CI run 46373646146 on d10d88b (nightly deep plan)
   evidence: weight_governance.owner_decision, weight_governance.proof.CI_run_id, operational_proof.runtime_test_receipt
   mechanism_status: verified_local (CEG-462); verified in CI run 46373646146
-  mechanism: once feedbackloop.signal_weights.min_outcomes_for_recalculation new outcomes accumulate, ConvergenceLoop calls SignalWeightCalculator.recalculate_weights, which writes DimensionWeight.weight with no approval; ScoringAssembler.load_learned_weights then applies it. The governed path (admin score_feedback -> apply_weight_proposal) is bypassed.
-  required_disposition: owner decision on whether the loop may write learned weights, or must emit a proposal for apply_weight_proposal
-  superseded_mechanism: before CEG-462 the loop overwrote DimensionWeight.weight with no approval and no history; see weight_governance
+  mechanism: once feedbackloop.signal_weights.min_outcomes_for_recalculation new outcomes accumulate, ConvergenceLoop calls SignalWeightCalculator.recalculate_weights, which (with learned_weight_auto_apply_enabled false, the decided default) appends unapplied DimensionWeightChange records and leaves DimensionWeight.weight unchanged; see weight_governance.mechanism
+  disposition: decided candidate_only (weight_governance.owner_decision); the loop does not write learned weights, and applying a recorded candidate is not built
+  historical_mechanism: before CEG-462 the loop wrote DimensionWeight.weight with no approval and no history, ScoringAssembler.load_learned_weights then applied it, and the governed path (admin score_feedback -> apply_weight_proposal) was bypassed
+  historical_required_disposition: owner decision on whether the loop may write learned weights, or must emit a proposal for apply_weight_proposal (fulfilled 2026-11-30, D1)
   probe: retired at closure; its regression checks stay pinned by tests/unit/test_feedback_weight_governance.py::TestUnappliedCandidateByDefault and ::TestBoostPropagationRetired
 partial_proof:
   scope: replay identity, partial-outcome truth, tenant scoping; not weight governance
