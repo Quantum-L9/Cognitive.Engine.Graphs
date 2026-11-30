@@ -314,6 +314,12 @@ def _resolve_trace_id(request: ExecuteRequest, headers: Mapping[str, str] | None
     return f"trace_{uuid.uuid4().hex[:12]}"
 
 
+# Bound on an echoed X-Trace-ID: a W3C trace-id is 32 hex digits and an
+# engine-assigned root 18 characters; a longer body trace could push the
+# response past a proxy or client header budget after the action has run.
+_MAX_ECHOED_TRACE_LEN = 256
+
+
 def _header_safe(value: str) -> bool:
     """True when ``value`` can be sent verbatim as an HTTP header value.
 
@@ -321,8 +327,9 @@ def _header_safe(value: str) -> bool:
     ``trace_id`` is caller text, and a non-Latin-1 or control character would
     fail response encoding or split the header, while h11 refuses a field value
     with surrounding whitespace at serialization, after the action has run.
+    Longer than ``_MAX_ECHOED_TRACE_LEN`` is not echoed either.
     """
-    return value == value.strip() and all(" " <= ch <= "~" for ch in value)
+    return len(value) <= _MAX_ECHOED_TRACE_LEN and value == value.strip() and all(" " <= ch <= "~" for ch in value)
 
 
 async def _execute_route(

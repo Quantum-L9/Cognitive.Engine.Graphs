@@ -250,7 +250,9 @@ def test_flag_off_error_response_has_no_trace_header(
     assert "X-Trace-ID" not in response.headers
 
 
-@pytest.mark.parametrize("body_trace", ["trace-東京", "trace-\r\nX-Injected: 1", " trace-padded", "trace-padded "])
+@pytest.mark.parametrize(
+    "body_trace", ["trace-東京", "trace-\r\nX-Injected: 1", " trace-padded", "trace-padded ", "t" * 257]
+)
 def test_body_trace_that_is_not_a_header_value_is_not_echoed(
     client: TestClient, hook: _RecordingHook, body_trace: str
 ) -> None:
@@ -275,3 +277,10 @@ def test_tenant_rejection_carries_the_trace(hook: _RecordingHook) -> None:
     assert response.status_code == 403
     assert response.headers["X-Trace-ID"] == "trace-header"
     assert hook.trace_ids == [], "tenant enforcement still runs before the engine"
+
+
+def test_body_trace_at_the_echo_cap_is_echoed(client: TestClient, hook: _RecordingHook) -> None:
+    trace = "t" * 256
+    response = _post(client, trace)
+    assert response.status_code == 200
+    assert response.headers["X-Trace-ID"] == trace
