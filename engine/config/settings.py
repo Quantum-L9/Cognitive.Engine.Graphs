@@ -1150,6 +1150,13 @@ class Settings(BaseSettings):
     # a committed node `sync` is the opt-in trigger. Also needs
     # graph_inference_feedback_enabled and plugins.inference_rules. FEATURE_GATES §13.
     graph_inference_trigger_enabled: bool = False
+    # A8 P22 (#591): the obligation's evidence_revision digested `sync_version`,
+    # the stale-write guard's per-write counter, so an identical resync with a
+    # higher version moved the revision. On (default): `sync_version` and the
+    # per-writer `sync_version_observed` / `sync_version_enriched` (D11 names)
+    # are not evidence and are left out of the digest. Off: today's digest of
+    # every first-party property, byte for byte. FEATURE_GATES §13.
+    graph_inference_evidence_excludes_sync_version_enabled: bool = True
 
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> "Settings":
