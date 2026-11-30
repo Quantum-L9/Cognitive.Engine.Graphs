@@ -3184,12 +3184,13 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec) -> int:
         for attempt in range(4):
             try:
                 await driver.execute_query(cypher, database=db)
-                return
             except Exception as exc:
                 transient = isinstance(exc, _SchemaTransientError) or isinstance(exc.__cause__, _SchemaTransientError)
                 if not transient or attempt == 3:
                     raise
-                await _schema_asyncio.sleep(_schema_random.uniform(0.05, 0.25) * (attempt + 1))  # noqa: S311 - jitter
+                await _schema_asyncio.sleep(_schema_random.uniform(0.05, 0.25) * (attempt + 1))
+            else:
+                return
 
     required = [
         (sanitize_label(node.label), sanitize_label(prop.name))
@@ -3206,8 +3207,7 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec) -> int:
             logger.warning("init_schema: Neo4j edition probe failed for %s: %s", db, exc)
     if edition == "community":
         logger.warning(
-            "init_schema: property existence constraints not enforceable on Neo4j community edition "
-            "(database=%s): %s",
+            "init_schema: property existence constraints not enforceable on Neo4j community edition (database=%s): %s",
             db,
             ", ".join(f"{label}.{name}" for label, name in required),
         )
