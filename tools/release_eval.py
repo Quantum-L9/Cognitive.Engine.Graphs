@@ -87,15 +87,19 @@ class EvalFailedError(Exception):
 class Driver(Protocol):
     """The GraphDriver surface this runner uses."""
 
-    async def connect(self) -> None: ...
+    async def connect(self) -> None:
+        """Open the connection."""
 
-    async def close(self) -> None: ...
+    async def close(self) -> None:
+        """Close the connection."""
 
-    async def ensure_database(self, name: str) -> bool: ...
+    async def ensure_database(self, name: str) -> bool:
+        """Create ``name`` if absent; False when this account cannot provision it."""
 
     async def execute_query(
         self, cypher: str, parameters: dict[str, Any] | None = None, database: str | None = None
-    ) -> list[Any]: ...
+    ) -> list[Any]:
+        """Run ``cypher`` against ``database``."""
 
 
 AdminHandler = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -277,18 +281,21 @@ async def seed_dataset(driver: Driver, dataset: Dataset, candidate_labels: list[
     id_property = sanitize_label(seed["id_property"])
     database = dataset.domain_id
 
-    async def query(cypher: str, parameters: dict[str, Any]) -> list[Any]:
-        try:
-            return await driver.execute_query(cypher, parameters=parameters, database=database)
-        except Exception as exc:
-            raise EvalFailedError("seed", f"seeding {database!r} failed: {exc}") from exc
-
+    # False means this account could not CREATE the database (Community Edition or no
+    # admin privilege). A pre-provisioned database is still usable by a least-privilege
+    # account, so continue and let the first query report an absent one.
     try:
         provisioned = await driver.ensure_database(database)
     except Exception as exc:
         raise EvalFailedError("seed", f"provisioning {database!r} failed: {exc}") from exc
-    if not provisioned:
-        raise EvalFailedError("seed", f"database {database!r} could not be provisioned (Neo4j Enterprise required)")
+    hint = "" if provisioned else " (it could not be provisioned here; it must already exist, Neo4j Enterprise)"
+
+    async def query(cypher: str, parameters: dict[str, Any]) -> list[Any]:
+        try:
+            return await driver.execute_query(cypher, parameters=parameters, database=database)
+        except Exception as exc:
+            raise EvalFailedError("seed", f"seeding {database!r} failed{hint}: {exc}") from exc
+
     existing = await query("MATCH (n) RETURN count(n) AS n", {})
     count = int(existing[0]["n"]) if existing else 0
     if count and not reset:
@@ -448,7 +455,6 @@ def main(
         parser.error(str(exc))
 
     receipt = _base_receipt("enforce" if args.thresholds else "measure")
-    exit_code = EXIT_FAILED
     try:
         try:
             dataset_path = resolve_under_root(args.dataset, root, option="--dataset")

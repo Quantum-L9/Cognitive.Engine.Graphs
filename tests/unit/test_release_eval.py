@@ -307,11 +307,17 @@ def test_seed_failure_fails_closed(workspace: Path, ranked_match: None) -> None:
     assert driver.closed
 
 
-def test_unprovisionable_database_fails_closed(workspace: Path, ranked_match: None) -> None:
+def test_pre_provisioned_database_runs_without_create_privilege(workspace: Path, ranked_match: None) -> None:
     code, receipt = _run(workspace, driver=FakeDriver(provisioned=False))
+    assert code == release_eval.EXIT_OK
+    assert receipt["dataset"]["seed_nodes"] == 9
+
+
+def test_absent_unprovisionable_database_fails_closed(workspace: Path, ranked_match: None) -> None:
+    code, receipt = _run(workspace, driver=FakeDriver(provisioned=False, fail_on="count(n)"))
     assert code == release_eval.EXIT_FAILED
     assert receipt["failure"]["stage"] == "seed"
-    assert "Enterprise" in receipt["failure"]["reason"]
+    assert "could not be provisioned" in receipt["failure"]["reason"]
 
 
 def test_non_empty_database_without_reset_fails_closed(workspace: Path, ranked_match: None) -> None:
