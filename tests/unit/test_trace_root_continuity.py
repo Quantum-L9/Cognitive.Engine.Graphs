@@ -20,20 +20,18 @@ probe: span emission stays an open gap, root continuity does not.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 from constellation_node_sdk.runtime.execution import _invoke_handler  # the SDK's dispatch
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import chassis.handler_registration as registration
 from chassis.chassis_app import ChassisSettings, LifecycleHook, create_app
 from engine.config.settings import settings
 from engine.packet.chassis_contract import inflate_ingress
-
-if TYPE_CHECKING:
-    from fastapi import FastAPI
 
 pytestmark = pytest.mark.unit
 
@@ -162,7 +160,9 @@ def _post(client: TestClient, body_trace: str | None = None, headers: dict[str, 
     if body_trace is not None:
         body["trace_id"] = body_trace
     # By route name: this is the node's own ingress under test, not a dispatch.
-    return client.post(cast("FastAPI", client.app).url_path_for("execute"), json=body, headers=headers or {})
+    app = client.app
+    assert isinstance(app, FastAPI)
+    return client.post(app.url_path_for("execute"), json=body, headers=headers or {})
 
 
 _TRACEPARENT_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
