@@ -314,20 +314,38 @@ def _resolve_trace_id(request: ExecuteRequest, headers: Mapping[str, str] | None
     return f"trace_{uuid.uuid4().hex[:12]}"
 
 
+def _header_safe(value: str) -> bool:
+    """True when ``value`` can be sent verbatim as an HTTP header value.
+
+    Printable ASCII only: a body ``trace_id`` is caller text, and a non-Latin-1
+    or control character would fail response encoding or split the header.
+    """
+    return all(" " <= ch <= "~" for ch in value)
+
+
 async def _execute_route(
     request: ExecuteRequest,
     hook: LifecycleHook,
     headers: Mapping[str, str] | None = None,
     response: Response | None = None,
+    http_request: Request | None = None,
 ) -> ExecuteResponse | JSONResponse:
-    """Execute handler body — delegates to the lifecycle hook."""
+    """Execute handler body — delegates to the lifecycle hook.
+
+    ``http_request`` enforces the token tenant (W3-01) inside the trace-echo
+    boundary, still before the engine runs, so a 403 names the root too.
+    """
     from engine.config.settings import settings as engine_settings
 
     trace_id = _resolve_trace_id(request, headers)
-    echo_trace = response is not None and engine_settings.trace_root_continuity_enabled
+    # A trace that cannot be a header value still reaches the hook unchanged;
+    # it is only not echoed (the caller supplied it in the body).
+    echo_trace = response is not None and engine_settings.trace_root_continuity_enabled and _header_safe(trace_id)
     if response is not None and echo_trace:
         response.headers["X-Trace-ID"] = trace_id
     try:
+        if http_request is not None:
+            _enforce_token_tenant(request.tenant, http_request)
         return await _execute_under_trace(request, hook, trace_id)
     except HTTPException as exc:
         # The error response is built from the exception, not from `response`.
@@ -522,8 +540,7 @@ def create_app(
         RU-083 (LEGACY_CHASSIS_STATUS_MAPPING_ENABLED): the status comes from
         execute_action's hint; off restores the keyword mapping.
         """
-        _enforce_token_tenant(request.tenant, http_request)
-        return await _execute_route(request, hook, http_request.headers, response)
+        return await _execute_route(request, hook, http_request.headers, response, http_request)
 
     # --- GET /v1/health  (unauthenticated) ----------------------------------
 

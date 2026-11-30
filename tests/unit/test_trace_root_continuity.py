@@ -248,3 +248,30 @@ def test_flag_off_error_response_has_no_trace_header(
     response = _post(client, "trace-body")
     assert response.status_code == 400
     assert "X-Trace-ID" not in response.headers
+
+
+@pytest.mark.parametrize("body_trace", ["trace-東京", "trace-\r\nX-Injected: 1"])
+def test_body_trace_that_is_not_a_header_value_is_not_echoed(
+    client: TestClient, hook: _RecordingHook, body_trace: str
+) -> None:
+    # Caller text: it still reaches the hook unchanged, but is never written
+    # into a response header (non-Latin-1 fails encoding; CR/LF splits it).
+    response = _post(client, body_trace)
+    assert response.status_code == 200
+    assert hook.trace_ids == [body_trace]
+    assert "X-Trace-ID" not in response.headers
+    assert "X-Injected" not in response.headers
+
+
+def test_tenant_rejection_carries_the_trace(hook: _RecordingHook) -> None:
+    app = create_app(lifecycle_hook=hook, settings=ChassisSettings(cors_origins=[]))
+
+    @app.middleware("http")
+    async def _token_claims(request: Any, call_next: Any) -> Any:
+        request.state.allowed_tenants = ["acme"]  # stands in for BearerAuthMiddleware's decoded claim
+        return await call_next(request)
+
+    response = _post(TestClient(app), headers={"X-Trace-ID": "trace-header"})  # tenant t1, not acme
+    assert response.status_code == 403
+    assert response.headers["X-Trace-ID"] == "trace-header"
+    assert hook.trace_ids == [], "tenant enforcement still runs before the engine"
