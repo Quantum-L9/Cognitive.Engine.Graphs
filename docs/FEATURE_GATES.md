@@ -1107,8 +1107,10 @@ handler dependencies are wired and before Gate registration.
 - **Idempotent.** Every statement is `CREATE CONSTRAINT ... IF NOT EXISTS`. Two
   engines booting against one database at once both succeed and leave one
   constraint each. Concurrent schema DDL deadlocks in Neo4j
-  (`Neo.TransientError.Transaction.DeadlockDetected`). `init_schema` retries a
-  transient error up to 4 attempts with jitter. Schema DDL never opens the
+  (`Neo.TransientError.Transaction.DeadlockDetected`). At boot, `init_schema`
+  retries a transient error up to 4 attempts with jitter. Boot runs domains one
+  after another before the engine serves, so no other schema DDL in the process
+  overlaps it. `admin init_schema` makes one attempt per statement, as before. Schema DDL never opens the
   process-wide Neo4j circuit breaker. Before each attempt it reads the
   breaker's failure streak, which carries across statements. When one more
   counted failure would reach `NEO4J_CIRCUIT_THRESHOLD`, the statement is not
@@ -1121,6 +1123,11 @@ handler dependencies are wired and before Gate registration.
   each `Label.property`. Uniqueness and the obligation constraint are still
   created. The obligation constraint is attempted before any strict
   failure is raised; in strict mode its own failure is reported with the rest. If the edition probe fails, the constraints are attempted as before.
+- **Uniqueness at boot comes from declared identity.** Boot creates a
+  uniqueness constraint only for a node sync endpoint's `idproperty` (the key
+  sync MERGEs on). A name match such as `provider_id` or `valid` is not
+  identity and could fail boot on existing data. `admin init_schema` keeps its
+  pre-D8 rule (required and the name contains `id`).
 - **Failure policy.** A domain whose schema cannot be initialised while Neo4j
   is reachable fails startup with `SchemaInitAtBootError`. The error names every
   failed domain, and the other domains are still attempted. Boot runs

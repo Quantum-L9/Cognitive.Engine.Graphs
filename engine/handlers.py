@@ -3199,7 +3199,12 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
         # neo4j_circuit_threshold it does not send the statement (the streak
         # carries across statements, so a retry budget per statement alone is
         # not enough). The refusal is an ordinary failure of that statement.
-        for attempt in range(4):
+        # Retries run only under strict (boot), which initialises domains one
+        # after another before the engine serves, so no other schema DDL in
+        # this process can overlap it and race the breaker check. Best-effort
+        # (admin) keeps one attempt per statement, as before D8.
+        attempts = 4 if strict else 1
+        for attempt in range(attempts):
             if breaker is not None:
                 streak = breaker.get_metrics().consecutive_failures
                 if streak > 0 and streak + 1 >= breaker.failure_threshold:
@@ -3212,7 +3217,7 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
                 await driver.execute_query(cypher, database=db)
             except Exception as exc:
                 transient = isinstance(exc, _SchemaTransientError) or isinstance(exc.__cause__, _SchemaTransientError)
-                if not transient or attempt == 3:
+                if not transient or attempt == attempts - 1:
                     raise
                 await _schema_asyncio.sleep(_schema_random.uniform(0.05, 0.25) * (attempt + 1))
             else:
@@ -3246,9 +3251,25 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
             except Exception as exc:
                 logger.warning("Constraint failed for %s.%s: %s", label, name, exc)
                 failed.append(f"{label}.{name} IS NOT NULL: {type(exc).__name__}: {exc}")
+    # Uniqueness. Strict (boot) creates it only for declared identity: the
+    # ``idproperty`` of a node sync endpoint for that label, the key sync
+    # MERGEs on. A name heuristic would also select non-identity properties
+    # (``valid``, a repeated ``provider_id``) and fail boot on existing data.
+    # Best-effort (admin) keeps the pre-D8 heuristic: required and the name
+    # contains ``id``.
+    declared_ids: set[tuple[str, str]] = set()
+    if strict and spec.sync:
+        declared_ids = {
+            (endpoint.targetnode, endpoint.idproperty)
+            for endpoint in spec.sync.endpoints
+            if endpoint.targetnode and endpoint.idproperty
+        }
     for node in spec.ontology.nodes:
         label = sanitize_label(node.label)
-        id_props = [p for p in node.properties if p.required and "id" in p.name.lower()]
+        if strict:
+            id_props = [p for p in node.properties if (node.label, p.name) in declared_ids]
+        else:
+            id_props = [p for p in node.properties if p.required and "id" in p.name.lower()]
         for prop in id_props:
             cypher = f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:{label}) REQUIRE n.{sanitize_label(prop.name)} IS UNIQUE"
             try:

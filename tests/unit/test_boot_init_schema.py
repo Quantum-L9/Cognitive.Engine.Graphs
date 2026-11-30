@@ -38,16 +38,21 @@ def _transient() -> TransientError:
     return exc
 
 
-def _spec(domain_id: str = "synthneutral") -> Any:
-    """A DomainSpec-shaped object: Station with required station_id and title."""
+def _spec(domain_id: str = "synthneutral", *, extra: list[Any] | None = None) -> Any:
+    """A DomainSpec-shaped object: Station with required station_id and title.
+
+    The node sync endpoint declares ``station_id`` as Station's ``idproperty``.
+    """
     props = [
         SimpleNamespace(name="station_id", required=True),
         SimpleNamespace(name="title", required=True),
         SimpleNamespace(name="band", required=False),
+        *(extra or []),
     ]
     return SimpleNamespace(
         domain=SimpleNamespace(id=domain_id),
         ontology=SimpleNamespace(nodes=[SimpleNamespace(label="Station", properties=props)]),
+        sync=SimpleNamespace(endpoints=[SimpleNamespace(targetnode="Station", idproperty="station_id")]),
     )
 
 
@@ -259,7 +264,7 @@ async def test_deadlock_on_obligation_constraint_is_retried(monkeypatch: pytest.
 
     monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
     driver = FakeDriver(failures={"ceg_inference_obligation_key": [_transient(), _transient()]})
-    count = await _init_schema(driver, _spec())  # type: ignore[arg-type]
+    count = await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
     assert sum("ceg_inference_obligation_key" in s for s in driver.statements) == 3
     assert count == 4
 
@@ -270,7 +275,7 @@ async def test_deadlock_on_existence_constraint_is_retried(monkeypatch: pytest.M
 
     monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
     driver = FakeDriver(failures={"title IS NOT NULL": [_transient()]})
-    count = await _init_schema(driver, _spec())  # type: ignore[arg-type]
+    count = await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
     assert sum("title IS NOT NULL" in s for s in driver.statements) == 2
     assert count == 3
 
@@ -282,8 +287,8 @@ async def test_persistent_deadlock_gives_up_after_four_attempts(monkeypatch: pyt
 
     monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
     driver = FakeDriver(failures={"ceg_inference_obligation_key": [_transient() for _ in range(10)]})
-    with pytest.raises(TransientError):
-        await _init_schema(driver, _spec())  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="ceg_inference_obligation_key: TransientError"):
+        await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
     assert sum("ceg_inference_obligation_key" in s for s in driver.statements) == 4
 
 
@@ -422,3 +427,59 @@ async def test_strict_collects_an_obligation_failure_with_the_others(monkeypatch
     with pytest.raises(RuntimeError, match=r"2 constraint\(s\)") as info:
         await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
     assert "ceg_inference_obligation_key: ClientError" in str(info.value)
+
+
+# ── _init_schema: uniqueness from declared identity under strict (CodeRabbit on #603) ──
+
+
+@pytest.mark.asyncio
+async def test_strict_uniqueness_only_for_the_declared_sync_idproperty(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A required property whose name merely contains ``id`` is not identity at boot."""
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
+    extra = [SimpleNamespace(name="provider_id", required=True), SimpleNamespace(name="valid", required=True)]
+    driver = FakeDriver()
+    await _init_schema(driver, _spec(extra=extra), strict=True)  # type: ignore[arg-type]
+    unique = [s for s in _ddl(driver) if "IS UNIQUE" in s]
+    assert unique == ["CREATE CONSTRAINT IF NOT EXISTS FOR (n:Station) REQUIRE n.station_id IS UNIQUE"]
+
+
+@pytest.mark.asyncio
+async def test_best_effort_keeps_the_name_heuristic(monkeypatch: pytest.MonkeyPatch) -> None:
+    """admin init_schema is unchanged: required and the name contains ``id``."""
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
+    extra = [SimpleNamespace(name="provider_id", required=True)]
+    driver = FakeDriver()
+    await _init_schema(driver, _spec(extra=extra))  # type: ignore[arg-type]
+    unique = {s for s in _ddl(driver) if "IS UNIQUE" in s}
+    assert any("provider_id IS UNIQUE" in s for s in unique)
+    assert any("station_id IS UNIQUE" in s for s in unique)
+
+
+@pytest.mark.asyncio
+async def test_strict_without_a_sync_endpoint_creates_no_uniqueness(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
+    spec = _spec()
+    spec.sync = None
+    driver = FakeDriver()
+    await _init_schema(driver, spec, strict=True)  # type: ignore[arg-type]
+    assert not any("IS UNIQUE" in s for s in _ddl(driver))
+
+
+# ── _init_schema: retries only under strict (CodeRabbit on #603) ───────────
+
+
+@pytest.mark.asyncio
+async def test_best_effort_makes_one_attempt_per_statement(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Admin calls may overlap; without retries they send no more DDL than before D8."""
+    from engine.handlers import _init_schema
+
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", False)
+    driver = FakeDriver(failures={"title IS NOT NULL": [_transient(), _transient()]})
+    await _init_schema(driver, _spec())  # type: ignore[arg-type]
+    assert sum("title IS NOT NULL" in s for s in driver.statements) == 1
