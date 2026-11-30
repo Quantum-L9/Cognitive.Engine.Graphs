@@ -72,7 +72,7 @@ repo-setup:	## Create $(VENV) if absent or repair its interpreter if it cannot r
 	  stamp="unusable-$$(date +%Y%m%dT%H%M%S)-$$$$"; \
 	  for f in "$(VENV)/bin/python" "$(VENV)/bin/python3" "$(VENV)"/bin/python3.[0-9]* "$(VENV)/pyvenv.cfg" \
 	    "$(VENV)/.gitignore" "$(VENV)"/bin/activate* "$(VENV)/bin/Activate.ps1"; do \
-	    case "$$f" in *.unusable*) continue ;; *) ;; esac; \
+	    case "$${f##*/}" in *.unusable*) continue ;; *) ;; esac; \
 	    if [ -e "$$f" ] || [ -L "$$f" ]; then mv -n "$$f" "$$f.$$stamp" && [ ! -e "$$f" ] && [ ! -L "$$f" ] \
 	      || { echo "repo-setup: cannot move $$f aside" >&2; exit 1; }; fi; \
 	  done; \

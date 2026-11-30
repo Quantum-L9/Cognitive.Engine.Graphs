@@ -365,3 +365,33 @@ def test_repo_setup_creating_into_a_non_venv_directory_keeps_its_files(tmp_path:
         [str(target / "bin" / "python"), "-c", "import sys; sys.exit(0)"], capture_output=True, text=True, check=False
     )
     assert probe.returncode == 0, probe.stderr
+
+
+def test_backup_skip_looks_at_the_file_name_not_the_path(tmp_path: Path) -> None:
+    """A '.unusable' anywhere in VENV's own path must not stop repo-setup's set-aside."""
+    target = tmp_path / "project.unusable" / "venv"
+    (target / "bin").mkdir(parents=True)
+    (target / "bin" / "activate").write_text("custom activate\n", encoding="utf-8")
+    bash = shutil.which("bash")
+    assert bash
+
+    result = subprocess.run(  # noqa: S603 - script rendered from the repository's own recipe
+        [bash, "-c", _repo_setup_repair_script(target)], capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode == 0, result.stderr
+    backups = list((target / "bin").glob("activate.unusable-*"))
+    assert len(backups) == 1, backups
+    assert backups[0].read_text(encoding="utf-8") == "custom activate\n"
+
+
+def test_installer_backup_skip_looks_at_the_file_name_not_the_path(tmp_path: Path) -> None:
+    """The same for install_locked.sh's rebuild of a wrong-minor environment."""
+    nested = tmp_path / "work.unusable"
+    nested.mkdir()
+    result, _ = _run(nested, "3.13", files={"bin/activate": "custom activate\n"})
+
+    assert result.returncode == 0, result.stderr
+    backups = list((nested / "venv" / "bin").glob("activate.unusable-*"))
+    assert len(backups) == 1, backups
+    assert backups[0].read_text(encoding="utf-8") == "custom activate\n"
