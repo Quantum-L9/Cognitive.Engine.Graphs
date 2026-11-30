@@ -2992,6 +2992,49 @@ Undeclared: today's statement. Tests: `tests/unit/test_sync_version_guard.py`,
 Tests: `tests/unit/test_sync_provenance.py`,
 `tests/integration/test_sync_provenance_precedence.py`.
 
+### Two writers on buyer lines (L5, 2026-11-30)
+
+`sync_writer_scoped_line_delete_enabled` (env
+`SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED`, default `False`; operator D14,
+FROZEN two-writer contract v1). Requires `sync_provenance_precedence_enabled`,
+`sync_declared_projection_enabled` and `buyer_line_identity_enabled`; settings
+refuse to start otherwise, and the generator refuses at runtime.
+
+Applies to a node sync target that declares the writer marker
+`line_provenance: enum[observed|enriched]` (a row property, never a companion
+and never stored on the node). The system of record sends `observed` with an
+`observed` companion for every governed value it sends; the enrichment writer
+sends `enriched`. Each line item carries `line_id` and a `provenance` equal to
+the row's `line_provenance`. On, per row:
+
+* **List semantics.** An omitted or null line list touches no line; `[]`
+  removes every keyed line of the row's provenance; a list upserts its items
+  and removes the row's own keyed lines it does not name. Legacy unlabelled
+  keyed lines count as `observed` (D10). Unkeyed links are never removed.
+* **Values.** Enriched never overwrites a non-null value on an observed line or
+  under an observed companion; it fills a null one, and the line stays
+  `observed` (F-L5-1). A line the MERGE creates is stamped with its incoming
+  provenance.
+* **Versions.** The stale-write guard compares `sync_version` with the
+  writer's own stored version, `sync_version_observed` or
+  `sync_version_enriched` (F-L5-2, D11); the shared `sync_version` is left as
+  stored.
+* **Admission.** A malformed row is refused whole (nothing written) and the
+  other rows proceed: `line_provenance_absent`, `line_provenance_invalid`,
+  `line_provenance_mismatch`, `item_provenance_absent`, `line_id_absent`,
+  `node_provenance_not_observed`. A non-`UNWINDMERGE` endpoint declaring the
+  marker is an admission defect.
+* **Ack.** The sync result keeps `status`, `entity_type`, `synced_count`,
+  `stale_count` and `rejected_count`, and adds `ack_schema:
+  l9.ceg.sync-ack/v1`, `rows` (refused, then `stale` with
+  `stale_sync_version` and both versions; at most 100), `rows_truncated` and
+  `lines` (`upserted`, `removed_stale`, `retained_foreign`, `retained_legacy`,
+  `unkeyed_skipped`).
+
+Off: today's Cypher, byte for byte. Tests:
+`tests/unit/test_sync_writer_scoped_delete.py`,
+`tests/integration/test_two_writer_lines.py` (W1-W6, W5 concurrent).
+
 ## 39a. Confidence flag is always a list (SCR-13 / L10, 2026-11-27)
 
 `confidence_flag_list_enabled` (env `CONFIDENCE_FLAG_LIST_ENABLED`, default
