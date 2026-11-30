@@ -172,7 +172,8 @@ class GraphLifecycle(LifecycleHook):
         skips them), except the Community-edition existence skip. When Neo4j was
         unreachable at connect, the boot contract above stands (the container
         comes up; health reports neo4j=error): the skip is logged at ERROR and
-        ``admin init_schema`` remains the way to run it once Neo4j is back.
+        restarting once Neo4j is back runs the same strict path
+        (``admin init_schema`` is best-effort and keeps the name heuristic).
         """
         from engine.handlers import _init_schema
 
@@ -181,7 +182,7 @@ class GraphLifecycle(LifecycleHook):
         domain_ids = self._domain_loader.list_domains()
         if not self._neo4j_connected:
             logger.error(
-                "D8: init_schema at boot skipped, Neo4j unavailable; run admin init_schema for: %s",
+                "D8: init_schema at boot skipped, Neo4j unavailable; restart once it is reachable for: %s",
                 ", ".join(domain_ids) or "(no domains)",
             )
             return
