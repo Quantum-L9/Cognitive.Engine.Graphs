@@ -21,103 +21,48 @@
     "node_label": "OrbitalDepot",
     "id_property": "depot_id",
     "nodes": [
-      {
-        "depot_id": "eval-d01",
-        "accepts_hazmat": true,
-        "docking_ports": 8,
-        "reliability": 0.95,
-        "lat": 34.05,
-        "lon": -118.24
-      },
-      {
-        "depot_id": "eval-d02",
-        "accepts_hazmat": true,
-        "docking_ports": 6,
-        "reliability": 0.92,
-        "lat": 33.77,
-        "lon": -118.19
-      },
-      {
-        "depot_id": "eval-d03",
-        "accepts_hazmat": true,
-        "docking_ports": 4,
-        "reliability": 0.88,
-        "lat": 40.71,
-        "lon": -74.01
-      },
-      {
-        "depot_id": "eval-d04",
-        "accepts_hazmat": true,
-        "docking_ports": 10,
-        "reliability": 0.6,
-        "lat": 41.88,
-        "lon": -87.63
-      },
-      {
-        "depot_id": "eval-d05",
-        "accepts_hazmat": true,
-        "docking_ports": 5,
-        "reliability": 0.4,
-        "lat": 29.76,
-        "lon": -95.37
-      },
-      {
-        "depot_id": "eval-d06",
-        "accepts_hazmat": true,
-        "docking_ports": 3,
-        "reliability": 0.2,
-        "lat": 47.61,
-        "lon": -122.33
-      },
-      {
-        "depot_id": "eval-d07",
-        "accepts_hazmat": false,
-        "docking_ports": 12,
-        "reliability": 0.99,
-        "lat": 25.76,
-        "lon": -80.19
-      },
-      {
-        "depot_id": "eval-d08",
-        "accepts_hazmat": true,
-        "docking_ports": 2,
-        "reliability": 0.97,
-        "lat": 39.74,
-        "lon": -104.99
-      },
-      {
-        "depot_id": "eval-d09",
-        "accepts_hazmat": true,
-        "docking_ports": 7,
-        "reliability": 0.75,
-        "lat": 32.78,
-        "lon": -96.8
-      }
+      { "depot_id": "eval-d01", "accepts_hazmat": true, "docking_ports": 8, "reliability": 0.95 },
+      { "depot_id": "eval-d02", "accepts_hazmat": true, "docking_ports": 6, "reliability": 0.92 },
+      { "depot_id": "eval-d03", "accepts_hazmat": true, "docking_ports": 4, "reliability": 0.88 },
+      { "depot_id": "eval-d04", "accepts_hazmat": true, "docking_ports": 10, "reliability": 0.6 },
+      { "depot_id": "eval-d05", "accepts_hazmat": true, "docking_ports": 5, "reliability": 0.4 },
+      { "depot_id": "eval-d06", "accepts_hazmat": true, "docking_ports": 3, "reliability": 0.2 },
+      { "depot_id": "eval-d07", "accepts_hazmat": false, "docking_ports": 12, "reliability": 0.99 },
+      { "depot_id": "eval-d08", "accepts_hazmat": true, "docking_ports": 2, "reliability": 0.97 },
+      { "depot_id": "eval-d09", "accepts_hazmat": true, "docking_ports": 7, "reliability": 0.75 }
     ]
   },
   "cases": [
     {
       "case_id": "min-ports-1",
       "match_direction": "window_to_depot",
-      "query": { "min_ports": 1 },
+      "query": {
+        "min_ports": 1
+      },
       "expected_ids": ["eval-d01", "eval-d02", "eval-d03", "eval-d08"]
     },
     {
       "case_id": "min-ports-4",
       "match_direction": "window_to_depot",
-      "query": { "min_ports": 4 },
+      "query": {
+        "min_ports": 4
+      },
       "expected_ids": ["eval-d01", "eval-d02", "eval-d03"]
     },
     {
       "case_id": "min-ports-6",
       "match_direction": "window_to_depot",
-      "query": { "min_ports": 6 },
+      "query": {
+        "min_ports": 6
+      },
       "expected_ids": ["eval-d01", "eval-d02"]
     },
     {
       "case_id": "min-ports-8",
       "match_direction": "window_to_depot",
-      "query": { "min_ports": 8 },
+      "query": {
+        "min_ports": 8
+      },
       "expected_ids": ["eval-d01"]
     }
   ]
