@@ -337,5 +337,31 @@ def test_repo_setup_never_rebuilds_a_checkout(tmp_path: Path) -> None:
     )
 
     assert result.returncode != 0
-    assert "repair it by hand" in result.stderr
+    assert "set it up by hand" in result.stderr
     assert not list((venv / "bin").glob("*.unusable-*")), "nothing is moved in a checkout"
+
+
+def test_repo_setup_creating_into_a_non_venv_directory_keeps_its_files(tmp_path: Path) -> None:
+    """No pyvenv.cfg is not a licence to overwrite: venv would rewrite bin/activate and .gitignore."""
+    target = tmp_path / "plain"
+    (target / "bin").mkdir(parents=True)
+    (target / "bin" / "activate").write_text("custom activate\n", encoding="utf-8")
+    (target / ".gitignore").write_text("custom ignore\n", encoding="utf-8")
+    (target / "keep.txt").write_text("unrelated\n", encoding="utf-8")
+    bash = shutil.which("bash")
+    assert bash
+
+    result = subprocess.run(  # noqa: S603 - script rendered from the repository's own recipe
+        [bash, "-c", _repo_setup_repair_script(target)], capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (target / "keep.txt").read_text(encoding="utf-8") == "unrelated\n"
+    for name, content in (("bin/activate", "custom activate\n"), (".gitignore", "custom ignore\n")):
+        backups = list(target.glob(f"{name}.unusable-*"))
+        assert len(backups) == 1, (name, backups)
+        assert backups[0].read_text(encoding="utf-8") == content, f"{name} was overwritten"
+    probe = subprocess.run(  # noqa: S603 - the interpreter repo-setup just created
+        [str(target / "bin" / "python"), "-c", "import sys; sys.exit(0)"], capture_output=True, text=True, check=False
+    )
+    assert probe.returncode == 0, probe.stderr
