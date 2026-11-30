@@ -190,6 +190,22 @@ test-deep:	## Full plan once; missing Odoo mapper is NOT_RUN
 	@echo "deep plan: one pytest catalog; Codecov upload is deferred"
 	@PYTHONPATH="$${PYTHONPATH:-}:." CEG_REQUIRE_INTEGRATION=1 $(REPO_PY) -m pytest tests/ -p no:xdist --cov=engine --cov-report=xml:coverage.xml --cov-report=term-missing --timeout=300 --tb=short -v
 
+# ── Release evaluation (CEG #440) ──────────────────────────
+# Measure-mode release evaluation: seeds tests/fixtures/eval/ into Neo4j and
+# runs the admin `evaluate` subaction through the engine handler path. Needs a
+# live Neo4j Enterprise (NEO4J_TEST_URI / NEO4J_TEST_USER / NEO4J_TEST_PASSWORD),
+# so it is not part of repo-test; nightly deep-plan wires it (L-EVAL-CI).
+# It never deletes: a database holding nodes other than the dataset's own seed
+# nodes is refused (tools/release_eval.py --reset is an explicit manual step).
+# EVAL_THRESHOLDS=<owner-signed file> switches to enforce mode (breach exits 1);
+# without it the receipt records `thresholds: null` and metrics never fail.
+EVAL_RECEIPT ?= artifacts/eval/release_eval_receipt.json
+EVAL_THRESHOLDS ?=
+
+.PHONY: eval
+eval:	## Release evaluation, measure mode (needs Neo4j: NEO4J_TEST_URI); receipt at $(EVAL_RECEIPT)
+	@PYTHONPATH="$${PYTHONPATH:-}:." $(REPO_PY) tools/release_eval.py --out "$(EVAL_RECEIPT)" $(if $(strip $(EVAL_THRESHOLDS)),--thresholds "$(EVAL_THRESHOLDS)")
+
 # ── Data Seeding ───────────────────────────────────────────
 
 seed:	## Seed domain pack data into Neo4j
