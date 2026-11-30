@@ -1,0 +1,124 @@
+{
+  "_l9_meta": {
+    "l9_schema": 1,
+    "origin": "engine-specific",
+    "engine": "graph",
+    "layer": ["test"],
+    "tags": ["test", "fixtures", "evaluation", "synthetic"],
+    "owner": "engine-team",
+    "status": "active"
+  },
+  "schema": "l9.ceg.eval.dataset/v1",
+  "dataset_id": "ceg-release-eval-orbital-logistics",
+  "version": "1.0.0",
+  "sensitivity": "synthetic-non-sensitive",
+  "description": "Release-evaluation set for CEG #440 on the synthetic orbital-logistics verification pack. Invented vocabulary and values; no product or customer data.",
+  "domain_id": "orbital-logistics",
+  "domains_root": "tests/fixtures/domains",
+  "label_policy": "A depot is relevant to a case when it passes the pack's gates for that query (accepts_hazmat is true and docking_ports >= min_ports) and its reliability is at least 0.85. Labels were assigned by this rule by hand from the seed rows; they are not produced by the engine.",
+  "k_values": [1, 3, 5, 10],
+  "seed": {
+    "node_label": "OrbitalDepot",
+    "id_property": "depot_id",
+    "nodes": [
+      {
+        "depot_id": "eval-d01",
+        "accepts_hazmat": true,
+        "docking_ports": 8,
+        "reliability": 0.95,
+        "lat": 34.05,
+        "lon": -118.24
+      },
+      {
+        "depot_id": "eval-d02",
+        "accepts_hazmat": true,
+        "docking_ports": 6,
+        "reliability": 0.92,
+        "lat": 33.77,
+        "lon": -118.19
+      },
+      {
+        "depot_id": "eval-d03",
+        "accepts_hazmat": true,
+        "docking_ports": 4,
+        "reliability": 0.88,
+        "lat": 40.71,
+        "lon": -74.01
+      },
+      {
+        "depot_id": "eval-d04",
+        "accepts_hazmat": true,
+        "docking_ports": 10,
+        "reliability": 0.6,
+        "lat": 41.88,
+        "lon": -87.63
+      },
+      {
+        "depot_id": "eval-d05",
+        "accepts_hazmat": true,
+        "docking_ports": 5,
+        "reliability": 0.4,
+        "lat": 29.76,
+        "lon": -95.37
+      },
+      {
+        "depot_id": "eval-d06",
+        "accepts_hazmat": true,
+        "docking_ports": 3,
+        "reliability": 0.2,
+        "lat": 47.61,
+        "lon": -122.33
+      },
+      {
+        "depot_id": "eval-d07",
+        "accepts_hazmat": false,
+        "docking_ports": 12,
+        "reliability": 0.99,
+        "lat": 25.76,
+        "lon": -80.19
+      },
+      {
+        "depot_id": "eval-d08",
+        "accepts_hazmat": true,
+        "docking_ports": 2,
+        "reliability": 0.97,
+        "lat": 39.74,
+        "lon": -104.99
+      },
+      {
+        "depot_id": "eval-d09",
+        "accepts_hazmat": true,
+        "docking_ports": 7,
+        "reliability": 0.75,
+        "lat": 32.78,
+        "lon": -96.8
+      }
+    ]
+  },
+  "cases": [
+    {
+      "case_id": "min-ports-1",
+      "match_direction": "window_to_depot",
+      "query": { "min_ports": 1 },
+      "expected_ids": ["eval-d01", "eval-d02", "eval-d03", "eval-d08"]
+    },
+    {
+      "case_id": "min-ports-4",
+      "match_direction": "window_to_depot",
+      "query": { "min_ports": 4 },
+      "expected_ids": ["eval-d01", "eval-d02", "eval-d03"]
+    },
+    {
+      "case_id": "min-ports-6",
+      "match_direction": "window_to_depot",
+      "query": { "min_ports": 6 },
+      "expected_ids": ["eval-d01", "eval-d02"]
+    },
+    {
+      "case_id": "min-ports-8",
+      "match_direction": "window_to_depot",
+      "query": { "min_ports": 8 },
+      "expected_ids": ["eval-d01"]
+    }
+  ]
+}
