@@ -34,6 +34,7 @@ from engine.config.settings import settings
 from engine.handlers import ACTION_HANDLERS
 from engine.packet.chassis_contract import deflate_egress, inflate_ingress
 from engine.packet.packet_store import get_packet_store
+from engine.sync.writer_context import writer_node
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -114,7 +115,10 @@ def _with_packet_audit(
     if settings.ingress_packet_audit_enabled:
 
         async def wrapped(tenant: str, payload: dict[str, Any], packet: TransportPacket) -> dict[str, Any]:
-            return await audited(tenant, payload, packet)
+            # A1 (two-writer contract): the SDK-verified packet names the writer node
+            # Gate attested; the engine reads it through its own context accessor.
+            with writer_node(packet.provenance.original_source_node):
+                return await audited(tenant, payload, packet)
 
         wrapped.__name__ = f"{action}_with_packet_audit"
         return wrapped

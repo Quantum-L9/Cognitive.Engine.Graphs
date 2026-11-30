@@ -48,6 +48,9 @@ DOMAIN = "twowriter"
 PACKS = Path(__file__).resolve().parents[1] / "fixtures" / "two_writer_packs"
 OBSERVED = "observed"
 ENRICHED = "enriched"
+# The default verified writer nodes (settings.sync_writer_node_provenance, A1).
+ODOO_NODE = "odoo-plasticos-sync"
+EIE_NODE = "enrichment-engine"
 
 
 @pytest_asyncio.fixture
@@ -97,10 +100,16 @@ def eie(site: str, version: int, lines: list[dict[str, Any]] | None = None, **va
     return row
 
 
-async def sync(*rows: Any) -> dict[str, Any]:
+async def sync(*rows: Any, node: str | None = None) -> dict[str, Any]:
+    """``handle_sync`` as the verified writer node; by default the node of the first row's writer."""
     from engine.handlers import handle_sync
+    from engine.sync.writer_context import writer_node
 
-    result = await handle_sync(DOMAIN, {"entity_type": "sites", "batch": list(rows)})
+    if node is None:
+        first = rows[0] if rows and isinstance(rows[0], dict) else {}
+        node = EIE_NODE if first.get("line_provenance") == ENRICHED else ODOO_NODE
+    with writer_node(node):
+        result = await handle_sync(DOMAIN, {"entity_type": "sites", "batch": list(rows)})
     assert result["status"] == "success", result
     return result
 
@@ -418,11 +427,14 @@ async def test_a_stale_row_is_refused_by_its_own_writers_version_only(
 ) -> None:
     await sync(odoo("st", 5, [line("1", OBSERVED, direction="in")], title="Odoo 5"))
     await sync(eie("st", 2, [line("2", ENRICHED, direction="out")]))
-    result = await sync(odoo("st", 3, [], title="Odoo 3"), eie("st", 3, [line("2", ENRICHED, direction="in")]))
+    result = await sync(odoo("st", 3, [], title="Odoo 3"), odoo("st-2", 1, [line("9", OBSERVED, direction="in")]))
     assert (result["synced_count"], result["stale_count"]) == (1, 1)
     assert result["rows"] == [
         {"id": "st", "outcome": "stale", "reason": "stale_sync_version", "stored_version": 5, "incoming_version": 3}
     ]
+    # The enriched writer's lower sequence is compared with its own version only.
+    result = await sync(eie("st", 3, [line("2", ENRICHED, direction="in")]))
+    assert (result["synced_count"], result["stale_count"], result["rows"]) == (1, 0, [])
     assert await keyed(graph_driver, "st") == {"1": ("in", None, OBSERVED), "2": ("in", None, ENRICHED)}
     assert (await site_props(graph_driver, "st"))["title"] == "Odoo 5"
 
@@ -440,3 +452,57 @@ async def test_flag_off_keeps_todays_delete_and_ack(two_writer_deps: None, graph
     result = await sync(odoo("off", 3, [line("A", OBSERVED, direction="in")]))
     assert "ack_schema" not in result
     assert set(await keyed(graph_driver, "off")) == {"A"}
+
+
+# ── A1 writer attestation ─────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a1_an_eie_node_declaring_observed_is_refused_and_writes_nothing(
+    two_writer_deps: None, graph_driver: Any, two_writer_on: None
+) -> None:
+    result = await sync(odoo("a1", 1, [line("1", OBSERVED, direction="in")], title="forged"), node=EIE_NODE)
+    assert (result["synced_count"], result["stale_count"]) == (0, 0)
+    assert [(entry["id"], entry["outcome"], entry["reason"]) for entry in result["rows"]] == [
+        ("a1", "refused", "line_provenance_not_permitted_for_node")
+    ]
+    assert await site_count(graph_driver, "a1") == 0
+
+
+@pytest.mark.asyncio
+async def test_a1_an_odoo_node_declaring_enriched_is_refused(
+    two_writer_deps: None, graph_driver: Any, two_writer_on: None
+) -> None:
+    result = await sync(eie("a1e", 1, [line("1", ENRICHED, direction="out")]), node=ODOO_NODE)
+    assert [entry["reason"] for entry in result["rows"]] == ["line_provenance_not_permitted_for_node"]
+    assert await site_count(graph_driver, "a1e") == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("node", ["some-other-node", None])
+async def test_a1_an_unmapped_or_absent_node_refuses_every_row(
+    two_writer_deps: None, graph_driver: Any, two_writer_on: None, node: str | None
+) -> None:
+    from engine.handlers import handle_sync
+    from engine.sync.writer_context import writer_node
+
+    batch = [odoo("u1", 1, [line("1", OBSERVED)]), eie("u2", 1, [line("2", ENRICHED)])]
+    with writer_node(node):
+        result = await handle_sync(DOMAIN, {"entity_type": "sites", "batch": batch})
+    assert (result["status"], result["synced_count"]) == ("success", 0)
+    assert [(entry["id"], entry["reason"]) for entry in result["rows"]] == [
+        ("u1", "writer_node_unmapped"),
+        ("u2", "writer_node_unmapped"),
+    ]
+    assert await site_count(graph_driver, "u1") + await site_count(graph_driver, "u2") == 0
+
+
+@pytest.mark.asyncio
+async def test_a1_each_mapped_node_writes_its_own_provenance(
+    two_writer_deps: None, graph_driver: Any, two_writer_on: None
+) -> None:
+    observed = await sync(odoo("a1ok", 1, [line("1", OBSERVED, direction="in")]), node=ODOO_NODE)
+    enriched = await sync(eie("a1ok", 1, [line("2", ENRICHED, direction="out")]), node=EIE_NODE)
+    assert (observed["synced_count"], observed["rows"]) == (1, [])
+    assert (enriched["synced_count"], enriched["rows"]) == (1, [])
+    assert await keyed(graph_driver, "a1ok") == {"1": ("in", None, OBSERVED), "2": ("out", None, ENRICHED)}

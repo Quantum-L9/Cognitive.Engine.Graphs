@@ -39,18 +39,24 @@ from engine.sync.row_contract import (
     REFUSAL_LINE_PROVENANCE_INVALID,
     REFUSAL_LINE_PROVENANCE_MISMATCH,
     REFUSAL_NODE_PROVENANCE_NOT_OBSERVED,
+    REFUSAL_NOT_PERMITTED_FOR_NODE,
+    REFUSAL_WRITER_NODE_UNMAPPED,
     STALE_SYNC_VERSION,
     SYNC_ACK_MAX_ROWS,
     SYNC_ACK_SCHEMA,
     SyncRowContract,
+    WriterAdmission,
     WriterRefusal,
     endpoint_shape_defects,
     sync_ack,
     writer_admission,
 )
+from engine.sync.writer_context import current_writer_node, writer_node
 
 pytestmark = pytest.mark.unit
 
+ODOO_NODE = "odoo-plasticos-sync"
+EIE_NODE = "enrichment-engine"
 PACKS = Path(__file__).resolve().parents[1] / "fixtures" / "two_writer_packs"
 
 # sha256 of the Cypher main (d10d88b) generates for the twowriter sites endpoint,
@@ -81,6 +87,15 @@ def precedence_on(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def two_writer_on(monkeypatch: pytest.MonkeyPatch, precedence_on: None) -> None:
     monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", True)
+
+
+def _admit(spec: DomainSpec, endpoint: SyncEndpointSpec, batch: list[Any], node: str | None = "") -> WriterAdmission:
+    """``writer_admission`` as a verified writer node; by default the node of the first row's writer."""
+    if node == "":
+        first = batch[0] if batch and isinstance(batch[0], dict) else {}
+        node = EIE_NODE if first.get("line_provenance") == "enriched" else ODOO_NODE
+    with writer_node(node):
+        return writer_admission(spec, endpoint, batch)
 
 
 def _cypher(spec: DomainSpec, endpoint: SyncEndpointSpec) -> str:
@@ -122,7 +137,7 @@ def test_flag_off_keeps_the_marker_an_ordinary_node_value(
     rows, _ = SyncGenerator(spec).project_batch(endpoint, [_row(lines=[_line()])])
     assert rows[0]["node"]["line_provenance"] == "observed"
     assert set(rows[0]) == {"node", "children"}
-    assert writer_admission(spec, endpoint, [_row(writer=None)]).applies is False
+    assert _admit(spec, endpoint, [_row(writer=None)]).applies is False
 
 
 def test_the_marker_is_no_companion_with_precedence_on(
@@ -289,7 +304,7 @@ def test_settings_start_with_every_prerequisite() -> None:
 def test_every_refusal_reason(
     spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None, row: dict[str, Any], reason: str
 ) -> None:
-    admission = writer_admission(spec, endpoint, [row])
+    admission = _admit(spec, endpoint, [row])
     assert admission.applies is True
     assert admission.admitted == []
     assert [(refusal.index, refusal.reason) for refusal in admission.refusals] == [(0, reason)]
@@ -309,7 +324,7 @@ def test_every_refusal_reason(
 def test_well_formed_rows_are_admitted(
     spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None, row: dict[str, Any]
 ) -> None:
-    admission = writer_admission(spec, endpoint, [row])
+    admission = _admit(spec, endpoint, [row])
     assert admission.refusals == []
     assert admission.admitted == [row]
 
@@ -319,7 +334,7 @@ def test_refusal_is_whole_row_and_the_other_rows_proceed(
 ) -> None:
     good = _row("s-1", lines=[_line()])
     bad = _row("s-2", lines=[_line(provenance="enriched")])
-    admission = writer_admission(spec, endpoint, [bad, good, "not a row"])
+    admission = _admit(spec, endpoint, [bad, good, "not a row"])
     assert admission.admitted == [good, "not a row"]  # a non-mapping row is the type check's to refuse
     assert admission.refusals == [WriterRefusal(0, "s-2", REFUSAL_LINE_PROVENANCE_MISMATCH, 1)]
 
@@ -328,7 +343,7 @@ def test_admission_does_not_apply_with_the_flag_off(
     spec: DomainSpec, endpoint: SyncEndpointSpec, precedence_on: None
 ) -> None:
     batch = [_row(writer=None)]
-    admission = writer_admission(spec, endpoint, batch)
+    admission = _admit(spec, endpoint, batch)
     assert (admission.applies, admission.admitted, admission.refusals) == (False, batch, [])
 
 
@@ -395,3 +410,86 @@ def test_an_explicit_null_list_keeps_todays_projection_with_the_flag_off(
 ) -> None:
     rows, _ = SyncGenerator(spec).project_batch(endpoint, [_row(lines=None)])
     assert rows[0]["children"]["lines"] == []
+
+
+# ── A1 writer attestation ─────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("node", "row", "reason"),
+    [
+        (EIE_NODE, _row(lines=[_line()]), REFUSAL_NOT_PERMITTED_FOR_NODE),
+        (ODOO_NODE, _row(writer="enriched", lines=[_line(provenance="enriched")]), REFUSAL_NOT_PERMITTED_FOR_NODE),
+        ("some-other-node", _row(lines=[_line()]), REFUSAL_WRITER_NODE_UNMAPPED),
+        (None, _row(lines=[_line()]), REFUSAL_WRITER_NODE_UNMAPPED),
+        (None, _row(writer=None), REFUSAL_WRITER_NODE_UNMAPPED),
+    ],
+)
+@pytest.mark.usefixtures("two_writer_on")
+def test_a1_the_writer_node_bounds_the_declared_provenance(
+    spec: DomainSpec,
+    endpoint: SyncEndpointSpec,
+    node: str | None,
+    row: dict[str, Any],
+    reason: str,
+) -> None:
+    admission = _admit(spec, endpoint, [row, row], node=node)
+    assert admission.admitted == []
+    assert [refusal.reason for refusal in admission.refusals] == [reason, reason]
+
+
+def test_a1_the_map_is_read_from_settings(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "sync_writer_node_provenance", {"erp-a": "observed"})
+    assert _admit(spec, endpoint, [_row()], node="erp-a").refusals == []
+    refused = _admit(spec, endpoint, [_row()], node=ODOO_NODE).refusals
+    assert [refusal.reason for refusal in refused] == [REFUSAL_WRITER_NODE_UNMAPPED]
+
+
+def test_a1_default_map_and_startup_validation() -> None:
+    assert Settings().sync_writer_node_provenance == {
+        "odoo-plasticos-sync": "observed",
+        "enrichment-engine": "enriched",
+    }
+    with pytest.raises(ValidationError, match="sync_writer_node_provenance"):
+        Settings(sync_writer_node_provenance={"odoo-plasticos-sync": "consumer"})
+
+
+def test_a1_the_map_parses_from_its_json_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SYNC_WRITER_NODE_PROVENANCE", '{"erp-a": "observed", "enricher": "enriched"}')
+    assert Settings().sync_writer_node_provenance == {"erp-a": "observed", "enricher": "enriched"}
+
+
+def test_a1_the_writer_context_is_scoped_to_one_call() -> None:
+    assert current_writer_node() is None
+    with writer_node(" enrichment-engine "):
+        assert current_writer_node() == "enrichment-engine"
+        with writer_node(""):
+            assert current_writer_node() is None
+        assert current_writer_node() == "enrichment-engine"
+    assert current_writer_node() is None
+
+
+@pytest.mark.asyncio
+async def test_a1_the_chassis_binds_the_verified_packets_source_node(monkeypatch: pytest.MonkeyPatch) -> None:
+    from chassis import handler_registration
+    from engine.packet.chassis_contract import inflate_ingress
+
+    seen: list[str | None] = []
+
+    async def handler(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
+        seen.append(current_writer_node())
+        return {}
+
+    async def no_persist(request: Any, response: Any) -> None:
+        return None
+
+    monkeypatch.setattr(settings, "ingress_packet_audit_enabled", True)
+    monkeypatch.setattr(handler_registration, "_persist", no_persist)
+    wrapped = handler_registration._with_packet_audit("sync", handler)
+    packet = inflate_ingress(action="sync", payload={}, tenant="t", trace_id="trace", source_node=EIE_NODE)
+    assert packet.provenance.original_source_node == EIE_NODE
+    await wrapped("t", {}, packet)
+    assert seen == [EIE_NODE]
+    assert current_writer_node() is None

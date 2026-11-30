@@ -32,6 +32,10 @@ WRITER_SCOPED_LINE_DELETE_REQUIRES = (
 )
 
 
+# A1: the line_provenance values a writer node may be mapped to.
+WRITER_PROVENANCE_VALUES = frozenset({"observed", "enriched"})
+
+
 def writer_scoped_line_delete_missing(config: object) -> list[str]:
     """The prerequisite flags of the two-writer line contract that ``config`` has off."""
     return [name for name in WRITER_SCOPED_LINE_DELETE_REQUIRES if not getattr(config, name)]
@@ -461,6 +465,13 @@ class Settings(BaseSettings):
     # sync_provenance_precedence_enabled, sync_declared_projection_enabled and
     # buyer_line_identity_enabled (refuses to start otherwise). Off: today's Cypher.
     sync_writer_scoped_line_delete_enabled: bool = False
+    # A1 writer attestation (FROZEN two-writer contract v1 addendum, Gate DG2 = C):
+    # the verified packet's provenance.original_source_node -> the only
+    # line_provenance that node may declare. Deployment identity, not domain pack.
+    # Env SYNC_WRITER_NODE_PROVENANCE (JSON). Enforced only with the flag above.
+    sync_writer_node_provenance: dict[str, str] = Field(
+        default_factory=lambda: {"odoo-plasticos-sync": "observed", "enrichment-engine": "enriched"}
+    )
     # Null and non-finite match scores stay ineligible. Off restores the previous
     # wire, where a missing score was sent as 0.0 and could be ranked.
     null_score_ineligible_enabled: bool = True
@@ -1192,6 +1203,19 @@ class Settings(BaseSettings):
         """RU-065: the soft sink sizes every compliance AuditLogger from compliance_buffer_max."""
         if self.compliance_audit_soft_sink and self.compliance_buffer_max < 1:
             msg = f"compliance_buffer_max must be >= 1 when compliance_audit_soft_sink is on (got {self.compliance_buffer_max})"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _validate_writer_node_provenance(self) -> "Settings":
+        """A1: every writer node maps to observed or enriched."""
+        invalid = sorted(
+            node
+            for node, provenance in self.sync_writer_node_provenance.items()
+            if provenance not in WRITER_PROVENANCE_VALUES or not node.strip()
+        )
+        if invalid:
+            msg = f"sync_writer_node_provenance maps {invalid} outside {sorted(WRITER_PROVENANCE_VALUES)}"
             raise ValueError(msg)
         return self
 

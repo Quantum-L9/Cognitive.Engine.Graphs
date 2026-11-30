@@ -163,6 +163,10 @@ REFUSAL_LINE_PROVENANCE_MISMATCH = "line_provenance_mismatch"
 REFUSAL_ITEM_PROVENANCE_ABSENT = "item_provenance_absent"
 REFUSAL_LINE_ID_ABSENT = "line_id_absent"
 REFUSAL_NODE_PROVENANCE_NOT_OBSERVED = "node_provenance_not_observed"
+# A1 writer attestation: the verified writer node may not declare this provenance,
+# or no verified node is mapped (every row of the sync is refused).
+REFUSAL_NOT_PERMITTED_FOR_NODE = "line_provenance_not_permitted_for_node"
+REFUSAL_WRITER_NODE_UNMAPPED = "writer_node_unmapped"
 STALE_SYNC_VERSION = "stale_sync_version"
 
 
@@ -1048,13 +1052,18 @@ class SyncRowContract:
 
         return settings.sync_writer_scoped_line_delete_enabled and self.declares_line_provenance
 
-    def _row_refusal(self, row: dict[str, Any]) -> str | None:
-        """Why the two-writer admission refuses ``row`` whole, else None (first reason wins)."""
+    def _row_refusal(self, row: dict[str, Any], permitted: str) -> str | None:
+        """Why the two-writer admission refuses ``row`` whole, else None (first reason wins).
+
+        ``permitted`` is the one ``line_provenance`` the verified writer node may declare (A1).
+        """
         writer = row.get(LINE_PROVENANCE)
         if writer is None:
             return REFUSAL_LINE_PROVENANCE_ABSENT
         if not isinstance(writer, str) or writer not in PROVENANCE_VALUES:
             return REFUSAL_LINE_PROVENANCE_INVALID
+        if writer != permitted:
+            return REFUSAL_NOT_PERMITTED_FOR_NODE
         if writer == PROVENANCE_OBSERVED:
             for name in sorted(self.governed):
                 if name in row and row.get(provenance_companion(name)) != PROVENANCE_OBSERVED:
@@ -1081,15 +1090,24 @@ class SyncRowContract:
     def writer_refusals(self, batch: list[Any]) -> list[WriterRefusal]:
         """Rows the two-writer admission refuses whole; empty when the contract does not apply.
 
-        Non-mapping rows are left to the type validation that already refuses them.
+        The verified writer node (``engine.sync.writer_context``) must be mapped in
+        ``settings.sync_writer_node_provenance``; each row's ``line_provenance``
+        must equal its mapped value. Non-mapping rows are left to the type
+        validation that already refuses them.
         """
         if not self.writer_scoped:
             return []
+        from engine.config.settings import settings
+        from engine.sync.writer_context import current_writer_node
+
+        node = current_writer_node()
+        permitted = settings.sync_writer_node_provenance.get(node) if node is not None else None
         refusals: list[WriterRefusal] = []
         for index, row in enumerate(batch):
             if not isinstance(row, dict):
                 continue
-            reason = self._row_refusal(row)
+            # A1: no verified node, or an unmapped one, refuses every row of the sync.
+            reason = REFUSAL_WRITER_NODE_UNMAPPED if permitted is None else self._row_refusal(row, permitted)
             if reason is not None:
                 refusals.append(WriterRefusal(index, row.get(self.idproperty), reason, row.get(SYNC_VERSION)))
         return refusals

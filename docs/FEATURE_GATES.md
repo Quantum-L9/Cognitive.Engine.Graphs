@@ -3022,8 +3022,19 @@ the row's `line_provenance`. On, per row:
 * **Admission.** A malformed row is refused whole (nothing written) and the
   other rows proceed: `line_provenance_absent`, `line_provenance_invalid`,
   `line_provenance_mismatch`, `item_provenance_absent`, `line_id_absent`,
-  `node_provenance_not_observed`. A non-`UNWINDMERGE` endpoint declaring the
+  `node_provenance_not_observed` (and the A1 reasons below). A non-`UNWINDMERGE` endpoint declaring the
   marker is an admission defect.
+* **Writer attestation (A1, Gate DG2 = C).** Gate keeps the payload opaque and
+  attests the caller only through the re-signed packet's
+  `provenance.original_source_node`. The chassis binds that node from the
+  SDK-verified ingress packet (`chassis/handler_registration.py`) into the
+  engine accessor `engine/sync/writer_context.py`; the admission checks every
+  row's `line_provenance` against `sync_writer_node_provenance` (env
+  `SYNC_WRITER_NODE_PROVENANCE`, JSON; default
+  `{"odoo-plasticos-sync": "observed", "enrichment-engine": "enriched"}`;
+  values other than observed/enriched refuse start-up). A mapped node declaring
+  the other value: `line_provenance_not_permitted_for_node`. No verified node,
+  or one absent from the map: every row `writer_node_unmapped`, nothing written.
 * **Ack.** The sync result keeps `status`, `entity_type`, `synced_count`,
   `stale_count` and `rejected_count`, and adds `ack_schema:
   l9.ceg.sync-ack/v1`, `rows` (refused, then `stale` with
