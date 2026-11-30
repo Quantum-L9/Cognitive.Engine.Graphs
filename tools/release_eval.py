@@ -296,7 +296,7 @@ async def seed_dataset(driver: Driver, dataset: Dataset, candidate_labels: list[
     # without an explicit --reset.
     seed_ids = [node[seed["id_property"]] for node in seed["nodes"]]
     foreign = await query(
-        "MATCH (n) WHERE NOT ($label IN labels(n) AND n[$id_property] IN $ids) RETURN count(n) AS n",
+        "MATCH (n) WHERE NOT coalesce($label IN labels(n) AND n[$id_property] IN $ids, false) RETURN count(n) AS n",
         {"label": label, "id_property": id_property, "ids": seed_ids},
     )
     count = int(foreign[0]["n"]) if foreign else 0
@@ -304,7 +304,7 @@ async def seed_dataset(driver: Driver, dataset: Dataset, candidate_labels: list[
         raise EvalFailedError(
             "seed", f"database {database!r} holds {count} non-dataset nodes; pass --reset to clear it before seeding"
         )
-    if count:
+    if reset:  # an explicit reset always clears, whatever is there
         await query("MATCH (n) DETACH DELETE n", {})
     rows = await query(
         f"UNWIND $rows AS row MERGE (n:{label} {{{id_property}: row.{id_property}}}) "
@@ -494,7 +494,7 @@ def main(
         exit_code = EXIT_FAILED
 
     out.parent.mkdir(parents=True, exist_ok=True)
-    partial = out.with_name(f".{out.name}.partial")  # atomic: never a half-written receipt
+    partial = out.with_name(f".{out.name}.{os.getpid()}.partial")  # atomic: never a half-written receipt
     partial.write_text(json.dumps(receipt, sort_keys=True, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
     partial.replace(out)
     summary = {"receipt": str(out), "verdict": receipt["verdict"], "mode": receipt["mode"]}

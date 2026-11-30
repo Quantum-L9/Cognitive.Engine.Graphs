@@ -279,7 +279,7 @@ def test_unexpected_error_still_writes_a_failed_receipt(workspace: Path) -> None
 
     code, receipt = _run(workspace, driver_factory=broken_factory)
     assert (code, receipt["failure"]["stage"]) == (release_eval.EXIT_FAILED, "internal")
-    assert not list(workspace.glob(".receipt.json.partial"))
+    assert not list(workspace.glob(".receipt.json.*.partial"))
 
 
 def test_missing_revision_record_fails_closed(workspace: Path) -> None:
@@ -339,7 +339,7 @@ def test_foreign_nodes_without_reset_fail_closed(workspace: Path, ranked_match: 
 
 
 def test_reset_clears_only_the_domain_database(workspace: Path, ranked_match: None) -> None:
-    driver = FakeDriver(existing_nodes=3)
+    driver = FakeDriver(existing_nodes=0)  # only seed nodes present: --reset still clears
     code, _ = _run(workspace, "--reset", driver=driver)
     assert code == release_eval.EXIT_OK
     deletes = [c for c in driver.calls if "DETACH DELETE" in c[0]]
