@@ -61,19 +61,23 @@ PAYLOAD_COMPILER_ARGS := --stdout-only --domains-root tests/fixtures/domains \
 
 repo-setup:	## Create $(VENV) if absent or repair its interpreter if it cannot run; install the full profile (project + every group) from uv.lock
 	@test -n "$(VENV)" || { echo "repo-setup: VENV is empty" >&2; exit 2; }
-	@# An interpreter that cannot start: rename only its entries aside, each to a new unique name
-	@# (nothing is deleted or overwritten, and the directory may hold other files), and recreate
-	@# them with a python3 found outside $(VENV).
+	@# An interpreter that cannot start: move every file the rebuild writes (interpreter entries,
+	@# pyvenv.cfg, .gitignore, activation scripts) aside under a new unique name, so nothing is
+	@# deleted or overwritten, then recreate them with a python3 found outside $(VENV). A VENV that
+	@# is the checkout itself (or holds .git) is never rebuilt automatically.
 	@"$(VENV)/bin/python" -c '' 2>/dev/null || { \
+	  if [ -e "$(VENV)/.git" ] || [ "$(abspath $(VENV))" = "$(CURDIR)" ]; then \
+	    echo "repo-setup: $(VENV) is a checkout and its interpreter cannot run; repair it by hand" >&2; exit 1; fi; \
 	  if [ -f "$(VENV)/pyvenv.cfg" ]; then \
 	    stamp="unusable-$$(date +%Y%m%dT%H%M%S)-$$$$"; \
-	    for f in "$(VENV)/bin/python" "$(VENV)/bin/python3" "$(VENV)"/bin/python3.[0-9]*; do \
+	    for f in "$(VENV)/bin/python" "$(VENV)/bin/python3" "$(VENV)"/bin/python3.[0-9]* "$(VENV)/pyvenv.cfg" \
+	      "$(VENV)/.gitignore" "$(VENV)"/bin/activate* "$(VENV)/bin/Activate.ps1"; do \
 	      case "$$f" in *.unusable*) continue ;; esac; \
 	      if [ -e "$$f" ] || [ -L "$$f" ]; then mv -n "$$f" "$$f.$$stamp" && [ ! -e "$$f" ] && [ ! -L "$$f" ] \
 	        || { echo "repo-setup: cannot move $$f aside" >&2; exit 1; }; fi; \
 	    done; \
 	  fi; \
-	  PATH="$$(printf '%s' "$$PATH" | tr ':' '\n' | grep -vxF "$(abspath $(VENV))/bin" | paste -sd: -)" python3 -m venv "$(VENV)"; }
+	  PATH="$$(printf '%s' "$$PATH" | tr ':' '\n' | grep -vxF "$(abspath $(VENV))/bin" | paste -sd: -)" python3 -m venv --without-pip "$(VENV)"; }
 	@UV_PROJECT_ENVIRONMENT="$(abspath $(VENV))" PYTHON="$(VENV)/bin/python" bash tools/deps/install_locked.sh full
 
 repo-validate:	## Action refs, contract files + scan, payload contract compiler, C-18 L9_META headers, compliance layout, PacketEnvelope ledger, uv lock --check

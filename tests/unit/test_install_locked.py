@@ -54,6 +54,8 @@ case "$1" in
   -c)
     # with a pyproject path and a version: the requires-python check
     if [[ $# -ge 4 ]]; then [[ "$4" == "$PIN"* ]]; exit; fi
+    # uv's own locator: the uv executable beside this interpreter
+    if [[ "$2" == *find_uv_bin* ]]; then printf '%s' "$ENV/bin/uv"; exit; fi
     cat "$ENV/version"
     ;;
   -m)
@@ -81,6 +83,12 @@ case "$1" in
 esac
 """
 
+# The uv executable: hands every call to the stub interpreter as ``-m uv``, so one log
+# records both spellings.
+_UV = """#!/usr/bin/env bash
+exec "$(dirname "$0")/python" -m uv "$@"
+"""
+
 _PINNED_PYTHON = """#!/usr/bin/env bash
 echo "$PIN"
 """
@@ -93,13 +101,23 @@ def _executable(path: Path, body: str) -> None:
 
 
 def _run(
-    tmp_path: Path, env_minor: str, *, virtual: bool = True, pip: bool = True, find_fails: bool = False
+    tmp_path: Path,
+    env_minor: str,
+    *,
+    virtual: bool = True,
+    pip: bool = True,
+    find_fails: bool = False,
+    files: dict[str, str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     env_dir = tmp_path / "venv"
     _executable(env_dir / "bin" / "python", _VENV_PYTHON)
+    _executable(env_dir / "bin" / "uv", _UV)
     (env_dir / "version").write_text(f"{env_minor}\n", encoding="utf-8")
     if pip:
         (env_dir / "pip-present").touch()
+    for relative, content in (files or {}).items():
+        (env_dir / relative).parent.mkdir(parents=True, exist_ok=True)
+        (env_dir / relative).write_text(content, encoding="utf-8")
     if virtual:
         (env_dir / "pyvenv.cfg").write_text("home = /stub\n", encoding="utf-8")
     pinned = tmp_path / "pinned" / "bin" / "python"
@@ -191,6 +209,7 @@ def test_unusable_venv_interpreter_is_rebuilt_not_fatal(tmp_path: Path) -> None:
     """A rebuild interrupted earlier can leave pyvenv.cfg beside an interpreter that cannot run."""
     env_dir = tmp_path / "venv"
     _executable(env_dir / "bin" / "python", _VENV_PYTHON)
+    _executable(env_dir / "bin" / "uv", _UV)
     _executable(tmp_path / "pinned" / "bin" / "python", _PINNED_PYTHON)
     (env_dir / "pyvenv.cfg").write_text("home = /stub\n", encoding="utf-8")
     (env_dir / "pip-present").touch()
@@ -254,6 +273,8 @@ def test_repo_setup_repair_keeps_unrelated_files_and_earlier_backups(tmp_path: P
     (venv / "keep.txt").write_text("unrelated\n", encoding="utf-8")
     earlier = venv / "bin" / "python.unusable"
     earlier.write_text("an earlier backup\n", encoding="utf-8")
+    (venv / "bin" / "activate").write_text("custom activate\n", encoding="utf-8")
+    (venv / ".gitignore").write_text("custom ignore\n", encoding="utf-8")
     bash = shutil.which("bash")
     assert bash
 
@@ -267,7 +288,54 @@ def test_repo_setup_repair_keeps_unrelated_files_and_earlier_backups(tmp_path: P
     moved = sorted(p.name for p in (venv / "bin").glob("python.unusable-*"))
     assert len(moved) == 1, moved
     assert (venv / "bin" / moved[0]).read_text(encoding="utf-8") == broken
+    for name, content in (("bin/activate", "custom activate\n"), (".gitignore", "custom ignore\n")):
+        backups = list(venv.glob(f"{name}.unusable-*"))
+        assert len(backups) == 1, (name, backups)
+        assert backups[0].read_text(encoding="utf-8") == content, f"{name} was overwritten"
+    assert not list((venv / "bin").glob("pip*")), "the repair creates no pip; install_locked.sh restores it"
     probe = subprocess.run(  # noqa: S603 - the interpreter repo-setup just created
         [str(venv / "bin" / "python"), "-c", "import sys; sys.exit(0)"], capture_output=True, text=True, check=False
     )
     assert probe.returncode == 0, probe.stderr
+
+
+def test_rebuild_moves_files_it_would_write_aside_and_keeps_others(tmp_path: Path) -> None:
+    """uv venv --allow-existing rewrites pyvenv.cfg, .gitignore and activation scripts: they are kept aside."""
+    files = {"bin/activate": "custom activate\n", ".gitignore": "custom ignore\n", "keep.txt": "unrelated\n"}
+    result, _ = _run(tmp_path, "3.13", files=files)
+
+    assert result.returncode == 0, result.stderr
+    env_dir = tmp_path / "venv"
+    assert (env_dir / "keep.txt").read_text(encoding="utf-8") == "unrelated\n"
+    for name, content in (("bin/activate", "custom activate\n"), (".gitignore", "custom ignore\n")):
+        backups = list(env_dir.glob(f"{name}.unusable-*"))
+        assert len(backups) == 1, (name, backups)
+        assert backups[0].read_text(encoding="utf-8") == content
+    assert len(list(env_dir.glob("pyvenv.cfg.unusable-*"))) == 1
+
+
+def test_wrong_minor_checkout_is_never_rebuilt_in_place(tmp_path: Path) -> None:
+    """A target that is a git checkout would get uv's '*' .gitignore: refuse instead."""
+    result, calls = _run(tmp_path, "3.13", files={".git/HEAD": "ref: refs/heads/main\n"})
+
+    assert result.returncode != 0
+    assert "is a checkout" in result.stderr
+    assert not any(c.startswith("-m uv venv") for c in calls)
+
+
+def test_repo_setup_never_rebuilds_a_checkout(tmp_path: Path) -> None:
+    """A VENV holding .git is the checkout: repairing it in place would rewrite its files."""
+    venv = tmp_path / "checkout"
+    _executable(venv / "bin" / "python", "#!/bin/sh\nexit 127\n")
+    (venv / "pyvenv.cfg").write_text("home = /nowhere\n", encoding="utf-8")
+    (venv / ".git").mkdir()
+    bash = shutil.which("bash")
+    assert bash
+
+    result = subprocess.run(  # noqa: S603 - script rendered from the repository's own recipe
+        [bash, "-c", _repo_setup_repair_script(venv)], capture_output=True, text=True, check=False
+    )
+
+    assert result.returncode != 0
+    assert "repair it by hand" in result.stderr
+    assert not list((venv / "bin").glob("*.unusable-*")), "nothing is moved in a checkout"

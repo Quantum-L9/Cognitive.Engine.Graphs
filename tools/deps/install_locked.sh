@@ -93,9 +93,29 @@ sys.exit(0 if sys.argv[2] in SpecifierSet(spec) else 1)'
   if ! "$PYTHON" -c "$satisfies" "$ROOT/pyproject.toml" "$have" 2>/dev/null; then
     pinned="$("$PYTHON" -m uv python find --project "$ROOT" --system)"
     echo "install_locked: $UV_PROJECT_ENVIRONMENT runs Python $have, outside the project's requires-python: recreating it with $pinned" >&2
-    # --allow-existing replaces the interpreter links and pyvenv.cfg in place and deletes
-    # nothing else: the directory may hold files that are not the environment's.
-    "$PYTHON" -m uv venv --allow-existing --python "$pinned" "$UV_PROJECT_ENVIRONMENT"
+    if [[ -e "$UV_PROJECT_ENVIRONMENT/.git" ]]; then
+      echo "install_locked: $UV_PROJECT_ENVIRONMENT is a checkout; refusing to rebuild it in place, recreate it by hand" >&2
+      exit 1
+    fi
+    # --allow-existing replaces the interpreter links in place and deletes nothing; the
+    # other files it writes (pyvenv.cfg, .gitignore, CACHEDIR.TAG, activation scripts)
+    # are moved aside first under a new unique name, so none is overwritten.
+    # Without pyvenv.cfg the environment's own interpreter no longer runs as that
+    # environment, so resolve the uv executable before anything moves.
+    uv_bin="$("$PYTHON" -c 'import sys, uv; sys.stdout.write(uv.find_uv_bin())')"
+    stamp="unusable-$(date +%Y%m%dT%H%M%S)-$$"
+    shopt -s nullglob
+    for f in "$UV_PROJECT_ENVIRONMENT/pyvenv.cfg" "$UV_PROJECT_ENVIRONMENT/.gitignore" \
+      "$UV_PROJECT_ENVIRONMENT/CACHEDIR.TAG" "$UV_PROJECT_ENVIRONMENT"/bin/activate* \
+      "$UV_PROJECT_ENVIRONMENT"/bin/{Activate.ps1,deactivate.bat,pydoc.bat}; do
+      case "$f" in *.unusable*) continue ;; esac
+      if [[ -e "$f" || -L "$f" ]]; then
+        mv -n "$f" "$f.$stamp" && [[ ! -e "$f" && ! -L "$f" ]] \
+          || { echo "install_locked: cannot move $f aside" >&2; exit 1; }
+      fi
+    done
+    shopt -u nullglob
+    "$uv_bin" venv --allow-existing --python "$pinned" "$UV_PROJECT_ENVIRONMENT"
     if ! "$PYTHON" -m uv --version >/dev/null 2>&1; then
       "$PYTHON" -m ensurepip --default-pip >/dev/null
       "$PYTHON" -m pip install --disable-pip-version-check --quiet --no-deps --require-hashes -r "$ROOT/tools/deps/uv-bootstrap.txt"
