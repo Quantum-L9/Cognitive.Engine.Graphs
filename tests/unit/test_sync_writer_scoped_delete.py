@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from engine.config.loader import DomainPackLoader
@@ -72,6 +73,14 @@ MAIN_CYPHER_SHA256 = {
 @pytest.fixture
 def spec() -> DomainSpec:
     return DomainPackLoader(config_path=str(PACKS)).load_domain("twowriter")
+
+
+@pytest.fixture
+def unmarked_spec() -> DomainSpec:
+    """The twowriter pack without its ``line_provenance`` declaration: the shape main admits."""
+    text = (PACKS / "twowriter" / "spec.yaml").read_text()
+    kept = "\n".join(line for line in text.splitlines() if "name: line_provenance" not in line)
+    return DomainSpec(**yaml.safe_load(kept))
 
 
 @pytest.fixture
@@ -123,25 +132,24 @@ def _row(site: str = "s-1", writer: str | None = "observed", **fields: Any) -> d
 
 @pytest.mark.parametrize("precedence", [False, True])
 def test_flag_off_reproduces_mains_cypher_exactly(
-    spec: DomainSpec, endpoint: SyncEndpointSpec, monkeypatch: pytest.MonkeyPatch, precedence: bool
+    unmarked_spec: DomainSpec, monkeypatch: pytest.MonkeyPatch, precedence: bool
 ) -> None:
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", precedence)
-    assert settings.sync_writer_scoped_line_delete_enabled is False
-    cypher = _cypher(spec, endpoint)
+    monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", False)
+    cypher = _cypher(unmarked_spec, unmarked_spec.sync.endpoints[0])
     assert hashlib.sha256(cypher.encode()).hexdigest() == MAIN_CYPHER_SHA256[precedence]
 
 
-def test_flag_off_keeps_the_marker_an_ordinary_node_value(
+def test_flag_off_refuses_the_marker_as_main_does(
     spec: DomainSpec, endpoint: SyncEndpointSpec, precedence_on: None
 ) -> None:
-    rows, _ = SyncGenerator(spec).project_batch(endpoint, [_row(lines=[_line()])])
-    assert rows[0]["node"]["line_provenance"] == "observed"
-    assert set(rows[0]) == {"node", "children"}
+    defects = endpoint_shape_defects(spec, endpoint)
+    assert any("'line_provenance': provenance companion of no storable property" in d for d in defects)
     assert _admit(spec, endpoint, [_row(writer=None)]).applies is False
 
 
-def test_the_marker_is_no_companion_with_precedence_on(
-    spec: DomainSpec, endpoint: SyncEndpointSpec, precedence_on: None
+def test_the_marker_is_no_companion_under_the_contract(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
 ) -> None:
     assert endpoint_shape_defects(spec, endpoint) == []
     assert "line" not in SyncRowContract.from_spec(spec, endpoint).governed
@@ -237,7 +245,13 @@ def test_the_projection_carries_the_writer_beside_the_node(
 
 
 @pytest.mark.parametrize(
-    "missing", ["sync_provenance_precedence_enabled", "sync_declared_projection_enabled", "buyer_line_identity_enabled"]
+    "missing",
+    [
+        "sync_provenance_precedence_enabled",
+        "sync_declared_projection_enabled",
+        "buyer_line_identity_enabled",
+        "ingress_packet_audit_enabled",
+    ],
 )
 def test_the_generator_refuses_without_its_prerequisites(
     spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None, monkeypatch: pytest.MonkeyPatch, missing: str
@@ -260,7 +274,13 @@ def test_a_non_merge_endpoint_declaring_the_marker_is_an_admission_defect(
 
 
 @pytest.mark.parametrize(
-    "missing", ["sync_provenance_precedence_enabled", "sync_declared_projection_enabled", "buyer_line_identity_enabled"]
+    "missing",
+    [
+        "sync_provenance_precedence_enabled",
+        "sync_declared_projection_enabled",
+        "buyer_line_identity_enabled",
+        "ingress_packet_audit_enabled",
+    ],
 )
 def test_settings_refuse_to_start_without_a_prerequisite(missing: str) -> None:
     flags = {
@@ -268,6 +288,7 @@ def test_settings_refuse_to_start_without_a_prerequisite(missing: str) -> None:
         "sync_provenance_precedence_enabled": True,
         "sync_declared_projection_enabled": True,
         "buyer_line_identity_enabled": True,
+        "ingress_packet_audit_enabled": True,
         missing: False,
     }
     with pytest.raises(ValidationError, match=missing):
@@ -296,6 +317,10 @@ def test_settings_start_with_every_prerequisite() -> None:
         (_row(lines=[_line(line_id=None)]), REFUSAL_LINE_ID_ABSENT),
         (_row(lines=[_line(line_id="")]), REFUSAL_LINE_ID_ABSENT),
         (_row(lines=[_line(line_id=" ")]), REFUSAL_LINE_ID_ABSENT),
+        (_row(lines=[None]), REFUSAL_ITEM_PROVENANCE_ABSENT),
+        (_row(lines=["1"]), REFUSAL_ITEM_PROVENANCE_ABSENT),
+        (_row(lines="1"), REFUSAL_ITEM_PROVENANCE_ABSENT),
+        (_row(lines={"code": "K1"}), REFUSAL_ITEM_PROVENANCE_ABSENT),
         (_row(title="Odoo"), REFUSAL_NODE_PROVENANCE_NOT_OBSERVED),
         (_row(title="Odoo", title_provenance="enriched"), REFUSAL_NODE_PROVENANCE_NOT_OBSERVED),
         (_row(title=None), REFUSAL_NODE_PROVENANCE_NOT_OBSERVED),
@@ -406,9 +431,9 @@ def test_an_explicit_null_list_is_omitted_under_the_contract(
 
 
 def test_an_explicit_null_list_keeps_todays_projection_with_the_flag_off(
-    spec: DomainSpec, endpoint: SyncEndpointSpec, precedence_on: None
+    unmarked_spec: DomainSpec, precedence_on: None
 ) -> None:
-    rows, _ = SyncGenerator(spec).project_batch(endpoint, [_row(lines=None)])
+    rows, _ = SyncGenerator(unmarked_spec).project_batch(unmarked_spec.sync.endpoints[0], [_row(lines=None)])
     assert rows[0]["children"]["lines"] == []
 
 
@@ -526,3 +551,30 @@ def test_a_line_governing_no_value_still_keeps_its_owner(
         "AND coalesce(rel.provenance, $provenance_observed) = $provenance_observed THEN rel.provenance "
         "ELSE coalesce(child_row.provenance, $provenance_enriched) END"
     ) in cypher
+
+
+def test_a1_writer_map_keys_must_be_canonical() -> None:
+    with pytest.raises(ValidationError, match="sync_writer_node_provenance"):
+        Settings(sync_writer_node_provenance={" erp-a ": "observed"})
+    assert Settings(sync_writer_node_provenance={"erp-a": "observed"}).sync_writer_node_provenance == {
+        "erp-a": "observed"
+    }
+
+
+def test_a_target_declaring_line_beside_the_marker_is_refused(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
+) -> None:
+    site = next(node for node in spec.ontology.nodes if node.label == "Site")
+    title = next(prop for prop in site.properties if prop.name == "title")
+    ambiguous_site = site.model_copy(
+        update={"properties": [*site.properties, title.model_copy(update={"name": "line"})]}
+    )
+    ambiguous = spec.model_copy(
+        update={
+            "ontology": spec.ontology.model_copy(
+                update={"nodes": [ambiguous_site if node.label == "Site" else node for node in spec.ontology.nodes]}
+            )
+        }
+    )
+    defects = endpoint_shape_defects(ambiguous, endpoint)
+    assert any("declares both 'line' and 'line_provenance'" in defect for defect in defects)

@@ -3024,8 +3024,9 @@ Tests: `tests/unit/test_sync_provenance.py`,
 `sync_writer_scoped_line_delete_enabled` (env
 `SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED`, default `False`; operator D14,
 FROZEN two-writer contract v1). Requires `sync_provenance_precedence_enabled`,
-`sync_declared_projection_enabled` and `buyer_line_identity_enabled`; settings
-refuse to start otherwise, and the generator refuses at runtime.
+`sync_declared_projection_enabled`, `buyer_line_identity_enabled` and
+`ingress_packet_audit_enabled`; settings refuse to start otherwise, and the
+generator refuses at runtime.
 
 Applies to a node sync target that declares the writer marker
 `line_provenance: enum[observed|enriched]` (a row property, never a companion
@@ -3069,7 +3070,17 @@ the row's `line_provenance`. On, per row:
   `lines` (`upserted`, `removed_stale`, `retained_foreign`, `retained_legacy`,
   `unkeyed_skipped`).
 
-Off: today's Cypher, byte for byte. Tests:
+Off: today's Cypher, byte for byte. That restores today's statements, not the
+state they expect, so turning the flag off after writers have used it is **not
+a safe in-place rollback**: the shared `sync_version` stopped advancing (the
+legacy guard reads it), and today's delete removes every keyed line absent from
+a list, including the other writer's. Supported procedure: pause both writers;
+pause the enrichment writer for good (its lines would be deleted by the next
+observed list); only then turn the flag off and resume the system of record.
+Re-enabling later starts each writer's version from its next write.
+`sync_writer_scoped_line_delete_enabled` also requires
+`ingress_packet_audit_enabled`: the writer node is read from the verified
+ingress packet only the packet-aware wrapper receives. Tests:
 `tests/unit/test_sync_writer_scoped_delete.py`,
 `tests/integration/test_two_writer_lines.py` (W1-W6, W5 concurrent).
 

@@ -29,6 +29,9 @@ WRITER_SCOPED_LINE_DELETE_REQUIRES = (
     "sync_provenance_precedence_enabled",
     "sync_declared_projection_enabled",
     "buyer_line_identity_enabled",
+    # A1: the writer node is read from the SDK-verified ingress packet, which only
+    # the packet-aware handler wrapper receives (chassis/handler_registration.py).
+    "ingress_packet_audit_enabled",
 )
 
 
@@ -1219,7 +1222,7 @@ class Settings(BaseSettings):
         invalid = sorted(
             node
             for node, provenance in self.sync_writer_node_provenance.items()
-            if provenance not in WRITER_PROVENANCE_VALUES or not node.strip()
+            if provenance not in WRITER_PROVENANCE_VALUES or not node.strip() or node != node.strip()
         )
         if invalid:
             msg = f"sync_writer_node_provenance maps {invalid} outside {sorted(WRITER_PROVENANCE_VALUES)}"

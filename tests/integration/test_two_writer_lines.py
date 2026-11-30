@@ -444,8 +444,11 @@ async def test_a_stale_row_is_refused_by_its_own_writers_version_only(
 
 @pytest.mark.asyncio
 async def test_flag_off_keeps_todays_delete_and_ack(two_writer_deps: None, graph_driver: Any, monkeypatch) -> None:
-    """Today's statement: a keyed list replaces every keyed line, whoever wrote it."""
-    monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
+    """Today's statement: a keyed list replaces every keyed line, whoever wrote it.
+
+    Precedence stays off: with the flag off the marker is refused as on main.
+    """
+    monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", False)
     monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", False)
     await sync(odoo("off", 1, [line("A", OBSERVED, direction="in")]))
     await sync(eie("off", 2, [line("C", ENRICHED, direction="out")]))

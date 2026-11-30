@@ -202,6 +202,12 @@ def provenance_governed(properties: Sequence[PropertySpec]) -> frozenset[str]:
     return frozenset(governed)
 
 
+def _writer_scoped_enabled() -> bool:
+    from engine.config.settings import settings
+
+    return settings.sync_writer_scoped_line_delete_enabled
+
+
 def provenance_defects(owner: str, properties: Sequence[PropertySpec]) -> list[str]:
     """Every ``*_provenance`` declaration is the enum companion of a storable property beside it."""
     by_name = {prop.name: prop for prop in properties}
@@ -211,7 +217,7 @@ def provenance_defects(owner: str, properties: Sequence[PropertySpec]) -> list[s
             continue
         base = by_name.get(name[: -len(PROVENANCE_SUFFIX)])
         # The row's writer marker (L5) is no companion: only its declaration is checked.
-        marker = name == LINE_PROVENANCE and base is None
+        marker = name == LINE_PROVENANCE and base is None and _writer_scoped_enabled()
         if not marker and (base is None or base.wire_only):
             defects.append(
                 f"{owner} property {name!r}: provenance companion of no storable property declared beside it"
@@ -546,6 +552,11 @@ def _keyed_line_provenance_defects(scope: _EndpointScope, endpoint: SyncEndpoint
     delete and value precedence could not tell whose line it is.
     """
     defects: list[str] = []
+    if LINE_PROVENANCE.removesuffix(PROVENANCE_SUFFIX) in scope.props:
+        defects.append(
+            f"{scope.where}: {scope.target.label} declares both 'line' and {LINE_PROVENANCE!r}; under the "
+            "two-writer line contract the marker is reserved and cannot be a companion"
+        )
     for child in endpoint.childsync or []:
         if child.edgeidentity is None:
             continue
@@ -1098,11 +1109,15 @@ class SyncRowContract:
             if not child.keyed:
                 continue
             items = row.get(child.field)
+            if items is None:
+                continue  # omitted or null: no line is touched
+            # A malformed list or item is refused here, whether or not row type
+            # validation runs: the projection would drop it and delete this writer's lines.
             if not isinstance(items, list):
-                continue  # omitted or null: no line is touched; a non-list is a type defect
+                return REFUSAL_ITEM_PROVENANCE_ABSENT
             for item in items:
                 if not isinstance(item, dict):
-                    continue  # a type defect, reported by ``defects``
+                    return REFUSAL_ITEM_PROVENANCE_ABSENT
                 provenance = item.get(ITEM_PROVENANCE)
                 if provenance is None:
                     return REFUSAL_ITEM_PROVENANCE_ABSENT
