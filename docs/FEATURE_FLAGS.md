@@ -72,7 +72,7 @@ Every intelligence capability in CEG is controlled by a boolean flag in the **do
 |------|------|---------|----------|--------|
 | `counterfactual.enabled` | `bool` | `false` | CounterfactualSpec | Master switch for counterfactual generation |
 | `counterfactual.max_scenarios_per_outcome` | `int` | `3` | CounterfactualSpec | Max scenarios generated per negative outcome |
-| `counterfactual.min_confidence` | `float` | `0.3` | CounterfactualSpec | Minimum confidence to create a scenario |
+| `counterfactual.min_confidence` | `float` | `0.3` | CounterfactualSpec | Minimum co-occurrence `support` (share of compared positive outcomes carrying the factor) to create a scenario, with `counterfactual_support_semantics_enabled` on (default); with it off, the legacy minimum `confidence` |
 | `counterfactual.comparison_pool_size` | `int` | `10` | CounterfactualSpec | How many winning configs to compare against |
 
 ---
