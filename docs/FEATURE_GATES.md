@@ -3349,63 +3349,6 @@ in the stacked PRs on this one: #606 for the unit suite, #607 for the
 witnesses): `tests/unit/test_sync_writer_scoped_delete.py`,
 `tests/integration/test_two_writer_lines.py` (W1-W6, W5 concurrent).
 
-## 39c. Unlive two-writer contract refusal (operator decision M16, 2026-12-01)
-
-`sync_unlive_contract_refusal_enabled` (env `SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED`,
-default **`True`**; operator decision M16 = BOTH, "with CEG's new flag on by
-default").
-
-**Why.** While `sync_provenance_precedence_enabled` is off the two-writer
-contract (§39) is not live: node sync is last write wins, so an enriched value
-from the enrichment writer overwrites an observed one from the system of
-record, and an enriched keyed line list replaces the observed lines.
-
-**Semantics.** With the flag on **and** precedence off, `handle_sync` refuses
-the **whole** batch when any row carries enriched provenance:
-
-* `line_provenance == "enriched"`, or
-* any `<X>_provenance == "enriched"`, or
-* any keyed or unkeyed line item `provenance == "enriched"` (an item of a list
-  field).
-
-The test is exact equality with the string `"enriched"`: `None`, `1`,
-`"ENRICHED"` and any other casing or type are not enriched and are left to the
-existing validation. A non-mapping row has no marker and falls through to it.
-The refusal runs after the endpoint is resolved and before two-writer
-admission, the D-13 namespace check, the D-9 association check, the typed row
-check, compliance and audit recording, causal edge validation, inference
-obligations and every `GraphDriver` call: nothing is recorded or written. It is
-an exception, never a `rows[]` refusal: there is no partial ack, and an accepted
-batch's result (ack fields included) is unchanged.
-
-The message is
-`Sync refused, nothing written: two_writer_contract_not_live: row <i> carries enriched provenance (<where>)`,
-where `<i>` is the first enriched row's index and `<where>` is `line_provenance`,
-`<X>_provenance` or `<field>[<n>].provenance`; it names no value. The exception
-carries `action="sync"` and the tenant.
-
-**Frozen class name.** `TwoWriterContractNotLiveError` (a `ValidationError`, in
-`engine/handlers.py`) is a contract with EIE: the SDK failure packet carries the
-class name as `payload["error"]` (the reason code reaches the message only with
-`expose_internal_errors`), and EIE's retry carve-out matches that name (a
-refused intent is otherwise retried 8 times). The class defines no `problem`
-attribute, which would replace the class name in the packet. A rename, alias or
-subclass is a contract change.
-
-**Who is refused now.** Under the shipped defaults (precedence off), every
-enrichment-writer row: EIE's rows carry `line_provenance: enriched` or enriched
-companions. Observed rows (the system of record) and unmarked legacy rows are
-written exactly as before.
-
-**Unchanged.** With precedence on, the flag changes nothing (§39 resolves
-precedence in Cypher). With the flag off, behaviour is byte-identical to before.
-
-Tests: `tests/unit/test_unlive_contract_refusal.py`,
-`tests/integration/test_unlive_contract_refusal.py`;
-the flag-off witnesses `test_precedence_off_and_refusal_off_keeps_last_write_wins`
-(`tests/integration/test_sync_provenance_precedence.py`) and
-`test_flag_off_keeps_todays_delete_and_ack` (`tests/integration/test_two_writer_lines.py`).
-
 ## 39a. Confidence flag is always a list (SCR-13 / L10, 2026-11-27)
 
 `confidence_flag_list_enabled` (env `CONFIDENCE_FLAG_LIST_ENABLED`, default
@@ -3480,6 +3423,63 @@ declarations a reviewer would add (never an `xenr_` name, never a value).
 Tests (#618 and #614): `tests/unit/test_extension_capture.py`,
 `tests/integration/test_extension_capture.py` (Neo4j 5.18 Enterprise, incl. 24
 concurrent enriched + observed rounds), `tests/contracts/test_extension_never_scored.py`.
+
+## 39c. Unlive two-writer contract refusal (operator decision M16, 2026-12-01)
+
+`sync_unlive_contract_refusal_enabled` (env `SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED`,
+default **`True`**; operator decision M16 = BOTH, "with CEG's new flag on by
+default").
+
+**Why.** While `sync_provenance_precedence_enabled` is off the two-writer
+contract (§39) is not live: node sync is last write wins, so an enriched value
+from the enrichment writer overwrites an observed one from the system of
+record, and an enriched keyed line list replaces the observed lines.
+
+**Semantics.** With the flag on **and** precedence off, `handle_sync` refuses
+the **whole** batch when any row carries enriched provenance:
+
+* `line_provenance == "enriched"`, or
+* any `<X>_provenance == "enriched"`, or
+* any keyed or unkeyed line item `provenance == "enriched"` (an item of a list
+  field).
+
+The test is exact equality with the string `"enriched"`: `None`, `1`,
+`"ENRICHED"` and any other casing or type are not enriched and are left to the
+existing validation. A non-mapping row has no marker and falls through to it.
+The refusal runs after the endpoint is resolved and before two-writer
+admission, the D-13 namespace check, the D-9 association check, the typed row
+check, compliance and audit recording, causal edge validation, inference
+obligations and every `GraphDriver` call: nothing is recorded or written. It is
+an exception, never a `rows[]` refusal: there is no partial ack, and an accepted
+batch's result (ack fields included) is unchanged.
+
+The message is
+`Sync refused, nothing written: two_writer_contract_not_live: row <i> carries enriched provenance (<where>)`,
+where `<i>` is the first enriched row's index and `<where>` is `line_provenance`,
+`<X>_provenance` or `<field>[<n>].provenance`; it names no value. The exception
+carries `action="sync"` and the tenant.
+
+**Frozen class name.** `TwoWriterContractNotLiveError` (a `ValidationError`, in
+`engine/handlers.py`) is a contract with EIE: the SDK failure packet carries the
+class name as `payload["error"]` (the reason code reaches the message only with
+`expose_internal_errors`), and EIE's retry carve-out matches that name (a
+refused intent is otherwise retried 8 times). The class defines no `problem`
+attribute, which would replace the class name in the packet. A rename, alias or
+subclass is a contract change.
+
+**Who is refused now.** Under the shipped defaults (precedence off), every
+enrichment-writer row: EIE's rows carry `line_provenance: enriched` or enriched
+companions. Observed rows (the system of record) and unmarked legacy rows are
+written exactly as before.
+
+**Unchanged.** With precedence on, the flag changes nothing (§39 resolves
+precedence in Cypher). With the flag off, behaviour is byte-identical to before.
+
+Tests: `tests/unit/test_unlive_contract_refusal.py`,
+`tests/integration/test_unlive_contract_refusal.py`;
+the flag-off witnesses `test_precedence_off_and_refusal_off_keeps_last_write_wins`
+(`tests/integration/test_sync_provenance_precedence.py`) and
+`test_flag_off_keeps_todays_delete_and_ack` (`tests/integration/test_two_writer_lines.py`).
 
 ## Resolution on the declared identity (CEG-NATIVE-CLOSURE-001, A1 / L-RES)
 
