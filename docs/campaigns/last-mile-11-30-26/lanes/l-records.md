@@ -32,4 +32,4 @@ None recorded.
 Squash by the master, on a ready-to-merge line naming PR, full head, proof run, tree and this spec path; integration = `Analyze (central Core)` on a head containing then-current main; closure PRs (`tests/contracts/test_known_gaps.py`) serialized (D5).
 
 ## PR & status
-Merged: #608 (17c813f4), #609 (e41d2e19), #610 (3388c68e), #611 (296082d6), #613 (0fcbad8e), #615 (0643b0f1), #620 (8c1d2a57), #623 (8e7a5ee0). Current update: branch agent/claude-code/ceg-591-l-records-9 (D30–D33, l-obl-key and l-obl-order spec updates); in progress.
+Merged: #608 (17c813f4), #609 (e41d2e19), #610 (3388c68e), #611 (296082d6), #613 (0fcbad8e), #615 (0643b0f1), #620 (8c1d2a57), #623 (8e7a5ee0), #625 (e79b1aaf); #622 (l-obl-key, 4b010654). Current update: branch agent/claude-code/ceg-591-l-records-10 (D35, D36, D37, M-XCONF-2 + A4, M-P22, l-eval-ci notes, l-p22-provenance-marker and l-a2-conf-stale specs, deploy-checklist-two-writer.md); in progress.
