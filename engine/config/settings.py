@@ -1243,9 +1243,10 @@ class Settings(BaseSettings):
     # sender claims that sequence in its own write-locked statement before it
     # sends (refused while an earlier claim is unsettled, taken over past a
     # lease of the delivery timeout + 20 s, same key); record_delivery settles
-    # the claim and schedules the newest pending emission. Off: today's
+    # the claim and schedules the newest pending emission. On by default
+    # (D33, D38); set it the same on every delivering process. Off: today's
     # statements byte for byte. FEATURE_GATES §13.
-    graph_inference_delivery_ordering_enabled: bool = False
+    graph_inference_delivery_ordering_enabled: bool = True
 
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> "Settings":

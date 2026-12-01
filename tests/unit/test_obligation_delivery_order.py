@@ -114,7 +114,7 @@ def test_the_flag_exists_and_the_lease_is_the_delivery_timeout_plus_a_margin() -
     from engine.config.settings import Settings
     from engine.gate_egress import DEFAULT_INFERENCE_TIMEOUT_MS
 
-    assert "graph_inference_delivery_ordering_enabled" in Settings.model_fields
+    assert Settings.model_fields["graph_inference_delivery_ordering_enabled"].default is True  # D33, D38
     assert DEFAULT_INFERENCE_TIMEOUT_MS == 10_000
     assert trigger.delivery_claim_lease_seconds() == 30 == DEFAULT_INFERENCE_TIMEOUT_MS // 1000 + 20
 

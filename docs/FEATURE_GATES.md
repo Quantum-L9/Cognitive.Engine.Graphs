@@ -84,7 +84,7 @@ independently of the code default.
 | Graph Inference Trigger | `GRAPH_INFERENCE_TRIGGER_ENABLED` (`graph_inference_trigger_enabled`) | `False` | unset | dormant; inference reads the node from the graph (not a caller `entity`), a committed node `sync` evaluates it, findings are recorded as `CegInferenceObligation` and delivered after the write; needs `graph_inference_feedback_enabled` and the tenant's `plugins.inference_rules` — see §13 |
 | Graph Inference Evidence Excludes Sync Version | `GRAPH_INFERENCE_EVIDENCE_EXCLUDES_SYNC_VERSION_ENABLED` (`graph_inference_evidence_excludes_sync_version_enabled`) | `True` | unset | active (correctness, A8 P22); `sync_version` / `sync_version_observed` / `sync_version_enriched` are left out of the obligation's `evidence_revision`, so an identical resync keeps it; off restores the previous digest — see §13 |
 | Graph Inference Content Key | `GRAPH_INFERENCE_CONTENT_KEY_ENABLED` (`graph_inference_content_key_enabled`) | `True` | unset | active (l-obl-key, D24, D25); the obligation's header `idempotency_key` reuses the stored pending key for byte-identical pending content, otherwise is sha256(canonical bytes sent \|\| previous sent key), and `provenance` drops the evidence revision; the first emission per obligation after deploy re-keys once; off: today's payload and key — see §13 |
-| Graph Inference Delivery Ordering | `GRAPH_INFERENCE_DELIVERY_ORDERING_ENABLED` (`graph_inference_delivery_ordering_enabled`) | `False` | unset | dormant (l-obl-order, D29, D30, D33; #624); per-obligation delivery ordering across processes, arbitrated by the stored obligation: an `emit_seq` per emission, a claim before each send (refused while another claim is open, taken over past a 30 s lease, same key), settle then schedule the newest; off: today's statements byte for byte — see §13 |
+| Graph Inference Delivery Ordering | `GRAPH_INFERENCE_DELIVERY_ORDERING_ENABLED` (`graph_inference_delivery_ordering_enabled`) | `True` | unset | active (l-obl-order, D29, D30, D33, D38; #624); per-obligation delivery ordering across processes, arbitrated by the stored obligation: an `emit_seq` per emission, a claim before each send (refused while another claim is open, taken over past a 30 s lease, same key), settle then schedule the newest; off: today's statements byte for byte — see §13 |
 | Relationship Evidence Sync | `RELATIONSHIP_SYNC_ENABLED` (`relationship_sync_enabled`) | `True` | unset | active; `sync` to a `targetedge` endpoint writes typed evidence edges; requires Neo4j Enterprise 5.7+ — see §28 |
 | Declared Temporal Value Types | `SYNC_TEMPORAL_NATIVE_VALUES_ENABLED` (`sync_temporal_native_values_enabled`), `EGRESS_VALUE_NORMALISATION_ENABLED` (`egress_value_normalisation_enabled`), `FRESHNESS_GATE_DECLARED_TEMPORAL_ENABLED` (`freshness_gate_declared_temporal_enabled`) | `True` | unset | active (hardening, D1); declared datetime/date/duration stored as native Neo4j temporals, timezone-naive datetimes refused at sync; egress temporals → ISO-8601, non-finite floats → `EgressValueError`; freshness on a date property compares against `date()` — see "Declared temporal value types" |
 | ISO 8601 Duration Grammar | `ISO8601_DURATION_STRICT_ENABLED` (`iso8601_duration_strict_enabled`) | `True` | unset | active (hardening, L1-duration); a declared duration accepts exactly ISO 8601 `P[nY][nM][nW][nD][T[nH][nM][nS]]`, with a fraction only on the last component; off restores the legacy regex — see "ISO 8601 duration grammar" |
@@ -1120,7 +1120,7 @@ after a rename, under 36 keys across 20 concurrent resync rounds.
 - **Off.** Today's payload and key, byte for byte
   (`tests/unit/test_obligation_key_content.py`). Rollback: set it to `false`.
 
-### Per-obligation delivery ordering (l-obl-order, `GRAPH_INFERENCE_DELIVERY_ORDERING_ENABLED`, default off — dormant)
+### Per-obligation delivery ordering (l-obl-order, `GRAPH_INFERENCE_DELIVERY_ORDERING_ENABLED`, default on)
 
 Added 2026-12-01 (#624; decisions D29, D30, D33; lane spec
 `docs/campaigns/last-mile-11-30-26/lanes/l-obl-order.md`). `deliver` checked that
@@ -1132,7 +1132,7 @@ processes on one Neo4j
 (`tests/integration/test_obligation_delivery_order_multiprocess.py`): with the flag
 off, B is sent while A is in flight and A lands after it.
 
-- **On.** The stored obligation arbitrates. Every `emit` increments `emit_seq` in
+- **On (default, D33/D38).** The stored obligation arbitrates. Every `emit` increments `emit_seq` in
   the `record_evaluations` statement that sets the pending key. Before sending,
   `deliver` claims the sequence it read with the obligation in its own
   write-locked statement (`claim_send`): granted only while that sequence is the
@@ -1178,7 +1178,10 @@ off, B is sent while A is in flight and A lands after it.
   switch together). A flag-off writer neither advances `emit_seq` nor respects or
   clears a claim, so a mixed fleet loses the guarantee, and a claim left open by
   a flag-on process is taken over only after its lease once the flag is back on.
-- **Off (default).** Today's statements and parameters, byte for byte
+- **Deploy.** Obligations written before have no `emit_seq` and no claim: their
+  next delivery claims sequence 0 and the first `emit` after deploy starts the
+  sequence at 1; nothing is re-keyed and nothing is resent.
+- **Off.** Today's statements and parameters, byte for byte
   (`tests/unit/test_obligation_delivery_order.py`). Rollback: set it to `false`
   on every process.
 

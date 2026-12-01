@@ -232,7 +232,11 @@ async def test_a_retry_in_flight_holds_back_a_newer_sequence(
     assert not await _claim(graph_driver, "o-6", newer.pending_key, 2, "w2")
     gate.release.set()
     await retry
-    assert await _claim(graph_driver, "o-6", newer.pending_key, 2, "w2")  # settled: now it may go
+    await trigger.drain_inflight()  # the settle schedules the newer sequence
+    a_key = gate.keys()[0]
+    assert gate.keys() == [a_key, a_key, newer.pending_key]  # A refused, A retried, then B once
+    [after] = await _obligations(graph_driver, "o-6")
+    assert (after["emit_seq"], after["settled_seq"], after["claim_open"]) == (2, 2, False)
 
 
 @pytest.mark.asyncio
