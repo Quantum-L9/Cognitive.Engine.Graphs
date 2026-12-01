@@ -80,6 +80,8 @@ Superseded: D3 by D6. D9's "batch-level" wording superseded by master decision 2
 - M9 (~23:51Z) L-GATE-CFG held pending explicit operator approval (protected deploy files).
 - M10 (2026-12-01 ~00:44Z) operator ruling: campaign pack published in-repo; no lane without its spec here.
 - M-XCONF (master 2026-12-01T17:03Z, CTO NOTICE interface-change, clarification of frozen A2 (b), no wire change): the X_confidence companion EIE sends on converge v1 (EIE #459) is EIE's consensus field score — agreement on the winning value weighted by each provider reply's normalised overall confidence, bounded 0-1, UNCALIBRATED; not a provider-stated per-field probability. CEG check 2026-12-01: no gate, scoring dimension or traversal in CEG or the PlasticOS design pack reads X_confidence for a declared field (see OPEN_QUESTIONS/none).
+- M-XCONF-2 (master 2026-12-01T18:31Z): option A, CEG side, no wire change. It is the missing half of A2 (b) 'Confidence moves with its value': whenever an enriched write changes or re-writes X and carries no X_confidence, CEG removes the stored X_confidence (declared: X_confidence; captured: xenr_X_confidence). A value kept by precedence, or an omitted X, leaves its confidence untouched. Options B (explicit clear marker, a wire change) and C (document the limit) are rejected.
+- M-P22 (master 2026-12-01T18:32Z, via CEG CTO): l-p22-provenance-marker accepted as a product defect; option A or C decided by the witness fact in lanes/l-p22-provenance-marker.md (cross-writer stale-line removal possible with precedence on and writer-scoped off ⇒ C, else A). Option B is not decided by CEG; the operator decides from deploy-checklist-two-writer.md.
 
 ## L10 decisions (operator 2026-12-01 via master; L10 GO for the CEG capture lane after #604)
 

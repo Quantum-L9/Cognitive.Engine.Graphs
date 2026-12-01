@@ -11,7 +11,7 @@ status: active
 # Lane spec: l-p22-provenance-marker
 
 ## Status
-AWAITING MASTER. Classified as a product defect (CEG CTO directive 2026-12-01). The fix is held until the master chooses an option below; nothing is built before that.
+Product defect ACCEPTED by the master (2026-12-01T18:32Z, M-P22). Option A or C is decided by the FACT below, which is PENDING WITNESS. Option B is not decided by CEG (operator; see ../deploy-checklist-two-writer.md). Order: this spec, then the witness test, then the fix as a separate PR. Tests first.
 
 ## Finding
 On main (8e7a5ee0 and f7855471; neo4j:5.18-enterprise) all 5 tests in tests/integration/test_inference_resync_identity.py fail deterministically:
@@ -29,28 +29,45 @@ No. Evidence on main e79b1aaf:
 
 So the defect is real for any deployment that turns precedence on before the two-writer contract, which is exactly what the test does (test_inference_resync_identity.py:82 enables precedence only).
 
-## Options (awaiting master)
-- **A (recommended):** accept a declared `line_provenance` marker regardless of the writer-scoped flag. One-line change in `provenance_defects` (drop the `_writer_scoped_enabled()` condition from the marker exemption; the marker's own `enum[observed|enriched]` declaration is still checked). Tests first: a unit test with precedence on and writer-scoped off showing a declared marker is accepted (and a malformed marker still refused), and the 5 resync-identity tests passing unchanged.
-- **B:** default both flags on, plus provisioning of `SYNC_WRITER_NODE_PROVENANCE` (writer-scoped also requires `sync_declared_projection_enabled`, `buyer_line_identity_enabled` and `ingress_packet_audit_enabled`, settings.py:27-35).
-- **C:** a boot-time settings validator refusing precedence-on with writer-scoped-off when a loaded domain declares `line_provenance`.
-- **A then B** as a separate lane.
+## FACT (PENDING WITNESS)
+Question: with `sync_provenance_precedence_enabled` ON and `sync_writer_scoped_line_delete_enabled` OFF, on a domain that declares `Facility.line_provenance` with two writers, and the admission refusal bypassed in the test (calling the generator / sync Cypher directly):
+- When the enriched writer syncs a line list, can the legacy (non-writer-scoped) stale-line delete remove lines the observed writer wrote?
+- Can the reverse happen?
 
-The test file tests/integration/test_inference_resync_identity.py stays untouched in every option, including its declaration and assertions.
+Answer: PENDING. To be established by a witness test (unit Cypher-shape and/or real Neo4j; which one is stated with the result), with the file:line of the delete clause in engine/sync/generator.py.
 
-## Exclusive write paths (option A)
-engine/sync/row_contract.py (`provenance_defects` only), a new unit test file (e.g. tests/unit/test_line_provenance_marker_admission.py), docs/FEATURE_GATES.md only if the documented behaviour changes.
+## Ruling (master 2026-12-01T18:32Z), conditional on the FACT
+- **Cross-writer removal possible ⇒ A is REJECTED, C applies.** Extend the existing settings validator (engine/config/settings.py, beside :27-35 / :1265-1273) so startup fails, naming the missing flag, when precedence is on, writer-scoped is off and a loaded domain declares `line_provenance`. If domains load after `Settings`, the check goes where domains load at boot; engine/boot.py is Ask-First, so CTO-QUESTION before touching it. The 5 resync-identity tests then set `sync_writer_scoped_line_delete_enabled` ON in their fixture, assertions unchanged: that is a correct fixture, not a mask, because the configuration they ran (precedence-only with a declared marker) is invalid.
+- **Safe ⇒ A applies.** One line in `provenance_defects` (accept a declared `line_provenance` marker regardless of the writer-scoped flag; its `enum[observed|enriched]` declaration still checked), a unit test, and the 5 tests passing unchanged.
 
-## Acceptance (option A)
-- The 5 tests in tests/integration/test_inference_resync_identity.py pass on real Neo4j, unchanged.
+Rejected or not ours: B (both flags on by default plus `SYNC_WRITER_NODE_PROVENANCE`) is the operator's decision, not CEG's.
+
+## Valid configurations
+The same table goes into docs/FEATURE_GATES.md in the fix PR.
+
+| `sync_provenance_precedence_enabled` | `sync_writer_scoped_line_delete_enabled` | Writer map (`SYNC_WRITER_NODE_PROVENANCE`) | Valid? |
+|---|---|---|---|
+| off | off | — | Valid (shipped default): last write wins, legacy stale-line delete, no provenance admission check. |
+| on | on | set, every writer node mapped | Valid: two-writer contract live (also needs the defaults in ../deploy-checklist-two-writer.md). |
+| on | off | — | PENDING WITNESS: valid only if the FACT shows no cross-writer removal (then A); otherwise invalid and refused at startup when a loaded domain declares `line_provenance` (C). |
+| off | on | — | Invalid: startup refused (settings.py:27-35, :1265-1273). |
+
+## Exclusive write paths
+Witness: a new test file (e.g. tests/unit/test_line_provenance_cross_writer_delete.py, and/or tests/integration/ for real Neo4j). Option A: engine/sync/row_contract.py (`provenance_defects` only), a new unit test file, docs/FEATURE_GATES.md (the configuration table). Option C: engine/config/settings.py (the validator only) or, if domains load later, the boot-time load site after a CTO-QUESTION (engine/boot.py is Ask-First), a new unit test file, tests/integration/test_inference_resync_identity.py (the settings fixture only, assertions unchanged), docs/FEATURE_GATES.md (the configuration table).
+
+## Acceptance
+- The witness test states its answer to both FACT questions and the delete clause's file:line.
+- The 5 tests in tests/integration/test_inference_resync_identity.py pass on real Neo4j with assertions unchanged (option A: file untouched; option C: settings fixture only).
+- Option C: startup refused, naming the missing flag, for precedence on + writer-scoped off + a loaded domain declaring `line_provenance`; startup unaffected for both configurations listed as valid.
 - No assertion is weakened anywhere.
 - A malformed `line_provenance` declaration is still refused; a `*_provenance` companion with no storable base other than the marker is still refused.
 - The flag-off path (precedence off) is unaffected: `provenance_defects` is still not reached.
 
 ## Dependencies
-Master ruling on the option. Separately, the Gate seam flag set (point 4 above).
+The witness FACT. Separately, the Gate seam flag set (point 4 above).
 
 ## Merge method
 Squash by master on a ready line naming this spec.
 
 ## PR & status
-Not dispatched; awaiting master.
+Witness pending; fix not started.
