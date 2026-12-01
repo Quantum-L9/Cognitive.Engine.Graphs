@@ -112,7 +112,12 @@ operational_proof:
   scope: Constellation.Gate#37 items 1-3 (Gate caller policy per CEG action, Gate main evidence bound, owner-admitted route policy); item 4, root-registration binding, is not claimed (see must_not_claim)
   CI_run_id: 46529344504
   CI_run_repository: Quantum-L9/Constellation.Gate (workflow ci on main 1de18c4; ran tests/boundary including test_ceg_caller_policy_matrix.py)
-  CEG_CI_run: the Analyze (central Core) run on the head of the CEG closure PR that set this status, reported on that PR; a file cannot carry the id of the run that tests it
+  CEG_CI_run:
+    run_id: 46650842228
+    check: Analyze (central Core)
+    head: 5cc85b0b9e684145751b17f1513955902a2f87c7
+    selection: make test-fast
+    note: "the first head of the closure PR (#621); every later head re-runs the same selection, and tests/contracts/test_known_gaps.py checks that each CEG test in runtime_test_receipt is collected by it (a PR_FAST_TESTS path in Repo.mk, unit-marked module)"
   runtime_test_receipt:
     gate_receipt: tests/fixtures/gate_evidence/ceg_caller_policy_v1.json
     tests:

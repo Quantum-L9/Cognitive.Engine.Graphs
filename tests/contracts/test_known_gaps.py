@@ -247,6 +247,39 @@ async def test_operational_gap_remains_open_until_native_proof(path: str, monkey
 _NODE_ID = re.compile(r"^(tests/[\w/]+\.py)::(?:(\w+)::)?(\w+)$")
 
 
+def _pr_fast_tests() -> tuple[str, ...]:
+    """The literal PR_FAST_TESTS selection that `make test-fast` runs (Repo.mk)."""
+    block = re.search(r"^PR_FAST_TESTS := \\\n((?:\t.*\n)+)", (REPO_ROOT / "Repo.mk").read_text(), re.M)
+    assert block, "Repo.mk declares no PR_FAST_TESTS selection"
+    return tuple(line.strip().rstrip("\\").strip() for line in block.group(1).splitlines())
+
+
+_CEG_SELECTED = sorted(
+    path
+    for path in CLOSED_GAPS
+    if "CEG_CI_run" in yaml.safe_load((CONTRACTS_ROOT / path).read_text())["operational_proof"]
+)
+
+
+@pytest.mark.parametrize("path", _CEG_SELECTED)
+def test_closed_capability_receipt_tests_are_run_by_the_named_ceg_ci(path: str) -> None:
+    """A closure citing a CEG CI run must name a selection that collects every CEG receipt test."""
+    run = _contract(path)["operational_proof"]["CEG_CI_run"]
+    assert isinstance(run["run_id"], int)
+    assert run["run_id"] > 0
+    assert re.fullmatch(r"[0-9a-f]{40}", run["head"])
+    assert run["selection"] == "make test-fast"
+    selection = _pr_fast_tests()
+    for node_id in _contract(path)["operational_proof"]["runtime_test_receipt"]["tests"]:
+        m = _NODE_ID.match(node_id)
+        assert m, node_id
+        module = m.group(1)
+        assert any(module == s or module.startswith(f"{s}/") for s in selection), f"{node_id} not in PR_FAST_TESTS"
+        assert re.search(r"^pytestmark = pytest\.mark\.unit$", (REPO_ROOT / module).read_text(), re.M), (
+            f"{node_id}: module is not unit-marked, so `make test-fast` (-m unit) does not run it"
+        )
+
+
 @pytest.mark.parametrize("path", sorted(CLOSED_GAPS))
 def test_closed_capability_carries_ci_receipt_and_real_tests(path: str) -> None:
     d = _contract(path)
