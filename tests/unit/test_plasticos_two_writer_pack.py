@@ -131,3 +131,16 @@ def test_well_formed_rows_from_either_writer_are_admitted(
     spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None, row: dict[str, Any], node: str
 ) -> None:
     assert _refusals(spec, endpoint, row, node) == []
+
+
+def test_precedence_without_the_two_writer_flag_refuses_the_marked_pack(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Flag pairing (CTO answer, l-l5-pack): precedence on with the two-writer flag off is refused
+    # for a pack declaring the marker; the endpoint is never served single-writer.
+    monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
+    monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", False)
+    defects = endpoint_shape_defects(spec, endpoint)
+    assert any("'line_provenance': provenance companion of no storable property" in d for d in defects), defects
+    with pytest.raises(ValueError, match="line_provenance"):
+        SyncRowContract.from_spec(spec, endpoint)
