@@ -55,6 +55,10 @@ lines; this CTO never merged.
 | #626 | Blocked by the org-required `org-ci.yml` gitleaks job (D39). Replaced by #636. |
 | #633 | Lane specs, folded into #632. |
 
+Correction to the verbatim ledger in §9: the D36 note there says "#616/#618 merged". GitHub shows
+#618 closed **unmerged**. Its content landed through #614 (the single-#614 path), so that wording is a
+historical error in the ledger.
+
 **What did not land:** see §4 (held or not started) and §6 (findings).
 
 ## 2. Behaviour now on main that an operator or a peer CTO must know
@@ -88,7 +92,9 @@ configuration (all four flags set) also boots, and the guard is inert there.
 where graph inference is enabled, and graph inference is off by default.
 
 **Obligation key.** `graph_inference_content_key_enabled` defaults ON (#622, D25). After a deploy, the
-first emission per obligation re-keys once (D32).
+first new emission per obligation re-keys once: changed content, or no stored pending key. An identical
+resend of a pre-deploy pending or unconfirmed obligation keeps its stored key, so a retry is not
+re-keyed (D32).
 
 ## 3. Pool record (final)
 
@@ -102,8 +108,9 @@ first emission per obligation re-keys once (D32).
 
 A2 is not archived because it reports one unpushed local commit, `e851d602` on
 `feat/l-l10-capture-b-tool`, for #617. #617 was closed unmerged; the push was denied while #617 was
-frozen. The CEG CTO judges the commit moot, but archiving discards it. Decision pending with the
-master: "archive A2" or "keep".
+frozen. A2 reports that e851d602 is a clean merge of `main` into that branch with no hand edits.
+Its only payload is main's own commits, so discarding it loses nothing. Master decision, 23:37Z:
+**keep** the session unarchived so that the operator decides whether to discard the commit.
 
 **Peer sessions:**
 
