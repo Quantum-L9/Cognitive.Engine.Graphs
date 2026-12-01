@@ -1794,6 +1794,18 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 tenant=tenant,
             )
 
+    # L5 two-writer admission (FROZEN two-writer contract v1): a row whose
+    # writer marker or line provenance is malformed is refused alone, before
+    # anything is recorded; the other rows proceed. It runs before the D-13
+    # namespace check so that check sees only admitted rows.
+    from engine.sync.row_contract import sync_ack, writer_admission
+
+    admission = writer_admission(domain_spec, endpoint_spec, batch)
+    batch = admission.admitted
+    if admission.applies and not batch:
+        ack, _ = sync_ack(admission.refusals, [])
+        return {"status": "success", "entity_type": entity_type, "synced_count": 0, "stale_count": 0, **ack}
+
     # D-13: node ids outside the tenant's declared ref namespaces are refused
     # before compliance records the request or anything touches the graph.
     identity_defects = ref_namespace_defects(domain_spec, endpoint_spec, batch)
@@ -1817,17 +1829,6 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             action="sync",
             tenant=tenant,
         )
-
-    # L5 two-writer admission (FROZEN two-writer contract v1): a row whose
-    # writer marker or line provenance is malformed is refused alone, before
-    # anything is recorded; the other rows proceed.
-    from engine.sync.row_contract import sync_ack, writer_admission
-
-    admission = writer_admission(domain_spec, endpoint_spec, batch)
-    batch = admission.admitted
-    if admission.applies and not batch:
-        ack, _ = sync_ack(admission.refusals, [])
-        return {"status": "success", "entity_type": entity_type, "synced_count": 0, "stale_count": 0, **ack}
 
     # Typed sync contract: a node row is checked against the types CEG's own
     # copy of the tenant spec declares before compliance records the request

@@ -494,9 +494,13 @@ class SyncGenerator:
         stored_version = (
             f"CASE row.{writer} WHEN $provenance_observed THEN {observed_watermark} ELSE n.{enriched_version} END"
         )
+        # Rows apply in batch position: two rows for one node id resolve as two
+        # sequential writes, the later one judged against what the earlier stored.
         return "\n".join(
             [
-                "UNWIND $batch AS row",
+                "UNWIND range(0, size($batch) - 1) AS row_index",
+                "WITH row_index, $batch[row_index] AS row",
+                "ORDER BY row_index",
                 f"MERGE (n:{target} {{{id_property}: row.node.{id_property}}})",
                 "SET n._tenant = $tenant",
                 "WITH n, row",
@@ -532,12 +536,12 @@ class SyncGenerator:
         if child.edgedirection == "parenttochild":
             plain = f"(n)-[:{child_edge}]->(c)"
             keyed = f"(n)-[rel:{child_edge} {{{identity}: child_row.{identity}}}]->(c)"
-            stale_match = f"(n)-[stale:{child_edge}]->(stale_target)"
+            stale_match = f"(n)-[stale:{child_edge}]->(stale_target:{child_label})"
             unkeyed_match = f"(n)-[unkeyed:{child_edge}]->(:{child_label})"
         elif child.edgedirection == "childtoparent":
             plain = f"(n)<-[:{child_edge}]-(c)"
             keyed = f"(n)<-[rel:{child_edge} {{{identity}: child_row.{identity}}}]-(c)"
-            stale_match = f"(n)<-[stale:{child_edge}]-(stale_target)"
+            stale_match = f"(n)<-[stale:{child_edge}]-(stale_target:{child_label})"
             unkeyed_match = f"(n)<-[unkeyed:{child_edge}]-(:{child_label})"
         else:
             msg = (
