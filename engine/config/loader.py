@@ -645,15 +645,17 @@ def _sync_shape_defects(spec: DomainSpec) -> list[str]:
 
 
 def _extension_declaration_defects(spec: DomainSpec) -> list[str]:
-    """L10 (FROZEN addendum A2): a pack may not declare an ``xenr_`` property.
+    """L10 (FROZEN addendum A2): a pack may not declare an ``xenr_`` property, nor ``_l9_ext``.
 
     ``xenr_<name>`` is where enriched extension capture stores an undeclared
     key; declaring it would let an unreviewed captured value reach a gate,
     score or traversal. A reviewed pack declares the key itself (``<name>``),
-    and promotion (D22) moves the captured value into it. Checked with
+    and promotion (D22) moves the captured value into it. ``_l9_ext`` is
+    where a keyed line item carries its capture metadata through the write, so
+    a declared property of that name would be overwritten. Checked with
     ``sync_enriched_extension_capture_enabled`` on; off, packs are admitted as before.
     """
-    from engine.sync.row_contract import EXTENSION_PREFIX, extension_capture_enabled
+    from engine.sync.row_contract import EXTENSION_PREFIX, ITEM_EXTENSIONS, extension_capture_enabled
 
     if not extension_capture_enabled():
         return []
@@ -666,6 +668,11 @@ def _extension_declaration_defects(spec: DomainSpec) -> list[str]:
                 found.append(
                     f"{owner} property {name!r}: {EXTENSION_PREFIX!r} is the captured-extension prefix; "
                     "declare the key without it"
+                )
+            elif prop.name == ITEM_EXTENSIONS:
+                found.append(
+                    f"{owner} property {name!r}: {ITEM_EXTENSIONS!r} is reserved for the capture metadata "
+                    "of a keyed line item"
                 )
             nested = list(prop.properties or [])
             if prop.items is not None:

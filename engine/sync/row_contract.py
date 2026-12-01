@@ -1053,6 +1053,20 @@ class ChildProjection:
         )
 
     @property
+    def promotion_edge(self) -> frozenset[str]:
+        """Line-edge values a captured ``xenr_`` copy is promoted into (D22): edge keys but the identity.
+
+        Wider than ``confidence_edge``: a declared ``X_confidence`` beside X stops
+        X taking a generated companion, not X being promoted.
+        """
+        excluded = {self.identity or "", ITEM_PROVENANCE}
+        return frozenset(
+            key
+            for key in self.edge_keys
+            if key not in excluded and not key.endswith(PROVENANCE_SUFFIX) and not key.endswith(CONFIDENCE_SUFFIX)
+        )
+
+    @property
     def confidence_node(self) -> frozenset[str]:
         """Child-node values that take an ``X_confidence`` companion: written keys but the id (never static)."""
         if self.static:
@@ -1142,7 +1156,11 @@ def extension_value_valid(value: Any) -> bool:
             return False  # Neo4j stores homogeneous lists only
     elif not _extension_scalar(value):
         return False
-    return _extension_value_size(value) <= EXTENSION_MAX_VALUE_BYTES
+    try:
+        size = _extension_value_size(value)
+    except UnicodeEncodeError:
+        return False  # a lone surrogate has no UTF-8 form: a broken bound, not a failed request
+    return size <= EXTENSION_MAX_VALUE_BYTES
 
 
 def extension_name_valid(name: str) -> bool:
@@ -1385,6 +1403,25 @@ class SyncRowContract:
             and not _is_list_of_map(self.properties[name])
             # A declared property named like the companion keeps its own value.
             and confidence_companion(name) not in self.properties
+        )
+
+    @property
+    def promotion_targets(self) -> frozenset[str]:
+        """Stored node values a captured ``xenr_`` copy is promoted into (D22).
+
+        Wider than ``confidence_targets``: a declared ``X_confidence`` beside X
+        stops X taking a generated companion, not X being promoted. A name
+        ending ``_confidence`` is never a target (its ``xenr_`` form is a
+        captured value's confidence, not a captured value).
+        """
+        excluded = {self.idproperty, LINE_PROVENANCE, SYNC_VERSION, *SYNC_VERSION_BY_WRITER.values()}
+        return frozenset(
+            name
+            for name in self.stored
+            if name not in excluded
+            and not name.endswith(PROVENANCE_SUFFIX)
+            and not name.endswith(CONFIDENCE_SUFFIX)
+            and not _is_list_of_map(self.properties[name])
         )
 
     def _declared_row_keys(self) -> frozenset[str]:

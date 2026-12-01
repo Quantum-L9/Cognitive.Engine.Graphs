@@ -252,7 +252,9 @@ def _promotion_clauses(
     ``enriched`` where ``p`` was null. A non-null declared value is left as
     stored, with its label. When the pack declares its own ``p_provenance``
     for an ungoverned ``p`` (``declared``), that property keeps its value and
-    the captured ``xenr_<p>_provenance`` is kept as the label instead.
+    the captured ``xenr_<p>_provenance`` is kept as the label instead; a
+    declared ``p_confidence`` likewise keeps its value and the captured
+    ``xenr_<p>_confidence`` stays.
     """
     clauses: list[str] = []
     for name in sorted(names):
@@ -261,12 +263,15 @@ def _promotion_clauses(
         captured_confidence = _key(name, store="captured", part="confidence")
         captured_provenance = _key(name, store="captured", part="provenance")
         confidence = _key(name, part="confidence")
-        items = [
-            (
+        # A pack-declared X_confidence is the pack's own property: left as stored,
+        # and the captured confidence stays as xenr_X_confidence.
+        own_confidence = f"{name}{_KEY_SUFFIX['confidence']}" in declared
+        items: list[str] = []
+        if not own_confidence:
+            items.append(
                 f"{variable}.{confidence} = CASE WHEN {variable}.{prop} IS NULL "
                 f"THEN {variable}.{captured_confidence} ELSE {variable}.{confidence} END"
             )
-        ]
         provenance = _key(name, part="provenance")
         own_label = name not in governed and f"{name}{_KEY_SUFFIX['provenance']}" in declared
         if not own_label:
@@ -275,9 +280,11 @@ def _promotion_clauses(
                 f"THEN $provenance_enriched ELSE {variable}.{provenance} END"
             )
         items.append(f"{variable}.{prop} = coalesce({variable}.{prop}, {variable}.{captured})")
-        removed = [f"{variable}.{captured}", f"{variable}.{captured_confidence}"]
+        removed = [f"{variable}.{captured}"]
         if not own_label:
-            removed.insert(1, f"{variable}.{captured_provenance}")
+            removed.append(f"{variable}.{captured_provenance}")
+        if not own_confidence:
+            removed.append(f"{variable}.{captured_confidence}")
         clauses.extend(
             [
                 f"{indent}FOREACH (promote IN CASE WHEN {variable}.{captured} IS NOT NULL THEN [1] ELSE [] END |",
@@ -620,7 +627,7 @@ class SyncGenerator:
         if capture:
             # A2 (a): an enriched row's captured keys (an observed row's map is empty).
             body.append("SET n += row.ext")
-        promoted = contract.confidence_targets if capture and extension_promotion_enabled() else frozenset()
+        promoted = contract.promotion_targets if capture and extension_promotion_enabled() else frozenset()
         if promoted:
             body.extend(_promotion_clauses("n", promoted, governed, declared=frozenset(contract.properties)))
         body.extend(self._taxonomy_clauses(spec, contract, governed, promoted))
@@ -738,7 +745,7 @@ class SyncGenerator:
                 line_extensions.extend(
                     _promotion_clauses(
                         "rel",
-                        projection.confidence_edge,
+                        projection.promotion_edge,
                         frozenset(),
                         indent="      ",
                         declared=frozenset(projection.edge_keys),
