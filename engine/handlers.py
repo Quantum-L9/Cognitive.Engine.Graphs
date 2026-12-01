@@ -1994,10 +1994,9 @@ async def _extension_keys(graph_driver: GraphDriver, database: str, match: str, 
     for row in rows or []:
         samples = await graph_driver.execute_query(
             cypher=(
-                f"MATCH {match} WHERE {variable}[$key] IS NOT NULL "
-                f"RETURN {variable}[$key] AS value LIMIT {_EXTENSION_TYPE_SAMPLES}"
+                f"MATCH {match} WHERE {variable}[$key] IS NOT NULL RETURN {variable}[$key] AS value LIMIT $samples"
             ),
-            parameters={"key": row["key"]},
+            parameters={"key": row["key"], "samples": _EXTENSION_TYPE_SAMPLES},
             database=database,
         )
         found.append(
