@@ -1707,14 +1707,19 @@ def sync_ack(refusals: list[WriterRefusal], write_rows: list[Any]) -> tuple[dict
     return ack, stale
 
 
-def extensions_ack(admission: WriterAdmission, write_rows: list[Any]) -> dict[str, Any]:
+def extensions_ack(
+    admission: WriterAdmission, write_rows: list[Any], written: list[Any] | None = None
+) -> dict[str, Any]:
     """A2 (c) additions to the ack, or ``{}`` when capture does not apply.
 
     ``extensions.captured`` counts each captured key (``<key>``, or
-    ``<field>[].<key>`` on a line item) over the admitted rows that were
-    written (a stale row writes nothing); ``rejected_rows`` counts rows refused
-    ``extension_property_rejected`` or ``confidence_invalid``.
-    ``ack_schema`` stays ``l9.ceg.sync-ack/v1``.
+    ``<field>[].<key>`` on a line item) over the rows that reached the write
+    (``written``, default the admitted rows) and were not stale; a returned
+    ``row_index`` indexes ``written``. Rows causal edge validation removed
+    before the write never reach it, so they capture nothing; they are the
+    sync result's ``rejected_count``, not ``extensions.rejected_rows``, which
+    counts only rows refused ``extension_property_rejected`` or
+    ``confidence_invalid``. ``ack_schema`` stays ``l9.ceg.sync-ack/v1``.
     """
     contract = admission.contract
     if not admission.applies or contract is None or not contract.captures_extensions:
@@ -1725,7 +1730,7 @@ def extensions_ack(admission: WriterAdmission, write_rows: list[Any]) -> dict[st
         if isinstance(record, dict) and record.get("stale_write") and record.get("row_index") is not None
     }
     captured: Counter[str] = Counter()
-    for index, row in enumerate(admission.admitted):
+    for index, row in enumerate(admission.admitted if written is None else written):
         plan = contract.extension_plan(row)
         if plan is not None and index not in stale:
             captured.update(plan.captured_names())

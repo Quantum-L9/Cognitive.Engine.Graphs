@@ -924,11 +924,25 @@ def withholding_reason(spec: DomainSpec, *, complete: bool = False) -> str | Non
     2. The pack's gates do not compile to executable Cypher
        (``admission_defects``); ``unvalidated_domain_packs_enabled`` serves it
        anyway, knowing the gates will not execute faithfully.
+
+    With ``sync_enriched_extension_capture_enabled`` on, a pack that declares
+    or reads the captured-extension prefix is withheld first, with its own
+    reason, and no override serves it (L10, FROZEN addendum A2).
     """
     if spec.domain.activation is DomainActivation.DORMANT and (complete or not settings.dormant_domain_packs_enabled):
         return (
             f"Domain '{spec.domain.id}' is declared dormant by its pack (domain.activation: dormant); "
             "set DORMANT_DOMAIN_PACKS_ENABLED=true to serve it"
+        )
+    extension_defects = _extension_declaration_defects(spec)
+    if extension_defects:
+        # L10 (A2): captured extensions are never scored. The unvalidated-pack
+        # override serves packs whose Cypher may not execute faithfully; it does
+        # not let a gate, score or traversal read an unreviewed captured value.
+        return (
+            f"Domain '{spec.domain.id}' is withheld: {len(extension_defects)} captured-extension defect(s) "
+            f"({'; '.join(extension_defects)}); UNVALIDATED_DOMAIN_PACKS_ENABLED does not serve a pack that "
+            f"declares or reads the {_extension_prefix()!r} prefix"
         )
     if complete or not settings.unvalidated_domain_packs_enabled:
         defects = admission_defects(spec, complete=complete)
@@ -953,6 +967,12 @@ def withholding_reason(spec: DomainSpec, *, complete: bool = False) -> str | Non
                 "set UNVALIDATED_DOMAIN_PACKS_ENABLED=true to serve it anyway"
             )
     return None
+
+
+def _extension_prefix() -> str:
+    from engine.sync.row_contract import EXTENSION_PREFIX
+
+    return EXTENSION_PREFIX
 
 
 def _match_admission_checks_enabled() -> bool:

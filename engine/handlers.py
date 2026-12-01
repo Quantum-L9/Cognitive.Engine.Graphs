@@ -1936,7 +1936,7 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         result["synced_count"] = len(batch) - stale
         result.update(ack)
         # L10 (A2 (c)): ack_extensions / extensions, only with extension capture on.
-        result.update(extensions_ack(admission, list(write_rows or [])))
+        result.update(extensions_ack(admission, list(write_rows or []), batch))
     elif write_rows and isinstance(write_rows[0], dict) and "stale_count" in write_rows[0]:
         stale = int(write_rows[0].get("stale_count") or 0)
         result["stale_count"] = stale

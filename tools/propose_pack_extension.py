@@ -77,7 +77,25 @@ def _captures(report: Any) -> list[dict[str, Any]]:
         if not isinstance(entry.get("key"), str) or not _NAME.fullmatch(entry["key"]):
             msg = f"captures[{index}]: key is not a captured extension name"
             raise ReportError(msg)
+        _check_shape(index, entry)
     return entries
+
+
+def _check_shape(index: int, entry: dict[str, Any]) -> None:
+    """Every field the proposal reads has the report's shape, or the report is refused (exit 2)."""
+    grouping = ("label",) if entry["kind"] == "node" else ("label", "field", "edge")
+    for name in grouping:
+        if not isinstance(entry.get(name), str) or not entry[name]:
+            msg = f"captures[{index}]: {name} must be a non-empty string"
+            raise ReportError(msg)
+    types = entry.get("types", [])
+    if not isinstance(types, list) or not all(isinstance(item, str) for item in types):
+        msg = f"captures[{index}]: types must be a list of type names"
+        raise ReportError(msg)
+    count = entry.get("count", 0)
+    if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+        msg = f"captures[{index}]: count must be a non-negative integer"
+        raise ReportError(msg)
 
 
 def propose(report: Any) -> dict[str, Any]:

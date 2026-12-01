@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -42,10 +43,7 @@ from engine.sync.row_contract import (
     SYNC_VERSION_BY_WRITER,
     ChildProjection,
     SyncRowContract,
-    confidence_companion,
-    extension_key,
     extension_promotion_enabled,
-    provenance_companion,
 )
 from engine.utils.security import sanitize_label
 
@@ -53,6 +51,21 @@ logger = logging.getLogger(__name__)
 
 # Line counts a two-writer keyed line block returns (l9.ceg.sync-ack/v1 ``lines``).
 _LINE_STATS = SYNC_ACK_LINE_STATS
+
+
+# A derived key is a sanitized base name between fixed, identifier-safe
+# affixes: the 64-character label bound applies to the base name only, so a
+# companion of a maximum-length name (``xenr_<64>_confidence``) is still valid.
+# The affixes equal EXTENSION_PREFIX, CONFIDENCE_SUFFIX and PROVENANCE_SUFFIX
+# (tests/unit/test_extension_capture.py pins it).
+_PROPERTY_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_KEY_PREFIX = {"declared": "", "captured": "xenr_"}
+_KEY_SUFFIX = {"value": "", "confidence": "_confidence", "provenance": "_provenance"}
+
+
+def _key(name: str, *, store: str = "declared", part: str = "value") -> str:
+    """The stored property key for ``name``: declared or captured (``xenr_``), value or companion."""
+    return f"{_KEY_PREFIX[store]}{sanitize_label(name)}{_KEY_SUFFIX[part]}"
 
 
 def _provenance_keep(incoming: str, stored: str, name: str, *, fill_null: bool = False) -> str:
@@ -65,7 +78,7 @@ def _provenance_keep(incoming: str, stored: str, name: str, *, fill_null: bool =
     stored under an observed companion.
     """
     prop = sanitize_label(name)
-    companion = sanitize_label(provenance_companion(name))
+    companion = _key(name, part="provenance")
     filled = f" AND {stored}.{prop} IS NOT NULL" if fill_null else ""
     return (
         f"({incoming}.{prop} IS NULL OR (coalesce({incoming}.{companion}, $provenance_enriched) = "
@@ -80,7 +93,7 @@ def _provenance_entries(
     entries: list[tuple[str, str]] = []
     for name in sorted(names):
         prop = sanitize_label(name)
-        companion = sanitize_label(provenance_companion(name))
+        companion = _key(name, part="provenance")
         keep = _provenance_keep(incoming, stored, name, fill_null=fill_null)
         entries.append((prop, f"CASE WHEN {keep} THEN {stored}.{prop} ELSE {incoming}.{prop} END"))
         entries.append(
@@ -197,7 +210,7 @@ def _confidence_entries(incoming: str, stored: str, names: frozenset[str]) -> li
     """
     entries: list[tuple[str, str]] = []
     for name in sorted(names):
-        companion = sanitize_label(confidence_companion(name))
+        companion = _key(name, part="confidence")
         keep = _provenance_keep(incoming, stored, name, fill_null=True)
         entries.append((companion, f"CASE WHEN {keep} THEN {stored}.{companion} ELSE {incoming}.{companion} END"))
     return entries
@@ -217,7 +230,7 @@ def _item_confidence_items(incoming: str, stored: str, names: frozenset[str]) ->
     items: list[str] = []
     for name in sorted(names):
         prop = sanitize_label(name)
-        companion = sanitize_label(confidence_companion(name))
+        companion = _key(name, part="confidence")
         kept = f"{incoming}.{prop} IS NULL OR ({demoted} AND {stored}.{prop} IS NOT NULL)"
         items.append(
             f"{stored}.{companion} = CASE WHEN {kept} THEN {stored}.{companion} "
@@ -235,10 +248,10 @@ def _promotion_clauses(variable: str, names: frozenset[str], governed: frozenset
     clauses: list[str] = []
     for name in sorted(names):
         prop = sanitize_label(name)
-        captured = sanitize_label(extension_key(name))
-        captured_confidence = sanitize_label(confidence_companion(extension_key(name)))
-        captured_provenance = sanitize_label(provenance_companion(extension_key(name)))
-        confidence = sanitize_label(confidence_companion(name))
+        captured = _key(name, store="captured")
+        captured_confidence = _key(name, store="captured", part="confidence")
+        captured_provenance = _key(name, store="captured", part="provenance")
+        confidence = _key(name, part="confidence")
         items = [
             (
                 f"{variable}.{confidence} = CASE WHEN {variable}.{prop} IS NULL "
@@ -246,7 +259,7 @@ def _promotion_clauses(variable: str, names: frozenset[str], governed: frozenset
             )
         ]
         if name in governed:
-            provenance = sanitize_label(provenance_companion(name))
+            provenance = _key(name, part="provenance")
             items.append(
                 f"{variable}.{provenance} = CASE WHEN {variable}.{prop} IS NULL "
                 f"THEN $provenance_enriched ELSE {variable}.{provenance} END"
@@ -267,10 +280,19 @@ def _promotion_clauses(variable: str, names: frozenset[str], governed: frozenset
 
 
 def _projection(variable: str, entries: list[tuple[str, str]]) -> str:
-    """``variable`` as written, or its map projection with ``entries`` overriding keys."""
+    """``variable`` as written, or its map projection with ``entries`` overriding keys.
+
+    Each key is a property key its caller already validated (``sanitize_label``
+    or ``_key``); a derived companion key may exceed the 64-character label
+    bound, so it is checked against the identifier pattern here, not re-labelled.
+    """
     if not entries:
         return variable
-    return f"{variable}{{.*, {', '.join(f'{sanitize_label(key)}: {value}' for key, value in entries)}}}"
+    for key, _ in entries:
+        if not _PROPERTY_KEY.fullmatch(key):
+            msg = f"Invalid property key: {key!r}"
+            raise ValueError(msg)
+    return f"{variable}{{.*, {', '.join(f'{key}: {value}' for key, value in entries)}}}"
 
 
 class SyncGenerator:
@@ -860,9 +882,7 @@ class SyncGenerator:
         if spec.fieldsupdated:
             resolved = frozenset(field for field in spec.fieldsupdated if field in governed)
             # A governed companion moves only with its value: never assigned on its own.
-            written = {sanitize_label(name) for name in resolved} | {
-                sanitize_label(provenance_companion(name)) for name in governed
-            }
+            written = {sanitize_label(name) for name in resolved} | {_key(name, part="provenance") for name in governed}
             if versioned:
                 written.add(sanitize_label(SYNC_VERSION))  # kept below, never nulled
             set_clauses = [

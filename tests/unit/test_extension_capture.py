@@ -350,6 +350,18 @@ def test_the_ack_counts_captured_keys_of_written_rows_only(spec: Any, capture: N
     assert stale == 1
 
 
+def test_the_ack_counts_only_rows_that_reached_the_write(spec: Any, capture: None) -> None:
+    """A row causal validation drops before the write captures nothing; ``row_index`` indexes the written batch."""
+    admission = admit(spec, eie("a", grade="A"), eie("b", size=3), eie("c", grade="C"))
+    written = [admission.admitted[1], admission.admitted[2]]  # "a" removed before the write
+    write_rows = [
+        {"row_index": 0, "id": "b", "stale_write": True, "stored_version": 9, "incoming_version": 1},
+        {"row_index": 1, "id": "c", "stale_write": False},
+    ]
+    ack = extensions_ack(admission, write_rows, written)
+    assert ack["extensions"] == {"captured": {"grade": 1}, "rejected_rows": 0}
+
+
 def test_no_extension_ack_without_capture(spec: Any, two_writer: None) -> None:
     assert extensions_ack(admit(spec, eie("a", grade="A")), []) == {}
 
@@ -378,6 +390,47 @@ def test_admission_refuses_xenr_declarations_and_readers_with_capture_on(spec: A
     assert any("'xenr_grade'" in defect for defect in admission_defects(declared))
     read = _pack_with(spec, lambda data: data["scoring"]["dimensions"][0].update(candidateprop="xenr_capacity"))
     assert any("reads an 'xenr_' property" in defect for defect in admission_defects(read))
+
+
+@pytest.mark.parametrize("unvalidated", [False, True])
+def test_an_xenr_pack_is_withheld_as_an_extension_defect_whatever_the_override(
+    spec: Any, capture: None, monkeypatch: pytest.MonkeyPatch, unvalidated: bool
+) -> None:
+    from engine.config.loader import withholding_reason
+
+    monkeypatch.setattr(settings, "unvalidated_domain_packs_enabled", unvalidated)
+    monkeypatch.setattr(settings, "scoring_admission_check_enabled", False)
+    monkeypatch.setattr(settings, "admission_checks_full_match", False)
+    assert withholding_reason(spec) is None
+    declared = _pack_with(
+        spec, lambda data: data["ontology"]["nodes"][0]["properties"].append({"name": "xenr_grade", "type": "string"})
+    )
+    reason = withholding_reason(declared)
+    assert reason is not None
+    assert "captured-extension defect" in reason
+    assert "'xenr_grade'" in reason
+    assert "do not compile" not in reason
+    assert "does not serve" in reason
+
+
+def test_derived_keys_of_a_maximum_length_name_compile() -> None:
+    """The 64-character bound is on the base name; its xenr_/companion keys are longer and still valid."""
+    from engine.sync import generator as gen
+    from engine.sync.row_contract import confidence_companion, extension_key, provenance_companion
+
+    name = "a" * 64
+    assert gen._key(name, store="captured", part="confidence") == confidence_companion(extension_key(name))
+    assert gen._key(name, store="captured", part="provenance") == provenance_companion(extension_key(name))
+    assert gen._key(name, part="provenance") == provenance_companion(name)
+    clauses = "\n".join(gen._promotion_clauses("n", frozenset({name}), frozenset({name})))
+    assert f"n.xenr_{name}_confidence" in clauses
+    assert f"n.{name}_provenance" in clauses
+    entries = gen._confidence_entries("node_row", "n", frozenset({name}))
+    assert gen._projection("node_row", entries).startswith(f"node_row{{.*, {name}_confidence: ")
+    with pytest.raises(ValueError, match="maximum length"):
+        gen._key("a" * 65, part="confidence")
+    with pytest.raises(ValueError, match="Invalid property key"):
+        gen._projection("node_row", [("n} DETACH DELETE n //", "1")])
 
 
 def test_admission_is_unchanged_with_capture_off(spec: Any, two_writer: None) -> None:
@@ -451,6 +504,27 @@ def test_promotion_off_keeps_capture(spec: Any, capture: None, monkeypatch: pyte
 
 
 # ── the proposal tool ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"kind": "node", "label": "Site", "key": "grade", "types": [{}]},
+        {"kind": "node", "label": "Site", "key": "grade", "types": "string"},
+        {"kind": "node", "label": "Site", "key": "grade", "count": [1]},
+        {"kind": "node", "label": "Site", "key": "grade", "count": "3"},
+        {"kind": "node", "label": "Site", "key": "grade", "count": True},
+        {"kind": "node", "label": None, "key": "grade"},
+        {"kind": "line", "label": "Site", "edge": "HANDLES", "key": "colour"},
+    ],
+)
+def test_a_malformed_report_entry_is_refused_not_a_traceback(tmp_path: Path, entry: dict[str, Any]) -> None:
+    from tools.propose_pack_extension import ReportError, main, propose
+
+    with pytest.raises(ReportError):
+        propose({"captures": [entry]})
+    (tmp_path / "report.json").write_text(json.dumps({"captures": [entry]}))
+    assert main(["--report", "report.json", "--root", str(tmp_path)]) == 2
 
 
 def test_the_proposal_declares_undeclared_keys_and_lists_pending_promotions(tmp_path: Path) -> None:
