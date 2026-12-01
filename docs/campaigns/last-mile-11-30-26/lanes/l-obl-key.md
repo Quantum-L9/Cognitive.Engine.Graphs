@@ -11,17 +11,19 @@ status: active
 # Lane l-obl-key — stable obligation idempotency key for unchanged content
 
 ## Status
-Approved (master 2026-12-01 ~04:44Z, option A with two binding conditions).
+Approved (master 2026-12-01 ~04:44Z, option A with two binding conditions); condition 1 replaced by D24 and flag default set by D25 (master 2026-12-01T16:40Z).
 
 ## Objective
 A sent-but-not-accepted graph-inference obligation (pending / unconfirmed / partial) keeps its idempotency key when what CEG would send is byte-identical, so Gate and EIE never see a duplicate under a new key; and the key changes whenever anything the receiver acts on changes.
 
-## Binding conditions (master ruling)
-1. Identity is computed over the canonical bytes of the payload CEG would send (canonical JSON: sorted keys, no insignificant whitespace, exact numeric rendering), not a semantic summary.
-2. That payload includes each finding's confidence, so a confidence change is a content change.
+## Binding conditions (master ruling, as amended by D24)
+1. (Replaced by D24.) The key is a pure function of (canonical outbound bytes, key of the last emission CEG SENT for that obligation). Canonical bytes: canonical JSON of the payload CEG would send (sorted keys, no insignificant whitespace, exact numeric rendering), not a semantic summary. Bytes equal to the stored pending bytes ⇒ the stored pending key is reused unchanged; otherwise key = sha256(canonical bytes || previous sent key), with an empty previous key on the first emission. A reverted findings set (A→B→A) therefore never reuses an earlier key.
+2. (Stands.) That payload includes each finding's confidence, so a confidence change is a content change.
+
+No wire change. A `supersedes` field (option D) is rejected.
 
 ## Design
-Derive the key from a digest of the canonical outbound payload (tenant, entity, rule set/revision as sent, every finding with value and confidence), instead of from evidence_revision; evidence_revision stays on the obligation for audit/change detection but no longer feeds the key. Behind a flag (default on; off restores today's evidence_revision-bound key). The key is what CEG sends as the packet header idempotency_key (verify in engine/gate_egress.py emit_graph_inference_result and engine/feedback/graph_inference_trigger.py; if it is not, CTO-QUESTION).
+Derive the key from a digest of the canonical outbound payload (tenant, entity, rule set/revision as sent, every finding with value and confidence), instead of from evidence_revision; evidence_revision stays on the obligation for audit/change detection but no longer feeds the key. Behind `graph_inference_content_key_enabled`, default ON (D25; off restores today's evidence_revision-bound key byte for byte). The first emission per obligation after deploy re-keys once; the ready line carries that deploy note. The off-pinning test and the 'awaits a cross-CTO decision' comment are removed; FEATURE_GATES.md and .claude/rules/feature-flags.md state default True. The key is what CEG sends as the packet header idempotency_key (verify in engine/gate_egress.py emit_graph_inference_result and engine/feedback/graph_inference_trigger.py; if it is not, CTO-QUESTION).
 
 ## Receiver facts this relies on
 Verbatim from the Gate and EIE CTOs, 2026-12-01, relayed by the master:
@@ -35,6 +37,12 @@ engine/feedback/graph_inference_trigger.py, engine/gate_egress.py (only if the k
 ## Acceptance & required tests
 Unit — identical canonical payload ⇒ identical key across an evidence_revision change; any change in a finding's value, rule, entity, tenant or confidence ⇒ new key; canonicalisation is order-independent (dict key order, finding order defined); flag off ⇒ today's key. Integration (real Neo4j) — resync that bumps evidence_revision with unchanged findings re-sends nothing new under a new key; a confidence-only change produces a new key; concurrent resync round (≥20) yields one key per content. A test proving the key is the packet header idempotency_key.
 
+D24 acceptance, tests first:
+- (a) A→B→A yields three distinct keys, both when B was accepted and when B was a Gate success but is recorded unconfirmed.
+- (b) An identical resend across an evidence_revision bump and across a process restart keeps its key, with state read from the stored obligation.
+- (c) ≥20 concurrent resyncs: the read of the previous sent key and the write of the new pending key happen in one transaction; no two keys for the same content.
+- (d) Flag off = today's key, byte for byte.
+
 ## Dependencies
 None beyond main (#599 merged). Shares settings.py/FEATURE_GATES.md with #600 and l-l10-capture: merge serialized.
 
@@ -42,4 +50,4 @@ None beyond main (#599 merged). Shares settings.py/FEATURE_GATES.md with #600 an
 Squash by master on a ready line naming this spec.
 
 ## PR & status
-PR tbd; approved.
+PR #622 (open), head f32e00d73b9479cf376645b8afffc3d3af782159; Q1/Q2 answered by master as D24/D25 (remediation to the amended conditions and acceptance (a)–(d) in progress); audit pending (auditor session_013kCcgPggaaDBr5K8B1yYgF).

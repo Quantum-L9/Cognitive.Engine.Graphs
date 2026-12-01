@@ -89,3 +89,14 @@ Superseded: D3 by D6. D9's "batch-level" wording superseded by master decision 2
 - D22 automatic flag-gated promotion when a reviewed pack declares the key, captured values keep the enriched label.
 - D23 graphonly field on PropertySpec (`graphonly: bool = False`; domain-spec declaration, not a wire member; master 2026-12-01 09:4xZ; see lanes/l-l10-capture.md).
 - M11: operator requirement "EIE and CEG interoperability must be on by default" (see interop-default-on-2026-12-01.md, added by PR #609).
+
+## l-obl-key decisions (master 2026-12-01T16:40Z)
+
+```text
+D24 [2026-12-01T16:42:03Z] l-obl-key #622 Q1: obligation key derivation so a reverted findings set (A->B->A) never reuses an earlier key
+  Answer: A — reuse stored pending_key on byte-identical canonical outputs, else sha256(canonical bytes || previous SENT key)
+  Note: master CTO ANSWER 2026-12-01T16:40Z; condition 1 replaced: key is a pure function of (canonical outbound bytes, key of the last emission CEG SENT for that obligation); equal to stored pending bytes => stored pending key reused unchanged; else sha256(canonical bytes || previous sent key), empty previous key on first emission. Condition 2 stands. No wire change; D rejected. Acceptance (a)-(d) tests first.
+D25 [2026-12-01T16:42:05Z] l-obl-key #622 Q2: graph_inference_content_key_enabled default
+  Answer: ON — default True in this PR (spec, M11)
+  Note: master CTO ANSWER 2026-12-01T16:40Z; remove off-pinning test and 'awaits a cross-CTO decision' comment; FEATURE_GATES.md and .claude/rules/feature-flags.md state default True and that the first emission per obligation after deploy re-keys once (deploy note in ready line)
+```

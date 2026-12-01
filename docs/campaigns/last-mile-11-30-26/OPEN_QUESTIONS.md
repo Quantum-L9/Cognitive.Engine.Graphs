@@ -12,9 +12,11 @@ status: active
 
 - Viability V1–V3, V5, V6, V8–V12 (see viability-rule-2026-11-30.md) — operator via master.
 - L10 capture vs declared-only, storage form, ack reason, read route, bounds, promotion (l10-capture-2026-11-30.md) — operator.
-- obligation_key option A — waits on Gate and EIE dedup semantics (obligation-key-2026-11-30.md).
+- l-obl-key Q1 (key chaining so A->B->A never reuses a key) and Q2 (graph_inference_content_key_enabled default) — ANSWERED by master 2026-12-01T16:40Z as D24 and D25 (DECISIONS.md); not open. Gate and EIE dedup facts: lanes/l-obl-key.md.
 - L-GATE-CFG — needs Gate's key id for node `graph` and operator provisioning of the ed25519 private key; protected deploy files (l-gate-cfg-proposal.md).
-- L-EVAL-CI (deep-plan wiring of release_eval/release_benchmark) — not yet specified for dispatch.
+- L-EVAL-CI — SPECIFIED (lanes/l-eval-ci.md); dispatch by CTO ASSIGN after the spec merges. Its open questions:
+  - EC1: does l9-ci-core `docs/nightly-deep-consumer-contract.md` (the `ceg-deep/v1` deep contract, owned by l9-ci-core, not readable from this campaign's repository set) constrain the steps, runtime (90-minute job timeout) or artifact set of the `Deep plan` apply job? Owner: l9-ci-core via master.
+  - EC2: a measure-step setup failure (exit 2) fails the `Deep plan` job, and sonar.yml only consumes a `success` deep run, so an eval or benchmark setup failure would also withhold Sonar coverage for that SHA. Accept (Unknown is never PASS), or isolate the measure steps in a second job? Owner: CTO/master.
 - Semgrep 91 false positives — Core/SDK owner (semgrep-triage-2026-11-30.md).
 - Environment friction (reported to master for the governance CTO): campaign check-in line argument order; first-publication gate reads the repository from session cwd.
 - Finding — l9-ci-core: Dependabot PRs (#589, #590) fail Analyze (central Core) in checkout-external: job 141987731309 log line 26 'Secret source: Dependabot', line 375 L9_EXTERNAL_READ_TOKEN empty, line 379 403 cloning cryptoxdog/IB-Odoo_19. Owner: l9-ci-core; no CEG change; #589/#590 not merged.

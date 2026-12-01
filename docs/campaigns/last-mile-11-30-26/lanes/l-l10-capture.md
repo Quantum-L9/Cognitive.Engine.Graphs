@@ -32,7 +32,7 @@ After #604/#606/#607 merge.
 Squash by master on a ready line naming this spec.
 
 ## PR & status
-Not yet dispatched (GO after #604).
+Stack #616 → #617 → #618 → #614 (open, bottom-up; heads 616 b7e5a7e6c9ef67d3ecdffdbb626d987c22ebc2c4, 617 f84a1015ae2f9cb4de14c476355c06f4971f4c34, 618 b72e38b6b619a783ceb979f06de61785ea77b76e, 614 f3b8a1a6e70a2a60da1feeddba1821e86b6085b2). Audit pending (auditor session_013kCcgPggaaDBr5K8B1yYgF); the finding of prior audit PR #619 (D22 promotion drops the enriched label for an ungoverned declared key) is fixed on #616.
 
 ## Amendment (CONFIRMED, D23): graphonly declaration
 The graph-only marker is a domain-spec declaration, not a wire member; A2 unchanged.
