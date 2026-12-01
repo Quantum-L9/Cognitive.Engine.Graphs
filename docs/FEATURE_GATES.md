@@ -83,6 +83,7 @@ independently of the code default.
 | Graph Inference Feedback | `GRAPH_INFERENCE_FEEDBACK_ENABLED` (`graph_inference_feedback_enabled`) | `False` | unset | dormant; CEG → Gate → EIE `graph-inference-result` — see §13 |
 | Graph Inference Trigger | `GRAPH_INFERENCE_TRIGGER_ENABLED` (`graph_inference_trigger_enabled`) | `False` | unset | dormant; inference reads the node from the graph (not a caller `entity`), a committed node `sync` evaluates it, findings are recorded as `CegInferenceObligation` and delivered after the write; needs `graph_inference_feedback_enabled` and the tenant's `plugins.inference_rules` — see §13 |
 | Graph Inference Evidence Excludes Sync Version | `GRAPH_INFERENCE_EVIDENCE_EXCLUDES_SYNC_VERSION_ENABLED` (`graph_inference_evidence_excludes_sync_version_enabled`) | `True` | unset | active (correctness, A8 P22); `sync_version` / `sync_version_observed` / `sync_version_enriched` are left out of the obligation's `evidence_revision`, so an identical resync keeps it; off restores the previous digest — see §13 |
+| Graph Inference Content Key | `GRAPH_INFERENCE_CONTENT_KEY_ENABLED` (`graph_inference_content_key_enabled`) | `True` | unset | active (l-obl-key, D24, D25); the obligation's header `idempotency_key` reuses the stored pending key for byte-identical pending content, otherwise is sha256(canonical bytes sent \|\| previous sent key), and `provenance` drops the evidence revision; the first emission per obligation after deploy re-keys once; off: today's payload and key — see §13 |
 | Relationship Evidence Sync | `RELATIONSHIP_SYNC_ENABLED` (`relationship_sync_enabled`) | `True` | unset | active; `sync` to a `targetedge` endpoint writes typed evidence edges; requires Neo4j Enterprise 5.7+ — see §28 |
 | Declared Temporal Value Types | `SYNC_TEMPORAL_NATIVE_VALUES_ENABLED` (`sync_temporal_native_values_enabled`), `EGRESS_VALUE_NORMALISATION_ENABLED` (`egress_value_normalisation_enabled`), `FRESHNESS_GATE_DECLARED_TEMPORAL_ENABLED` (`freshness_gate_declared_temporal_enabled`) | `True` | unset | active (hardening, D1); declared datetime/date/duration stored as native Neo4j temporals, timezone-naive datetimes refused at sync; egress temporals → ISO-8601, non-finite floats → `EgressValueError`; freshness on a date property compares against `date()` — see "Declared temporal value types" |
 | ISO 8601 Duration Grammar | `ISO8601_DURATION_STRICT_ENABLED` (`iso8601_duration_strict_enabled`) | `True` | unset | active (hardening, L1-duration); a declared duration accepts exactly ISO 8601 `P[nY][nM][nW][nD][T[nH][nM][nS]]`, with a fraction only on the last component; off restores the legacy regex — see "ISO 8601 duration grammar" |
@@ -1051,6 +1052,72 @@ P22 — an identical resync changes nothing — failed on Neo4j
 Turning it on changes the stored revision of any obligation written before:
 the next sync of each such entity re-evaluates it once and resends nothing whose
 findings were already accepted. Rollback: set it to `false`.
+
+### Content-derived obligation key (l-obl-key, `GRAPH_INFERENCE_CONTENT_KEY_ENABLED`, default on)
+
+Added 2026-12-01 (#591; decisions D23, D24, D25). The obligation key is the
+`graph-inference-result` packet header `idempotency_key` (`pending_key` →
+`emit_graph_inference_result` → SDK `TransportHeader`). It was bound to
+`evidence_revision`, so an obligation sent but not accepted (`pending`,
+`unconfirmed`, `partial`) whose evidence moved while its findings did not was
+re-sent under a new key; Gate (which dedups only on the header key) and EIE (whose
+intake key starts from it) could not recognise the duplicate. Witnessed on Neo4j
+(`tests/integration/test_obligation_key_content.py`): one content under 2 keys
+after a rename, under 36 keys across 20 concurrent resync rounds.
+
+- **On (default).** Each finding's `provenance` drops the evidence revision
+  (`ceg:graph:<label>:<id>/rules@<rule_revision[:16]>`) and findings are sent in a
+  defined order (rule, field, canonical bytes). The canonical bytes are the
+  canonical JSON (sorted keys, no insignificant whitespace, shortest round-trip
+  floats) of the action, the tenant, the entity and the exact payload sent, every
+  value and confidence included. The key, in precedence order (D24, D31):
+  1. the canonical bytes equal the obligation's stored pending output bytes: the
+     stored `pending_key`, unchanged (an identical resend, across an
+     evidence-revision change or a restart);
+  2. they equal the bytes of the last emission CEG sent
+     (`last_sent_outputs_digest`): `last_sent_key` (a pending emission that never
+     left CEG, e.g. Gate not configured, does not re-key a return to what was
+     sent);
+  3. otherwise `ceg:graph-inference:<tenant>:<label>:<id>:c<sha256[:32]>` over the
+     canonical bytes followed by `last_sent_key` (empty on the first emission; an
+     obligation written before `last_sent_key` existed chains its stored pending,
+     then accepted, key).
+
+  So a change in any value, rule, entity, tenant or confidence is a new key, and
+  so is a return to earlier content after a different send (A → B sent → A):
+  Gate caches a terminal success per key for `GATE_IDEMPOTENCY_TTL_SECONDS`
+  (86400) and EIE's intake is unique per key and fact for 7 days, so reusing A's
+  first key would leave EIE holding B. New stored fields on
+  `CegInferenceObligation` (none on the wire): `last_sent_key` and
+  `last_sent_outputs_digest` (sha256 of the canonical outputs), written by
+  `record_delivery` in the same statement that records the send, for every
+  delivery that may have left CEG (all but `blocked` and `skipped`), whether or
+  not it is still the active pending key; an evaluation never writes them.
+  `record_evaluations` applies a chained row only while the stored `pending_key`
+  and `last_sent_key` still equal what the key was derived from, so that read and
+  the write of the new pending key commit as one; a row that loses to a
+  concurrent delivery record is `superseded` and re-evaluated on the next sync,
+  as one that loses to a concurrent evaluation. Every key read comes from the
+  stored obligation, never process memory. `evidence_revision` stays on the
+  obligation for change detection and audit.
+- **Return to the accepted set (D27, D28).** When the findings return to the
+  accepted set while a later emission is outstanding (it may have reached EIE),
+  the decision is `emit`, under a new chained key, not `same_findings`; with
+  nothing outstanding it stays `same_findings`. Outstanding means
+  `last_sent_key` is set and differs from `accepted_key`, which survives an
+  intervening `no_findings` write (D28); an obligation written before
+  `last_sent_key` existed uses `pending_findings_digest` set and different from
+  the accepted digest (D27). Off: #599's `same_findings`.
+- **Delivery order.** Deliveries for one obligation are not ordered: an
+  in-flight older send can reach EIE after a newer one. The key chain does not
+  sequence sends; tracked in #624 (since #599).
+- **Deploy.** The first emission per obligation after deploy re-keys once.
+  The one-time re-key applies only to new emissions (changed content or no
+  stored pending key); an identical resend of a pre-deploy pending or
+  unconfirmed obligation keeps its stored key (D32: its stored bytes are
+  compared with the evidence revision dropped from `provenance`).
+- **Off.** Today's payload and key, byte for byte
+  (`tests/unit/test_obligation_key_content.py`). Rollback: set it to `false`.
 
 ---
 

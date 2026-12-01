@@ -251,7 +251,7 @@ async def test_changed_graph_fact_sends_one_cited_finding(flags, gate: FakeGate)
     assert (output["entity_id"], output["field"], output["value"]) == ("c1", "company_size_tier", "small")
     assert output["rule"] == "infer_company_size_tier"
     assert output["confidence"] >= 0.55
-    assert output["provenance"].startswith(f"ceg:graph:{LABEL}:c1@")
+    assert output["provenance"].startswith(f"ceg:graph:{LABEL}:c1/rules@")
     obligation = graph.obligations[(TENANT, LABEL, "c1")]
     assert packet["idempotency_key"] == obligation["pending_key"]
     assert obligation["status"] == "accepted"
@@ -560,11 +560,8 @@ async def test_superseded_pending_finding_is_retired_and_never_sent(flags, gate:
     gate.error = None
     await _sync([{"cave_id": "c1", "employee_count": 40}])  # back to "small": same as accepted
     obligation = graph.obligations[(TENANT, LABEL, "c1")]
-    assert (obligation["decision"], obligation["status"], obligation["pending_key"]) == (
-        "same_findings",
-        "accepted",
-        None,
-    )
+    assert (obligation["decision"], obligation["status"]) == ("emit", "accepted")  # D27: B was outstanding
+    assert obligation["pending_key"] not in (None, stale.pending_key)
     sent_before = len(gate.sent)
     assert await trigger.retry_pending(graph, spec, tenant=TENANT, label=LABEL, entity_id="c1") is None
     result = await trigger.deliver(graph, spec, tenant=TENANT, label=LABEL, pending=stale)
