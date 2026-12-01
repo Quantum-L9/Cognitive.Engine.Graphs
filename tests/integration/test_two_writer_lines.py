@@ -517,13 +517,41 @@ async def test_the_namespace_check_sees_only_admitted_rows(
 
 
 @pytest.mark.asyncio
-async def test_flag_off_keeps_todays_delete_and_ack(two_writer_deps: None, graph_driver: Any, monkeypatch) -> None:
-    """Today's statement: a keyed list replaces every keyed line, whoever wrote it.
+async def test_flag_off_refuses_the_enriched_row_and_keeps_todays_ack(
+    two_writer_deps: None, graph_driver: Any, monkeypatch
+) -> None:
+    """Contract flags off: the enriched writer is refused; the observed writer keeps today's statement.
 
-    Precedence stays off: with the flag off the marker is refused as on main.
+    With precedence and the writer-scoped delete off the two-writer contract is
+    not live, so ``sync_unlive_contract_refusal_enabled`` (default on, operator
+    decision M16) refuses EIE's row whole, before any write: its line C never
+    replaces A. Both Odoo rows are accepted with today's ack (no ``ack_schema``).
+    """
+    from engine.handlers import TwoWriterContractNotLiveError
+
+    monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", False)
+    monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", False)
+    result = await sync(odoo("off", 1, [line("A", OBSERVED, direction="in")]))
+    assert "ack_schema" not in result
+    assert set(await keyed(graph_driver, "off")) == {"A"}
+    with pytest.raises(TwoWriterContractNotLiveError, match="two_writer_contract_not_live: row 0"):
+        await sync(eie("off", 2, [line("C", ENRICHED, direction="out")]))
+    assert set(await keyed(graph_driver, "off")) == {"A"}
+    result = await sync(odoo("off", 3, [line("A", OBSERVED, direction="in")]))
+    assert "ack_schema" not in result
+    assert set(await keyed(graph_driver, "off")) == {"A"}
+
+
+@pytest.mark.asyncio
+async def test_flag_off_keeps_todays_delete_and_ack(two_writer_deps: None, graph_driver: Any, monkeypatch) -> None:
+    """Flag-off witness, today's statement: a keyed list replaces every keyed line, whoever wrote it.
+
+    Precedence stays off, and so does ``sync_unlive_contract_refusal_enabled``:
+    EIE's C replaces A, Odoo v3 brings A back.
     """
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", False)
     monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", False)
+    monkeypatch.setattr(settings, "sync_unlive_contract_refusal_enabled", False)
     await sync(odoo("off", 1, [line("A", OBSERVED, direction="in")]))
     await sync(eie("off", 2, [line("C", ENRICHED, direction="out")]))
     result = await sync(odoo("off", 3, [line("A", OBSERVED, direction="in")]))

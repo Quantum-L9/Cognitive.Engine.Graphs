@@ -197,7 +197,32 @@ async def test_a_pack_with_no_provenance_stays_last_write_wins_with_the_flag_on(
 
 
 @pytest.mark.asyncio
-async def test_precedence_off_keeps_last_write_wins(design_pack_deps, graph_driver) -> None:
+async def test_precedence_off_refuses_enriched_and_keeps_observed(design_pack_deps, graph_driver) -> None:
+    """Precedence off: the two-writer contract is not live, so an enriched row is refused whole.
+
+    ``sync_unlive_contract_refusal_enabled`` (default on, operator decision M16):
+    the enriched second sync raises ``TwoWriterContractNotLiveError`` before any
+    write, and the observed value and its provenance stay.
+    """
+    from engine.handlers import TwoWriterContractNotLiveError, handle_sync
+
+    assert settings.sync_provenance_precedence_enabled is False
+    assert settings.sync_unlive_contract_refusal_enabled is True
+    await _sync(_facility("f-8", tier="premium", tier_provenance="observed"))
+    with pytest.raises(TwoWriterContractNotLiveError, match="two_writer_contract_not_live: row 0"):
+        await handle_sync(
+            PLASTICOS,
+            {"entity_type": "facilities", "batch": [_facility("f-8", tier="economy", tier_provenance="enriched")]},
+        )
+    assert await _tier(graph_driver, "f-8") == ("premium", "observed")
+
+
+@pytest.mark.asyncio
+async def test_precedence_off_and_refusal_off_keeps_last_write_wins(
+    design_pack_deps, graph_driver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Flag-off witness: with the refusal off as well, today's last write wins."""
+    monkeypatch.setattr(settings, "sync_unlive_contract_refusal_enabled", False)
     assert settings.sync_provenance_precedence_enabled is False
     await _sync(_facility("f-8", tier="premium", tier_provenance="observed"))
     await _sync(_facility("f-8", tier="economy", tier_provenance="enriched"))
