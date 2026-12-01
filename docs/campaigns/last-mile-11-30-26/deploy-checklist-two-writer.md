@@ -79,6 +79,12 @@ Why each step is safe:
 - EIE's guard sends no shared field until CEG's ack carries `ack_schema` `"l9.ceg.sync-ack/v1"` (contract live), and it defers those fields durably.
 - CEG's default-ON refusal rejects any enriched-marked batch whole, before any write, while precedence is off.
 
+Window between the guard and EIE #455 (CEG running l-unlive-contract-refusal, EIE not yet on #455):
+- Only EIE #455 makes EIE's rows carry `line_provenance` / `X_provenance`. A pre-#455 EIE row has no enriched marker, so the guard does not refuse it: it is accepted exactly as today, last-write-wins (the known flags-off hazard, which option A closes by shipping #455 before the flags). No pre-#455 enrichment is refused in this window, and nothing is dropped.
+- The residual in this window is today's last-write-wins for unmarked EIE rows, not a refusal.
+- If a pre-L5-GUARD EIE did receive a failure packet, it classifies it RETRYABLE, retries up to 8 times (2 s doubling, capped at 300 s), then the intent is exhausted: noisy, but nothing is written.
+- Evidence: code-read by the EIE CTO (EIE main b74e799 / 717a1a08), not a runtime proof.
+
 Option B (CEG flags first): every enrichment EIE produces before it ships #455 is refused at CEG with `line_provenance_absent`. EIE marks that intent `failed_terminal` after ONE attempt and never re-drives it, so those enrichments are dropped and need a re-convergence run.
 
 Guard (lands with l-unlive-contract-refusal, PR #639; M16): with `SYNC_PROVENANCE_PRECEDENCE_ENABLED` off and `SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED` on (its default), EIE-enriched batches are refused whole, before any write, with `TwoWriterContractNotLiveError`, which the EIE carve-out treats as terminal for the tenant. Observed or unmarked Odoo rows are unaffected.
