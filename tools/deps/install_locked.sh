@@ -54,6 +54,12 @@ case "${1:-}" in
   *) echo "usage: $0 ci|full|runtime|tools|uv" >&2; exit 2 ;;
 esac
 
+# An environment uv created (uv venv, or uv sync replacing one) carries no pip;
+# a .venv left by an interrupted earlier setup is one. Restore pip from the
+# interpreter's own ensurepip so the hash-pinned uv bootstrap below can run.
+if ! "$PYTHON" -m pip --version >/dev/null 2>&1; then
+  "$PYTHON" -m ensurepip --default-pip >/dev/null
+fi
 # Keep --require-hashes on this command line. Scorecard's pin probe does not
 # follow a bash array, so a split `pip install "${args[@]}"` is an unpinned pipCommand.
 "$PYTHON" -m pip install --disable-pip-version-check --quiet --no-deps --require-hashes -r "$ROOT/tools/deps/uv-bootstrap.txt"
@@ -64,6 +70,58 @@ if [[ -z "${UV_PROJECT_ENVIRONMENT:-}" ]]; then
 fi
 export UV_PROJECT_ENVIRONMENT
 export UV_PYTHON_DOWNLOADS=never
+
+# uv sync removes and recreates a project virtual environment whose interpreter
+# does not satisfy requires-python, and with it the uv installed into it above,
+# so every later "$PYTHON" -m uv fails with "No module named uv" (a host whose
+# python3 is not the pinned minor, e.g. 3.13 against ">=3.12,<3.13"). When the
+# existing environment does not satisfy the pin, recreate it first with the
+# interpreter uv resolves from the project (the one uv sync would choose; with
+# --system so the wrong environment itself is not the answer), then put uv back
+# into it. An environment that satisfies the pin is left alone, and discovery
+# never runs for it. The check uses the specifier code pip vendors ("$PYTHON"
+# has pip above); if it cannot run, or the environment's interpreter cannot (a
+# rebuild interrupted earlier), the environment counts as not satisfying. pip
+# comes back from the new interpreter's own ensurepip, not a download.
+if [[ -f "$UV_PROJECT_ENVIRONMENT/pyvenv.cfg" ]]; then
+  have="$("$UV_PROJECT_ENVIRONMENT/bin/python" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null)" || have=unusable
+  satisfies='import sys, tomllib
+from pip._vendor.packaging.specifiers import SpecifierSet
+with open(sys.argv[1], "rb") as f:
+    spec = tomllib.load(f)["project"]["requires-python"]
+sys.exit(0 if sys.argv[2] in SpecifierSet(spec) else 1)'
+  if ! "$PYTHON" -c "$satisfies" "$ROOT/pyproject.toml" "$have" 2>/dev/null; then
+    pinned="$("$PYTHON" -m uv python find --project "$ROOT" --system)"
+    echo "install_locked: $UV_PROJECT_ENVIRONMENT runs Python $have, outside the project's requires-python: recreating it with $pinned" >&2
+    if [[ -e "$UV_PROJECT_ENVIRONMENT/.git" ]]; then
+      echo "install_locked: $UV_PROJECT_ENVIRONMENT is a checkout; refusing to rebuild it in place, recreate it by hand" >&2
+      exit 1
+    fi
+    # --allow-existing replaces the interpreter links in place and deletes nothing; the
+    # other files it writes (pyvenv.cfg, .gitignore, CACHEDIR.TAG, activation scripts)
+    # are moved aside first under a new unique name, so none is overwritten.
+    # Without pyvenv.cfg the environment's own interpreter no longer runs as that
+    # environment, so resolve the uv executable before anything moves.
+    uv_bin="$("$PYTHON" -c 'import sys, uv; sys.stdout.write(uv.find_uv_bin())')"
+    stamp="unusable-$(date +%Y%m%dT%H%M%S)-$$"
+    shopt -s nullglob
+    for f in "$UV_PROJECT_ENVIRONMENT/pyvenv.cfg" "$UV_PROJECT_ENVIRONMENT/.gitignore" \
+      "$UV_PROJECT_ENVIRONMENT/CACHEDIR.TAG" "$UV_PROJECT_ENVIRONMENT"/bin/activate* \
+      "$UV_PROJECT_ENVIRONMENT"/bin/{Activate.ps1,deactivate.bat,pydoc.bat}; do
+      case "${f##*/}" in *.unusable*) continue ;; *) ;; esac
+      if [[ -e "$f" || -L "$f" ]]; then
+        mv -n "$f" "$f.$stamp" && [[ ! -e "$f" && ! -L "$f" ]] \
+          || { echo "install_locked: cannot move $f aside" >&2; exit 1; }
+      fi
+    done
+    shopt -u nullglob
+    "$uv_bin" venv --allow-existing --python "$pinned" "$UV_PROJECT_ENVIRONMENT"
+    if ! "$PYTHON" -m uv --version >/dev/null 2>&1; then
+      "$PYTHON" -m ensurepip --default-pip >/dev/null
+      "$PYTHON" -m pip install --disable-pip-version-check --quiet --no-deps --require-hashes -r "$ROOT/tools/deps/uv-bootstrap.txt"
+    fi
+  fi
+fi
 
 # --inexact keeps what the target already holds (pip, uv itself, a runner's
 # own packages); --locked refuses a uv.lock that pyproject.toml has outgrown.
