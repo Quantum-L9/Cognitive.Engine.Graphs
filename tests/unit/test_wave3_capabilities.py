@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import base64
 import json
+import secrets
 import time
 from unittest.mock import MagicMock, patch
 
@@ -158,7 +159,7 @@ class TestTenantAuthEnforcement:
     def _settings(env: str):
         from engine.config.settings import Settings
 
-        return Settings(l9_env=env, neo4j_password="real-pass", api_secret_key="real-key")
+        return Settings(l9_env=env, neo4j_password=secrets.token_hex(16), api_secret_key="real-key")
 
     @staticmethod
     def _state(allowlist):
@@ -701,7 +702,7 @@ class TestWave3Settings:
         # Create a fresh settings instance with no env overrides
         s = Settings(
             _env_file=None,
-            neo4j_password="test-safe",
+            neo4j_password=secrets.token_hex(16),
             api_secret_key="test-safe",
         )
         assert s.tenant_auth_enabled is True
@@ -714,7 +715,7 @@ class TestWave3Settings:
 
         s = Settings(
             _env_file=None,
-            neo4j_password="test-safe",
+            neo4j_password=secrets.token_hex(16),
             api_secret_key="test-safe",
             tenant_auth_enabled=False,
             tenant_auth_bypass_key="super-secret",

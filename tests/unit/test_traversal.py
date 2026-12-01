@@ -18,6 +18,8 @@ Covers:
 
 from __future__ import annotations
 
+import secrets
+
 import pytest
 
 from engine.config.schema import DomainSpec, TraversalStepSpec
@@ -266,7 +268,7 @@ class TestParameterResolver:
         )
         resolver = ParameterResolver(spec)
         # W1-05: param_strict_mode defaults True; set False to test legacy swallow behavior
-        s = Settings(neo4j_password="test-pw", api_secret_key="test-key", param_strict_mode=False)
+        s = Settings(neo4j_password=secrets.token_hex(16), api_secret_key="test-key", param_strict_mode=False)
         with patch("engine.config.settings.settings", s):
             result = resolver.resolve_parameters({"x": 1})
         assert "bad" not in result  # failed silently, logged error

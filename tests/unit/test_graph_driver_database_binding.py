@@ -21,6 +21,7 @@ restores the "neo4j" fallback for a deployment that still has an unaudited calle
 
 from __future__ import annotations
 
+import secrets
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -33,7 +34,7 @@ pytestmark = pytest.mark.unit
 
 def _settings(*, strict: bool | None = None) -> Settings:
     overrides = {} if strict is None else {"strict_tenant_database": strict}
-    return Settings(neo4j_password="test-pw", api_secret_key="test-key", **overrides)
+    return Settings(neo4j_password=secrets.token_hex(16), api_secret_key="test-key", **overrides)
 
 
 @pytest.mark.finding("DB-STRICT-01")

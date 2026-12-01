@@ -8,6 +8,7 @@ and asserts the fix prevents it.
 from __future__ import annotations
 
 import re
+import secrets
 from pathlib import Path
 from unittest.mock import patch
 
@@ -123,7 +124,7 @@ class TestCEGAuth01TenantAllowlistFailsClosedInProd:
     def _settings(env: str, **overrides):
         from engine.config.settings import Settings
 
-        return Settings(l9_env=env, neo4j_password="real-pass", api_secret_key="real-key", **overrides)
+        return Settings(l9_env=env, neo4j_password=secrets.token_hex(16), api_secret_key="real-key", **overrides)
 
     def test_flag_off_restores_admit_in_prod(self):
         """TENANT_ALLOWLIST_REQUIRED_IN_PROD=false is the rollback: prod admits again."""

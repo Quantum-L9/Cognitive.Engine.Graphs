@@ -16,6 +16,7 @@ validated either.
 from __future__ import annotations
 
 import inspect
+import secrets
 from pathlib import Path
 
 import pytest
@@ -151,7 +152,7 @@ def test_operator_overrides_are_generic_and_default_off() -> None:
     """The only ways to serve a withheld pack are two generic settings, both off by default."""
     from engine.config.settings import Settings
 
-    defaults = Settings(neo4j_password="test-pw", api_secret_key="test-key")
+    defaults = Settings(neo4j_password=secrets.token_hex(16), api_secret_key="test-key")
     assert defaults.unvalidated_domain_packs_enabled is False
     assert defaults.dormant_domain_packs_enabled is False
     assert not hasattr(defaults, "idea_portfolio_enabled")
