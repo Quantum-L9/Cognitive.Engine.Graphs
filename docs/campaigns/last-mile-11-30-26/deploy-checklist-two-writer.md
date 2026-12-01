@@ -64,7 +64,7 @@ Merged as main 4b010654 (l-obl-key, D24-D32). `graph_inference_content_key_enabl
 ## What the operator sets, in order
 Each step is one environment variable on the CEG service. Names are the settings fields upper-cased with no prefix. "Refused at startup" means CEG does not start and logs the quoted text.
 
-Order: set the CEG two-writer flags and writer map BEFORE deploying an EIE build that carries EIE #455 (full-mode rows). A flags-off CEG accepts EIE's enriched rows last-write-wins (generator.py:399-426) and its keyed line delete has no provenance filter (generator.py:546-562), so EIE would overwrite Odoo's observed values and delete Odoo's lines.
+Order: follow "Deploy order (M16)" below, recommended option A (EIE #455 + L5-GUARD on a CEG already running l-unlive-contract-refusal, then the CEG flags and writer map, then Odoo). The alternative, option B (CEG flags and writer map before EIE #455), is also stated there with its cost: enrichments EIE produces before #455 are refused `line_provenance_absent`, marked `failed_terminal` after one attempt, and need a re-convergence run. Why EIE #455 must not reach a CEG without either guard: a flags-off CEG without l-unlive-contract-refusal accepts EIE's enriched rows last-write-wins (generator.py:399-426) and its keyed line delete has no provenance filter (generator.py:546-562), so EIE would overwrite Odoo's observed values and delete Odoo's lines.
 
 Deploy order (M16). Recommended order, not a deploy instruction; the operator executes deploys.
 
