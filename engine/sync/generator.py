@@ -32,6 +32,7 @@ from engine.config.schema import (
 )
 from engine.config.tenant_mapping import declared_ref_namespace
 from engine.sync.row_contract import (
+    ITEM_EXTENSIONS,
     ITEM_PROVENANCE,
     LINE_PROVENANCE,
     PROVENANCE_ENRICHED,
@@ -41,6 +42,9 @@ from engine.sync.row_contract import (
     SYNC_VERSION_BY_WRITER,
     ChildProjection,
     SyncRowContract,
+    confidence_companion,
+    extension_key,
+    extension_promotion_enabled,
     provenance_companion,
 )
 from engine.utils.security import sanitize_label
@@ -182,6 +186,84 @@ def _version_kept(incoming: str) -> tuple[str, str]:
     """``sync_version`` written from the row, never cleared by an absent or null one."""
     version = sanitize_label(SYNC_VERSION)
     return (version, f"coalesce({incoming}.{version}, n.{version})")
+
+
+def _confidence_entries(incoming: str, stored: str, names: frozenset[str]) -> list[tuple[str, str]]:
+    """L10 (A2 (b)): each governed value's ``X_confidence`` moves with it under the two-writer precedence.
+
+    Kept when the value is kept (null, or enriched over a non-null observed);
+    otherwise the incoming confidence, which is null for an observed row or an
+    enriched one that sent none.
+    """
+    entries: list[tuple[str, str]] = []
+    for name in sorted(names):
+        companion = sanitize_label(confidence_companion(name))
+        keep = _provenance_keep(incoming, stored, name, fill_null=True)
+        entries.append((companion, f"CASE WHEN {keep} THEN {stored}.{companion} ELSE {incoming}.{companion} END"))
+    return entries
+
+
+def _item_confidence_items(incoming: str, stored: str, names: frozenset[str]) -> list[str]:
+    """L10: ``SET`` items for a governed line value's confidence, read before the values move.
+
+    They precede the value items: a ``SET`` applies its items in order, so the
+    kept test still sees the stored value and the stored item provenance.
+    """
+    marker = sanitize_label(ITEM_PROVENANCE)
+    demoted = (
+        f"(coalesce({incoming}.{marker}, $provenance_enriched) = $provenance_enriched "
+        f"AND coalesce({stored}.{marker}, $provenance_observed) = $provenance_observed)"
+    )
+    items: list[str] = []
+    for name in sorted(names):
+        prop = sanitize_label(name)
+        companion = sanitize_label(confidence_companion(name))
+        kept = f"{incoming}.{prop} IS NULL OR ({demoted} AND {stored}.{prop} IS NOT NULL)"
+        items.append(
+            f"{stored}.{companion} = CASE WHEN {kept} THEN {stored}.{companion} "
+            f"ELSE {incoming}.{sanitize_label(ITEM_EXTENSIONS)}.conf.{companion} END"
+        )
+    return items
+
+
+def _promotion_clauses(variable: str, names: frozenset[str], governed: frozenset[str], indent: str = "") -> list[str]:
+    """L10 D22: copy a captured ``xenr_<p>`` into the declared ``p`` where it is null, then drop the copy.
+
+    The confidence (and, for a governed node value, the ``enriched`` label)
+    moves with a copied value; a non-null declared value is left as stored.
+    """
+    clauses: list[str] = []
+    for name in sorted(names):
+        prop = sanitize_label(name)
+        captured = sanitize_label(extension_key(name))
+        captured_confidence = sanitize_label(confidence_companion(extension_key(name)))
+        captured_provenance = sanitize_label(provenance_companion(extension_key(name)))
+        confidence = sanitize_label(confidence_companion(name))
+        items = [
+            (
+                f"{variable}.{confidence} = CASE WHEN {variable}.{prop} IS NULL "
+                f"THEN {variable}.{captured_confidence} ELSE {variable}.{confidence} END"
+            )
+        ]
+        if name in governed:
+            provenance = sanitize_label(provenance_companion(name))
+            items.append(
+                f"{variable}.{provenance} = CASE WHEN {variable}.{prop} IS NULL "
+                f"THEN $provenance_enriched ELSE {variable}.{provenance} END"
+            )
+        items.append(f"{variable}.{prop} = coalesce({variable}.{prop}, {variable}.{captured})")
+        clauses.extend(
+            [
+                f"{indent}FOREACH (promote IN CASE WHEN {variable}.{captured} IS NOT NULL THEN [1] ELSE [] END |",
+                f"{indent}  SET {', '.join(items)}",
+                (
+                    f"{indent}  REMOVE {variable}.{captured}, {variable}.{captured_provenance}, "
+                    f"{variable}.{captured_confidence}"
+                ),
+                f"{indent})",
+            ]
+        )
+    return clauses
 
 
 def _projection(variable: str, entries: list[tuple[str, str]]) -> str:
@@ -462,6 +544,9 @@ class SyncGenerator:
         observed_watermark = f"coalesce(n.{observed_version}, n.{version})"
         # The shared version stays as stored: each writer's sequence lives in its own property.
         entries = [*_provenance_entries("node_row", "n", governed, fill_null=True), (version, f"n.{version}")]
+        capture = contract.captures_extensions
+        if capture:
+            entries.extend(_confidence_entries("node_row", "n", governed & contract.confidence_targets))
         body = [
             "WITH n, row, row.node AS node_row",
             f"SET n += {_projection('node_row', entries)}, n._tenant = $tenant,",
@@ -474,6 +559,11 @@ class SyncGenerator:
                 f"THEN coalesce(node_row.{version}, n.{enriched_version}) ELSE n.{enriched_version} END"
             ),
         ]
+        if capture:
+            # A2 (a): an enriched row's captured keys (an observed row's map is empty).
+            body.append("SET n += row.ext")
+            if extension_promotion_enabled():
+                body.extend(_promotion_clauses("n", contract.confidence_targets, governed))
         body.extend(self._taxonomy_clauses(spec, contract, governed))
         keyed: list[tuple[ChildSyncSpec, ChildProjection]] = []
         for child, projection in zip(spec.childsync or [], contract.children, strict=True):
@@ -483,7 +573,7 @@ class SyncGenerator:
                 body.extend(self._declared_child_clauses(spec.path, child, projection))
         carried: list[str] = []
         for index, (child, projection) in enumerate(keyed):
-            body.extend(self._writer_scoped_line_clauses(spec.path, child, projection, index, carried))
+            body.extend(self._writer_scoped_line_clauses(spec.path, child, projection, index, carried, capture=capture))
             carried.extend(f"l{index}_{stat}" for stat in _LINE_STATS)
         totals = ", ".join(
             f"{' + '.join(f'sum(l{index}_{stat})' for index in range(len(keyed))) or 'sum(0)'} AS lines_{stat}"
@@ -519,14 +609,21 @@ class SyncGenerator:
                 f"  RETURN stale_write, stored_version, {stats}",
                 "}",
                 (
-                    f"RETURN row.node.{id_property} AS id, row.node.{version} AS incoming_version, "
-                    f"stale_write, stored_version, {stats}"
+                    f"RETURN {'row_index, ' if capture else ''}row.node.{id_property} AS id, "
+                    f"row.node.{version} AS incoming_version, stale_write, stored_version, {stats}"
                 ),
             ]
         )
 
     def _writer_scoped_line_clauses(
-        self, endpoint_path: str, child: ChildSyncSpec, projection: ChildProjection, index: int, carried: list[str]
+        self,
+        endpoint_path: str,
+        child: ChildSyncSpec,
+        projection: ChildProjection,
+        index: int,
+        carried: list[str],
+        *,
+        capture: bool = False,
     ) -> list[str]:
         """One keyed line block under the two-writer contract, returning its line counts as ``l<index>_*``."""
         child_label = sanitize_label(child.targetnode)
@@ -555,7 +652,11 @@ class SyncGenerator:
         write = "ON CREATE SET" if projection.static else "SET"
         names = [sanitize_label(name) for name in (child.edgeproperties or []) if name in projection.edge_keys]
         node_names = [name for name in names if name != child_id]
-        overrides = ", ".join(f"{name}: null" for name in node_names)
+        extensions = sanitize_label(ITEM_EXTENSIONS)
+        # L10: the item's extension submap is read by the Cypher, never stored on the child node.
+        overrides = ", ".join(
+            [*(f"{name}: null" for name in node_names), *([f"{extensions}: null"] if capture else [])]
+        )
         edge_entries = _item_provenance_entries("child_row", "rel", projection.governed_edge, two_writer=True)
         if not edge_entries:
             # No governed line value: the provenance still never moves from observed
@@ -563,8 +664,23 @@ class SyncGenerator:
             edge_entries = [(marker, _line_owner_kept("child_row", "rel"))]
         governed_edge_keys = {sanitize_label(key) for key, _ in edge_entries}
         rel_items = [f"rel.{name} = child_row.{name}" for name in names if name not in governed_edge_keys]
+        if capture:
+            rel_items.extend(
+                _item_confidence_items("child_row", "rel", projection.governed_edge & projection.confidence_edge)
+            )
         rel_items.extend(f"rel.{sanitize_label(key)} = {value}" for key, value in edge_entries)
         rel_set = ", ".join(rel_items)
+        line_extensions: list[str] = []
+        child_extensions: list[str] = []
+        if capture:
+            # A2: captured item keys and ungoverned edge confidences on the line edge.
+            line_extensions.append(f"      SET rel += child_row.{extensions}.rel")
+            if extension_promotion_enabled():
+                line_extensions.extend(
+                    _promotion_clauses("rel", projection.confidence_edge, frozenset(), indent="      ")
+                )
+            if not projection.static:
+                child_extensions.append(f"    SET c += child_row.{extensions}.node")
         lines_expr = f"coalesce(row.children.{child_field}, [])"
         keyed_lines = f"[line IN {lines_expr} WHERE line.{identity} IS NOT NULL AND line.{identity} <> '']"
         absent_line = f"child_row.{identity} IS NULL OR child_row.{identity} = ''"
@@ -603,6 +719,7 @@ class SyncGenerator:
             f"    {write} c += child_row{{.*, {overrides}}}, c._tenant = $tenant"
             if overrides
             else f"    {write} c += child_row, c._tenant = $tenant",
+            *child_extensions,
             f"    FOREACH (missing IN CASE WHEN {absent_line} THEN [1] ELSE [] END |",
             f"      MERGE {plain}",
             "    )",
@@ -610,6 +727,7 @@ class SyncGenerator:
             f"      MERGE {keyed}",
             f"      ON CREATE SET rel.{marker} = child_row.{marker}",
             f"      SET {rel_set}, rel._tenant = $tenant",
+            *line_extensions,
             "    )",
             "  )",
             "  WITH n, row, keyed_lines, removed_stale, retained_foreign, retained_legacy, unkeyed_skipped,",

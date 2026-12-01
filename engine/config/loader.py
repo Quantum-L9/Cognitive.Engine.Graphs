@@ -584,6 +584,7 @@ def admission_defects(spec: DomainSpec, *, complete: bool = False) -> list[str]:
                 defects.append(f"{gate.name}: parameter {param!r} is not an identifier — {cypher}")
     defects.extend(_plugin_defects(spec))
     defects.extend(_sync_shape_defects(spec))
+    defects.extend(_extension_declaration_defects(spec))
     if complete or settings.scoring_admission_check_enabled or settings.admission_checks_full_match:
         defects.extend(
             _scoring_defects(
@@ -640,6 +641,43 @@ def _sync_shape_defects(spec: DomainSpec) -> list[str]:
     defects = stored_shape_defects(spec)
     for endpoint in spec.sync.endpoints if spec.sync else []:
         defects.extend(endpoint_shape_defects(spec, endpoint))
+    return defects
+
+
+def _extension_declaration_defects(spec: DomainSpec) -> list[str]:
+    """L10 (FROZEN addendum A2): a pack may not declare an ``xenr_`` property.
+
+    ``xenr_<name>`` is where enriched extension capture stores an undeclared
+    key; declaring it would let an unreviewed captured value reach a gate,
+    score or traversal. A reviewed pack declares the key itself (``<name>``),
+    and promotion (D22) moves the captured value into it. Checked with
+    ``sync_enriched_extension_capture_enabled`` on; off, packs are admitted as before.
+    """
+    from engine.sync.row_contract import EXTENSION_PREFIX, extension_capture_enabled
+
+    if not extension_capture_enabled():
+        return []
+
+    def walk(owner: str, properties: list[Any], path: str = "") -> list[str]:
+        found: list[str] = []
+        for prop in properties or []:
+            name = f"{path}{prop.name}"
+            if str(prop.name).startswith(EXTENSION_PREFIX):
+                found.append(
+                    f"{owner} property {name!r}: {EXTENSION_PREFIX!r} is the captured-extension prefix; "
+                    "declare the key without it"
+                )
+            nested = list(prop.properties or [])
+            if prop.items is not None:
+                nested.extend(prop.items.properties or [])
+            found.extend(walk(owner, nested, f"{name}."))
+        return found
+
+    defects: list[str] = []
+    for node in spec.ontology.nodes:
+        defects.extend(walk(node.label, list(node.properties)))
+    for edge in spec.ontology.edges:
+        defects.extend(walk(edge.type, list(edge.properties or [])))
     return defects
 
 
