@@ -85,7 +85,7 @@ engine/feedback/graph_inference_trigger.py, engine/config/settings.py (the new f
 - Ordering across different obligations.
 
 ## Open questions
-None. O1 answered by D33, O2 by D30.
+O1 answered by D33, O2 by D30. Open (CTO, ../OPEN_QUESTIONS.md): confirm the narrowed guarantee for a paused sender past the lease (stated under "Does NOT guarantee"), or require fencing. The approval (D33) predates this limit.
 
 ## Dependencies
 After #622 merges (shared files). Approved by the master (D33). Tracking issue #624.
