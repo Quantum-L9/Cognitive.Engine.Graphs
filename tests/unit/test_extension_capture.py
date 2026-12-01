@@ -678,3 +678,95 @@ def test_the_proposal_declares_undeclared_keys_and_lists_pending_promotions(tmp_
     path.write_text(json.dumps({"captures": [{"kind": "node", "key": "Bad"}]}))
     assert main(["--report", "report.json", "--root", str(tmp_path)]) == 2
     assert yaml.safe_load(yaml.safe_dump(proposal)) == proposal
+
+
+# ── #616 review round (companion collision, explicit null, readers, taxonomy, report bound) ──
+
+
+def _with_node_props(spec: Any, *props: dict[str, Any]) -> Any:
+    return _pack_with(spec, lambda data: data["ontology"]["nodes"][0]["properties"].extend(props))
+
+
+def test_a_declared_property_named_like_a_companion_keeps_its_value(spec: Any, capture: None) -> None:
+    pack = _with_node_props(spec, {"name": "rating", "type": "float"}, {"name": "rating_confidence", "type": "string"})
+    found = SyncRowContract.from_spec(pack, endpoint(pack))
+    assert "rating" not in found.confidence_targets
+    rows, _ = found.project([eie("s", rating=1.0, rating_confidence="high")])
+    assert rows[0]["node"]["rating_confidence"] == "high"
+
+
+def test_an_explicit_null_clears_an_ungoverned_value_and_its_confidence(spec: Any, capture: None) -> None:
+    pack = _with_node_props(spec, {"name": "quality", "type": "float"})
+    found = SyncRowContract.from_spec(pack, endpoint(pack))
+    cleared, _ = found.project([eie("s", quality=None)])
+    assert "quality" in cleared[0]["node"]
+    assert cleared[0]["node"]["quality_confidence"] is None
+    omitted, _ = found.project([eie("s")])
+    assert "quality_confidence" not in omitted[0]["node"]
+    # A governed null never clears, so its confidence is left as stored.
+    governed, _ = found.project([eie("s", title=None)])
+    assert "title_confidence" not in governed[0]["node"]
+
+
+def _with_dimension(spec: Any, update: dict[str, Any]) -> Any:
+    return _pack_with(spec, lambda data: data["scoring"]["dimensions"][0].update(update))
+
+
+def test_a_parameter_named_queryprop_is_not_an_extension_read(spec: Any, capture: None) -> None:
+    from engine.config.loader import admission_defects
+
+    priced = _with_dimension(spec, {"computation": "pricealignment", "queryprop": "xenr_target"})
+    assert not any("reads an 'xenr_' property" in d for d in admission_defects(priced))
+    rated = _with_dimension(spec, {"computation": "weightedrate", "queryprop": "xenr_target"})
+    assert any("reads an 'xenr_' property" in d for d in admission_defects(rated))
+
+
+def test_a_whole_entity_read_is_withheld_with_capture_on(spec: Any, capture: None) -> None:
+    from engine.config.loader import admission_defects
+
+    whole = _with_dimension(spec, {"computation": "customcypher", "expression": "size(keys(candidate)) / 100.0"})
+    assert any("keys() / properties()" in d for d in admission_defects(whole))
+    named = _with_dimension(spec, {"computation": "customcypher", "expression": "candidate.capacity / 100.0"})
+    assert not any("keys() / properties()" in d for d in admission_defects(named))
+
+
+def test_a_promotable_taxonomy_field_links_the_stored_value(
+    spec: Any, capture: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.sync.generator import SyncGenerator
+
+    def add(data: dict[str, Any]) -> None:
+        data["ontology"]["nodes"][0]["properties"].append({"name": "kind_code", "type": "string"})
+        data["sync"]["endpoints"][0]["taxonomyedges"] = [
+            {"field": "kind_code", "targetlabel": "Kind", "targetid": "code", "edgetype": "OF_KIND"}
+        ]
+
+    pack = _pack_with(spec, add)
+    promoted = SyncGenerator(pack).generate_sync_query(endpoint(pack), [])
+    assert "n.kind_code" in promoted.split("OF_KIND")[0].rsplit("OPTIONAL MATCH", 1)[1]
+    monkeypatch.setattr(settings, "sync_extension_promotion_enabled", False)
+    plain = SyncGenerator(pack).generate_sync_query(endpoint(pack), [])
+    assert "row.node.kind_code" in plain
+
+
+def test_the_extensions_report_bounds_its_keys_per_scope() -> None:
+    import asyncio
+
+    from engine import handlers
+
+    class Driver:
+        def __init__(self) -> None:
+            self.queries = 0
+
+        async def execute_query(self, cypher: str, parameters: dict[str, Any], database: str) -> list[dict[str, Any]]:
+            self.queries += 1
+            if "count(*)" in cypher:
+                assert parameters["max_keys"] == handlers._EXTENSION_REPORT_MAX_KEYS + 1
+                return [{"key": f"xenr_k{i:03d}", "count": 1} for i in range(parameters["max_keys"])]
+            return [{"value": "v"}]
+
+    driver = Driver()
+    found, truncated = asyncio.run(handlers._extension_keys(driver, "db", "(n:Site)", "n"))  # type: ignore[arg-type]
+    assert truncated is True
+    assert len(found) == handlers._EXTENSION_REPORT_MAX_KEYS
+    assert driver.queries == 1 + handlers._EXTENSION_REPORT_MAX_KEYS

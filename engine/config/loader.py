@@ -685,8 +685,17 @@ def _extension_declaration_defects(spec: DomainSpec) -> list[str]:
     if spec.traversal is not None:
         readers.append(("traversal", spec.traversal))
     for owner, model in readers:
-        if _reads_extension(model.model_dump(mode="json"), EXTENSION_PREFIX):
+        dumped = model.model_dump(mode="json")
+        if owner.startswith("scoring dimension ") and dumped.get("computation") != "weightedrate":
+            # Only weightedrate reads queryprop from the candidate; elsewhere it is a $parameter.
+            dumped = {key: value for key, value in dumped.items() if not key.startswith("queryprop")}
+        if _reads_extension(dumped, EXTENSION_PREFIX):
             defects.append(f"{owner}: reads an {EXTENSION_PREFIX!r} property; captured extensions are never scored")
+        if _reads_whole_entity(dumped):
+            defects.append(
+                f"{owner}: reads every property of an entity (keys() / properties()), which would include "
+                f"captured {EXTENSION_PREFIX!r} properties; read declared properties by name"
+            )
     return defects
 
 
@@ -697,10 +706,22 @@ def _extension_declaration_defects(spec: DomainSpec) -> list[str]:
 # with no nested quantifier, so its cost is linear in the fragment.
 _EXTENSION_READ = re.compile(r"\.\s*`?xenr_|\[\s*['\"]\s*xenr_|[{,]\s*`?xenr_\w*`?\s*:")
 
+# A Cypher fragment reading every property of an entity: it would include captures.
+_WHOLE_ENTITY_READ = re.compile(r"\b(?:keys|properties)\s*\(", re.IGNORECASE)
+
 # Fields that name nothing the graph stores: a gate called ``xenr_audit`` reads no property.
 _NON_READING_KEYS = frozenset({"name", "description", "alias", "weightkey"})
 # Spec fields whose text is spliced into Cypher (engine/config/schema.py).
 _CYPHER_FRAGMENT_KEYS = frozenset({"pattern", "condition", "cypheroverride", "strictwhen", "expression"})
+
+
+def _reads_whole_entity(value: Any, key: str = "") -> bool:
+    """Whether a Cypher fragment field reads all of an entity's properties (``keys(n)``, ``properties(n)``)."""
+    if isinstance(value, dict):
+        return any(_reads_whole_entity(item, str(name)) for name, item in value.items())
+    if isinstance(value, list):
+        return any(_reads_whole_entity(item, key) for item in value)
+    return isinstance(value, str) and key in _CYPHER_FRAGMENT_KEYS and _WHOLE_ENTITY_READ.search(value) is not None
 
 
 def _reads_extension(value: Any, prefix: str, key: str = "") -> bool:
