@@ -11,7 +11,8 @@ status: active
 
 Lane l-obl-key on Neo4j: the graph-inference obligation's idempotency key (what
 CEG sends as the packet header ``idempotency_key``) follows the content CEG
-sends, not the evidence revision.
+sends, not the evidence revision, with ``graph_inference_content_key_enabled``
+on (default off; the last test pins that off keeps today's revision-bound key).
 
 Gate caches a terminal success per (tenant, action, idempotency_key) and answers
 a same-key packet from that cache; EIE keys intake on the header key plus the
@@ -106,6 +107,7 @@ def gate(monkeypatch: pytest.MonkeyPatch) -> RecordingGate:
     fake = RecordingGate()
     monkeypatch.setattr(settings, "graph_inference_feedback_enabled", True)
     monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
+    monkeypatch.setattr(settings, "graph_inference_content_key_enabled", True)
     monkeypatch.setenv("GATE_URL", "http://gate.test")
     monkeypatch.setattr("engine.gate_egress.get_gate_client", lambda: fake)
     return fake
@@ -225,3 +227,18 @@ async def test_concurrent_resyncs_send_one_key_per_content(
         await trigger.drain_inflight()
         assert len(await _obligations(graph_driver, "k-4")) == 1, f"round {round_no}"
     assert len(set(gate.keys())) == 1, f"one content sent under {len(set(gate.keys()))} keys"
+
+
+@pytest.mark.asyncio
+async def test_flag_off_keeps_the_revision_bound_key(
+    neo4j_pack: Any, gate: RecordingGate, graph_driver: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Off restores today's behaviour: the same findings re-sent after a revision bump take a new key."""
+    monkeypatch.setattr(settings, "graph_inference_content_key_enabled", False)
+    await neo4j_pack([GEO])
+    gate.refuse = True
+    await _settled_sync(_row("k-5"))
+    await _settled_sync(_row("k-5", name="Plant k-5 renamed"))
+    first, second = gate.keys()
+    assert first != second
+    assert all("@" in o["provenance"] for s in gate.sent for o in s["payload"]["inference_outputs"])

@@ -228,6 +228,40 @@ def obligation_key(tenant: str, entity_ref: str, evaluation: Evaluation) -> str:
     return f"ceg:graph-inference:{tenant}:{entity_ref}:{digest[:24]}"
 
 
+def _canonical_json(value: Any) -> str:
+    """Canonical JSON: sorted keys, no insignificant whitespace, Python's shortest round-trip floats."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False, default=str)
+
+
+def canonical_outputs(outputs: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The outbound findings in their defined order: by rule, field, then the finding's canonical bytes."""
+    return sorted(
+        (dict(o) for o in outputs),
+        key=lambda o: (str(o.get("rule")), str(o.get("field")), _canonical_json(o)),
+    )
+
+
+def content_key(tenant: str, entity_ref: str, outputs: Sequence[Mapping[str, Any]]) -> str:
+    """Idempotency key over the canonical bytes CEG sends (l-obl-key, ``graph_inference_content_key_enabled``).
+
+    The preimage is the action, the tenant, the entity and the exact ``payload`` sent, so the key is
+    stable while those bytes are, and changes with any value, rule, entity, tenant or confidence.
+    ``outputs`` must already be in ``canonical_outputs`` order (the order they are sent in).
+    """
+    from engine.gate_egress import GRAPH_INFERENCE_ACTION
+
+    preimage = _canonical_json(
+        {
+            "action": GRAPH_INFERENCE_ACTION,
+            "tenant": tenant,
+            "entity": entity_ref,
+            "payload": {"inference_outputs": list(outputs)},
+        }
+    )
+    digest = hashlib.sha256(preimage.encode("utf-8")).hexdigest()
+    return f"ceg:graph-inference:{tenant}:{entity_ref}:c{digest[:32]}"
+
+
 def decide(prior: Mapping[str, Any] | None, evaluation: Evaluation) -> str:
     """Whether this evaluation is new consequential work."""
     if (
@@ -439,13 +473,21 @@ def _evaluation_row(
     }
     if decision != DECISION_EMIT:
         return row, None
+    entity_ref = f"{ref_prefix}:{entity_id}"
+    content_keyed = settings.graph_inference_content_key_enabled
     provenance = (
-        f"ceg:graph:{ref_prefix}:{entity_id}@{evaluation.evidence_revision[:16]}/rules@{evaluation.rule_revision[:16]}"
+        f"ceg:graph:{entity_ref}/rules@{evaluation.rule_revision[:16]}"
+        if content_keyed
+        else f"ceg:graph:{entity_ref}@{evaluation.evidence_revision[:16]}/rules@{evaluation.rule_revision[:16]}"
     )
     outputs = [
         {**output, "provenance": provenance} for output in build_inference_outputs(entity_id, evaluation.findings)
     ]
-    key = obligation_key(tenant, f"{ref_prefix}:{entity_id}", evaluation)
+    if content_keyed:
+        outputs = canonical_outputs(outputs)
+        key = content_key(tenant, entity_ref, outputs)
+    else:
+        key = obligation_key(tenant, entity_ref, evaluation)
     row["pending_key"] = key
     row["outputs_json"] = json.dumps(outputs, sort_keys=True, default=str)
     return row, PendingDelivery(entity_id=entity_id, pending_key=key, outputs=outputs)
