@@ -35,13 +35,14 @@ import importlib
 import logging
 import math
 import os
+import re
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -274,9 +275,106 @@ def _raise_for_status_hint(hint: dict[str, Any]) -> None:
     raise HTTPException(status_code=status, detail=detail, headers=headers)
 
 
-async def _execute_route(request: ExecuteRequest, hook: LifecycleHook) -> ExecuteResponse | JSONResponse:
-    """Execute handler body — delegates to the lifecycle hook."""
-    trace_id = request.trace_id or f"trace_{uuid.uuid4().hex[:12]}"
+# W3C trace context: version-traceid-parentid-flags, lowercase hex. Version ff
+# and an all-zero trace-id or parent-id are invalid. Version 00 is exactly these
+# four fields; a higher version may append "-"-prefixed fields, which are ignored.
+_TRACEPARENT = re.compile(
+    r"^(?P<version>[0-9a-f]{2})-(?P<trace_id>[0-9a-f]{32})-(?P<parent_id>[0-9a-f]{16})-[0-9a-f]{2}"
+    r"(?P<extension>-.*)?$"
+)
+
+
+def _caller_trace_id(headers: Mapping[str, str]) -> str | None:
+    """The caller's correlation from X-Trace-ID, else the traceparent trace-id."""
+    explicit = headers.get("x-trace-id", "").strip()
+    if explicit:
+        return explicit
+    match = _TRACEPARENT.match(headers.get("traceparent", "").strip())
+    if (
+        match
+        and match["version"] != "ff"
+        and not (match["version"] == "00" and match["extension"])
+        and match["trace_id"] != "0" * 32
+        and match["parent_id"] != "0" * 16
+    ):
+        return match["trace_id"]
+    return None
+
+
+def _resolve_trace_id(request: ExecuteRequest, headers: Mapping[str, str] | None) -> str:
+    """The request's single root trace (CEG #441).
+
+    ``trace_root_continuity_enabled``: the body ``trace_id``, else the caller's
+    header correlation, else an engine-assigned root that is logged and returned
+    in ``X-Trace-ID``. Off restores the body-or-uuid4 behaviour.
+    """
+    if request.trace_id:
+        return request.trace_id
+    from engine.config.settings import settings as engine_settings
+
+    if engine_settings.trace_root_continuity_enabled:
+        caller = _caller_trace_id(headers or {})
+        if caller:
+            return caller
+        assigned = f"trace_{uuid.uuid4().hex[:12]}"
+        logger.info("No caller trace correlation on /v1/execute; engine-assigned root %s", assigned)
+        return assigned
+    return f"trace_{uuid.uuid4().hex[:12]}"
+
+
+# Bound on an echoed X-Trace-ID: a W3C trace-id is 32 hex digits and an
+# engine-assigned root 18 characters; a longer body trace could push the
+# response past a proxy or client header budget after the action has run.
+_MAX_ECHOED_TRACE_LEN = 256
+
+
+def _header_safe(value: str) -> bool:
+    """True when ``value`` can be sent verbatim as an HTTP header value.
+
+    Printable ASCII only, with no leading or trailing whitespace: a body
+    ``trace_id`` is caller text, and a non-Latin-1 or control character would
+    fail response encoding or split the header, while h11 refuses a field value
+    with surrounding whitespace at serialization, after the action has run.
+    Longer than ``_MAX_ECHOED_TRACE_LEN`` is not echoed either.
+    """
+    return len(value) <= _MAX_ECHOED_TRACE_LEN and value == value.strip() and all(" " <= ch <= "~" for ch in value)
+
+
+async def _execute_route(
+    request: ExecuteRequest,
+    hook: LifecycleHook,
+    headers: Mapping[str, str] | None = None,
+    response: Response | None = None,
+    http_request: Request | None = None,
+) -> ExecuteResponse | JSONResponse:
+    """Execute handler body — delegates to the lifecycle hook.
+
+    ``http_request`` enforces the token tenant (W3-01) inside the trace-echo
+    boundary, still before the engine runs, so a 403 names the root too.
+    """
+    from engine.config.settings import settings as engine_settings
+
+    trace_id = _resolve_trace_id(request, headers)
+    # A trace that cannot be a header value still reaches the hook unchanged;
+    # it is only not echoed (the caller supplied it in the body).
+    echo_trace = response is not None and engine_settings.trace_root_continuity_enabled and _header_safe(trace_id)
+    if response is not None and echo_trace:
+        response.headers["X-Trace-ID"] = trace_id
+    try:
+        if http_request is not None:
+            _enforce_token_tenant(request.tenant, http_request)
+        return await _execute_under_trace(request, hook, trace_id)
+    except HTTPException as exc:
+        # The error response is built from the exception, not from `response`.
+        if echo_trace:
+            exc.headers = {**(exc.headers or {}), "X-Trace-ID": trace_id}
+        raise
+
+
+async def _execute_under_trace(
+    request: ExecuteRequest, hook: LifecycleHook, trace_id: str
+) -> ExecuteResponse | JSONResponse:
+    """Run the action on the lifecycle hook and map its result to HTTP."""
     try:
         result = await hook.execute(
             action=request.action,
@@ -424,6 +522,8 @@ def create_app(
             allow_credentials=False,
             allow_methods=["POST", "GET"],
             allow_headers=["*"],
+            # CEG #441: let browser callers read the trace the request ran under.
+            expose_headers=["X-Trace-ID"],
         )
 
     # --- POST /v1/execute  (single ingress) ---------------------------------
@@ -440,7 +540,9 @@ def create_app(
             503: {"description": "Circuit breaker open (Retry-After header)"},
         },
     )
-    async def execute(request: ExecuteRequest, http_request: Request) -> ExecuteResponse | JSONResponse:
+    async def execute(
+        request: ExecuteRequest, http_request: Request, response: Response
+    ) -> ExecuteResponse | JSONResponse:
         """
         Universal action endpoint — single ingress for every engine action.
 
@@ -457,8 +559,7 @@ def create_app(
         RU-083 (LEGACY_CHASSIS_STATUS_MAPPING_ENABLED): the status comes from
         execute_action's hint; off restores the keyword mapping.
         """
-        _enforce_token_tenant(request.tenant, http_request)
-        return await _execute_route(request, hook)
+        return await _execute_route(request, hook, http_request.headers, response, http_request)
 
     # --- GET /v1/health  (unauthenticated) ----------------------------------
 

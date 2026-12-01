@@ -17,7 +17,9 @@ effect that chassis/actions.py performs on the legacy path.
 The audited request is the ingress TransportPacket the SDK hands the handler,
 never a reconstruction: Gate owns its packet_id, trace_id, correlation_id and
 lineage root, and the audited response derives from it (CEG-FIX-002).
-``ingress_packet_audit_enabled=False`` restores the reconstructed request.
+``ingress_packet_audit_enabled=False`` restores the reconstructed request;
+with ``trace_root_continuity_enabled`` (CEG #441) that reconstruction carries
+the inbound packet's trace_id instead of a fresh uuid4 root.
 """
 
 from __future__ import annotations
@@ -122,6 +124,28 @@ def _with_packet_audit(
 
         wrapped.__name__ = f"{action}_with_packet_audit"
         return wrapped
+
+    if settings.trace_root_continuity_enabled:
+
+        async def continued(tenant: str, payload: dict[str, Any], packet: TransportPacket) -> dict[str, Any]:
+            # Still a reconstruction, but on the inbound trace: CEG never
+            # starts a second root (CEG #441). A packet with no trace has no
+            # root to continue; the one assigned here is logged, not silent.
+            trace_id = packet.header.trace_id
+            if not trace_id:
+                trace_id = str(uuid.uuid4())
+                logger.warning("Inbound %s packet carries no trace_id; engine-assigned root %s", action, trace_id)
+            request_packet = inflate_ingress(
+                action=action,
+                payload=payload,
+                tenant=tenant,
+                trace_id=trace_id,
+                source_node="gate",
+            )
+            return await audited(tenant, payload, request_packet)
+
+        continued.__name__ = f"{action}_with_packet_audit"
+        return continued
 
     async def reconstructed(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         request_packet = inflate_ingress(
