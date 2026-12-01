@@ -34,7 +34,7 @@ Confirmed by the Gate CTO via the CEG CTO (Gate main de90aab). Production presen
 
 So `SYNC_WRITER_NODE_PROVENANCE={"odoo-plasticos-sync":"observed","enrichment-engine":"enriched"}` (the same ids as tests/integration/test_two_writer_lines.py:52-53).
 
-Cross-check: each node in the Gate key table above (the `original_source_node` Gate presents for that key) must equal a key of CEG's `SYNC_WRITER_NODE_PROVENANCE`; a node with no key in the map has every row refused `writer_node_unmapped`. Do not compare against the keys of `L9_KEY_ALLOWED_ACTIONS_JSON`: that policy is keyed by Gate key id (e.g. `odoo-k1`, tests/e2e/constellation_odoo/FINAL_ODOO_E2E_REPORT.md:177), not by node id.
+Cross-check: each node in the Gate key table above whose key is allowed the `sync` action (the `original_source_node` Gate presents for that key; today `odoo-plasticos-sync` and `enrichment-engine`, not `odoo`) must equal a key of CEG's `SYNC_WRITER_NODE_PROVENANCE`; such a node with no key in the map has every row refused `writer_node_unmapped`. Do not compare against the keys of `L9_KEY_ALLOWED_ACTIONS_JSON`: that policy is keyed by Gate key id (e.g. `odoo-k1`, tests/e2e/constellation_odoo/FINAL_ODOO_E2E_REPORT.md:177), not by node id.
 
 ## Keep at default `true`
 Turning any of these off while (2) is on refuses startup with `sync_writer_scoped_line_delete_enabled requires <names>` (`WRITER_SCOPED_LINE_DELETE_REQUIRES`, settings.py:27-35; validator settings.py:1265-1273):
