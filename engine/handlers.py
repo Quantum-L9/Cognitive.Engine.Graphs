@@ -3178,6 +3178,7 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
     """
     import asyncio as _schema_asyncio
     import random as _schema_random
+    import time as _schema_time
 
     from neo4j.exceptions import TransientError as _SchemaTransientError
 
@@ -3192,15 +3193,25 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
 
     def breaker_refusal() -> str | None:
         # Every statement init_schema sends (DDL and the edition probe) passes
-        # this check: it never extends an existing failure streak to
-        # neo4j_circuit_threshold. A statement from a clean streak is ordinary
-        # traffic; with a threshold of 1 the breaker is configured to open on
-        # any single counted failure, schema DDL included.
+        # this check. While the breaker is CLOSED it never extends an existing
+        # failure streak to neo4j_circuit_threshold; a statement from a clean
+        # streak is ordinary traffic (with a threshold of 1 that statement can
+        # open the breaker, as configured). While it is OPEN within its recovery
+        # window nothing is sent. Once the window has passed, or while it is
+        # HALF_OPEN, the statement goes to CircuitBreaker.call(), which admits it
+        # as the recovery probe under its own half-open limit.
         if breaker is None:
             return None
+        from engine.graph.circuit_breaker import BreakerState as _SchemaBreakerState
+
+        if breaker.state == _SchemaBreakerState.HALF_OPEN:
+            return None
+        metrics = breaker.get_metrics()
         if breaker.is_open:
+            if _schema_time.monotonic() - metrics.last_state_change_time >= breaker.recovery_timeout:
+                return None
             return "schema DDL not sent: Neo4j circuit breaker is open"
-        streak = breaker.get_metrics().consecutive_failures
+        streak = metrics.consecutive_failures
         if streak > 0 and streak + 1 >= breaker.failure_threshold:
             return (
                 f"schema DDL not sent: Neo4j circuit breaker at {streak}/{breaker.failure_threshold} "
@@ -3211,12 +3222,10 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
     async def ensure(cypher: str) -> None:
         # Concurrent schema DDL from engines booting at once deadlocks in Neo4j
         # (Neo.TransientError.Transaction.DeadlockDetected); IF NOT EXISTS makes a
-        # retry safe. Schema DDL honors the process-wide Neo4j breaker and never
-        # opens it: before every attempt it reads the breaker's live failure
-        # streak, and when one more counted failure would reach
-        # neo4j_circuit_threshold it does not send the statement (the streak
-        # carries across statements, so a retry budget per statement alone is
-        # not enough). The refusal is an ordinary failure of that statement.
+        # retry safe. Schema DDL honors the process-wide Neo4j breaker through
+        # breaker_refusal (the streak carries across statements, so a retry
+        # budget per statement alone is not enough). A refusal is an ordinary
+        # failure of that statement.
         # Retries run only under strict (boot), which initialises domains one
         # after another before the engine serves, so no other schema DDL in
         # this process can overlap it and race the breaker check. Best-effort

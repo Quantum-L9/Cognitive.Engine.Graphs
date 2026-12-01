@@ -454,3 +454,14 @@ async def test_threshold_one_opens_on_the_first_counted_failure_as_configured(
     ddl = _ddl(driver)
     assert ddl == ["CREATE CONSTRAINT IF NOT EXISTS FOR (n:Station) REQUIRE n.station_id IS NOT NULL"]
     assert "Station.title IS NOT NULL" in str(info.value)
+
+
+@pytest.mark.asyncio
+async def test_schema_ddl_is_the_recovery_probe_once_the_open_window_passes() -> None:
+    """CodeRabbit on #603: an OPEN breaker past recovery_timeout admits schema DDL as its HALF_OPEN probe."""
+    driver = BreakerDriver()
+    await _seed_streak(driver, settings.neo4j_circuit_threshold)
+    assert driver.circuit_breaker.is_open
+    driver.circuit_breaker.recovery_timeout = 0.0  # the window has passed
+    assert await _init_schema(driver, _spec(), strict=True) == 3  # type: ignore[arg-type]
+    assert driver.circuit_breaker.is_closed

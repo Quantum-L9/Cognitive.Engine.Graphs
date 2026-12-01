@@ -1115,10 +1115,12 @@ handler dependencies are wired and before Gate registration.
   process-wide Neo4j breaker to `NEO4J_CIRCUIT_THRESHOLD`. Before every
   statement, including the edition probe, it reads the breaker's streak, which
   carries across statements and domains. When one more counted failure would
-  reach the threshold, or the breaker is open, the statement is not sent and
-  fails as `schema DDL not sent: …`. A statement from a clean streak is
-  ordinary traffic: with `NEO4J_CIRCUIT_THRESHOLD=1` the breaker is configured
-  to open on any single counted failure, schema DDL included.
+  reach the threshold, or the breaker is open within its recovery window, the
+  statement is not sent and fails as `schema DDL not sent: …`. Once the
+  window has passed, the next schema statement goes to the breaker as its
+  recovery probe. A statement from a clean streak is ordinary traffic: with
+  `NEO4J_CIRCUIT_THRESHOLD=1` the breaker is configured to open on any single
+  counted failure, schema DDL included.
 - **Required properties.** Each `required: true` ontology property gets a
   property-existence constraint (`REQUIRE n.<prop> IS NOT NULL`) where the
   server enforces one: Neo4j Enterprise. On Community Edition, which has no
