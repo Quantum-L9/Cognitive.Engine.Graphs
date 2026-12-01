@@ -141,7 +141,12 @@ def test_benchmark_and_evaluation_run_in_measure_mode(measure: dict[str, Any]) -
     bench = _step(measure, "Release benchmark (measure mode)")
     evaluate = _step(measure, "Release evaluation (measure mode)")
     assert bench["run"].strip().splitlines()[-1] == "make bench"
-    assert 'export NEO4J_PASSWORD="${NEO4J_TEST_PASSWORD}"' in bench["run"]
+    # The runner's password variable is exported from the job's NEO4J_TEST_* value, never a literal.
+    exports = dict(
+        line.removeprefix("export ").split("=", 1) for line in bench["run"].splitlines() if line.startswith("export ")
+    )
+    assert set(exports) == {"NEO4J_PASSWORD"}
+    assert set(exports.values()) == {'"${NEO4J_TEST_PASSWORD}"'}
     assert evaluate["run"].strip() == "make eval"
     for step in (bench, evaluate):
         assert "--thresholds" not in step["run"]
