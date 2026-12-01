@@ -11,7 +11,7 @@ status: active
 
 SI-26: counterfactual scenarios report co-occurrence support, not causal confidence.
 
-``counterfactual_support_semantics_enabled`` (default off). Off, scenarios and
+``counterfactual_support_semantics_enabled`` (default on since 2026-11-24). Off, scenarios and
 the stored Cypher are the legacy ones. On, the frequency is ``support`` (with
 its count, pool size and basis), ``claim`` is ``co_occurrence``, the outcome is
 ``untested`` and no ``confidence`` is written.
@@ -82,8 +82,9 @@ def _strip_ids(scenarios: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 class TestFlagOffIsLegacy:
-    def test_default_is_off(self) -> None:
-        assert type(settings).model_fields["counterfactual_support_semantics_enabled"].default is False
+    def test_default_is_on(self) -> None:
+        # Operator decision 2026-11-24 (F08): support semantics are the default; off is the rollback.
+        assert type(settings).model_fields["counterfactual_support_semantics_enabled"].default is True
 
     def test_scenarios_identical(self, monkeypatch) -> None:
         monkeypatch.setattr(settings, "counterfactual_support_semantics_enabled", False)

@@ -41,16 +41,25 @@ def _semantics(scenarios: list[dict]) -> list[tuple]:
     return sorted((s["intervention_type"], s["key_difference"], s["counterfactual_outcome"]) for s in scenarios)
 
 
-def test_default_legacy_output_asserts_untested_success() -> None:
-    """C01 / F08 witness (BLOCKED_OWNER_DECISION): the shipped default claims success.
+def test_default_output_claims_co_occurrence_not_success() -> None:
+    """C01 / F08 witness: the shipped default no longer claims success.
 
-    ``counterfactual_support_semantics_enabled`` defaults off, so the default
-    generator labels a never-run intervention ``counterfactual_outcome:
-    success`` with a co-occurrence share named ``confidence``. That output is
-    not a verified prediction; flipping the default is an operator /
-    domain-owner policy decision, so this test pins the current default.
+    ``counterfactual_support_semantics_enabled`` defaults on since the operator
+    decision of 2026-11-24 (F08 resolved). A never-run intervention is reported
+    ``counterfactual_outcome: untested`` with ``claim: co_occurrence`` and a
+    co-occurrence ``support``, never a causal ``confidence``.
     """
-    assert settings.counterfactual_support_semantics_enabled is False
+    assert settings.counterfactual_support_semantics_enabled is True
+    out = _generator()._diff_fingerprints_support(ACTUAL, POSITIVES, "o1")
+    assert out
+    assert {s["counterfactual_outcome"] for s in out} == {"untested"}
+    assert {s["claim"] for s in out} == {"co_occurrence"}
+    assert all("support" in s and "confidence" not in s for s in out)
+
+
+def test_flag_off_restores_the_legacy_success_claim(monkeypatch) -> None:
+    """Rollback: with the flag pinned off the legacy output (asserted success, confidence) returns."""
+    monkeypatch.setattr(settings, "counterfactual_support_semantics_enabled", False)
     out = _generator()._diff_fingerprints(ACTUAL, POSITIVES, "o1")
     assert out
     assert {s["counterfactual_outcome"] for s in out} == {"success"}

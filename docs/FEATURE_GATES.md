@@ -161,7 +161,7 @@ independently of the code default.
 | safe_eval Rejects Keywords | `SAFE_EVAL_REJECT_KEYWORDS` (`safe_eval_reject_keywords`) | `True` | unset | active; keyword arguments in derived-parameter / unit expressions raise instead of being dropped — see lane D |
 | Causal Serializer Variable Depth | `CAUSAL_SERIALIZER_VARIABLE_DEPTH` (`causal_serializer_variable_depth`) | `True` | unset | active; causal match explanations follow chains up to the requested depth — see lane D |
 | Counterfactual Dedupe and Spec Label | `COUNTERFACTUAL_DEDUPE_AND_SPEC_LABEL` (`counterfactual_dedupe_and_spec_label`) | `True` | unset | active; no duplicate counterfactual scenarios, fingerprints read from the domain's outcome label — see lane D |
-| Counterfactual Support Semantics | `COUNTERFACTUAL_SUPPORT_SEMANTICS_ENABLED` (`counterfactual_support_semantics_enabled`) | `False` | unset | dormant (correctness, SI-26); counterfactual scenarios report co-occurrence `support`, `claim: co_occurrence` and `counterfactual_outcome: untested` instead of a causal `confidence` and an asserted `success` — see lane D |
+| Counterfactual Support Semantics | `COUNTERFACTUAL_SUPPORT_SEMANTICS_ENABLED` (`counterfactual_support_semantics_enabled`) | `True` | unset | active (correctness, SI-26; default on by operator decision 2026-11-24, F08); off restores the legacy `confidence` / `success` output; counterfactual scenarios report co-occurrence `support`, `claim: co_occurrence` and `counterfactual_outcome: untested` instead of a causal `confidence` and an asserted `success` — see lane D |
 | Outcome Vocabulary Required | `OUTCOME_VOCABULARY_REQUIRED_ENABLED` (`outcome_vocabulary_required_enabled`) | `True` | unset | active (hardening, Stage 2 follow-up); `feedbackloop.outcome_node_label` has no engine default, and an outcome write or read on a pack that declares none raises `OutcomeVocabularyUndeclaredError`; every served pack declares its label — see §32 |
 | Declared Structural Properties Required | `DECLARED_STRUCTURAL_PROPERTIES_REQUIRED_ENABLED` (`declared_structural_properties_required_enabled`) | `True` | unset | active (hardening, Stage 2 follow-up); the exclusion edge / target property, community property and geo coordinate / id properties are declarations; a pack whose gate, scoring dimension or GDS job uses one undeclared is withheld (`undeclared structural property: …`); every served pack declares what it uses — see §32 |
 | Preference Attention Declared Community | `PREFERENCE_ATTENTION_DECLARED_COMMUNITY_ENABLED` (`preference_attention_declared_community_enabled`) | `True` | unset | active (correctness, Stage 2 follow-up); `preference_attention` compares the outcome nodes' `metadata.outcome_community_property` (default: the candidate's declared community property) instead of a hardcoded `community_id`; no served pack uses the dimension — see §32 |
@@ -2654,7 +2654,7 @@ Rollback: set the flag to `false`.
 
 ### Counterfactual Support Semantics (SI-26)
 
-**Flag**: `COUNTERFACTUAL_SUPPORT_SEMANTICS_ENABLED=False` (default off)
+**Flag**: `COUNTERFACTUAL_SUPPORT_SEMANTICS_ENABLED=True` (default on since 2026-11-24, operator decision F08)
 
 `CounterfactualGenerator` set `confidence = count / total_positives` — the share of the
 compared positive outcomes that carry a factor — and stored
@@ -2676,6 +2676,9 @@ for the dimension exceeds 1.5× the actual one (the legacy value counted positiv
 the dimension active, whatever its weight). `counterfactual.min_confidence` is applied
 as the minimum support; `max_scenarios_per_outcome` is unchanged. Off: the legacy
 fields and Cypher (`tests/unit/test_counterfactual_support.py`).
+
+Scenarios already stored keep the fields they were written with; an outcome whose
+scenarios were generated is not regenerated (the `counterfactual_generated_at` claim).
 
 Rollback: set the flag to `false`.
 ## 24. Correctness remediation lane F (plan 0d84ec8)

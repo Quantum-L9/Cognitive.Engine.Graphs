@@ -889,8 +889,9 @@ class Settings(BaseSettings):
     # without testing an intervention. On: the value is stored as `support`
     # with `support_basis`, the outcome is "untested" and `claim` is
     # "co_occurrence"; spec.min_confidence is applied as a minimum support.
-    # Off: legacy fields.
-    counterfactual_support_semantics_enabled: bool = False
+    # Default on by operator decision 2026-11-24 (F08). Off: legacy fields
+    # (the documented rollback).
+    counterfactual_support_semantics_enabled: bool = True
     # Correctness remediation lane E (plan 0d84ec8, RU-078..RU-090)
     # RU-078 / CEG-COR-040, -095: PacketStore keyed packet_store.content_hash
     # on the payload hash, so two requests with an equal payload collided, the
