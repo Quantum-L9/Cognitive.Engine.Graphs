@@ -1621,8 +1621,10 @@ class SyncRowContract:
                 conf: dict[str, Any] = {}
                 child_node: dict[str, Any] = {}
                 for name in sorted(child.confidence_edge | child.confidence_node):
-                    if source.get(name) is None and (
-                        name not in source or name in child.governed_edge or name in child.governed_node
+                    # Judged on the projected item: a key filled from the parent row
+                    # (``fromrow``) is a sent value, and a fill carries no confidence.
+                    if item.get(name) is None and (
+                        name not in item or name in child.governed_edge or name in child.governed_node
                     ):
                         # Omitted, or a governed null (which never clears): the confidence stays.
                         continue
