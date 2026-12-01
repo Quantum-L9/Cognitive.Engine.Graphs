@@ -517,6 +517,16 @@ class Settings(BaseSettings):
     # refuses a malformed companion. Requires sync_declared_projection_enabled.
     # Off: last write wins, as before. Ships off; the rail enables it per run.
     sync_provenance_precedence_enabled: bool = False
+    # Unlive two-writer contract refusal (operator decision M16 = BOTH, 2026-12-01).
+    # On, while sync_provenance_precedence_enabled is off: handle_sync refuses a
+    # whole batch, before anything is recorded or written, when any row carries
+    # enriched provenance (line_provenance, any X_provenance, or any line item
+    # provenance exactly equal to "enriched"), raising
+    # TwoWriterContractNotLiveError: without precedence an enriched value would
+    # overwrite an observed one. Observed and unmarked rows are unchanged; with
+    # precedence on this flag changes nothing. Off: today's behaviour, byte for
+    # byte. Ships on.
+    sync_unlive_contract_refusal_enabled: bool = True
     # Two-writer buyer lines (L5, FROZEN two-writer contract v1, operator D14).
     # On: a node sync target that declares line_provenance: enum[observed|enriched]
     # names its writer per row (system of record observed, enrichment writer enriched). The stale-line delete

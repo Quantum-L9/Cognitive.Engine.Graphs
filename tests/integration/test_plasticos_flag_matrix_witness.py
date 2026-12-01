@@ -166,9 +166,38 @@ def _defaults_hold() -> None:
 
 
 @pytest.mark.asyncio
+async def test_flags_off_enriched_row_is_refused_and_writes_nothing(design_pack_deps: None, graph_driver: Any) -> None:
+    """Shipped defaults (M16, #639): the two-writer contract is not live, so EIE's enriched row is refused whole.
+
+    ``sync_unlive_contract_refusal_enabled`` (default on) raises
+    ``TwoWriterContractNotLiveError`` before any write: Odoo's observed values,
+    its companions and its keyed lines o-1 and o-2 stay exactly as seeded.
+    """
+    from engine.handlers import TwoWriterContractNotLiveError
+
+    _defaults_hold()
+    assert settings.sync_unlive_contract_refusal_enabled is True
+    await seed_odoo(graph_driver, "fm-r")
+    before_node = await facility(graph_driver, "fm-r")
+    before_lines = await lines(graph_driver, "fm-r")
+
+    with pytest.raises(TwoWriterContractNotLiveError, match="two_writer_contract_not_live: row 0"):
+        await sync(eie_row("fm-r"), EIE_NODE)
+
+    assert await facility(graph_driver, "fm-r") == before_node
+    assert await lines(graph_driver, "fm-r") == before_lines
+    assert set(before_lines) == set(ODOO_LINES)
+    assert before_node is not None
+    for name, value in ODOO_VALUES.items():
+        assert (before_node[name], before_node[f"{name}_provenance"]) == (value, OBSERVED)
+
+
+@pytest.mark.asyncio
 async def test_flags_off_enriched_row_overwrites_observed_values_and_deletes_observed_lines_today(
-    design_pack_deps: None, graph_driver: Any
+    design_pack_deps: None, graph_driver: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Flag-off witness: with ``sync_unlive_contract_refusal_enabled`` off as well, today's last write wins."""
+    monkeypatch.setattr(settings, "sync_unlive_contract_refusal_enabled", False)
     _defaults_hold()
     await seed_odoo(graph_driver, "fm-a")
 
