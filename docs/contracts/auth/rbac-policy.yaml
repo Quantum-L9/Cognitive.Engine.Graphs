@@ -15,7 +15,7 @@ baseline:
 authority: candidate_extracted_from_source
 schema: l9.ceg.auth.rbac-policy/v1
 owner: Gate identity/ingress owner plus CEG action-capability owner
-status: source_controls_verified_locally
+status: operational_verified
 source_refs:
 - path: engine/auth/capabilities.py
   symbol: ACTION_PERMISSION_MAP, CapabilitySet.has_capability, check_action_permission
@@ -68,7 +68,7 @@ required_proof:
 - unconfigured CapabilitySet cannot authorize untrusted writes in production
 - missing permission entry cannot authorize untrusted writes
 - SDK direct ingress for admin/enrich denied in production
-- Gate main vs PR #31 acceptance evidence separately bound
+- "Gate main vs PR #31 acceptance evidence separately bound"
 - delegate_capability rejects forged source_tenant and unauthorized root synthesis
 - revoke/capability_audit restricted to authorized operator
 required_proof_status:
@@ -82,8 +82,8 @@ required_proof_status:
   status: verified_local
   evidence: tests/unit/test_wave3_capabilities.py::TestTenantAuthEnforcement
 - item: Gate worker and consumer caller policies pass
-  status: external
-  evidence: Quantum-L9/Constellation.Gate#37
+  status: verified
+  evidence: "Constellation.Gate main 1de18c4b6410547b925cee39123c6b9414511b77 (PR #38), CI run 46529344504 (workflow ci, push, success); constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py (worker and consumer admitted for a listed seam action, worker refused an operator action except the enrichment-engine health-assess exemption, unlisted / other-tenant / unsigned refused for every CEG action); pinned in tests/fixtures/gate_evidence/ceg_caller_policy_v1.json and bound by tests/contracts/test_rbac_gate_binding.py; Gate facts read by CEG CTO via REST, 2026-12-01"
 - item: existing match permission not expanded
   status: verified_local
   evidence: tests/unit/test_rbac_required_proofs.py::TestMatchPermissionNotExpanded (match requires exactly match:read; no write action maps to a read permission; in prod a match:read grant authorizes match and refuses sync, outcomes, resolve, enrich and admin)
@@ -96,9 +96,9 @@ required_proof_status:
 - item: SDK direct ingress for admin/enrich denied in production
   status: verified_local_with_operator_exception
   evidence: tests/unit/test_node_app.py::test_prod_allowlist_refuses_enrich_before_dispatch (enrich refused by the SDK allowlist from docker-compose.prod.yml before dispatch); tests/unit/test_node_app.py::test_prod_allowlist_admits_admin_but_admin_write_still_guards_it (admin admitted at ingress by operator decision 2026-11-11, refused by the handler admin:write check without a grant)
-- item: Gate main vs PR #31 acceptance evidence separately bound
-  status: external
-  evidence: Quantum-L9/Constellation.Gate#37
+- item: "Gate main vs PR #31 acceptance evidence separately bound"
+  status: verified
+  evidence: "Constellation.Gate main 1de18c4b6410547b925cee39123c6b9414511b77 (PR #38), CI run 46529344504 (workflow ci, push, success), which descends from PR #31 (7ba9ec9779ab2feb2ec6b1a6b9835127c119dcae, see gate_dependency); the acceptance evidence is bound to that Gate main commit and run, not to PR #31; tests/fixtures/gate_evidence/ceg_caller_policy_v1.json"
 - item: delegate_capability rejects forged source_tenant and unauthorized root synthesis
   status: verified_local
   evidence: tests/unit/test_wave3_capabilities.py::TestDelegatedCapabilityAuthorization
@@ -107,10 +107,30 @@ required_proof_status:
   evidence: tests/unit/test_capability_tenant_binding.py (CAP-TENANT-01, capability_tenant_binding_enabled); an unowned id is refused exactly like an unknown one
 release_ready: false
 operational_proof:
-  observed_in_this_pack: false
-  runtime_test_receipt: null
-  CI_run_id: null
-  blocked_until: Gate/SDK and Neo4j integration evidence, not this file presence
+  status: operational_verified
+  observed_in_this_pack: true
+  scope: Constellation.Gate#37 items 1-3 (Gate caller policy per CEG action, Gate main evidence bound, owner-admitted route policy); item 4, root-registration binding, is not claimed (see must_not_claim)
+  CI_run_id: 46529344504
+  CI_run_repository: Quantum-L9/Constellation.Gate (workflow ci on main 1de18c4; ran tests/boundary including test_ceg_caller_policy_matrix.py)
+  CEG_CI_run: the Analyze (central Core) run on the head of the CEG closure PR that set this status, reported on that PR; a file cannot carry the id of the run that tests it
+  runtime_test_receipt:
+    gate_receipt: tests/fixtures/gate_evidence/ceg_caller_policy_v1.json
+    tests:
+    - tests/unit/test_wave3_capabilities.py::TestResolveCapabilityEnforcement::test_read_only_tenant_cannot_create_resolution_edge
+    - tests/unit/test_rbac_required_proofs.py::TestWriteAuthorizedResolveInCorrectTenant::test_write_grant_resolves_in_the_callers_own_database
+    - tests/unit/test_rbac_required_proofs.py::TestWriteAuthorizedResolveInCorrectTenant::test_a_write_grant_naming_another_tenant_does_not_authorize
+    - tests/unit/test_wave3_capabilities.py::TestTenantAuthEnforcement::test_validate_tenant_access_rejects_unlisted_tenant
+    - tests/unit/test_rbac_required_proofs.py::TestMatchPermissionNotExpanded::test_match_requires_exactly_match_read
+    - tests/unit/test_wave3_capabilities.py::TestActionPermissions::test_enforce_capability_no_caps_in_spec
+    - tests/unit/test_wave3_capabilities.py::TestActionPermissions::test_check_action_permission_unknown_action
+    - tests/unit/test_node_app.py::test_prod_allowlist_refuses_enrich_before_dispatch
+    - tests/unit/test_node_app.py::test_prod_allowlist_admits_admin_but_admin_write_still_guards_it
+    - tests/unit/test_wave3_capabilities.py::TestDelegatedCapabilityAuthorization::test_forged_source_tenant_is_rejected_before_root_lookup
+    - tests/unit/test_capability_tenant_binding.py::TestRevokeIsTenantBound::test_cross_tenant_revoke_is_refused_and_changes_nothing
+    - tests/contracts/test_rbac_gate_binding.py::test_advertised_actions_equal_the_gate_covered_set
+    - tests/contracts/test_rbac_gate_binding.py::test_every_advertised_action_has_a_handler_and_passes_prod_ingress
+    - tests/contracts/test_rbac_gate_binding.py::test_admin_is_admitted_at_ingress_and_guarded_by_admin_write
+    - tests/contracts/test_rbac_gate_binding.py::test_enrich_is_refused_by_gate_and_by_prod_ingress
 contract_status_is_not_runtime_status: true
 additional_inconsistencies:
 - id: AUTH-CAPSET-02
@@ -122,7 +142,9 @@ additional_inconsistencies:
   source: engine/spec.yaml vs chassis/handler_registration.py
   mechanism: Gate node spec (engine/spec.yaml) advertises 6 actions (match, sync, outcomes, resolve, health-assess, score); the SDK wrapper registers all 10 ACTION_HANDLERS including local admin/enrich; production L9_ALLOWED_ACTIONS (docker-compose.prod.yml) excludes enrich but admits admin, which only the handler admin:write check then guards (kept by operator decision 2026-11-11, Quantum-L9/Constellation.Gate#37). Registration is not equivalent to Gate routing authorization.
   required_disposition: prove direct-ingress refusal and owner-admitted route policy for every action
-  status: unverified
+  status: verified
+  evidence: tests/fixtures/gate_evidence/ceg_caller_policy_v1.json (Constellation.Gate main 1de18c4, CI run 46529344504) bound by tests/contracts/test_rbac_gate_binding.py; tests/unit/test_node_app.py::test_prod_allowlist_refuses_enrich_before_dispatch; tests/unit/test_node_app.py::test_prod_allowlist_admits_admin_but_admin_write_still_guards_it
+  route_policy: the six advertised actions are exactly the ones Gate routes for CEG (seam match, sync, outcomes, resolve; operator-only health-assess, score); Gate refuses to register admin and enrich for CEG; at the CEG SDK ingress enrich is refused and admin is admitted and guarded by admin:write. Owner-admitted route policy by operator decision D2 = A (2026-11-30)
 - id: AUTH-DELEGATE-04
   source: engine/handlers.py:handle_admin delegate_capability branch
   mechanism: Delegation now requires source_tenant to equal the packet tenant and an existing active registered parent whose actions and domain scope cover the child. Payload input cannot synthesize a root.
@@ -131,12 +153,14 @@ additional_inconsistencies:
   evidence: tests/unit/test_capability_root_registration.py (no module under engine/ or chassis/ calls register on a capability validator, constructs a Capability, or writes the validator _registry; only engine/auth/capabilities.py can, and derive_capability only narrows a registered parent); tests/unit/test_wave3_capabilities.py::TestDelegatedCapabilityAuthorization (source_tenant must equal the packet tenant)
   operational_note: No production ingress registers a root, so the validator registry starts empty and delegate_capability is refused in production until a root-issuance path is designed and admitted. That is closure by absence, not admission; root_delegation_has_been_safely_admitted_by_canonical_ingress stays in must_not_claim.
 gate_dependency:
-  main: ab8fb674e65f2cafe4172178c1ce6de18b4bb0f4
-  inspected_at: '2026-11-11'
+  main: 1de18c4b6410547b925cee39123c6b9414511b77
+  inspected_at: '2026-12-01'
+  inspected_by: CEG CTO via REST (relayed; the lane session had no Gate read access)
+  previous_main: ab8fb674e65f2cafe4172178c1ce6de18b4bb0f4 (inspected 2026-11-11)
   pr29: merged 2026-11-02 as 8fcfe176e4b55f21dc852ecebd30a288783a279a (ancestor of main)
   pr31: merged 2026-11-02 as 7ba9ec9779ab2feb2ec6b1a6b9835127c119dcae (ancestor of main)
-  health_assess_canonical_ownership_on_main: declared (constellation_gate/routing/action_ownership.py CANONICAL_ACTION_OWNERS health-assess -> ceg); test evidence pending Quantum-L9/Constellation.Gate#38
-  caller_policy_matrix: Quantum-L9/Constellation.Gate#38 (tests/boundary/test_ceg_caller_policy_matrix.py), not yet on Gate main
+  health_assess_canonical_ownership_on_main: declared (constellation_gate/routing/action_ownership.py CANONICAL_ACTION_OWNERS health-assess -> ceg); test evidence on Gate main 1de18c4 (test_gate_owns_exactly_the_actions_ceg_advertises, test_ceg_operator_actions_are_health_assess_and_score)
+  caller_policy_matrix: Quantum-L9/Constellation.Gate#38 merged as 1de18c4b6410547b925cee39123c6b9414511b77 (constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py), CI run 46529344504 success
 policy_authority_boundary:
   observed_permissions: engine/auth/capabilities.py only; not proof of suitable Gate policy
   desired_policy: proposed_pending_canonical_owner_approval

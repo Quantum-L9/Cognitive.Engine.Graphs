@@ -62,7 +62,6 @@ OPEN_GAPS: dict[str, str] = {
     "eval/benchmarks.yaml": "Quantum-L9/Cognitive.Engine.Graphs#440",
     "observability/otel-traces.yaml": "Quantum-L9/Cognitive.Engine.Graphs#441, Quantum-L9/Gate_SDK#75",
     "observability/slo-definitions.yaml": "Quantum-L9/Cognitive.Engine.Graphs#441, Quantum-L9/Gate_SDK#75",
-    "auth/rbac-policy.yaml": "Quantum-L9/Constellation.Gate#37 (Gate caller-policy evidence; CEG side verified by CAP-TENANT-01)",
 }
 
 # path -> behaviour test node ids ("tests/...py::Class::test" or "tests/...py::test")
@@ -80,6 +79,20 @@ CLOSED_GAPS: dict[str, tuple[str, ...]] = {
         "tests/unit/test_feedback_weight_governance.py::TestUnappliedCandidateByDefault::test_defaults",
         "tests/unit/test_feedback_weight_governance.py::TestUnappliedCandidateByDefault::test_recalculation_records_candidates_and_never_writes_the_weight",
         "tests/unit/test_feedback_weight_governance.py::TestBoostPropagationRetired::test_loop_writes_no_boost_factor_and_reports_not_applied",
+    ),
+    # Closed on operator decision D2 = A (ceg-known-gaps-01): Constellation.Gate#37 items 1-3,
+    # evidenced by Gate main 1de18c4 (PR #38) and its CI run 46529344504, pinned in
+    # tests/fixtures/gate_evidence/ceg_caller_policy_v1.json. Item 4 (root-registration
+    # binding) stays in must_not_claim and release_ready stays false.
+    "auth/rbac-policy.yaml": (
+        "tests/unit/test_wave3_capabilities.py::TestResolveCapabilityEnforcement::test_read_only_tenant_cannot_create_resolution_edge",
+        "tests/unit/test_rbac_required_proofs.py::TestWriteAuthorizedResolveInCorrectTenant::test_a_write_grant_naming_another_tenant_does_not_authorize",
+        "tests/unit/test_node_app.py::test_prod_allowlist_refuses_enrich_before_dispatch",
+        "tests/unit/test_node_app.py::test_prod_allowlist_admits_admin_but_admin_write_still_guards_it",
+        "tests/unit/test_capability_tenant_binding.py::TestRevokeIsTenantBound::test_cross_tenant_revoke_is_refused_and_changes_nothing",
+        "tests/contracts/test_rbac_gate_binding.py::test_advertised_actions_equal_the_gate_covered_set",
+        "tests/contracts/test_rbac_gate_binding.py::test_admin_is_admitted_at_ingress_and_guarded_by_admin_write",
+        "tests/contracts/test_rbac_gate_binding.py::test_enrich_is_refused_by_gate_and_by_prod_ingress",
     ),
 }
 
@@ -188,9 +201,6 @@ PROBES: dict[str, Callable[[pytest.MonkeyPatch], Awaitable[None]]] = {
     "eval/benchmarks.yaml": _contract_flag_probe("eval/benchmarks.yaml"),
     "observability/otel-traces.yaml": _probe_otel_trace_continuity,
     "observability/slo-definitions.yaml": _contract_flag_probe("observability/slo-definitions.yaml"),
-    # CEG-side revoke/audit binding is proven (tests/unit/test_capability_tenant_binding.py);
-    # what remains is Gate caller-policy evidence, outside this repository.
-    "auth/rbac-policy.yaml": _contract_flag_probe("auth/rbac-policy.yaml"),
 }
 
 
@@ -279,7 +289,13 @@ def test_security_gap_is_explicit_not_relabelled_ready() -> None:
     statuses = {item["id"]: item["status"] for item in r["additional_inconsistencies"]}
     assert statuses["AUTH-CAPSET-02"] == "source_remediated_local"
     assert statuses["AUTH-DELEGATE-04"] == "verified_local"
-    assert statuses["AUTH-GATE-03"] == "unverified"
+    # Gate#37 items 1-3 are verified (D2 = A); root-registration binding is not, so the
+    # capability is closed without becoming release ready.
+    assert statuses["AUTH-GATE-03"] == "verified"
+    assert (
+        "root_delegation_has_been_safely_admitted_by_canonical_ingress"
+        in r["policy_authority_boundary"]["must_not_claim"]
+    )
 
 
 def test_otel_trace_id_does_not_automatically_mean_otel_export() -> None:
