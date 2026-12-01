@@ -11,7 +11,7 @@ status: active
 
 Lane l-obl-order, the D33 witness: two OS processes (production runs 4 uvicorn workers in
 one container) deliver the same obligation through one real Neo4j, with a stub emitter
-that appends each send's start and arrival to a shared log, so the log is arrival order.
+that appends each send's start and arrival to a shared sends_log, so the sends_log is arrival order.
 
 1. Worker 1 syncs A (credit band "rated", confidence 0.6); its send of A starts and is held
    until it sees B arrive, or for ``HOLD_SECONDS``.
@@ -60,17 +60,17 @@ def pack(neo4j_pack: Any) -> Any:  # noqa: F811 - the imported fixture, requeste
     return neo4j_pack
 
 
-def _append(log: Path, line: str) -> None:
-    with log.open("a", encoding="utf-8") as handle:  # one short O_APPEND write per event
+def _append(sends_log: Path, line: str) -> None:
+    with sends_log.open("a", encoding="utf-8") as handle:  # one short O_APPEND write per event
         handle.write(f"{line}\n")
         handle.flush()
 
 
-def _events(log: Path) -> list[tuple[str, str, int]]:
-    """``(event, send, pid)`` in log (= arrival) order; ``send`` is A or B."""
-    if not log.exists():
+def _events(sends_log: Path) -> list[tuple[str, str, int]]:
+    """``(event, send, pid)`` in sends_log (= arrival) order; ``send`` is A or B."""
+    if not sends_log.exists():
         return []
-    rows = [line.split() for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    rows = [line.split() for line in sends_log.read_text(encoding="utf-8").splitlines() if line.strip()]
     return [(event, send, int(pid)) for event, send, pid in rows]
 
 
@@ -88,7 +88,7 @@ async def _worker(role: str, neo4j: dict[str, str], ordering: bool, workdir: str
     from engine.feedback import graph_inference_trigger as trigger
     from engine.graph.driver import GraphDriver
 
-    log = Path(workdir) / "sends.log"
+    sends_log = Path(workdir) / "sends.sends_log"
     b_arrived = Path(workdir) / "B.arrived"
     os.environ["GATE_URL"] = "http://gate.test"
     settings.graph_inference_feedback_enabled = True
@@ -98,10 +98,10 @@ async def _worker(role: str, neo4j: dict[str, str], ordering: bool, workdir: str
 
     async def emit(*, tenant: str, entity_id: str, results: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
         send = "A" if results[0]["confidence"] == 0.6 else "B"
-        _append(log, f"start {send} {os.getpid()}")
+        _append(sends_log, f"start {send} {os.getpid()}")
         if send == "A":
             await _wait_for(b_arrived.exists, HOLD_SECONDS)
-        _append(log, f"arrive {send} {os.getpid()}")
+        _append(sends_log, f"arrive {send} {os.getpid()}")
         if send == "B":
             b_arrived.touch()
         n = len(results)
@@ -120,7 +120,9 @@ async def _worker(role: str, neo4j: dict[str, str], ordering: bool, workdir: str
     try:
         await _bind(driver, [BAND])
         if role == "second":
-            started = await _wait_for(lambda: any(e[:2] == ("start", "A") for e in _events(log)), START_TIMEOUT_SECONDS)
+            started = await _wait_for(
+                lambda: any(e[:2] == ("start", "A") for e in _events(sends_log)), START_TIMEOUT_SECONDS
+            )
             if not started:
                 msg = "worker 2: A's send never started"
                 raise RuntimeError(msg)
@@ -153,7 +155,7 @@ async def test_two_workers_deliver_one_obligation(
         await asyncio.to_thread(worker.join, JOIN_TIMEOUT_SECONDS)
     assert [w.exitcode for w in workers] == [0, 0], [(w.name, w.exitcode) for w in workers]
 
-    events = _events(tmp_path / "sends.log")
+    events = _events(tmp_path / "sends.sends_log")
     order = [(event, send) for event, send, _ in events]
     pids = {send: pid for event, send, pid in events if event == "start"}
     assert len({w.pid for w in workers}) == 2
