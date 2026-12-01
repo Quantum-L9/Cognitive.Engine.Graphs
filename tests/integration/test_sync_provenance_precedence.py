@@ -28,15 +28,22 @@ from typing import Any
 import pytest
 
 from engine.config.settings import settings
+from engine.sync.writer_context import writer_node
 
 pytestmark = pytest.mark.integration
 
 PLASTICOS = "plasticos"
+# D37: the PlasticOS Facility declares ``line_provenance``, so precedence runs only
+# under the two-writer contract (precedence alone withholds the pack). Each row is
+# sent by the writer whose provenance it carries, as the deployment's writer map binds.
+WRITER_NODES = {"observed": "odoo-plasticos-sync", "enriched": "eie-plasticos-sync"}
 
 
 @pytest.fixture
 def precedence_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
+    monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", True)
+    monkeypatch.setattr(settings, "sync_writer_node_provenance", {node: kind for kind, node in WRITER_NODES.items()})
 
 
 # The PlasticOS sync targets declare sync_version, so every row carries an
@@ -44,14 +51,27 @@ def precedence_on(monkeypatch: pytest.MonkeyPatch) -> None:
 _VERSIONS = count(1)
 
 
+def _writer(fields: dict[str, Any]) -> str:
+    """The writer of a row: its line items' provenance, else its ``tier_provenance``, else enriched."""
+    items = [i.get("provenance") for i in fields.get("processed_polymers") or [] if isinstance(i, dict)]
+    labels = [label for label in items if label] or [fields.get("tier_provenance")]
+    return labels[0] or "enriched"
+
+
 def _facility(facility_id: str, **fields: Any) -> dict[str, Any]:
-    return {"facility_id": facility_id, "name": facility_id, "sync_version": next(_VERSIONS), **fields}
+    row = {"facility_id": facility_id, "name": facility_id, "sync_version": next(_VERSIONS), **fields}
+    row["line_provenance"] = _writer(fields)
+    if row["line_provenance"] == "observed":
+        # The system of record labels every governed field it sends (``name`` included).
+        row.setdefault("name_provenance", "observed")
+    return row
 
 
 async def _sync(*rows: dict[str, Any]) -> None:
     from engine.handlers import handle_sync
 
-    result = await handle_sync(PLASTICOS, {"entity_type": "facilities", "batch": list(rows)})
+    with writer_node(WRITER_NODES[rows[0]["line_provenance"]]):
+        result = await handle_sync(PLASTICOS, {"entity_type": "facilities", "batch": list(rows)})
     assert result.get("status") in ("ok", "success"), result
 
 
