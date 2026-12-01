@@ -37,4 +37,4 @@ Proof = the `Analyze (central Core)` run on a head containing then-current main.
 
 Known gaps (`tests/contracts/test_known_gaps.py`): feedback/convergence-loop CLOSED (#594); auth/rbac-policy closing via l-rbac-2; observability/otel-traces OPEN (span emission, org telemetry node); eval/eval-pipeline and eval/benchmarks OPEN (owner threshold sign-off after first measured deep-plan run); observability/slo-definitions OPEN (org telemetry node + staging measurements).
 
-Held designs (no lane until GO): viability rule (viability-rule-2026-11-30.md), L10 capture (l10-capture-2026-11-30.md), obligation_key option A (obligation-key-2026-11-30.md), L-GATE-CFG (ed25519 response signing + GATE_REGISTRATION_ENABLED=false in prod compose; held for operator approval of protected deploy files).
+Held designs (no lane until GO): viability rule (viability-rule-2026-11-30.md), L10 capture (l10-capture-2026-11-30.md), L-GATE-CFG (ed25519 response signing + GATE_REGISTRATION_ENABLED=false in prod compose; held for operator approval of protected deploy files).
