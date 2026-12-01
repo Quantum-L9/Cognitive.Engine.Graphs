@@ -455,6 +455,19 @@ def test_admission_refuses_extension_reads_not_extension_names(spec: Any, captur
         ),
     )
     assert any("traversal: reads" in d for d in admission_defects(traversal))
+    for pattern in ("(candidate)-[:R]->(m {xenr_grade: 'A'})", "(candidate)-[:R]->(m {k: 1, `xenr_grade`: 'A'})"):
+        mapped = _pack_with(
+            spec,
+            lambda data, pattern=pattern: data.__setitem__("traversal", {"steps": [{"name": "s", "pattern": pattern}]}),
+        )
+        assert any("traversal: reads" in d for d in admission_defects(mapped)), pattern
+
+
+def test_the_extension_read_pattern_names_the_capture_prefix() -> None:
+    from engine.config.loader import _EXTENSION_READ
+    from engine.sync.row_contract import EXTENSION_PREFIX
+
+    assert EXTENSION_PREFIX in _EXTENSION_READ.pattern
 
 
 def test_a_maximum_length_governed_name_compiles_on_match_set(spec: Any) -> None:
@@ -573,6 +586,7 @@ def test_promotion_off_keeps_capture(spec: Any, capture: None, monkeypatch: pyte
         {"kind": "node", "label": "Site", "key": "grade", "count": True},
         {"kind": "node", "label": None, "key": "grade"},
         {"kind": "line", "label": "Site", "edge": "HANDLES", "key": "colour"},
+        {"kind": [], "label": "Site", "key": "grade"},
     ],
 )
 def test_a_malformed_report_entry_is_refused_not_a_traceback(tmp_path: Path, entry: dict[str, Any]) -> None:

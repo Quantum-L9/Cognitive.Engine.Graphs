@@ -71,7 +71,11 @@ def _captures(report: Any) -> list[dict[str, Any]]:
         msg = "expected an extensions_report response or its 'captures' list"
         raise ReportError(msg)
     for index, entry in enumerate(entries):
-        if not isinstance(entry, dict) or entry.get("kind") not in {"node", "line"}:
+        if (
+            not isinstance(entry, dict)
+            or not isinstance(entry.get("kind"), str)
+            or entry["kind"] not in {"node", "line"}
+        ):
             msg = f"captures[{index}]: expected a map with kind 'node' or 'line'"
             raise ReportError(msg)
         if not isinstance(entry.get("key"), str) or not _NAME.fullmatch(entry["key"]):
