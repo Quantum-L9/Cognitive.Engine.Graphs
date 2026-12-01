@@ -252,8 +252,9 @@ async def test_precedence_on_writer_scoped_off_refuses_enriched_row_and_writes_n
     monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", False)
     monkeypatch.setattr(settings, "sync_writer_node_provenance", {ODOO_NODE: OBSERVED, EIE_NODE: ENRICHED})
 
+    row = eie_row("fm-c")
     with pytest.raises(ValidationError, match="line_provenance"):
-        await sync(eie_row("fm-c"), EIE_NODE)
+        await sync(row, EIE_NODE)
 
     # Nothing written: the node and its lines are exactly as Odoo left them.
     assert await facility(graph_driver, "fm-c") == before_node
