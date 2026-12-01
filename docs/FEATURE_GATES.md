@@ -84,6 +84,7 @@ independently of the code default.
 | Graph Inference Trigger | `GRAPH_INFERENCE_TRIGGER_ENABLED` (`graph_inference_trigger_enabled`) | `False` | unset | dormant; inference reads the node from the graph (not a caller `entity`), a committed node `sync` evaluates it, findings are recorded as `CegInferenceObligation` and delivered after the write; needs `graph_inference_feedback_enabled` and the tenant's `plugins.inference_rules` — see §13 |
 | Graph Inference Evidence Excludes Sync Version | `GRAPH_INFERENCE_EVIDENCE_EXCLUDES_SYNC_VERSION_ENABLED` (`graph_inference_evidence_excludes_sync_version_enabled`) | `True` | unset | active (correctness, A8 P22); `sync_version` / `sync_version_observed` / `sync_version_enriched` are left out of the obligation's `evidence_revision`, so an identical resync keeps it; off restores the previous digest — see §13 |
 | Graph Inference Content Key | `GRAPH_INFERENCE_CONTENT_KEY_ENABLED` (`graph_inference_content_key_enabled`) | `True` | unset | active (l-obl-key, D24, D25); the obligation's header `idempotency_key` reuses the stored pending key for byte-identical pending content, otherwise is sha256(canonical bytes sent \|\| previous sent key), and `provenance` drops the evidence revision; the first emission per obligation after deploy re-keys once; off: today's payload and key — see §13 |
+| Graph Inference Delivery Ordering | `GRAPH_INFERENCE_DELIVERY_ORDERING_ENABLED` (`graph_inference_delivery_ordering_enabled`) | `False` | unset | dormant (l-obl-order, D29, D30, D33; #624); per-obligation delivery ordering across processes, arbitrated by the stored obligation: an `emit_seq` per emission, a claim before each send (refused while another claim is open, taken over past a 30 s lease, same key), settle then schedule the newest; off: today's statements byte for byte — see §13 |
 | Relationship Evidence Sync | `RELATIONSHIP_SYNC_ENABLED` (`relationship_sync_enabled`) | `True` | unset | active; `sync` to a `targetedge` endpoint writes typed evidence edges; requires Neo4j Enterprise 5.7+ — see §28 |
 | Declared Temporal Value Types | `SYNC_TEMPORAL_NATIVE_VALUES_ENABLED` (`sync_temporal_native_values_enabled`), `EGRESS_VALUE_NORMALISATION_ENABLED` (`egress_value_normalisation_enabled`), `FRESHNESS_GATE_DECLARED_TEMPORAL_ENABLED` (`freshness_gate_declared_temporal_enabled`) | `True` | unset | active (hardening, D1); declared datetime/date/duration stored as native Neo4j temporals, timezone-naive datetimes refused at sync; egress temporals → ISO-8601, non-finite floats → `EgressValueError`; freshness on a date property compares against `date()` — see "Declared temporal value types" |
 | ISO 8601 Duration Grammar | `ISO8601_DURATION_STRICT_ENABLED` (`iso8601_duration_strict_enabled`) | `True` | unset | active (hardening, L1-duration); a declared duration accepts exactly ISO 8601 `P[nY][nM][nW][nD][T[nH][nM][nS]]`, with a fraction only on the last component; off restores the legacy regex — see "ISO 8601 duration grammar" |
@@ -1118,6 +1119,53 @@ after a rename, under 36 keys across 20 concurrent resync rounds.
   compared with the evidence revision dropped from `provenance`).
 - **Off.** Today's payload and key, byte for byte
   (`tests/unit/test_obligation_key_content.py`). Rollback: set it to `false`.
+
+### Per-obligation delivery ordering (l-obl-order, `GRAPH_INFERENCE_DELIVERY_ORDERING_ENABLED`, default off — dormant)
+
+Added 2026-12-01 (#624; decisions D29, D30, D33; lane spec
+`docs/campaigns/last-mile-11-30-26/lanes/l-obl-order.md`). `deliver` checked that
+its pending key was still the obligation's and then sent; the check and the send
+were not atomic, and deliveries run as independent tasks in each of production's
+four uvicorn workers. So an older send for one obligation could reach Gate after a
+newer one, and EIE could apply the stale findings last. Witnessed with two OS
+processes on one Neo4j
+(`tests/integration/test_obligation_delivery_order_multiprocess.py`): with the flag
+off, B is sent while A is in flight and A lands after it.
+
+- **On.** The stored obligation arbitrates. Every `emit` increments `emit_seq` in
+  the `record_evaluations` statement that sets the pending key. Before sending,
+  `deliver` claims the sequence it read with the obligation in its own
+  write-locked statement (`claim_send`): granted only while that sequence is the
+  current `emit_seq`, the pending key is still its own, and no claim is open. A
+  sequence that was never claimed was never on the wire, so a newer one does not
+  wait for it. A refused claim sends nothing: the delivery reports `deferred` and
+  the obligation stays pending. `record_delivery` settles the claim it holds
+  (`claim_id`) in the same statement that records the disposition, even when a
+  newer emission has meanwhile replaced the pending key, and the disposition is
+  recorded only against its own pending key and claim. If a newer sequence is
+  pending (`emit_seq > settled_seq`), it is scheduled through
+  `schedule_deliveries`. `retry_pending` goes through the same claim. A claim open
+  longer than the lease (`DEFAULT_INFERENCE_TIMEOUT_MS` 10 s + 20 s margin = 30 s)
+  is taken over in the claim statement: it is settled as `claim_expired` and the
+  newer claim is granted under the same wire key (D30, no rotation; EIE
+  deduplicates by that key for seven days).
+- **New stored fields** on `CegInferenceObligation` (all optional; absent =
+  legacy, claimed as sequence 0; none on the wire): `emit_seq`, `claimed_seq`,
+  `settled_seq`, `claimed_at`, `claim_owner`, `claim_id` and `claim_open`.
+  `claim_open` / `claim_id`, beside the spec's sequence pair, mark a claim as open:
+  a retry re-claims a sequence that is already settled, which a comparison of
+  `claimed_seq` and `settled_seq` alone could not tell from a settled claim.
+- **Does NOT guarantee.** Crash after send: a sender that crashed after its send
+  left CEG, before its disposition was recorded, may have that send arrive after a
+  newer one sent under a takeover (same key, so a duplicate of the same content is
+  deduplicated). A paused sender: one that claimed and then stalled past the lease
+  before sending can still send after a takeover sent a newer sequence; the lease
+  cannot revoke its permission, and there is no fencing at the receiver. Network
+  reordering between CEG and Gate after a send leaves CEG. Receiver-side ordering
+  at Gate or EIE (a wire change, next campaign). Ordering across different
+  obligations.
+- **Off (default).** Today's statements and parameters, byte for byte
+  (`tests/unit/test_obligation_delivery_order.py`). Rollback: set it to `false`.
 
 ---
 

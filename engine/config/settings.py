@@ -1237,6 +1237,15 @@ class Settings(BaseSettings):
     # first emission per obligation after deploy re-keys once. Off: today's
     # payload and key, byte for byte. FEATURE_GATES §13.
     graph_inference_content_key_enabled: bool = True
+    # l-obl-order (#624; D29, D30, D33): per-obligation delivery ordering across
+    # processes, arbitrated by the stored obligation. On: every emit increments
+    # the obligation's emit_seq in the statement that sets its pending key; a
+    # sender claims that sequence in its own write-locked statement before it
+    # sends (refused while an earlier claim is unsettled, taken over past a
+    # lease of the delivery timeout + 20 s, same key); record_delivery settles
+    # the claim and schedules the newest pending emission. Off: today's
+    # statements byte for byte. FEATURE_GATES §13.
+    graph_inference_delivery_ordering_enabled: bool = False
 
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> "Settings":
