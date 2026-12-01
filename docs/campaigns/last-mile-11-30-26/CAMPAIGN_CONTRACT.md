@@ -23,7 +23,7 @@ status: active
 **Gap status:**
 
 - feedback/convergence-loop CLOSED (#594).
-- auth/rbac-policy closing (l-rbac-2).
+- auth/rbac-policy CLOSED (#621, merged 796af807).
 - observability/otel-traces OPEN — blocked on the org telemetry node (span emission); CEG trace continuity done (#597).
-- eval/eval-pipeline, eval/benchmarks OPEN — blocked on owner threshold sign-off after the first measured nightly deep-plan run (runners merged #595/#596; deep-plan wiring lane L-EVAL-CI not yet dispatched).
+- eval/eval-pipeline, eval/benchmarks OPEN — blocked on owner threshold sign-off after the first measured nightly deep-plan run (runners merged #595/#596; deep-plan wiring lane L-EVAL-CI specified in lanes/l-eval-ci.md, not yet dispatched).
 - observability/slo-definitions OPEN — blocked on the org telemetry node + staging measurements.

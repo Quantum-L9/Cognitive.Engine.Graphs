@@ -79,6 +79,7 @@ Superseded: D3 by D6. D9's "batch-level" wording superseded by master decision 2
 - M8 (~23:45Z–00:32Z) viability rule: operator tiers 12,000 lbs→200 mi; 20,000→300; 40,000→full score to 300, hard limit 500; weight-only keys; tunable from CRM by System Admin only; query.viability v2 shape stands; CEG lane on hold until GO.
 - M9 (~23:51Z) L-GATE-CFG held pending explicit operator approval (protected deploy files).
 - M10 (2026-12-01 ~00:44Z) operator ruling: campaign pack published in-repo; no lane without its spec here.
+- M-XCONF (master 2026-12-01T17:03Z, CTO NOTICE interface-change, clarification of frozen A2 (b), no wire change): the X_confidence companion EIE sends on converge v1 (EIE #459) is EIE's consensus field score — agreement on the winning value weighted by each provider reply's normalised overall confidence, bounded 0-1, UNCALIBRATED; not a provider-stated per-field probability. CEG check 2026-12-01: no gate, scoring dimension or traversal in CEG or the PlasticOS design pack reads X_confidence for a declared field (see OPEN_QUESTIONS/none).
 
 ## L10 decisions (operator 2026-12-01 via master; L10 GO for the CEG capture lane after #604)
 
@@ -89,3 +90,24 @@ Superseded: D3 by D6. D9's "batch-level" wording superseded by master decision 2
 - D22 automatic flag-gated promotion when a reviewed pack declares the key, captured values keep the enriched label.
 - D23 graphonly field on PropertySpec (`graphonly: bool = False`; domain-spec declaration, not a wire member; master 2026-12-01 09:4xZ; see lanes/l-l10-capture.md).
 - M11: operator requirement "EIE and CEG interoperability must be on by default" (see interop-default-on-2026-12-01.md, added by PR #609).
+
+## l-obl-key decisions (master 2026-12-01T16:40Z; D26–D29 CEG CTO 2026-12-01T17:05Z–17:31Z)
+
+```text
+D24 [2026-12-01T16:42:03Z] l-obl-key #622 Q1: obligation key derivation so a reverted findings set (A->B->A) never reuses an earlier key
+  Answer: A — reuse stored pending_key on byte-identical canonical outputs, else sha256(canonical bytes || previous SENT key)
+  Note: master CTO ANSWER 2026-12-01T16:40Z; condition 1 replaced: key is a pure function of (canonical outbound bytes, key of the last emission CEG SENT for that obligation); equal to stored pending bytes => stored pending key reused unchanged; else sha256(canonical bytes || previous sent key), empty previous key on first emission. Condition 2 stands. No wire change; D rejected. Acceptance (a)-(d) tests first.
+D25 [2026-12-01T16:42:05Z] l-obl-key #622 Q2: graph_inference_content_key_enabled default
+  Answer: ON — default True in this PR (spec, M11)
+  Note: master CTO ANSWER 2026-12-01T16:40Z; remove off-pinning test and 'awaits a cross-CTO decision' comment; FEATURE_GATES.md and .claude/rules/feature-flags.md state default True and that the first emission per obligation after deploy re-keys once (deploy note in ready line)
+D26 [2026-12-01T16:59:45Z] l-obl-key #622 Q3: D25 default-on breaks two out-of-lane unit tests asserting the flag-off provenance format
+  Answer: A — widen lane paths by tests/unit/test_graph_inference_trigger.py and tests/unit/test_graph_inference_handlers.py; update those assertions to the default-on form (flag-off form stays covered by test_flag_off_sends_todays_bytes_under_todays_key)
+  Note: CEG CTO 2026-12-01T17:05Z; test defect (encodes old default), assertion-only change, no other open lane owns those files
+D27 [2026-12-01T16:59:49Z] l-obl-key #622 Q4: decide() returns same_findings when findings return to the accepted set while a later emission (B) is outstanding unconfirmed/partial, so the revert is never sent (pre-existing since #599)
+  Answer: A — return same_findings only when no later emission is outstanding (pending_findings_digest absent or equal to accepted digest), else emit (new chained key per D24); gated by graph_inference_content_key_enabled
+  Note: CEG CTO 2026-12-01T17:05Z; fix in #622 behind graph_inference_content_key_enabled (default on per D25) so flag off keeps #599 behaviour; tests first incl. flag-off unchanged; master informed, may override
+D28 l-obl-key #622 Q5 — Answer: A — flag on: outstanding = last_sent_key set and != accepted_key (survives no_findings); legacy rows keep pending-digest test; flag off unchanged.
+  Note: CEG CTO 2026-12-01T17:27Z; refines D27's outstanding test, lane-local, no stored-field or wire change.
+D29 l-obl-key #622 Q6 — Answer: C — not in #622; record as finding, answer+resolve thread pointing to a tracking issue; fix direction escalated to master.
+  Note: Master ruling 2026-12-01T17:31Z: production is one container running 4 uvicorn workers (docker-compose.prod.yml:22, Dockerfile.prod:52,:67), so in-process serialization does not close it; new lane l-obl-order (A2, cross-process) specified, dispatch after #622 merges and master approval; receiver-side sequence (B, wire change) is a next-campaign candidate for the operator.
+```
