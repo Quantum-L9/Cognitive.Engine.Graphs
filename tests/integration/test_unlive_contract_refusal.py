@@ -25,7 +25,7 @@ import asyncio
 import re
 from collections.abc import AsyncGenerator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import pytest_asyncio
@@ -71,8 +71,8 @@ async def unlive(graph_driver: Any, monkeypatch: pytest.MonkeyPatch) -> AsyncGen
         await _fresh(graph_driver, database)
     get_state().reset()
 
-    class _Packs(DomainPackLoader):
-        """The twowriter pack and the TEST_ONLY packs side by side."""
+    class _Packs:
+        """The twowriter pack and the TEST_ONLY packs side by side (``load_domain`` is all sync reads)."""
 
         def __init__(self) -> None:
             self._two = DomainPackLoader(config_path=str(FIXTURES / "two_writer_packs"))
@@ -82,7 +82,7 @@ async def unlive(graph_driver: Any, monkeypatch: pytest.MonkeyPatch) -> AsyncGen
             loader = self._two if domain_id == TWOWRITER else self._test_only
             return loader.load_domain(domain_id)
 
-    init_dependencies(graph_driver, _Packs())
+    init_dependencies(graph_driver, cast("DomainPackLoader", _Packs()))
     yield compliance
     get_state().reset()
     for database in (TWOWRITER, SYNTHNEUTRAL):
