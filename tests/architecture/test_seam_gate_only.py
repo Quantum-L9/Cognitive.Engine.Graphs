@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 import re
+import secrets
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -325,7 +326,7 @@ def engine_up(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.delenv("TENANT_ALLOWLIST", raising=False)
     _reset_singleton()
     init_dependencies(MagicMock(), MagicMock())
-    settings = Settings(neo4j_password="test-pw", api_secret_key="test-key", health_api_enabled=True)
+    settings = Settings(neo4j_password=secrets.token_hex(16), api_secret_key="test-key", health_api_enabled=True)
     try:
         with patch("engine.config.settings.settings", settings):
             yield

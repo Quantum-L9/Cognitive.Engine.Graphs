@@ -15,6 +15,7 @@ Target Coverage: 85%+
 
 from __future__ import annotations
 
+import secrets
 from unittest.mock import patch
 
 import pytest
@@ -95,16 +96,18 @@ class TestSettingsProductionValidation:
     def test_prod_default_neo4j_password_raises(self) -> None:
         """Production mode with default neo4j_password raises ValueError."""
         with pytest.raises(ValueError, match="neo4j_password must be changed"):
-            Settings(l9_env="prod", neo4j_password="password", api_secret_key="real-key")
+            Settings(
+                l9_env="prod", neo4j_password=Settings.model_fields["neo4j_password"].default, api_secret_key="real-key"
+            )
 
     def test_prod_default_api_secret_raises(self) -> None:
         """Production mode with default api_secret_key raises ValueError."""
         with pytest.raises(ValueError, match="api_secret_key must be changed"):
-            Settings(l9_env="prod", neo4j_password="real-pass", api_secret_key="change-me-in-production")
+            Settings(l9_env="prod", neo4j_password=secrets.token_hex(16), api_secret_key="change-me-in-production")
 
     def test_prod_with_real_secrets_passes(self) -> None:
         """Production mode with real secrets passes validation."""
-        s = Settings(l9_env="prod", neo4j_password="s3cur3-p@ss!", api_secret_key="r3al-k3y!")
+        s = Settings(l9_env="prod", neo4j_password=secrets.token_hex(16), api_secret_key="r3al-k3y!")
         assert s.is_production is True
 
     def test_dev_with_default_secrets_passes(self) -> None:

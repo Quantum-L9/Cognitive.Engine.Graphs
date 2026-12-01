@@ -19,6 +19,7 @@ rather than in production.
 
 from __future__ import annotations
 
+import secrets
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
@@ -94,7 +95,7 @@ def test_entrypoint_rejects_legacy_chassis_in_production(monkeypatch: pytest.Mon
     monkeypatch.setenv("L9_CHASSIS", "legacy")
     prod = Settings(
         l9_env="prod",
-        neo4j_password="test-pw",
+        neo4j_password=secrets.token_hex(16),
         api_secret_key="test-key",
         require_sdk_chassis_in_prod=True,
     )
@@ -125,7 +126,7 @@ def test_entrypoint_rejects_legacy_chassis_in_staging(monkeypatch: pytest.Monkey
     from engine.config.settings import Settings
 
     monkeypatch.setenv("L9_CHASSIS", "legacy")
-    staging = Settings(l9_env="staging", neo4j_password="test-pw", api_secret_key="test-key")
+    staging = Settings(l9_env="staging", neo4j_password=secrets.token_hex(16), api_secret_key="test-key")
     with patch("engine.config.settings.settings", staging):
         with pytest.raises(ValueError, match="must be 'sdk'"):
             resolve_chassis()
@@ -149,7 +150,7 @@ def test_entrypoint_allows_sdk_chassis_in_production(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("L9_CHASSIS", "sdk")
     prod = Settings(
         l9_env="prod",
-        neo4j_password="test-pw",
+        neo4j_password=secrets.token_hex(16),
         api_secret_key="test-key",
         require_sdk_chassis_in_prod=True,
     )

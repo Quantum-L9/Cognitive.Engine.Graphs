@@ -21,6 +21,7 @@ tests did to the process-wide singleton.
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 from pathlib import Path
 from typing import Any
@@ -47,7 +48,7 @@ def _settings(monkeypatch: pytest.MonkeyPatch, *, env: str, domains_root: str | 
         monkeypatch.setenv("DOMAINS_ROOT", domains_root)
     built = Settings(
         l9_env=env,
-        neo4j_password="test-only-neo4j",
+        neo4j_password=secrets.token_hex(16),
         api_secret_key="test-only-api-secret",
         domain_pack_receipts_enabled=False,
         **flags,
