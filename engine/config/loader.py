@@ -678,6 +678,15 @@ def _extension_declaration_defects(spec: DomainSpec) -> list[str]:
         defects.extend(walk(node.label, list(node.properties)))
     for edge in spec.ontology.edges:
         defects.extend(walk(edge.type, list(edge.properties or [])))
+    # A gate, scoring dimension or traversal step that names an xenr_ property,
+    # declared or not, would read a captured value: refused the same way.
+    readers: list[tuple[str, Any]] = [(f"gate {gate.name}", gate) for gate in spec.gates]
+    readers.extend((f"scoring dimension {dim.name}", dim) for dim in spec.scoring.dimensions)
+    if spec.traversal is not None:
+        readers.append(("traversal", spec.traversal))
+    for owner, model in readers:
+        if EXTENSION_PREFIX in model.model_dump_json():
+            defects.append(f"{owner}: reads an {EXTENSION_PREFIX!r} property; captured extensions are never scored")
     return defects
 
 
