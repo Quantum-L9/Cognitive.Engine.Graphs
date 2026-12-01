@@ -1181,7 +1181,10 @@ def _confidence_entry(value: Any) -> tuple[Any, bool]:
 
 
 def classify_extensions(
-    values: dict[str, Any], declared: frozenset[str], confidence_targets: frozenset[str]
+    values: dict[str, Any],
+    declared: frozenset[str],
+    confidence_targets: frozenset[str],
+    pii: frozenset[str] = frozenset(),
 ) -> MapExtensions:
     """Split an enriched map's undeclared keys into captures and confidences (A2 (a), (b); D21).
 
@@ -1191,6 +1194,9 @@ def classify_extensions(
     ending ``_confidence`` is a companion: of a declared target or of a
     captured key sent beside it, else dropped. A null extension value is
     ignored (null never clears). The first bound broken refuses the map.
+    ``pii`` are the names the pack declares in ``compliance.pii.fields``:
+    such a key is never captured and refuses the map like a broken bound
+    (``extension_property_rejected``), so no PII value is stored as ``xenr_``.
     """
     candidates = [
         key
@@ -1203,7 +1209,7 @@ def classify_extensions(
     for key in candidates:
         value = values[key]
         handled.add(key)
-        if not extension_name_valid(key):
+        if not extension_name_valid(key) or key.lower() in pii:
             rejected = True
         elif value is not None:
             if not extension_value_valid(value):
@@ -1238,6 +1244,15 @@ def classify_extensions(
     elif invalid_confidence:
         refusal = REFUSAL_CONFIDENCE_INVALID
     return MapExtensions(captured, captured_confidence, declared_confidence, frozenset(handled), refusal)
+
+
+def _pii_fields(domain_spec: DomainSpec) -> frozenset[str]:
+    """The names a pack declares in ``compliance.pii.fields``, lowercased (empty when none)."""
+    compliance = domain_spec.compliance
+    pii = compliance.pii if compliance is not None else None
+    if pii is None:
+        return frozenset()
+    return frozenset(str(name).lower() for name in pii.fields)
 
 
 def stored_extensions(found: MapExtensions) -> dict[str, Any]:
@@ -1296,6 +1311,8 @@ class SyncRowContract:
     properties: dict[str, PropertySpec]
     children: tuple[ChildProjection, ...]
     taxonomy_lists: frozenset[str]  # taxonomy fields declared list<scalar>
+    # Names in the pack's compliance.pii.fields (lowercased): never captured (L10, Q5).
+    pii_fields: frozenset[str] = frozenset()
 
     @classmethod
     def from_spec(cls, domain_spec: DomainSpec, endpoint: SyncEndpointSpec) -> SyncRowContract:
@@ -1318,6 +1335,7 @@ class SyncRowContract:
             taxonomy_lists=frozenset(
                 edge.field for edge in endpoint.taxonomyedges or [] if props[edge.field].type is PropertyType.LIST
             ),
+            pii_fields=_pii_fields(domain_spec),
         )
 
     @property
@@ -1389,8 +1407,10 @@ class SyncRowContract:
             targets = child.confidence_edge | child.confidence_node
             for index, item in enumerate(values):
                 if isinstance(item, dict):
-                    items[(child.field, index)] = classify_extensions(item, declared, targets)
-        return RowExtensions(classify_extensions(row, self._declared_row_keys(), self.confidence_targets), items)
+                    items[(child.field, index)] = classify_extensions(item, declared, targets, self.pii_fields)
+        return RowExtensions(
+            classify_extensions(row, self._declared_row_keys(), self.confidence_targets, self.pii_fields), items
+        )
 
     def _row_refusal(self, row: dict[str, Any], permitted: str) -> str | None:
         """Why the two-writer admission refuses ``row`` whole, else None (first reason wins).

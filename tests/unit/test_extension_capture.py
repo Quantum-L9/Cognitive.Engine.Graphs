@@ -796,3 +796,68 @@ def test_a_line_key_filled_from_the_parent_row_clears_its_stale_confidence(spec:
     item = rows[0]["children"]["lines"][0]
     assert item["direction"] == "out"  # filled from the parent row
     assert item[ITEM_EXTENSIONS]["conf"] == {"direction_confidence": None}
+
+
+def _with_pii(spec: Any, *names: str) -> Any:
+    def mutate(data: dict[str, Any]) -> None:
+        compliance = data.get("compliance") or {}
+        compliance["pii"] = {"enabled": True, "fields": list(names)}
+        data["compliance"] = compliance
+
+    return _pack_with(spec, mutate)
+
+
+def test_a_pii_named_key_is_never_captured_and_refuses_the_map() -> None:
+    found = classify_extensions(
+        {"site_id": "s", "ssn": "123-45-6789", "grade": "A"}, DECLARED, TARGETS, frozenset({"ssn"})
+    )
+    assert found.refusal == REFUSAL_EXTENSION_PROPERTY_REJECTED
+    assert "ssn" not in found.captured
+
+
+def test_a_pii_named_enriched_key_is_refused_and_never_written_as_xenr(spec: Any, capture: None) -> None:
+    from engine.sync.row_contract import _pii_fields
+
+    pack = _with_pii(spec, "SSN", "dob")
+    assert _pii_fields(pack) == frozenset({"ssn", "dob"})
+    admission = admit(
+        pack,
+        eie("ok", grade="A"),
+        eie("pii", ssn="123-45-6789"),
+        eie("line", lines=[line("1", "enriched", dob="1970-01-01")]),
+    )
+    assert [row["site_id"] for row in admission.admitted] == ["ok"]
+    assert reasons(admission) == [REFUSAL_EXTENSION_PROPERTY_REJECTED, REFUSAL_EXTENSION_PROPERTY_REJECTED]
+    rows, _ = SyncRowContract.from_spec(pack, endpoint(pack)).project(admission.admitted)
+    written = repr(rows)
+    for leaked in ("xenr_ssn", "xenr_dob", "123-45-6789"):
+        assert leaked not in written
+    assert extensions_ack(admission, admission.admitted)["extensions"]["rejected_rows"] == 2
+
+
+def test_a_pack_without_pii_fields_captures_as_before(spec: Any, capture: None) -> None:
+    from engine.sync.row_contract import _pii_fields
+
+    assert _pii_fields(spec) == frozenset()
+    assert reasons(admit(spec, eie("s", ssn="123"))) == []
+
+
+def test_promotion_writes_the_enriched_label_on_the_declared_value() -> None:
+    from engine.sync import generator as gen
+
+    clauses = "\n".join(gen._promotion_clauses("n", frozenset({"grade"}), frozenset(), declared=frozenset({"grade"})))
+    assert (
+        "n.grade_provenance = CASE WHEN n.grade IS NULL THEN $provenance_enriched ELSE n.grade_provenance END"
+        in clauses
+    )
+    assert "REMOVE n.xenr_grade, n.xenr_grade_provenance, n.xenr_grade_confidence" in clauses
+
+
+def test_promotion_keeps_the_captured_label_when_the_pack_declares_its_own_provenance() -> None:
+    from engine.sync import generator as gen
+
+    declared = frozenset({"grade", "grade_provenance"})
+    clauses = "\n".join(gen._promotion_clauses("n", frozenset({"grade"}), frozenset(), declared=declared))
+    assert "n.grade_provenance =" not in clauses
+    assert "REMOVE n.xenr_grade, n.xenr_grade_confidence" in clauses
+    assert "n.grade = coalesce(n.grade, n.xenr_grade)" in clauses
