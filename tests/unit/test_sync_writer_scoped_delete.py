@@ -198,6 +198,25 @@ def test_the_stale_line_delete_is_scoped_to_the_writer(
     assert "DELETE unkeyed" not in cypher
 
 
+def test_stale_lines_are_matched_on_the_child_label_only(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
+) -> None:
+    cypher = _cypher(spec, endpoint)
+    # A sibling block on the same edge type to another label is never a stale line here.
+    assert "OPTIONAL MATCH (n)-[stale:HANDLES]->(stale_target:Kind)" in cypher
+    assert "(stale_target)" not in cypher
+
+
+def test_rows_apply_in_batch_position(spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None) -> None:
+    head = _cypher(spec, endpoint).splitlines()[:4]
+    assert head == [
+        "UNWIND range(0, size($batch) - 1) AS row_index",
+        "WITH row_index, $batch[row_index] AS row",
+        "ORDER BY row_index",
+        "MERGE (n:Site {site_id: row.node.site_id})",
+    ]
+
+
 def test_enriched_fills_a_null_on_an_observed_line(
     spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
 ) -> None:
