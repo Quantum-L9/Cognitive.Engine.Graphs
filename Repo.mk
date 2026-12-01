@@ -222,6 +222,18 @@ EVAL_THRESHOLDS ?=
 eval:	## Release evaluation, measure mode (needs Neo4j: NEO4J_TEST_URI); receipt at $(EVAL_RECEIPT)
 	@PYTHONPATH="$${PYTHONPATH:-}:." $(REPO_PY) tools/release_eval.py --out "$(EVAL_RECEIPT)" $(if $(strip $(EVAL_THRESHOLDS)),--thresholds "$(EVAL_THRESHOLDS)")
 
+# Release benchmark (CEG #440): tools/release_benchmark.py, measure mode unless
+# BENCH_THRESHOLDS names an owner-signed limits file (a breach then exits 1).
+# Needs Neo4j Enterprise from NEO4J_URI / NEO4J_PASSWORD (NEO4J_USERNAME defaults
+# to neo4j) and an empty `orbital-logistics` database; it deletes only its own
+# relbench- nodes. Exit 2 is a setup/measurement error with no receipt.
+BENCH_RECEIPT ?= artifacts/eval/release_benchmark_receipt.json
+BENCH_THRESHOLDS ?=
+
+.PHONY: bench
+bench:	## Release benchmark, measure mode (needs Neo4j: NEO4J_URI); receipt at $(BENCH_RECEIPT)
+	@PYTHONPATH="$${PYTHONPATH:-}:." $(REPO_PY) tools/release_benchmark.py --output "$(BENCH_RECEIPT)" $(if $(strip $(BENCH_THRESHOLDS)),--thresholds "$(BENCH_THRESHOLDS)")
+
 # ── Data Seeding ───────────────────────────────────────────
 
 seed:	## Seed domain pack data into Neo4j
