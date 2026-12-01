@@ -11,7 +11,7 @@ status: active
 # Lane spec: l-p22-provenance-marker
 
 ## Status
-Product defect ACCEPTED by the master (2026-12-01T18:32Z, M-P22). Option A or C is decided by the FACT below, which is PENDING WITNESS. Option B is not decided by CEG (operator; see ../deploy-checklist-two-writer.md). Order: this spec, then the witness test, then the fix as a separate PR. Tests first.
+Product defect ACCEPTED by the master (2026-12-01T18:32Z, M-P22). The FACT below is ESTABLISHED by witness: cross-writer removal is possible, so under the ruling A is REJECTED and C applies. Option B is not decided by CEG (operator; see ../deploy-checklist-two-writer.md). Order: this spec, then the witness test, then the fix as a separate PR. Tests first.
 
 ## Finding
 On main (8e7a5ee0 and f7855471; neo4j:5.18-enterprise) all 5 tests in tests/integration/test_inference_resync_identity.py fail deterministically:
@@ -29,12 +29,22 @@ No. Evidence on main e79b1aaf:
 
 So the defect is real for any deployment that turns precedence on before the two-writer contract, which is exactly what the test does (test_inference_resync_identity.py:82 enables precedence only).
 
-## FACT (PENDING WITNESS)
+## FACT (ESTABLISHED by witness, 2026-12-01)
 Question: with `sync_provenance_precedence_enabled` ON and `sync_writer_scoped_line_delete_enabled` OFF, on a domain that declares `Facility.line_provenance` with two writers, and the admission refusal bypassed in the test (calling the generator / sync Cypher directly):
 - When the enriched writer syncs a line list, can the legacy (non-writer-scoped) stale-line delete remove lines the observed writer wrote?
 - Can the reverse happen?
 
-Answer: PENDING. To be established by a witness test (unit Cypher-shape and/or real Neo4j; which one is stated with the result), with the file:line of the delete clause in engine/sync/generator.py.
+Answer: **YES to both.** With precedence on and writer-scoped off, a target declaring `line_provenance` is not writer-scoped (`SyncRowContract.writer_scoped`, engine/sync/row_contract.py:1383-1387, needs the writer-scoped flag), so its line list is written by the legacy childsync clauses. Their stale-line delete, engine/sync/generator.py:555-562 (`OPTIONAL MATCH (n)-[stale:<edge>]->(stale_target)` … `AND stale.<identity> IS NOT NULL` … `AND NOT any(line IN keyed_lines WHERE …)` … `DELETE stale`), matches stale lines by line identity alone and carries no provenance predicate. Off the writer-scoped path the line edge does not even store the item provenance.
+- The enriched writer's line list removes keyed lines the observed writer wrote.
+- The reverse also happens.
+
+Witness tests (both pass on main e79b1aaf; the admission refusal is bypassed only by patching `row_contract._writer_scoped_enabled`, whose sole caller is the marker exemption at row_contract.py:224, so the Cypher is the configuration's own):
+- Unit, Cypher shape: tests/unit/test_line_provenance_cross_writer_delete.py (2 tests: the target is not writer-scoped; the stale-delete block has no provenance predicate).
+- Real Neo4j 5.18 Enterprise: tests/integration/test_line_provenance_cross_writer_delete.py (2 tests: enriched line list removes observed lines 1 and 2; observed line list removes enriched line 7). Run locally against a neo4j:5.18-enterprise container, `CEG_REQUIRE_INTEGRATION=1`: 2 passed.
+
+Baseline reproduced locally on the same container: the 5 tests in tests/integration/test_inference_resync_identity.py fail on main with the admission refusal quoted under Finding.
+
+Consequence: precedence-only with a declared `line_provenance` is an INVALID configuration. Option A (accept the marker) would admit a configuration that lets each writer delete the other's lines.
 
 ## Ruling (master 2026-12-01T18:32Z), conditional on the FACT
 - **Cross-writer removal possible ⇒ A is REJECTED, C applies.** Extend the existing settings validator (engine/config/settings.py, beside :27-35 / :1265-1273) so startup fails, naming the missing flag, when precedence is on, writer-scoped is off and a loaded domain declares `line_provenance`. If domains load after `Settings`, the check goes where domains load at boot; engine/boot.py is Ask-First, so CTO-QUESTION before touching it. The 5 resync-identity tests then set `sync_writer_scoped_line_delete_enabled` ON in their fixture, assertions unchanged: that is a correct fixture, not a mask, because the configuration they ran (precedence-only with a declared marker) is invalid.
@@ -49,7 +59,7 @@ The same table goes into docs/FEATURE_GATES.md in the fix PR.
 |---|---|---|---|
 | off | off | — | Valid (shipped default): last write wins, legacy stale-line delete, no provenance admission check. |
 | on | on | set, every writer node mapped | Valid: two-writer contract live (also needs the defaults in ../deploy-checklist-two-writer.md). |
-| on | off | — | PENDING WITNESS: valid only if the FACT shows no cross-writer removal (then A); otherwise invalid and refused at startup when a loaded domain declares `line_provenance` (C). |
+| on | off | — | Valid only if no loaded domain declares `line_provenance` (precedence alone, no two-writer lines). Invalid when one does: the legacy stale-line delete crosses writers (FACT); option C refuses it at startup. |
 | off | on | — | Invalid: startup refused (settings.py:27-35, :1265-1273). |
 
 ## Exclusive write paths
@@ -63,11 +73,17 @@ Witness: a new test file (e.g. tests/unit/test_line_provenance_cross_writer_dele
 - A malformed `line_provenance` declaration is still refused; a `*_provenance` companion with no storable base other than the marker is still refused.
 - The flag-off path (precedence off) is unaffected: `provenance_defects` is still not reached.
 
+## Where the option C check goes (CTO-QUESTION)
+`Settings` is built before any domain loads, so the settings validator alone cannot see which domains declare `line_provenance`. Domains load at boot in engine/boot.py `GraphLifecycle.startup` (loader built at :92; the init_schema loop at :182-200 already turns per-domain failures into a startup error, `SchemaInitAtBootError`). engine/boot.py is Ask-First. Candidate placements, for the CTO to choose:
+1. engine/boot.py, beside the init_schema loop: fail startup naming the missing flag `sync_writer_scoped_line_delete_enabled` and the domains that declare `line_provenance` (recommended; matches the ruling's "startup fails").
+2. engine/config/loader.py admission (`admission_defects` / `withholding_reason`): withhold such a pack instead of failing startup (does not match "startup fails").
+The settings validator part (settings.py beside :27-35 / :1265-1273) is still added as a pure helper the boot check calls, so the rule lives in one place.
+
 ## Dependencies
-The witness FACT. Separately, the Gate seam flag set (point 4 above).
+CTO answer on the check placement (above). Separately, the Gate seam flag set (point 4 above).
 
 ## Merge method
 Squash by master on a ready line naming this spec.
 
 ## PR & status
-Witness pending; fix not started.
+Witness done (tests committed on branch agent/claude-code/ceg-591-l-p22-provenance-marker). Option C fix held on the CTO-QUESTION about the check placement (engine/boot.py is Ask-First).
