@@ -772,7 +772,17 @@ def test_the_extensions_report_bounds_its_keys_per_scope() -> None:
     assert driver.queries == 1 + handlers._EXTENSION_REPORT_MAX_KEYS
 
 
-@pytest.mark.parametrize("fragment", ["size(keys(candidate))", "properties(n)", "size(candidate{.*})", "n{ . * }"])
+@pytest.mark.parametrize(
+    "fragment",
+    [
+        "size(keys(candidate))",
+        "properties(n)",
+        "size(candidate{.*})",
+        "n{ . * }",
+        "candidate{.name, .*}",
+        "n{.a , . * }",
+    ],
+)
 def test_every_whole_entity_read_form_is_detected(fragment: str) -> None:
     from engine.config.loader import _WHOLE_ENTITY_READ
 
