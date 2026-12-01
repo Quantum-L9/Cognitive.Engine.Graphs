@@ -208,12 +208,17 @@ def test_stale_lines_are_matched_on_the_child_label_only(
 
 
 def test_rows_apply_in_batch_position(spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None) -> None:
-    head = _cypher(spec, endpoint).splitlines()[:4]
+    head = _cypher(spec, endpoint).splitlines()[:8]
     assert head == [
         "UNWIND range(0, size($batch) - 1) AS row_index",
         "WITH row_index, $batch[row_index] AS row",
         "ORDER BY row_index",
         "MERGE (n:Site {site_id: row.node.site_id})",
+        "SET n._tenant = $tenant",
+        # An ORDER BY binds only the next clause, so the per-row CALL is ordered directly.
+        "WITH n, row, row_index",
+        "ORDER BY row_index",
+        "CALL {",
     ]
 
 
