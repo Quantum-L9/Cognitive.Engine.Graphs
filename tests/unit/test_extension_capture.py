@@ -770,3 +770,19 @@ def test_the_extensions_report_bounds_its_keys_per_scope() -> None:
     assert truncated is True
     assert len(found) == handlers._EXTENSION_REPORT_MAX_KEYS
     assert driver.queries == 1 + handlers._EXTENSION_REPORT_MAX_KEYS
+
+
+@pytest.mark.parametrize("fragment", ["size(keys(candidate))", "properties(n)", "size(candidate{.*})", "n{ . * }"])
+def test_every_whole_entity_read_form_is_detected(fragment: str) -> None:
+    from engine.config.loader import _WHOLE_ENTITY_READ
+
+    assert _WHOLE_ENTITY_READ.search(fragment) is not None
+
+
+def test_a_line_key_filled_from_the_parent_row_clears_its_stale_confidence(spec: Any, capture: None) -> None:
+    pack = _pack_with(spec, lambda data: data["sync"]["endpoints"][0]["childsync"][0].update(fromrow=["direction"]))
+    found = SyncRowContract.from_spec(pack, endpoint(pack))
+    rows, _ = found.project([eie("s", direction="out", lines=[line("1", "enriched")])])
+    item = rows[0]["children"]["lines"][0]
+    assert item["direction"] == "out"  # filled from the parent row
+    assert item[ITEM_EXTENSIONS]["conf"] == {"direction_confidence": None}
