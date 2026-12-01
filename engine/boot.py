@@ -28,7 +28,12 @@ from typing import Any
 
 from chassis.chassis_app import LifecycleHook
 from engine.config.loader import DomainPackLoader
-from engine.config.settings import settings
+from engine.config.settings import (
+    domain_declares_line_provenance,
+    line_provenance_check_applies,
+    line_provenance_configuration_defect,
+    settings,
+)
 from engine.graph.driver import GraphDriver
 from engine.handlers import init_dependencies
 from engine.state import get_state
@@ -50,6 +55,10 @@ class SchemaInitAtBootError(RuntimeError):
             f"init_schema at boot failed for {len(failures)} domain(s): {detail} "
             "(INIT_SCHEMA_AT_BOOT_ENABLED=false restores the pre-D8 boot)"
         )
+
+
+class LineProvenanceConfigurationError(RuntimeError):
+    """D37 (M-P22): the flag combination would let one writer delete another's lines."""
 
 
 class GraphLifecycle(LifecycleHook):
@@ -109,6 +118,9 @@ class GraphLifecycle(LifecycleHook):
 
         init_dependencies(self._graph_driver, self._domain_loader, db_pool=self._db_pool)
 
+        # D37 (M-P22): refuse the precedence-only half-configuration over a line_provenance domain.
+        self._check_line_provenance_configuration()
+
         # D8: schema before serving or registering with Gate.
         if settings.init_schema_at_boot_enabled:
             await self._init_domain_schemas()
@@ -160,6 +172,31 @@ class GraphLifecycle(LifecycleHook):
             self._register_gds_health_probe()
 
         logger.info("GraphLifecycle.startup complete")
+
+    def _check_line_provenance_configuration(self) -> None:
+        """D37 (M-P22): fail startup on precedence on, writer-scoped line delete off, and a
+        served domain declaring ``line_provenance`` (the legacy stale-line delete crosses
+        writers there). Under any other flag combination nothing is loaded or checked.
+
+        Only domains the loader serves (``list_domains``) are inspected: a pack the loader
+        withholds is never served, so it cannot be synced and the delete is unreachable.
+        A pack served under ``UNVALIDATED_DOMAIN_PACKS_ENABLED`` is listed, so it is checked.
+        """
+        if self._domain_loader is None or not line_provenance_check_applies(settings):
+            return
+        declaring: list[str] = []
+        for domain_id in self._domain_loader.list_domains():
+            try:
+                spec = self._domain_loader.load_domain(domain_id)
+            except Exception as exc:
+                # Listed but no longer loadable (e.g. changed on disk): not served; reported where loaded.
+                logger.warning("D37: line_provenance check could not load domain=%s: %s", domain_id, exc)
+                continue
+            if domain_declares_line_provenance(spec):
+                declaring.append(domain_id)
+        defect = line_provenance_configuration_defect(settings, declaring)
+        if defect is not None:
+            raise LineProvenanceConfigurationError(defect)
 
     async def _init_domain_schemas(self) -> None:
         """D8: run ``init_schema`` for every loaded domain at startup.

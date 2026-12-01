@@ -26,7 +26,7 @@ in-memory store; this file is the real-graph witness.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -46,6 +46,7 @@ LABEL = "Facility"
 SPEC = Path(__file__).resolve().parents[1] / "fixtures" / "test_only_packs" / "plasticos" / "spec.yaml"
 CONCURRENT_ROUNDS = 20
 CONCURRENT_WRITERS = 3
+WRITER_NODE = "odoo-plasticos-sync"  # D37: the deploy-checklist node id of the observed writer
 
 
 def _spec() -> DomainSpec:
@@ -80,9 +81,22 @@ def gate(monkeypatch: pytest.MonkeyPatch) -> RecordingGate:
     monkeypatch.setattr(settings, "graph_inference_feedback_enabled", True)
     monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
+    # D37 (M-P22): precedence alone over a line_provenance target is an invalid configuration
+    # (startup refuses it); run the two-writer contract, as the observed writer node.
+    monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", True)
+    monkeypatch.setattr(settings, "sync_writer_node_provenance", {WRITER_NODE: "observed"})
     monkeypatch.setenv("GATE_URL", "http://gate.test")
     monkeypatch.setattr("engine.gate_egress.get_gate_client", lambda: fake)
     return fake
+
+
+@pytest.fixture(autouse=True)
+def _observed_writer() -> Iterator[None]:
+    """D37: the sync calls run as the verified observed writer node (engine/sync/writer_context.py)."""
+    from engine.sync.writer_context import writer_node
+
+    with writer_node(WRITER_NODE):
+        yield
 
 
 @pytest_asyncio.fixture
@@ -144,7 +158,14 @@ def _digested_diff(before: dict[str, Any], after: dict[str, Any]) -> dict[str, t
 
 
 def _facts(facility_id: str) -> dict[str, Any]:
-    return {"facility_id": facility_id, "name": f"Plant {facility_id}", "postal_code": "10001", "credit_score": 710}
+    # D37 (M-P22): under the writer-scoped contract every row names its writer (CTO approved).
+    return {
+        "facility_id": facility_id,
+        "name": f"Plant {facility_id}",
+        "postal_code": "10001",
+        "credit_score": 710,
+        "line_provenance": "observed",
+    }
 
 
 _COMPANIONS = {"name_provenance": "observed", "credit_score_provenance": "observed"}
