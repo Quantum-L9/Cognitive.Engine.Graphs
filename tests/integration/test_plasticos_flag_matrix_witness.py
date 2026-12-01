@@ -157,6 +157,7 @@ def _defaults_hold() -> None:
     assert settings.sync_enriched_extension_capture_enabled is False
     assert settings.sync_undeclared_property_refusal_enabled is False
     assert settings.sync_declared_projection_enabled is True
+    assert settings.sync_extension_promotion_enabled is True
 
 
 # ── (a) shipped defaults ────────────────────────────────────────────────────
@@ -215,6 +216,7 @@ async def test_flags_on_enriched_row_keeps_observed_values_and_lines_today(
     # The row is accepted.
     assert result["status"] == "success", result
     assert result["rows"] == [], result
+    assert result["synced_count"] == 1, result
 
     stored = await facility(graph_driver, "fm-b")
     assert stored is not None
@@ -229,6 +231,8 @@ async def test_flags_on_enriched_row_keeps_observed_values_and_lines_today(
             direction,
             OBSERVED,
         )
+    # EIE's own line was written beside them, enriched.
+    assert (found["e-1"]["code"], found["e-1"]["direction"], found["e-1"]["provenance"]) == ("PET", "out", ENRICHED)
 
 
 # ── (c) precedence on, writer-scoped delete off ─────────────────────────────
@@ -248,7 +252,7 @@ async def test_precedence_on_writer_scoped_off_refuses_enriched_row_and_writes_n
     monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", False)
     monkeypatch.setattr(settings, "sync_writer_node_provenance", {ODOO_NODE: OBSERVED, EIE_NODE: ENRICHED})
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="line_provenance"):
         await sync(eie_row("fm-c"), EIE_NODE)
 
     # Nothing written: the node and its lines are exactly as Odoo left them.
