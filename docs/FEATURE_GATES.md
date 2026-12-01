@@ -96,6 +96,7 @@ independently of the code default.
 | Gate Re-registration | `GATE_REREGISTRATION_ENABLED` (`gate_reregistration_enabled`), `GATE_REREGISTRATION_INTERVAL_SECONDS` | `True`, `300` | unset | active only while SDK participation is off — see §17 |
 | Causal Rejection Enforcement | `CAUSAL_REJECTION_ENFORCEMENT_ENABLED` (`causal_rejection_enforcement_enabled`) | `True` | unset | active; an R3-rejected RESULTED_IN edge is not written — see §18 |
 | Ingress Packet Audit | `INGRESS_PACKET_AUDIT_ENABLED` (`ingress_packet_audit_enabled`) | `True` | unset | active; SDK audit pairs record Gate's ingress packet — see §19 |
+| Trace-root Continuity | `TRACE_ROOT_CONTINUITY_ENABLED` (`trace_root_continuity_enabled`) | `True` | unset | active (CEG #441, D4); CEG never starts a second root trace on the SDK audit paths or `/v1/execute` — see "Trace-root continuity" |
 | Constellation Orchestration | — | — | — | accepted architectural gap — see §9 |
 | Gate Explicit Null Behavior | `GATE_EXPLICIT_NULLBEHAVIOR` (`gate_explicit_nullbehavior`) | `True` | unset | active; a gate's declared `nullbehavior` wins over the per-type default (C-14) — see §20 |
 | Spec-declared Candidate Id | `SPEC_DECLARED_CANDIDATE_ID` (`spec_declared_candidate_id`) | `True` | unset | active; `handle_match` identifies candidates by the domain's declared id property, not `entity_id`; since RU-002 the outcome edges, legacy `resolve`, `enrich` by ids and admin `evaluate` do too — see §20 |
@@ -3190,3 +3191,22 @@ Under the existing flags the change also does the following.
   - `_merge_resolution` write-locks both endpoints in `elementId` order, by writing a per-call token to `ceg:resolution-lock` and then writing the prior value back, so any stored value under that key is unchanged. It then checks eligibility again before the `MERGE`, so concurrent resolutions never give one source two canonicals.
 
 Tests: `tests/unit/test_resolver.py` and `tests/integration/test_resolution_native_identity.py`.
+
+## Trace-root continuity (CEG #441, operator decision D4)
+
+| Flag (env var) | Default | Origin | Behaviour when on | Behaviour when off |
+|---|---|---|---|---|
+| `trace_root_continuity_enabled` (`TRACE_ROOT_CONTINUITY_ENABLED`) | `true` | CEG #441 / D4 | CEG never starts a second root trace. With `ingress_packet_audit_enabled=false` the SDK audit wrapper takes the packet-aware `(tenant, payload, packet)` form and its reconstructed request carries the inbound packet's `trace_id`. The legacy `POST /v1/execute` route takes the body `trace_id`, then the `X-Trace-ID` header, then the trace-id of a valid W3C `traceparent` (version `ff`, an all-zero trace-id or parent-id, or a malformed header is ignored; a version above `00` may carry extra `-`-prefixed fields, which are ignored); only when the caller supplies none does it assign a `trace_<12 hex>` root, logged at INFO. The route returns the trace it executed under in the `X-Trace-ID` response header, on error responses too (the token-tenant 403 included, which still precedes engine execution); a body `trace_id` that is not printable ASCII, that has leading or trailing whitespace, or that is longer than 256 characters, reaches the engine unchanged but is not echoed. With `cors_origins` set, `X-Trace-ID` is listed in `Access-Control-Expose-Headers` so browser callers can read it | The reconstructed request starts a fresh uuid4 root; `/v1/execute` uses the body `trace_id` or mints `trace_<12 hex>`, ignores trace headers, and sets no `X-Trace-ID` header |
+
+Read at handler registration for the SDK path (as `ingress_packet_audit_enabled`)
+and per request for `/v1/execute`. With `ingress_packet_audit_enabled=true` the
+audited request is Gate's ingress packet itself (§19) and this flag changes nothing.
+`/v1/health`'s `health_<8 hex>` id is a probe id, not request correlation, and is
+unchanged.
+
+Scope: root continuity only. Span emission and export stay the open known gap
+`observability/otel-traces.yaml`, owned by the planned org telemetry node; this
+flag adds no OpenTelemetry dependency, tracer or exporter and leaves the
+TransportPacket wire shape unchanged.
+
+Tests: `tests/unit/test_trace_root_continuity.py`.
