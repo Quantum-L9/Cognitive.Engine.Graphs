@@ -91,7 +91,7 @@ Superseded: D3 by D6. D9's "batch-level" wording superseded by master decision 2
 - D23 graphonly field on PropertySpec (`graphonly: bool = False`; domain-spec declaration, not a wire member; master 2026-12-01 09:4xZ; see lanes/l-l10-capture.md).
 - M11: operator requirement "EIE and CEG interoperability must be on by default" (see interop-default-on-2026-12-01.md, added by PR #609).
 
-## l-obl-key decisions (master 2026-12-01T16:40Z; D26–D29 CEG CTO 2026-12-01T17:05Z–17:31Z)
+## l-obl-key decisions (master 2026-12-01T16:40Z; D26–D34 CEG CTO and master 2026-12-01T17:05Z–17:52Z)
 
 ```text
 D24 [2026-12-01T16:42:03Z] l-obl-key #622 Q1: obligation key derivation so a reverted findings set (A->B->A) never reuses an earlier key
@@ -110,4 +110,14 @@ D28 l-obl-key #622 Q5 — Answer: A — flag on: outstanding = last_sent_key set
   Note: CEG CTO 2026-12-01T17:27Z; refines D27's outstanding test, lane-local, no stored-field or wire change.
 D29 l-obl-key #622 Q6 — Answer: C — not in #622; record as finding, answer+resolve thread pointing to a tracking issue; fix direction escalated to master.
   Note: Master ruling 2026-12-01T17:31Z: production is one container running 4 uvicorn workers (docker-compose.prod.yml:22, Dockerfile.prod:52,:67), so in-process serialization does not close it; new lane l-obl-order (A2, cross-process) specified, dispatch after #622 merges and master approval; receiver-side sequence (B, wire change) is a next-campaign candidate for the operator.
+D30 l-obl-order O2 — Answer: A — lease TTL = delivery timeout + margin (spec states the number from settings); takeover keeps the same wire idempotency key (no rotation), so a duplicate send after takeover is deduplicated by Gate/EIE.
+  Note: CEG CTO 2026-12-01T17:52Z; rotating would defeat receiver idempotency, the only protection against a duplicate after a crashed sender.
+D31 l-obl-key R1 — Answer: A — also reuse last_sent_key on last-sent-bytes equality (stored last_sent_outputs digest).
+  Note: master 2026-12-01T17:50Z. Rule in precedence order: (1) bytes equal stored pending bytes -> stored pending key; (2) bytes equal last sent bytes -> last_sent_key; (3) otherwise sha256(canonical bytes || last_sent_key), empty on first emission. last_sent_outputs digest stored beside last_sent_key, written in the same statement that records the send. Tests first: A sent unconfirmed, B pending never sent, back to A -> key_A, no second intake; A -> B(sent) -> A -> new key distinct from key_A and key_B; digest survives process restart and a no-findings write; flag off unchanged byte for byte. Spec states new stored fields; none on the wire.
+D32 l-obl-key R4 — Answer: YES — only new emissions (changed content or no stored pending key); identical resend of pre-deploy pending/unconfirmed keeps stored key.
+  Note: master 2026-12-01T17:50Z; acceptance test; sentence in deploy note.
+D33 l-obl-order O1 — Answer: A — default ON in lane PR, conditional.
+  Note: master 2026-12-01T17:50Z; lane l-obl-order APPROVED as specified (spec at 55e9de8e). Default ON only if the multi-process test reproduces the defect with flag off and proves ordered non-overlapping sends with it on, on the PR head, and the auditor confirms both halves ran; if reproduction cannot be made deterministic, ship default OFF and return to master. 'Does NOT guarantee' (crash-after-send, network reordering after send) also in PR body. Dispatch after #622 merges.
+D34 L-EVAL-CI EC1/EC2 — Answer: A — second job in deep-plan.yml gated on mode=apply and admission job, no continue-on-error; setup/execution failure fails the run (Core retries the sha); measured values never fail (measure-only, thresholds unsigned); run-name byte-identical; cancel-in-progress stays false.
+  Note: master 2026-12-01T17:51Z relaying l9-ci-core CTO (l9-ci-core docs/nightly-deep-consumer-contract.md DC:48,50,51,53-55,62-64; tools/nightly_apply.py NA:229). Core judges run conclusion only and reads only display_title/head_sha/conclusion; no wall-time ceiling from Core. Spec states the measured-value vs setup-failure distinction; tests prove both. If the first nightly turns the deep run red for a reason outside CEG -> CTO-QUESTION, never continue-on-error.
 ```
