@@ -17,13 +17,15 @@ Approved (master 2026-12-01 ~04:44Z, option A with two binding conditions); cond
 A sent-but-not-accepted graph-inference obligation (pending / unconfirmed / partial) keeps its idempotency key when what CEG would send is byte-identical, so Gate and EIE never see a duplicate under a new key; and the key changes whenever anything the receiver acts on changes.
 
 ## Binding conditions (master ruling, as amended by D24)
-1. (Replaced by D24.) The key is a pure function of (canonical outbound bytes, key of the last emission CEG SENT for that obligation). Canonical bytes: canonical JSON of the payload CEG would send (sorted keys, no insignificant whitespace, exact numeric rendering), not a semantic summary. Bytes equal to the stored pending bytes ⇒ the stored pending key is reused unchanged; otherwise key = sha256(canonical bytes || previous sent key), with an empty previous key on the first emission. A reverted findings set (A→B→A) therefore never reuses an earlier key.
+1. (D24, precedence per D31.) Canonical bytes: canonical JSON of the payload CEG would send (sorted keys, no insignificant whitespace, exact numeric rendering), not a semantic summary. The key is chosen in this order: (1) bytes equal the stored pending bytes ⇒ the stored pending key; (2) bytes equal the last sent bytes (stored `last_sent_outputs` digest) ⇒ `last_sent_key`; (3) otherwise sha256(canonical bytes || `last_sent_key`), with an empty previous key on the first emission. A reverted findings set (A→B(sent)→A) gets a new key; A sent and unconfirmed, B pending never sent, back to A reuses key_A.
 2. (Stands.) That payload includes each finding's confidence, so a confidence change is a content change.
 
 No wire change. A `supersedes` field (option D) is rejected.
 
+New stored fields (D31; none on the wire): `last_sent_key` and the `last_sent_outputs` digest beside it, both written in the same statement that records the send; they survive a process restart and a no_findings write.
+
 ## Design
-Derive the key from a digest of the canonical outbound payload (tenant, entity, rule set/revision as sent, every finding with value and confidence), instead of from evidence_revision; evidence_revision stays on the obligation for audit/change detection but no longer feeds the key. Behind `graph_inference_content_key_enabled`, default ON (D25; off restores today's evidence_revision-bound key byte for byte). The first emission per obligation after deploy re-keys once; the ready line carries that deploy note. The off-pinning test and the 'awaits a cross-CTO decision' comment are removed; FEATURE_GATES.md and .claude/rules/feature-flags.md state default True. The key is what CEG sends as the packet header idempotency_key (verify in engine/gate_egress.py emit_graph_inference_result and engine/feedback/graph_inference_trigger.py; if it is not, CTO-QUESTION).
+Derive the key from a digest of the canonical outbound payload (tenant, entity, rule set/revision as sent, every finding with value and confidence), instead of from evidence_revision; evidence_revision stays on the obligation for audit/change detection but no longer feeds the key. Behind `graph_inference_content_key_enabled`, default ON (D25; off restores today's evidence_revision-bound key byte for byte). The first emission per obligation after deploy re-keys once; the ready line carries that deploy note. Deploy note (D32): only new emissions re-key (changed content or no stored pending key); an identical resend of an obligation pending or unconfirmed before deploy keeps its stored key. The off-pinning test and the 'awaits a cross-CTO decision' comment are removed; FEATURE_GATES.md and .claude/rules/feature-flags.md state default True. The key is what CEG sends as the packet header idempotency_key (verify in engine/gate_egress.py emit_graph_inference_result and engine/feedback/graph_inference_trigger.py; if it is not, CTO-QUESTION).
 
 ## Receiver facts this relies on
 Verbatim from the Gate and EIE CTOs, 2026-12-01, relayed by the master:
@@ -49,9 +51,16 @@ D26/D27 acceptance:
 - (g) D26: the two out-of-lane tests assert the default-on form; the flag-off form stays covered by test_flag_off_sends_todays_bytes_under_todays_key.
 - (h) D28: with the flag on, an emission is outstanding while last_sent_key is set and differs from accepted_key, and this survives a no_findings evaluation; legacy rows keep the pending-digest test; flag off unchanged. No stored-field or wire change.
 
+D31/D32 acceptance, tests first:
+- (i) A sent and unconfirmed, B pending never sent, back to A ⇒ key_A, and no second intake.
+- (j) A → B (sent) → A ⇒ a new key distinct from key_A and key_B.
+- (k) The `last_sent_outputs` digest survives a process restart and a no_findings write.
+- (l) D32: an identical resend of an obligation pending or unconfirmed before deploy keeps its stored key; only new emissions re-key.
+- (m) Flag off unchanged byte for byte.
+
 Not in this lane (D29): delivery ordering across processes is lane l-obl-order (../lanes/l-obl-order.md).
 
-Open (for master, ../OPEN_QUESTIONS.md): R1, key when an unconfirmed A returns after an unsent pending B; R4, whether the D25 one-time deploy re-key applies to an identical resend of a still-pending obligation. R2 → D29 (l-obl-order); R3 → D28. Not designed around here.
+Questions raised by review of PR #623: R1 → D31, R2 → D29 (l-obl-order), R3 → D28, R4 → D32. None open.
 
 ## Dependencies
 None beyond main (#599 merged). Shares settings.py/FEATURE_GATES.md with #600 and l-l10-capture: merge serialized.

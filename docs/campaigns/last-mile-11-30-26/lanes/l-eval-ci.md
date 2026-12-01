@@ -50,6 +50,7 @@ Unit (tests/unit/test_deep_plan_eval_wiring.py, parsing the workflow YAML): job 
 No. `deep-plan.yml` is not a pull-request workflow and the only required check on main is `Analyze (central Core)` (ruleset). The PR edits `.github/workflows/`, which CODEOWNERS assigns to @Quantum-L9/platform.
 
 ## Open questions (also in ../OPEN_QUESTIONS.md)
+Status 2026-12-01: EC1 forwarded by the master to the l9-ci-core CTO; the lane is held until it is answered. EC2 accepted in principle (measure steps in a second job if the ceg-deep/v1 contract allows); follows EC1.
 - EC1: whether `ceg-deep/v1` (l9-ci-core `docs/nightly-deep-consumer-contract.md`, l9-ci-core-owned and outside this campaign's repository set) constrains the steps, runtime or artifact set of the apply job. Not designed around: the builder does not change `admit`, the contract string or the checkout-external pin, and stops on any contradiction.
 - EC2: a measure-step setup failure fails the `Deep plan` job, and sonar.yml then withholds coverage for that SHA. Accept, or isolate the measure steps in a second job that needs `deep`?
 
