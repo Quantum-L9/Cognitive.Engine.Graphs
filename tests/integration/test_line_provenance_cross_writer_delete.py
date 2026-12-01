@@ -35,7 +35,7 @@ import pytest_asyncio
 
 from engine.config.settings import settings
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.finding("M-P22")]
 
 DOMAIN = "twowriter"
 PACKS = Path(__file__).resolve().parents[1] / "fixtures" / "two_writer_packs"

@@ -33,7 +33,7 @@ from engine.config.settings import settings
 from engine.sync.generator import SyncGenerator
 from engine.sync.row_contract import SyncRowContract
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.finding("M-P22")]
 
 PACKS = Path(__file__).resolve().parents[1] / "fixtures" / "two_writer_packs"
 
