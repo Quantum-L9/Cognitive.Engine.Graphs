@@ -39,6 +39,7 @@ ontology:
       required: true
       description: Unique facility identifier
     - {name: sync_version, type: int}  # stale-write guard (#351, EIE #419 rule 6)
+    - {name: line_provenance, type: enum, values: [observed, enriched]}  # row writer marker (two-writer contract v1, D9/D14)
     - name: entity_ref
       type: string
       required: false

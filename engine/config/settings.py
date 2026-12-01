@@ -374,6 +374,14 @@ class Settings(BaseSettings):
     # deployment is not expected to hold. Either way the failure now names the
     # missing database and the command that provides it.
     auto_create_domain_database: bool = False
+    # D8 (campaign LAST-MILE-MATCHING-2026-11-30, lane l-schema): init_schema
+    # ran only as the admin subaction, so the graph-inference trigger stayed
+    # inert ("obligation constraint missing") and spec-required properties were
+    # unenforced until an operator called it. On: GraphLifecycle.startup runs
+    # init_schema for every loaded domain (idempotent: CREATE ... IF NOT EXISTS);
+    # a domain whose schema cannot be initialised while Neo4j is reachable fails
+    # startup. Off: the pre-D8 boot (admin init_schema only). FEATURE_GATES §14a.
+    init_schema_at_boot_enabled: bool = True
     # CEG-006: the `health_*` admin subactions make engine/health/api.py
     # reachable; the surface needs its own gate. Active (operator decision
     # 2026-11-15): EIE's enrichment trigger reads readiness through Gate
@@ -896,8 +904,9 @@ class Settings(BaseSettings):
     # without testing an intervention. On: the value is stored as `support`
     # with `support_basis`, the outcome is "untested" and `claim` is
     # "co_occurrence"; spec.min_confidence is applied as a minimum support.
-    # Off: legacy fields.
-    counterfactual_support_semantics_enabled: bool = False
+    # Default on by operator decision 2026-11-24 (F08). Off: legacy fields
+    # (the documented rollback).
+    counterfactual_support_semantics_enabled: bool = True
     # Correctness remediation lane E (plan 0d84ec8, RU-078..RU-090)
     # RU-078 / CEG-COR-040, -095: PacketStore keyed packet_store.content_hash
     # on the payload hash, so two requests with an equal payload collided, the

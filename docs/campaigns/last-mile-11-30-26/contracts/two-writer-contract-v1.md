@@ -31,3 +31,15 @@ status: active
 **A1 (DG2 = C):** Gate attests the caller only via `provenance.original_source_node` on the re-signed packet; CEG owns map `sync_writer_node_provenance` (engine/config/settings.py, env `SYNC_WRITER_NODE_PROVENANCE` JSON); each row's line_provenance must equal map[original_source_node]; mismatch → line_provenance_not_permitted_for_node; unmapped/absent node → writer_node_unmapped (every row of that sync refused). EIE node as CEG sees it: enrichment-engine.
 
 **A1.1 (D15–D17):** engine default map `{}` (deployment sets it; PlasticOS value `{"odoo-plasticos-sync":"observed","enrichment-engine":"enriched"}`); enriched row carrying any X_provenance "observed" refused whole with line_provenance_mismatch; on first write under the flag seed sync_version_observed from legacy sync_version, sync_version_enriched starts absent.
+
+## Addendum A3 (2026-12-01) — complete sync ack member set
+
+With `sync_writer_scoped_line_delete_enabled` on and a two-writer target (CEG main ae58526, engine/handlers.py handle_sync), the sync result is ONE flat object carrying the legacy summary members and the v1 ack members.
+
+**Always present (two-writer target):** status ("success"), entity_type, synced_count, stale_count (handlers.py:1805-1806 all-refused path; 1917-1921 + 1934-1938 normal path); ack_schema, rows, rows_truncated, lines (engine/sync/row_contract.py:1375-1380, merged by `result.update(ack)` at handlers.py:1938).
+
+**Conditional legacy members:** undeclared_properties (only when undeclared keys were dropped, handlers.py:1922-1923); unmatched_count (only when sync_count_from_write_result and batchstrategy UNWINDMATCHSET, handlers.py:1942-1947); rejected_count (only when causal edge validation rejected rows, handlers.py:1948-1949).
+
+**Edge case:** when causal edge validation rejects every row the result is `{status: "all_rejected", entity_type, synced_count: 0, rejected_count}` with NO v1 ack members (handlers.py:~1870-1876); a v1 consumer must treat a result without ack_schema as non-two-writer and classify by status.
+
+**Rule:** a v1/v1.1 ack may also carry the legacy summary members status, entity_type, synced_count, stale_count, undeclared_properties, unmatched_count, rejected_count; consumers ignore them when classifying rows; with A2 (v1.1) also ack_extensions and extensions; any other unknown member is refused. The authoritative A3 text is the master's; record its id when issued.

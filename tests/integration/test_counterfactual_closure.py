@@ -358,8 +358,9 @@ async def test_counterfactual_stage_failure_keeps_outcome(
     assert replay.get("replayed") is True
     # F10 / C14 (N7b): the replay reruns the stage and recovers the scenarios
     # the failed first write never stored; a further replay adds none.
+    # Default semantics since the 2026-11-24 operator decision (F08): an untested co-occurrence.
     assert len(recovered) == 2
-    assert {s["counterfactual_outcome"] for s in recovered} == {"success"}
+    assert {s["counterfactual_outcome"] for s in recovered} == {"untested"}
     assert again.get("replayed") is True
     assert {s["scenario_id"] for s in await seed.scenarios(outcome_id)} == {s["scenario_id"] for s in recovered}
     assert await _outcome_nodes(graph_driver, outcome_id) == 1
@@ -437,7 +438,8 @@ async def test_a_failed_store_leaves_no_claim_and_a_replay_recovers(
     await _seed_contrast(seed)
     await _bind(graph_driver, _outcome_spec(minimal_domain_spec))
     outcome_id = f"{seed.tag}_crash"
-    real_diff = CounterfactualGenerator._diff_fingerprints
+    # The default path's diff (support semantics on since the 2026-11-24 operator decision).
+    real_diff = CounterfactualGenerator._diff_fingerprints_support
 
     def poisoned(self: Any, **kwargs: Any) -> list[dict[str, Any]]:
         scenarios = real_diff(self, **kwargs)
@@ -448,7 +450,7 @@ async def test_a_failed_store_leaves_no_claim_and_a_replay_recovers(
 
     try:
         with monkeypatch.context() as patch:
-            patch.setattr(CounterfactualGenerator, "_diff_fingerprints", poisoned)
+            patch.setattr(CounterfactualGenerator, "_diff_fingerprints_support", poisoned)
             await handle_outcomes(_DB, _failure_payload(seed, outcome_id))
         assert await seed.scenarios(outcome_id) == []
         assert await _generation_stamp(graph_driver, outcome_id) is None, "a failed run left a claim behind"

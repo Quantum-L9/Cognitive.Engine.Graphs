@@ -100,7 +100,13 @@ class TestCounterfactualGenerator:
         geo_scenario = next((s for s in scenarios if s["key_difference"] == "geodecay"), None)
         assert geo_scenario is not None
         assert geo_scenario["intervention_type"] == _INTERVENTION_ADD_DIMENSION
-        assert geo_scenario["confidence"] == 1.0  # 3/3
+        # Default semantics (SI-26, on since the 2026-11-24 operator decision): 3/3 compared
+        # positives carry geodecay, reported as co-occurrence support, never an asserted success.
+        assert geo_scenario["support"] == 1.0
+        assert geo_scenario["support_count"] == 3
+        assert geo_scenario["claim"] == "co_occurrence"
+        assert geo_scenario["counterfactual_outcome"] == "untested"
+        assert "confidence" not in geo_scenario
 
     @pytest.mark.asyncio
     async def test_confidence_filtering(self) -> None:
@@ -260,10 +266,11 @@ class TestCounterfactualGenerator:
             assert "actual_outcome" in scenario
             assert "counterfactual_outcome" in scenario
             assert "intervention_type" in scenario
-            assert "confidence" in scenario
+            assert "support" in scenario
+            assert "claim" in scenario
             assert "key_difference" in scenario
             assert scenario["actual_outcome"] == "out_fail_005"
-            assert scenario["counterfactual_outcome"] == "success"
+            assert scenario["counterfactual_outcome"] == "untested"
 
 
 # ── RU-005 / CEG-COR-056: outcome map fields stored in one decodable encoding ──
