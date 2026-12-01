@@ -3087,7 +3087,8 @@ a safe in-place rollback**: the shared `sync_version` stopped advancing (the
 legacy guard reads it), and today's delete removes every keyed line absent from
 a list, including the other writer's. Supported procedure, in order:
 
-1. Pause both writers.
+1. Pause both writers, and do not start step 2 until every writer-scoped
+   write already accepted has committed or failed.
 2. While both stay paused, lift the shared watermark to the observed one on
    every node the flag wrote: `sync_version` to the greater of `sync_version`
    and `sync_version_observed` (never `sync_version_enriched`). The legacy guard
@@ -3095,11 +3096,14 @@ a list, including the other writer's. Supported procedure, in order:
    this a delayed observed snapshot the flag would refuse passes the legacy
    guard and replaces newer lines. A fresh observed version above it still
    passes.
-3. Stop every producer sending `line_provenance` (and item `provenance` that
-   only the flag gives meaning to), and publish a legacy-compatible pack that
-   no longer declares the `line_provenance` marker: with the flag off a pack
-   declaring it is refused at admission (`provenance_defects`), so turning the
-   flag off first would withhold the pack.
+3. Stop every producer sending `line_provenance`, and publish a
+   legacy-compatible pack that no longer declares the `line_provenance` marker.
+   Keep sending item-level `provenance: observed` from the system of record
+   while `sync_provenance_precedence_enabled` stays on: legacy precedence still
+   reads it, and an unlabelled update counts as enriched and cannot overwrite
+   an observed line value. With the flag off a pack declaring the marker is
+   refused at admission (`provenance_defects`), so turning the flag off first
+   would withhold the pack.
 4. Keep the enrichment writer paused for good: today's delete removes every
    keyed line absent from an observed list, so its lines would be deleted by
    the next observed list.
