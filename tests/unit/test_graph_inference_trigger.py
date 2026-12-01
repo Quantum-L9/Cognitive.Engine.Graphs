@@ -170,7 +170,7 @@ async def test_changed_fact_sends_one_cited_finding_then_unchanged_sends_nothing
     await _run(graph, spec)
     [output] = gate.sent[0]["payload"]["inference_outputs"]
     assert (output["field"], output["value"], output["rule"]) == ("company_size_tier", "small", SIZE)
-    assert output["provenance"].startswith(f"ceg:graph:{LABEL}:c1@")
+    assert output["provenance"].startswith(f"ceg:graph:{LABEL}:c1/rules@")
     assert gate.sent[0]["idempotency_key"] == graph.obligations["c1"]["pending_key"]
     assert graph.obligations["c1"]["status"] == "accepted"
     graph.nodes["c1"]["updated_at"] = "t2"  # timestamps are not evidence
@@ -195,8 +195,9 @@ async def test_real_change_resends_and_a_return_to_the_accepted_value_retires_pe
     gate.error = None
     graph.nodes["c1"]["employee_count"] = 40
     report = await _run(graph, spec)
-    assert report.decisions == {"same_findings": 1}
-    assert (graph.obligations["c1"]["status"], graph.obligations["c1"]["pending_key"]) == ("accepted", None)
+    assert report.decisions == {"emit": 1}  # D27: B was outstanding, so the return to the accepted value is sent
+    assert graph.obligations["c1"]["status"] == "accepted"
+    assert graph.obligations["c1"]["pending_key"] not in (None, stale.pending_key, gate.sent[0]["idempotency_key"])
     sent = len(gate.sent)
     assert await trigger.retry_pending(graph, spec, tenant=TENANT, label=LABEL, entity_id="c1") is None
     assert (await trigger.deliver(graph, spec, tenant=TENANT, label=LABEL, pending=stale))[
