@@ -1086,12 +1086,17 @@ after a rename, under 36 keys across 20 concurrent resync rounds.
   equal what the key was derived from. Every key read comes from the stored
   obligation, never process memory. `evidence_revision` stays on the obligation
   for change detection and audit.
-- **Return to the accepted set (D27).** When the findings return to the
-  accepted set while a later emission is outstanding (`pending_findings_digest`
-  set and different from the accepted digest: recorded `pending`, `unconfirmed`
-  or `partial`, so it may have reached EIE), the decision is `emit`, under a new
-  chained key, not `same_findings`; with nothing outstanding it stays
-  `same_findings`. Off: #599's `same_findings`.
+- **Return to the accepted set (D27, D28).** When the findings return to the
+  accepted set while a later emission is outstanding (it may have reached EIE),
+  the decision is `emit`, under a new chained key, not `same_findings`; with
+  nothing outstanding it stays `same_findings`. Outstanding means
+  `last_sent_key` is set and differs from `accepted_key`, which survives an
+  intervening `no_findings` write (D28); an obligation written before
+  `last_sent_key` existed uses `pending_findings_digest` set and different from
+  the accepted digest (D27). Off: #599's `same_findings`.
+- **Delivery order.** Deliveries for one obligation are not ordered: an
+  in-flight older send can reach EIE after a newer one. The key chain does not
+  sequence sends; tracked in #624 (since #599).
 - **Deploy.** The first emission per obligation after deploy re-keys once (its
   stored bytes still carry the evidence revision in `provenance`).
 - **Off.** Today's payload and key, byte for byte

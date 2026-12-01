@@ -306,3 +306,15 @@ def test_an_empty_evaluation_does_not_hide_an_outstanding_emission(content_key_o
         "pending_outputs_json": None,
     }
     assert trigger.decide(stored, trigger.Evaluation(ENTITY, "4" * 64, RULES, [A])) == trigger.DECISION_EMIT
+
+
+def test_a_legacy_row_keeps_the_pending_digest_test(content_key_on: None) -> None:
+    """D28: a row written before ``last_sent_key`` existed falls back to D27's pending-digest test."""
+    evaluation = trigger.Evaluation(ENTITY, "9" * 64, RULES, [A])
+    legacy = {
+        "evidence_revision": "1" * 64,
+        "rule_revision": RULES,
+        "accepted_findings_digest": evaluation.findings_digest,
+    }
+    assert trigger.decide(legacy, evaluation) == trigger.DECISION_SAME_FINDINGS
+    assert trigger.decide(legacy | {"pending_findings_digest": "b"}, evaluation) == trigger.DECISION_EMIT

@@ -282,6 +282,20 @@ def chained_content_key(
     return content_key(tenant, entity_ref, outputs, previous_key=str(previous))
 
 
+def _later_emission_outstanding(prior: Mapping[str, Any]) -> bool:
+    """Whether an emission after the accepted one may have reached EIE (D27, D28).
+
+    The last emitted key differs from the accepted key: ``last_sent_key`` survives a ``no_findings`` or
+    ``same_findings`` write, so an intervening empty evaluation cannot hide it (D28). An obligation written
+    before ``last_sent_key`` existed keeps the pending-digest test (D27).
+    """
+    last_sent = prior.get("last_sent_key")
+    if last_sent:
+        return bool(last_sent != prior.get("accepted_key"))
+    outstanding = prior.get("pending_findings_digest")
+    return bool(outstanding) and outstanding != prior.get("accepted_findings_digest")
+
+
 def decide(prior: Mapping[str, Any] | None, evaluation: Evaluation) -> str:
     """Whether this evaluation is new consequential work."""
     if (
@@ -293,15 +307,10 @@ def decide(prior: Mapping[str, Any] | None, evaluation: Evaluation) -> str:
     if not evaluation.findings:
         return DECISION_NO_FINDINGS
     if prior is not None and prior.get("accepted_findings_digest") == evaluation.findings_digest:
-        # D27: with the chained key, a return to the accepted set is "same" only while no later emission is
+        # D27/D28: with the chained key, a return to the accepted set is "same" only while no later emission is
         # outstanding; one recorded unconfirmed/partial/pending may have reached EIE, so the return is emitted
         # (under a new chained key). Off: #599 behaviour.
-        outstanding = prior.get("pending_findings_digest")
-        if (
-            not settings.graph_inference_content_key_enabled
-            or not outstanding
-            or outstanding == prior.get("accepted_findings_digest")
-        ):
+        if not settings.graph_inference_content_key_enabled or not _later_emission_outstanding(prior):
             return DECISION_SAME_FINDINGS
     return DECISION_EMIT
 
