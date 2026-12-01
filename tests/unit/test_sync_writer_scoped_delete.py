@@ -608,3 +608,23 @@ def test_an_unset_writer_map_refuses_every_row(
     monkeypatch.setattr(settings, "sync_writer_node_provenance", {})
     refusals = _admit(spec, endpoint, [_row(), _row(writer="enriched")], node=ODOO_NODE).refusals
     assert [refusal.reason for refusal in refusals] == [REFUSAL_WRITER_NODE_UNMAPPED, REFUSAL_WRITER_NODE_UNMAPPED]
+
+
+def test_a_marked_target_without_a_sync_version_is_refused(
+    spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
+) -> None:
+    site = next(node for node in spec.ontology.nodes if node.label == "Site")
+    unversioned_site = site.model_copy(
+        update={"properties": [prop for prop in site.properties if prop.name != "sync_version"]}
+    )
+    unversioned = spec.model_copy(
+        update={
+            "ontology": spec.ontology.model_copy(
+                update={"nodes": [unversioned_site if node.label == "Site" else node for node in spec.ontology.nodes]}
+            )
+        }
+    )
+    defects = endpoint_shape_defects(unversioned, endpoint)
+    assert any("contract requires an int 'sync_version'" in defect for defect in defects)
+    # The versioned pack is not refused for it.
+    assert not any("requires an int 'sync_version'" in defect for defect in endpoint_shape_defects(spec, endpoint))
