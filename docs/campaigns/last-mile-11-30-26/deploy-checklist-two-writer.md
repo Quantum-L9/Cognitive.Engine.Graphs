@@ -70,6 +70,15 @@ Deploy order (M16): CEG flags and writer map first (steps below) → EIE → Odo
 
 Guard (lands with l-unlive-contract-refusal, PR #639; M16): with `SYNC_PROVENANCE_PRECEDENCE_ENABLED` off and `SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED` on (its default), EIE-enriched batches are refused whole, before any write, with `TwoWriterContractNotLiveError`, which the EIE carve-out treats as terminal for the tenant. Observed or unmarked Odoo rows are unaffected.
 
+Refusals by flag combination (the CEG guard of #639 is a runtime, per-batch refusal at `sync`, never a startup refusal):
+
+| Condition | When | Result |
+|---|---|---|
+| Shipped defaults: `SYNC_PROVENANCE_PRECEDENCE_ENABLED` and `SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED` both `false` | startup | Boots. |
+| The two-writer contract: `SYNC_PROVENANCE_PRECEDENCE_ENABLED`, `SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED`, `SYNC_WRITER_NODE_PROVENANCE` and `SYNC_ENRICHED_EXTENSION_CAPTURE_ENABLED` set together (steps 3-6) | startup | Boots. |
+| `SYNC_PROVENANCE_PRECEDENCE_ENABLED=true` while `SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED=false`, with any served domain declaring `line_provenance` (plasticos does) | startup | Boot raises `LineProvenanceConfigurationError` (engine/boot.py:60, raised at :197-199); message from engine/config/settings.py:83-88: `sync_provenance_precedence_enabled is on but sync_writer_scoped_line_delete_enabled is off, and domain(s) <ids> declare 'line_provenance': the legacy stale-line delete would remove lines across writers. Turn sync_writer_scoped_line_delete_enabled on (two-writer contract) or sync_provenance_precedence_enabled off.` (#630, D37). |
+| `SYNC_PROVENANCE_PRECEDENCE_ENABLED=false` and `SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED=true` (its default), a sync batch with any row carrying `line_provenance`, any `X_provenance` or any line item `provenance` exactly `enriched` | each `sync` request | The whole batch is refused before any write with `TwoWriterContractNotLiveError`: `Sync refused, nothing written: two_writer_contract_not_live: row <i> carries enriched provenance (<where>)` (#639, M16). CEG keeps running; observed and unmarked rows in other batches are written. |
+
 1. `L9_GATE_SIGNING_KEY_IDS` = the key ids Gate signs with (staging/prod). Wrong: unset in staging/prod refuses startup: `L9_GATE_SIGNING_KEY_IDS is required in staging/prod (GATE-KEY-01): …` (chassis/node_app.py).
 2. Leave at their default `true`: `SYNC_DECLARED_PROJECTION_ENABLED`, `BUYER_LINE_IDENTITY_ENABLED`, `INGRESS_PACKET_AUDIT_ENABLED`. Wrong: any of them `false` together with step 4 refuses startup: `sync_writer_scoped_line_delete_enabled requires <names of the ones that are off>`.
 3. `SYNC_WRITER_NODE_PROVENANCE` = `{"odoo-plasticos-sync":"observed","enrichment-engine":"enriched"}` (exact JSON). Wrong:
