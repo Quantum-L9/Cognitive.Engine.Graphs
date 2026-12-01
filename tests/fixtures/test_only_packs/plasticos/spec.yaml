@@ -12,7 +12,7 @@
 #           runtime pack was reachable (CTO decision, campaign A0).
 # composed: Cognitive.Engine.Graphs tests/fixtures/design_packs/plasticos/spec.yaml
 #           @ r4 (#351 provenance revision; same commit as this file)
-#           sha256 2177f4edb5d873a164e334d427f0da62d89c775dd4332da83003eefbfa842d31
+#           sha256 94f6f11db73f3e092a24472bb05153d57c64cf2a508fcc7134b57045e8c0341f
 #           (bytes below this header verbatim, except its L9_META block, which C-18
 #           requires at the top of the file and which is retagged test-only) + appended blocks.
 #           EIE cartridge counterpart: Enrichment.Inference.Engine
@@ -59,6 +59,7 @@ ontology:
       required: true
       description: Unique facility identifier
     - {name: sync_version, type: int}  # stale-write guard (#351, EIE #419 rule 6)
+    - {name: line_provenance, type: enum, values: [observed, enriched]}  # row writer marker (two-writer contract v1, D9/D14)
     - name: entity_ref
       type: string
       required: false

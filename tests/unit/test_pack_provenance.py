@@ -29,7 +29,7 @@ import yaml
 from engine.config.schema import DomainSpec
 from engine.config.settings import settings
 from engine.sync.generator import SyncGenerator
-from engine.sync.row_contract import ITEM_PROVENANCE, PROVENANCE_VALUES, endpoint_shape_defects
+from engine.sync.row_contract import ITEM_PROVENANCE, LINE_PROVENANCE, PROVENANCE_VALUES, endpoint_shape_defects
 from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
 
 pytestmark = pytest.mark.unit
@@ -49,6 +49,22 @@ def precedence_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
 
 
+def _pair_two_writer_flags(spec: DomainSpec, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pack declaring the row marker ``line_provenance`` runs with both two-writer flags on.
+
+    Flag pairing (l-l5-pack, CTO answer 2026-12-01): precedence on with the
+    two-writer flag off is a refused configuration for such a pack, so the
+    admission tests take the deployment's paired flags and writer map.
+    """
+    if any(prop.name == LINE_PROVENANCE for node in spec.ontology.nodes for prop in node.properties):
+        monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", True)
+        monkeypatch.setattr(
+            settings,
+            "sync_writer_node_provenance",
+            {"odoo-plasticos-sync": "observed", "enrichment-engine": "enriched"},
+        )
+
+
 def _spec(path: Path) -> DomainSpec:
     return DomainSpec(**yaml.safe_load(path.read_text()))
 
@@ -58,8 +74,11 @@ def _endpoint(spec: DomainSpec, path: str) -> Any:
 
 
 @pytest.mark.parametrize("path", [SYNTHNEUTRAL, PLASTICOS_DESIGN, PLASTICOS_TEST_ONLY], ids=lambda p: p.parent.name)
-def test_shipped_packs_admit_with_precedence_on(path: Path, precedence_on: None) -> None:
+def test_shipped_packs_admit_with_precedence_on(
+    path: Path, precedence_on: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     spec = _spec(path)
+    _pair_two_writer_flags(spec, monkeypatch)
     for endpoint in spec.sync.endpoints:
         assert endpoint_shape_defects(spec, endpoint) == [], endpoint.path
 
@@ -108,7 +127,9 @@ def test_plasticos_declares_a_companion_for_every_synced_field(path: Path) -> No
     raw = yaml.safe_load(path.read_text())
     nodes = {node["label"]: node for node in raw["ontology"]["nodes"]}
     for label, exempt in PLASTICOS_EXEMPT.items():
-        names, governed = _companions(nodes[label]["properties"])
+        # The two-writer row marker names the writer; it is no companion of a field.
+        properties = [prop for prop in nodes[label]["properties"] if prop["name"] != LINE_PROVENANCE]
+        names, governed = _companions(properties)
         assert governed == {name for name in names if not name.endswith("_provenance")} - exempt, label
     items = next(prop for prop in nodes["Facility"]["properties"] if prop["name"] == "processed_polymers")
     assert _item_provenance(items["items"]["properties"])
@@ -126,12 +147,30 @@ def test_plasticos_test_only_pack_carries_the_design_pack_body_verbatim() -> Non
     assert test_only[start : start + len(design)] == design
 
 
-def test_plasticos_line_values_follow_the_item_provenance(precedence_on: None) -> None:
-    spec = _spec(PLASTICOS_DESIGN)
-    cypher = SyncGenerator(spec).generate_sync_query(_endpoint(spec, "/v1/sync/facilities"), [])
+def test_plasticos_line_values_follow_the_item_provenance(precedence_on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Single-writer precedence (the pack without its two-writer row marker, i.e. main's
+    # Cypher): the line's provenance follows the item, demoted under an observed line.
+    raw = yaml.safe_load(PLASTICOS_DESIGN.read_text())
+    for node in raw["ontology"]["nodes"]:
+        node["properties"] = [prop for prop in node["properties"] if prop["name"] != LINE_PROVENANCE]
+    unmarked = DomainSpec(**raw)
+    cypher = SyncGenerator(unmarked).generate_sync_query(_endpoint(unmarked, "/v1/sync/facilities"), [])
     demoted = DEMOTED.format(stored="rel")
     assert (
         f"rel.provenance = CASE WHEN (child_row.direction IS NULL AND child_row.form IS NULL) OR {demoted} "
         "THEN rel.provenance ELSE coalesce(child_row.provenance, $provenance_enriched) END, rel._tenant = $tenant"
     ) in cypher
     assert "rel.line_id = child_row.line_id" in cypher
+
+    # The pack as shipped declares the marker, so its flags are paired: each line is owned
+    # by the writer that created it, and an enriched value never overwrites an observed one.
+    spec = _spec(PLASTICOS_DESIGN)
+    _pair_two_writer_flags(spec, monkeypatch)
+    cypher = SyncGenerator(spec).generate_sync_query(_endpoint(spec, "/v1/sync/facilities"), [])
+    assert "ON CREATE SET rel.provenance = child_row.provenance" in cypher
+    assert "rel.line_id = child_row.line_id" in cypher
+    assert (
+        "rel.direction = CASE WHEN child_row.direction IS NULL OR ((coalesce(child_row.provenance, $provenance_enriched)"
+        " = $provenance_enriched AND coalesce(rel.provenance, $provenance_observed) = $provenance_observed)"
+        " AND rel.direction IS NOT NULL) THEN rel.direction ELSE child_row.direction END"
+    ) in cypher
