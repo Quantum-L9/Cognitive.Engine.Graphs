@@ -80,6 +80,8 @@ Superseded: D3 by D6. D9's "batch-level" wording superseded by master decision 2
 - M9 (~23:51Z) L-GATE-CFG held pending explicit operator approval (protected deploy files).
 - M10 (2026-12-01 ~00:44Z) operator ruling: campaign pack published in-repo; no lane without its spec here.
 - M-XCONF (master 2026-12-01T17:03Z, CTO NOTICE interface-change, clarification of frozen A2 (b), no wire change): the X_confidence companion EIE sends on converge v1 (EIE #459) is EIE's consensus field score — agreement on the winning value weighted by each provider reply's normalised overall confidence, bounded 0-1, UNCALIBRATED; not a provider-stated per-field probability. CEG check 2026-12-01: no gate, scoring dimension or traversal in CEG or the PlasticOS design pack reads X_confidence for a declared field (see OPEN_QUESTIONS/none).
+- M-XCONF-2 (master 2026-12-01T18:31Z): option A, CEG side, no wire change. It is the missing half of A2 (b) 'Confidence moves with its value': whenever an enriched write changes or re-writes X and carries no X_confidence, CEG removes the stored X_confidence (declared: X_confidence; captured: xenr_X_confidence). A value kept by precedence, or an omitted X, leaves its confidence untouched. Options B (explicit clear marker, a wire change) and C (document the limit) are rejected.
+- M-P22 (master 2026-12-01T18:32Z, via CEG CTO): l-p22-provenance-marker accepted as a product defect; option A or C decided by the witness fact in lanes/l-p22-provenance-marker.md (cross-writer stale-line removal possible with precedence on and writer-scoped off ⇒ C, else A). Option B is not decided by CEG; the operator decides from deploy-checklist-two-writer.md.
 
 ## L10 decisions (operator 2026-12-01 via master; L10 GO for the CEG capture lane after #604)
 
@@ -91,7 +93,7 @@ Superseded: D3 by D6. D9's "batch-level" wording superseded by master decision 2
 - D23 graphonly field on PropertySpec (`graphonly: bool = False`; domain-spec declaration, not a wire member; master 2026-12-01 09:4xZ; see lanes/l-l10-capture.md).
 - M11: operator requirement "EIE and CEG interoperability must be on by default" (see interop-default-on-2026-12-01.md, added by PR #609).
 
-## l-obl-key decisions (master 2026-12-01T16:40Z; D26–D34 CEG CTO and master 2026-12-01T17:05Z–17:52Z)
+## l-obl-key decisions (master 2026-12-01T16:40Z; D26–D36 CEG CTO and master 2026-12-01T17:05Z–17:52Z)
 
 ```text
 D24 [2026-12-01T16:42:03Z] l-obl-key #622 Q1: obligation key derivation so a reverted findings set (A->B->A) never reuses an earlier key
@@ -120,4 +122,12 @@ D33 l-obl-order O1 — Answer: A — default ON in lane PR, conditional.
   Note: master 2026-12-01T17:50Z; lane l-obl-order APPROVED as specified (spec at 55e9de8e). Default ON only if the multi-process test reproduces the defect with flag off and proves ordered non-overlapping sends with it on, on the PR head, and the auditor confirms both halves ran; if reproduction cannot be made deterministic, ship default OFF and return to master. 'Does NOT guarantee' (crash-after-send, network reordering after send) also in PR body. Dispatch after #622 merges.
 D34 L-EVAL-CI EC1/EC2 — Answer: A — second job in deep-plan.yml gated on mode=apply and admission job, no continue-on-error; setup/execution failure fails the run (Core retries the sha); measured values never fail (measure-only, thresholds unsigned); run-name byte-identical; cancel-in-progress stays false.
   Note: master 2026-12-01T17:51Z relaying l9-ci-core CTO (l9-ci-core docs/nightly-deep-consumer-contract.md DC:48,50,51,53-55,62-64; tools/nightly_apply.py NA:229). Core judges run conclusion only and reads only display_title/head_sha/conclusion; no wall-time ceiling from Core. Spec states the measured-value vs setup-failure distinction; tests prove both. If the first nightly turns the deep run red for a reason outside CEG -> CTO-QUESTION, never continue-on-error.
+  Correction (l9-ci-core CTO via master 2026-12-01T18:35Z; tools/nightly_apply.py:230-231): 'Core retries the sha' is imprecise. Core skips failed applies and takes the newest SUCCESSFUL apply under the contract; a failing measure job leaves the last good sha recorded and CEG is re-dispatched because its head differs. D34 otherwise unchanged.
+D35 L-EVAL-CI #626 gitleaks — Answer: B — merge #626 as is (squash); literal is the throwaway Neo4j service-container password already used by the existing deep-plan job on main, not a credential.
+  Note: CEG CTO 2026-12-01T18:15Z; same literal at deep-plan.yml test-deep job on main; non-required checks; avoids PR churn.
+D36 l-obl-key #622 size policy — Answer: C — no restructure; non-required check, as for the L10 stack (#616/#618 merged with it red).
+  Note: CEG CTO 2026-12-01T18:15Z.
+  Correction (records, 2026-12-01): #618 itself closed unmerged; its history landed in the #614 squash (f7855471), which with #616 is the L10 precedent for merging with the non-required size check red.
+D37 l-p22-provenance-marker #630 option C placement — Answer: C in engine/boot.py, beside the init_schema loop, for exactly this check and nothing else in the lifecycle
+  Note: master 2026-12-01T18:51Z, verbatim conditions: (1) a pure helper in engine/config/settings.py, which boot.py only calls; no reordering of startup, no new I/O. (2) Refuse ONLY in the half-configuration (the deleting writer path enabled, sync_writer_scoped_line_delete_enabled off, at least one loaded domain declares line_provenance); shipped defaults boot unchanged; tests: default Settings plus a line_provenance domain boots, the half-configuration refuses naming the flag and the domains. (3) Reviewer focus names exactly which production configurations now refuse to start; if the deployed one does (docker-compose.prod.yml sets neither flag), CTO-BLOCKER instead of a ready line. (4) No flag default changes; the 5 resync-identity tests get the writer-scoped flag in their fixture, assertions unchanged. (5) Loader withholding rejected. Built on #630 (same branch).
 ```
