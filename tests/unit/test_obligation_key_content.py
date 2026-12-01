@@ -250,3 +250,39 @@ def test_flag_off_rows_skip_the_chain_guard(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(settings, "graph_inference_content_key_enabled", False)
     row, _ = _emit({}, "1" * 64, A)
     assert row["chain_checked"] is False
+
+
+# ── D27: a return to the accepted set while a later emission is outstanding ────
+
+
+@pytest.mark.parametrize("b_status", ["unconfirmed", "partial", "pending"])
+def test_back_to_the_accepted_set_with_b_outstanding_emits_under_a_new_key(content_key_on: None, b_status: str) -> None:
+    """A accepted, B sent (Gate may have succeeded; CEG recorded it not accepted), then A: EIE may hold B,
+    so A is emitted again, under a new chained key."""
+    row_a, sent_a = _emit({}, "1" * 64, A)
+    stored = _store({}, row_a, status="accepted")
+    row_b, sent_b = _emit(stored, "2" * 64, B)
+    stored = _store(stored, row_b, status=b_status)
+    assert stored["accepted_findings_digest"] == row_a["findings_digest"]
+    _, sent_a2 = _emit(stored, "3" * 64, A)
+    assert sent_a2.outputs == sent_a.outputs
+    assert len({sent_a.pending_key, sent_b.pending_key, sent_a2.pending_key}) == 3
+
+
+def test_back_to_the_accepted_set_with_nothing_outstanding_is_same_findings(content_key_on: None) -> None:
+    row_a, _ = _emit({}, "1" * 64, A)
+    stored = _store({}, row_a, status="accepted")
+    retired = {**stored, "evidence_revision": "2" * 64, "pending_key": None, "pending_findings_digest": None}
+    evaluation = trigger.Evaluation(ENTITY, "3" * 64, RULES, [A])
+    assert trigger.decide(retired, evaluation) == trigger.DECISION_SAME_FINDINGS
+    assert trigger.decide(stored, evaluation) == trigger.DECISION_SAME_FINDINGS  # pending is the accepted set
+
+
+def test_flag_off_back_to_the_accepted_set_is_same_findings_as_today(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "graph_inference_content_key_enabled", False)
+    row_a, _ = _emit({}, "1" * 64, A)
+    stored = _store({}, row_a, status="accepted")
+    row_b, _ = _emit(stored, "2" * 64, B)
+    stored = _store(stored, row_b, status="unconfirmed")
+    evaluation = trigger.Evaluation(ENTITY, "3" * 64, RULES, [A])
+    assert trigger.decide(stored, evaluation) == trigger.DECISION_SAME_FINDINGS

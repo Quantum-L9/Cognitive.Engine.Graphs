@@ -293,7 +293,16 @@ def decide(prior: Mapping[str, Any] | None, evaluation: Evaluation) -> str:
     if not evaluation.findings:
         return DECISION_NO_FINDINGS
     if prior is not None and prior.get("accepted_findings_digest") == evaluation.findings_digest:
-        return DECISION_SAME_FINDINGS
+        # D27: with the chained key, a return to the accepted set is "same" only while no later emission is
+        # outstanding; one recorded unconfirmed/partial/pending may have reached EIE, so the return is emitted
+        # (under a new chained key). Off: #599 behaviour.
+        outstanding = prior.get("pending_findings_digest")
+        if (
+            not settings.graph_inference_content_key_enabled
+            or not outstanding
+            or outstanding == prior.get("accepted_findings_digest")
+        ):
+            return DECISION_SAME_FINDINGS
     return DECISION_EMIT
 
 

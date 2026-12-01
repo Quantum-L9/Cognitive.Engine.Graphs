@@ -321,3 +321,24 @@ async def test_a_stale_chain_read_does_not_write(neo4j_pack: Any, gate: Recordin
     assert written == set()
     [after] = await _obligations(graph_driver, "k-8")
     assert after["pending_key"] == after["last_sent_key"] == stored["pending_key"]
+
+
+@pytest.mark.asyncio
+async def test_back_to_the_accepted_set_with_b_unconfirmed_is_sent_again(
+    neo4j_pack: Any, gate: RecordingGate, graph_driver: Any
+) -> None:
+    """D27: A accepted, B Gate-success but recorded unconfirmed, then A: EIE may hold B, so A is sent again
+    under a new chained key (flag off keeps #599's ``same_findings``)."""
+    await neo4j_pack([BAND])
+    await _settled_sync(_row("k-9", credit_score=650))  # A accepted
+    gate.readable_ack = False
+    await _settled_sync(_row("k-9", credit_score=750))  # B: Gate success, no readable intake ack
+    [stored] = await _obligations(graph_driver, "k-9")
+    assert stored["status"] == "unconfirmed", stored
+    gate.readable_ack = True
+    await _settled_sync(_row("k-9", credit_score=650))  # back to A
+    first, _, third = (s["payload"]["inference_outputs"] for s in gate.sent)
+    assert first == third
+    assert len(set(gate.keys())) == 3, gate.keys()
+    [obligation] = await _obligations(graph_driver, "k-9")
+    assert obligation["status"] == "accepted"
