@@ -491,6 +491,21 @@ class Settings(BaseSettings):
     # An unmapped node refuses every row (writer_node_unmapped), so an unset map
     # fails closed. Enforced only with the flag above.
     sync_writer_node_provenance: dict[str, str] = Field(default_factory=dict)
+    # L10 (FROZEN two-writer contract addendum A2, D18-D21): an undeclared key on an
+    # enriched row or keyed line item is captured as xenr_<name> (with
+    # xenr_<name>_provenance "enriched" and an optional xenr_<name>_confidence)
+    # within the D21 bounds, never from an observed row; an enriched value's
+    # X_confidence companion is stored beside it and moves with it; the ack adds
+    # ack_extensions l9.ceg.sync-ack/v1.1 (ack_schema unchanged); the admin
+    # extensions_report subaction reads what was captured; pack admission refuses
+    # xenr_ declarations. Requires sync_writer_scoped_line_delete_enabled
+    # (refuses to start otherwise). Default off until proven. Off: today's Cypher.
+    sync_enriched_extension_capture_enabled: bool = False
+    # L10 D22: with capture on, a sync of a node (or keyed line) copies a captured
+    # xenr_<name> into the newly declared property <name> where that is null
+    # (provenance enriched, confidence moved with it) and then removes the xenr_
+    # copy. Off: captured values stay until promoted. No effect with capture off.
+    sync_extension_promotion_enabled: bool = True
     # Null and non-finite match scores stay ineligible. Off restores the previous
     # wire, where a missing score was sent as 0.0 and could be ranked.
     null_score_ineligible_enabled: bool = True
@@ -1254,6 +1269,14 @@ class Settings(BaseSettings):
             if missing:
                 msg = f"sync_writer_scoped_line_delete_enabled requires {', '.join(missing)}"
                 raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _validate_extension_capture(self) -> "Settings":
+        """L10 (A2): enriched extension capture rides on the two-writer line contract."""
+        if self.sync_enriched_extension_capture_enabled and not self.sync_writer_scoped_line_delete_enabled:
+            msg = "sync_enriched_extension_capture_enabled requires sync_writer_scoped_line_delete_enabled"
+            raise ValueError(msg)
         return self
 
     @property
