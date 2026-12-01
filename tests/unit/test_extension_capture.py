@@ -861,3 +861,50 @@ def test_promotion_keeps_the_captured_label_when_the_pack_declares_its_own_prove
     assert "n.grade_provenance =" not in clauses
     assert "REMOVE n.xenr_grade, n.xenr_grade_confidence" in clauses
     assert "n.grade = coalesce(n.grade, n.xenr_grade)" in clauses
+
+
+def test_a_property_with_a_declared_confidence_companion_is_still_promoted(spec: Any, capture: None) -> None:
+    from engine.sync.generator import SyncGenerator
+
+    pack = _with_node_props(spec, {"name": "rating", "type": "float"}, {"name": "rating_confidence", "type": "string"})
+    found = SyncRowContract.from_spec(pack, endpoint(pack))
+    assert "rating" not in found.confidence_targets
+    assert "rating" in found.promotion_targets
+    assert "rating_confidence" not in found.promotion_targets
+    cypher = SyncGenerator(pack).generate_sync_query(endpoint(pack), [])
+    assert "n.rating = coalesce(n.rating, n.xenr_rating)" in cypher
+    assert "REMOVE n.xenr_rating, n.xenr_rating_provenance\n" in cypher  # the captured confidence stays
+    assert "n.rating_confidence = CASE" not in cypher  # the pack's own companion is never assigned
+
+
+def test_promotion_keeps_a_declared_confidence_companion_and_the_captured_confidence() -> None:
+    from engine.sync import generator as gen
+
+    declared = frozenset({"grade", "grade_confidence"})
+    clauses = "\n".join(gen._promotion_clauses("n", frozenset({"grade"}), frozenset(), declared=declared))
+    assert "n.grade_confidence =" not in clauses
+    assert "REMOVE n.xenr_grade, n.xenr_grade_provenance\n" in clauses + "\n"
+
+
+def test_a_string_without_a_utf8_form_breaks_the_bound_not_the_request(spec: Any, capture: None) -> None:
+    from engine.sync.row_contract import extension_value_valid
+
+    assert extension_value_valid("\ud800") is False
+    assert extension_value_valid(["ok", "\udfff"]) is False
+    admission = admit(spec, eie("ok", grade="A"), eie("bad", grade="\ud800"))
+    assert [row["site_id"] for row in admission.admitted] == ["ok"]
+    assert reasons(admission) == [REFUSAL_EXTENSION_PROPERTY_REJECTED]
+
+
+def test_admission_withholds_a_pack_declaring_the_line_metadata_key(spec: Any, capture: None) -> None:
+    from engine.config.loader import admission_defects
+
+    declared = _with_node_props(spec, {"name": "_l9_ext", "type": "string"})
+    assert any("'_l9_ext'" in defect and "reserved" in defect for defect in admission_defects(declared))
+
+
+def test_the_line_metadata_key_is_not_reserved_with_capture_off(spec: Any, two_writer: None) -> None:
+    from engine.config.loader import admission_defects
+
+    declared = _with_node_props(spec, {"name": "_l9_ext", "type": "string"})
+    assert not any("'_l9_ext'" in defect for defect in admission_defects(declared))
