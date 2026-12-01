@@ -105,6 +105,25 @@ targets that node (admission refuses any other use; Neo4j cannot store them).
 Query fields and derived parameters stay scalars. The same syntax is used by
 EIE.
 
+## Graph-only properties: `graphonly`
+
+`PropertySpec.graphonly` (default `false`) marks a declared property that lives
+only in the graph and has no CRM column, such as a reviewed key promoted from a
+captured extension (`xenr_<name>`, FEATURE_GATES §39b). It is an ordinary
+declared property for gates, scoring and sync; the flag tells consumers (CRM
+writers, exports) not to expect or write a column for it. It changes no
+compiled Cypher by itself.
+
+```yaml
+- {name: grade, type: string, graphonly: true}   # ← PropertySpec.graphonly
+```
+
+```python
+class PropertySpec(BaseModel):
+    ...
+    graphonly: bool = False  # declared field with no CRM column; no Cypher effect
+```
+
 ## Scoring dimension `metadata` (typed, computation-specific)
 
 `ScoringDimensionSpec.metadata` is a `ScoringDimensionMetadata` model
