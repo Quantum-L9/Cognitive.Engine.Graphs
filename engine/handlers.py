@@ -4811,11 +4811,45 @@ def _enrich_node_endpoint_owned(domain_spec: DomainSpec, label: str, endpoint: S
     return owned
 
 
-def _enrich_refuse_owned(tenant: str, label: str, props: list[str], owned: frozenset[str]) -> None:
-    """Refuse, before any Cypher runs, an enrichment of a sync-owned or system property."""
+def _enrich_governed_properties(domain_spec: DomainSpec, label: str) -> frozenset[str]:
+    """Properties of ``label`` whose ``<name>_provenance`` companion is declared (two-writer governed)."""
+    from engine.sync.row_contract import provenance_governed
+
+    node = next((n for n in domain_spec.ontology.nodes if n.label == label), None)
+    return provenance_governed(node.properties) if node is not None else frozenset()
+
+
+def _enrich_refuse_owned(
+    tenant: str,
+    label: str,
+    props: list[str],
+    owned: frozenset[str],
+    governed: frozenset[str] = frozenset(),
+) -> None:
+    """Refuse, before any Cypher runs, an enrichment of a sync-owned, system or sync-generated property.
+
+    Sync-generated (l-enrich-guard, finding F-A): any captured-extension ``xenr_*``
+    name (D18-D22) and the ``<X>_confidence`` companion of a governed ``X`` (A2).
+    """
+    from engine.sync.row_contract import EXTENSION_PREFIX, confidence_companion
+
     system = sorted({p for p in props if p.startswith("_")})
     if system:
         msg = f"enrich may not write system properties {system} on {label!r}; they are sync/engine owned"
+        raise ValidationError(msg, action="enrich", tenant=tenant)
+    extensions = sorted({p for p in props if p.startswith(EXTENSION_PREFIX)})
+    if extensions:
+        msg = (
+            f"enrich may not write {extensions} on {label!r}: {EXTENSION_PREFIX!r} is the captured-extension "
+            "namespace that only sync capture writes"
+        )
+        raise ValidationError(msg, action="enrich", tenant=tenant)
+    confidences = sorted(set(props) & {confidence_companion(name) for name in governed})
+    if confidences:
+        msg = (
+            f"enrich may not write {confidences} on {label!r}: sync generates the confidence companion "
+            "of a provenance-governed property"
+        )
         raise ValidationError(msg, action="enrich", tenant=tenant)
     clash = sorted(set(props) & owned)
     if clash:
@@ -4883,7 +4917,13 @@ async def handle_enrich(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             safe_props.append(safe_prop)
             set_clauses.append(f"n.{safe_prop} = {safe_expr}")
 
-    _enrich_refuse_owned(tenant, label, safe_props, _enrich_sync_owned_properties(domain_spec, label))
+    _enrich_refuse_owned(
+        tenant,
+        label,
+        safe_props,
+        _enrich_sync_owned_properties(domain_spec, label),
+        _enrich_governed_properties(domain_spec, label),
+    )
 
     if not set_clauses:
         return {"status": "success", "enriched_count": 0, "entity_type": entity_type, "tenant": tenant}

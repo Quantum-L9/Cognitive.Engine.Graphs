@@ -32,7 +32,10 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
+import socket
+import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -431,6 +434,13 @@ async def record_evaluations(
         "    o.last_detail = CASE WHEN emit THEN null ELSE o.last_detail END\n"
         "RETURN row.entity_id AS entity_id"
     )
+    if delivery_ordering_enabled():
+        # l-obl-order: the emission's sequence, in the statement that sets its pending key.
+        cypher = cypher.replace(
+            "    o.last_detail = CASE WHEN emit THEN null ELSE o.last_detail END\n",
+            "    o.last_detail = CASE WHEN emit THEN null ELSE o.last_detail END,\n"
+            "    o.emit_seq = CASE WHEN emit THEN coalesce(o.emit_seq, 0) + 1 ELSE o.emit_seq END\n",
+        )
     written = await driver.execute_query(
         cypher=cypher,
         parameters={"tenant": tenant, "label": label, "rows": rows},
@@ -459,6 +469,161 @@ async def obligation_constraint_present(driver: Any, domain_spec: Any) -> bool:
     if present:
         verified.add(database)
     return present
+
+
+DELIVERY_CLAIM_MARGIN_SECONDS = 20
+DELIVERY_STATUS_DEFERRED = "deferred"
+WATCH_POLL_SECONDS = 1.0
+_TO_BE_SENT = (STATUS_PENDING, STATUS_BLOCKED, STATUS_UNCONFIRMED)
+
+
+def delivery_ordering_enabled() -> bool:
+    return bool(settings.graph_inference_delivery_ordering_enabled)
+
+
+def delivery_claim_lease_seconds() -> int:
+    """D30: a claim older than the delivery timeout plus a margin may be taken over (10 s + 20 s = 30 s).
+
+    The delivery timeout is ``DEFAULT_INFERENCE_TIMEOUT_MS``, the default ``timeout_ms`` of
+    ``emit_graph_inference_result``; the margin covers recording the disposition after the send.
+    """
+    from engine.gate_egress import DEFAULT_INFERENCE_TIMEOUT_MS
+
+    return DEFAULT_INFERENCE_TIMEOUT_MS // 1000 + DELIVERY_CLAIM_MARGIN_SECONDS
+
+
+def watch_max_polls() -> int:
+    """A deferred delivery is watched for twice the lease (one poll a second), then left pending as today."""
+    return 2 * delivery_claim_lease_seconds() + 2
+
+
+def _claim_owner() -> str:
+    task = asyncio.current_task()
+    return f"{socket.gethostname()}:{os.getpid()}:{id(task) if task else 0}"
+
+
+async def claim_send(
+    driver: Any,
+    domain_spec: Any,
+    *,
+    tenant: str,
+    label: str,
+    entity_id: str,
+    pending_key: str,
+    seq: int,
+    owner: str,
+) -> str | None:
+    """Claim sequence ``seq`` of the obligation for sending (l-obl-order); returns the claim id, ``None``: do not send.
+
+    Granted only while ``seq`` is the current ``emit_seq``, ``pending_key`` is still the obligation's, and no
+    claim is open (``claim_open``; a re-claim of an already settled sequence, a retry, opens a new one, which a
+    sequence comparison alone could not tell from a settled claim): an earlier sequence that was never claimed
+    was never on the wire, so it is not waited for. The obligation must still be to be sent (``pending``,
+    ``blocked``, ``unconfirmed``). A claim older than the lease is taken over in the same statement: it is settled,
+    ``claim_detail`` reads ``claim_expired`` (``last_detail``, the disposition ``retry_pending`` derives the wire
+    key from, is left alone), and the key is kept (D30). The node is write-locked first, so two senders cannot
+    both pass; the lease clock is ``datetime.realtime()``, read after the lock, so a lock wait is not charged
+    to the new claim.
+    """
+    cypher = (
+        "// ceg:inference:claim_send\n"
+        "MATCH "
+        + _pattern("o", OBLIGATION_LABEL, "{tenant: $tenant, entity_type: $label, entity_id: $entity_id}")
+        + "\n"
+        "SET o._ceg_lock = true REMOVE o._ceg_lock\n"
+        "WITH o\n"
+        "WHERE o.pending_key = $pending_key\n"
+        "  AND o.status IN ['pending', 'blocked', 'unconfirmed']\n"
+        "  AND coalesce(o.emit_seq, 0) = $seq\n"
+        "  AND (NOT coalesce(o.claim_open, false)\n"
+        "       OR o.claimed_at < datetime.realtime() - duration({seconds: $lease_seconds}))\n"
+        "WITH o, coalesce(o.claim_open, false) AS expired\n"
+        "SET o.settled_seq = CASE WHEN expired THEN o.claimed_seq ELSE o.settled_seq END,\n"
+        "    o.claim_detail = CASE WHEN expired THEN 'claim_expired' ELSE null END,\n"
+        "    o.claimed_seq = $seq, o.claimed_at = datetime.realtime(), o.claim_owner = $owner,\n"
+        "    o.claim_id = $claim_id, o.claim_open = true\n"
+        "RETURN $claim_id AS claim_id"
+    )
+    claim_id = uuid.uuid4().hex
+    rows = await driver.execute_query(
+        cypher=cypher,
+        parameters={
+            "tenant": tenant,
+            "label": label,
+            "entity_id": entity_id,
+            "pending_key": pending_key,
+            "seq": seq,
+            "owner": owner,
+            "claim_id": claim_id,
+            "lease_seconds": delivery_claim_lease_seconds(),
+        },
+        database=_database(domain_spec),
+    )
+    return claim_id if rows else None
+
+
+async def _record_delivery_ordered(
+    driver: Any,
+    domain_spec: Any,
+    *,
+    tenant: str,
+    label: str,
+    entity_id: str,
+    pending_key: str,
+    status: str,
+    detail: str,
+    wire_key: str | None,
+    sent_outputs_digest: str | None,
+    seq: int,
+    claim_id: str,
+) -> dict[str, Any] | None:
+    """``record_delivery`` under ordering: settle our claim, then record the disposition as today.
+
+    The claim is settled whenever it is still ours (``claim_id``), whether or not ``pending_key`` is
+    still the active one: the send happened, and an unsettled claim would hold the newer sequence back until
+    the lease ran out. The disposition is recorded only against our pending key and our claim (a claim taken
+    over after the lease no longer records). Returns what decides the next send.
+    """
+    cypher = (
+        "// ceg:inference:record_delivery\n"
+        "MATCH "
+        + _pattern("o", OBLIGATION_LABEL, "{tenant: $tenant, entity_type: $label, entity_id: $entity_id}")
+        + "\n"
+        "SET o._ceg_lock = true REMOVE o._ceg_lock\n"
+        "SET o.last_sent_key = CASE WHEN $sent_outputs_digest IS NULL THEN o.last_sent_key ELSE $pending_key END,\n"
+        "    o.last_sent_outputs_digest = coalesce($sent_outputs_digest, o.last_sent_outputs_digest)\n"
+        "WITH o, coalesce(o.claim_id, '') = $claim_id AS ours\n"
+        "SET o.settled_seq = CASE WHEN ours THEN $seq ELSE o.settled_seq END,\n"
+        "    o.claim_open = CASE WHEN ours THEN false ELSE o.claim_open END\n"
+        "WITH o, ours\n"
+        "FOREACH (_ IN CASE WHEN ours AND o.pending_key = $pending_key THEN [1] ELSE [] END |\n"
+        "  SET o.status = $status, o.last_detail = $detail, o.attempts = coalesce(o.attempts, 0) + 1,\n"
+        "      o.wire_key = coalesce($wire_key, o.wire_key),\n"
+        "      o.delivered_at = CASE WHEN $status = 'accepted' THEN datetime() ELSE o.delivered_at END,\n"
+        "      o.accepted_key = CASE WHEN $status = 'accepted' THEN $pending_key ELSE o.accepted_key END,\n"
+        "      o.accepted_findings_digest = CASE WHEN $status = 'accepted' THEN o.pending_findings_digest\n"
+        "                                        ELSE o.accepted_findings_digest END)\n"
+        "RETURN o.emit_seq AS emit_seq, o.settled_seq AS settled_seq, o.pending_key AS pending_key,\n"
+        "       o.pending_outputs_json AS pending_outputs_json"
+    )
+    rows = await driver.execute_query(
+        cypher=cypher,
+        parameters={
+            "tenant": tenant,
+            "label": label,
+            "entity_id": entity_id,
+            "pending_key": pending_key,
+            "status": status,
+            "detail": detail,
+            "wire_key": wire_key,
+            "sent_outputs_digest": sent_outputs_digest,
+            "seq": seq,
+            "claim_id": claim_id,
+        },
+        database=_database(domain_spec),
+    )
+    found = [r for r in rows or [] if isinstance(r, Mapping)]
+    return dict(found[0]) if found else None
 
 
 async def record_delivery(
@@ -670,8 +835,13 @@ async def deliver(
     label: str,
     pending: PendingDelivery,
     wire_key: str | None = None,
+    watch_deferred: bool = True,
 ) -> dict[str, Any]:
-    """One delivery attempt; the disposition is recorded, never assumed."""
+    """One delivery attempt; the disposition is recorded, never assumed.
+
+    ``watch_deferred`` (ordering on): a refused claim starts a watcher that retries the obligation once the
+    claim is released or its lease may have expired, so a holder that never settles strands nothing.
+    """
     from engine.gate_egress import classify_intake_ack, emit_graph_inference_result
 
     current = (await read_obligations(driver, domain_spec, tenant=tenant, label=label, ids=[pending.entity_id])).get(
@@ -687,6 +857,34 @@ async def deliver(
             "delivery_status": "superseded",
             "delivery_detail": "pending_key is no longer the active obligation",
         }
+    ordered = delivery_ordering_enabled()
+    seq = int(current.get("emit_seq") or 0)
+    claim_id = None
+    if ordered:
+        claim_id = await claim_send(
+            driver,
+            domain_spec,
+            tenant=tenant,
+            label=label,
+            entity_id=pending.entity_id,
+            pending_key=pending.pending_key,
+            seq=seq,
+            owner=_claim_owner(),
+        )
+    if ordered and claim_id is None:
+        # Another claim is open, a newer emission exists, or the obligation is no longer to be sent: nothing is
+        # sent. The settle of the open claim schedules the newest emission; the watcher covers a holder that
+        # never settles (crash, cancellation, an unrecorded disposition) by retrying past the lease.
+        if watch_deferred:
+            _watch_deferred(driver, domain_spec, tenant=tenant, label=label, entity_id=pending.entity_id)
+        return {
+            "status": "skipped",
+            "error": DELIVERY_STATUS_DEFERRED,
+            "idempotency_key": pending.pending_key,
+            "sent_outputs": 0,
+            "delivery_status": DELIVERY_STATUS_DEFERRED,
+            "delivery_detail": "another send for this obligation is unsettled, or a newer emission exists",
+        }
     dispatch = await emit_graph_inference_result(
         tenant=tenant,
         entity_id=pending.entity_id,
@@ -697,22 +895,96 @@ async def deliver(
     # D31: anything but "not configured" / "skipped" may have left CEG, so it is recorded as sent.
     sent = settings.graph_inference_content_key_enabled and status not in (STATUS_BLOCKED, "skipped")
     try:
-        await record_delivery(
-            driver,
-            domain_spec,
-            tenant=tenant,
-            label=label,
-            entity_id=pending.entity_id,
-            pending_key=pending.pending_key,
-            status=status,
-            detail=detail,
-            wire_key=wire_key or pending.pending_key,
-            sent_outputs_digest=outputs_digest(pending.outputs) if sent else None,
-        )
+        if ordered and claim_id is not None:
+            after = await _record_delivery_ordered(
+                driver,
+                domain_spec,
+                tenant=tenant,
+                label=label,
+                entity_id=pending.entity_id,
+                pending_key=pending.pending_key,
+                status=status,
+                detail=detail,
+                wire_key=wire_key or pending.pending_key,
+                sent_outputs_digest=outputs_digest(pending.outputs) if sent else None,
+                seq=seq,
+                claim_id=claim_id,
+            )
+            _schedule_newest(driver, domain_spec, tenant=tenant, label=label, entity_id=pending.entity_id, after=after)
+        else:
+            await record_delivery(
+                driver,
+                domain_spec,
+                tenant=tenant,
+                label=label,
+                entity_id=pending.entity_id,
+                pending_key=pending.pending_key,
+                status=status,
+                detail=detail,
+                wire_key=wire_key or pending.pending_key,
+                sent_outputs_digest=outputs_digest(pending.outputs) if sent else None,
+            )
     except Exception:
         # Sent but unrecorded: stays pending; a same-key retry is deduped.
         logger.warning("graph inference: delivery disposition not recorded for %s", pending.pending_key, exc_info=True)
     return {**dispatch, "delivery_status": status, "delivery_detail": detail}
+
+
+def _watch_deferred(driver: Any, domain_spec: Any, *, tenant: str, label: str, entity_id: str) -> None:
+    """Start ``_watch_deferred_until_sent`` as a tracked in-flight task (drained like a delivery)."""
+    from engine.state import get_state
+
+    inflight = get_state().inference_deliveries
+    if len(inflight) >= MAX_INFLIGHT_DELIVERIES:
+        logger.warning("graph inference: in-flight bound reached; deferred %s is not watched", entity_id)
+        return
+    task = asyncio.get_running_loop().create_task(
+        _watch_deferred_until_sent(driver, domain_spec, tenant=tenant, label=label, entity_id=entity_id)
+    )
+    inflight.add(task)
+    task.add_done_callback(inflight.discard)
+
+
+async def _watch_deferred_until_sent(driver: Any, domain_spec: Any, *, tenant: str, label: str, entity_id: str) -> None:
+    """Retry a deferred obligation until it is sent, settled elsewhere, or no longer to be sent.
+
+    Polls the stored obligation once a second. It retries (through ``retry_pending``, whose status check never
+    resends an accepted or partial obligation) as soon as no claim is open, and, while one is, from the
+    moment the lease may have expired, when the claim statement itself takes the stale claim over. Gives up
+    after ``watch_max_polls()`` (twice the lease): the obligation then stays pending, as a failed send does today.
+    """
+    lease = delivery_claim_lease_seconds()
+    for poll in range(watch_max_polls()):
+        await asyncio.sleep(WATCH_POLL_SECONDS)
+        current = (await read_obligations(driver, domain_spec, tenant=tenant, label=label, ids=[entity_id])).get(
+            entity_id
+        )
+        if current is None or current.get("status") not in _TO_BE_SENT:
+            return
+        if current.get("claim_open") and poll < lease:
+            continue
+        result = await retry_pending(
+            driver, domain_spec, tenant=tenant, label=label, entity_id=entity_id, watch_deferred=False
+        )
+        if result is None or result.get("delivery_status") != DELIVERY_STATUS_DEFERRED:
+            return
+    logger.warning("graph inference: deferred %s still unsent after %d polls; it stays pending", entity_id, poll + 1)
+
+
+def _schedule_newest(
+    driver: Any, domain_spec: Any, *, tenant: str, label: str, entity_id: str, after: Mapping[str, Any] | None
+) -> None:
+    """After a settle: schedule the newest pending emission if one is newer than what was settled."""
+    if not after or not after.get("pending_key") or not after.get("pending_outputs_json"):
+        return
+    if int(after.get("emit_seq") or 0) <= int(after.get("settled_seq") or 0):
+        return
+    newest = PendingDelivery(
+        entity_id=entity_id,
+        pending_key=str(after["pending_key"]),
+        outputs=list(json.loads(after["pending_outputs_json"])),
+    )
+    schedule_deliveries(driver, domain_spec, tenant=tenant, label=label, report=TriggerReport(pending=[newest]))
 
 
 def schedule_deliveries(driver: Any, domain_spec: Any, *, tenant: str, label: str, report: TriggerReport) -> int:
@@ -747,7 +1019,7 @@ async def drain_inflight() -> None:
 
 
 async def retry_pending(
-    driver: Any, domain_spec: Any, *, tenant: str, label: str, entity_id: str
+    driver: Any, domain_spec: Any, *, tenant: str, label: str, entity_id: str, watch_deferred: bool = True
 ) -> dict[str, Any] | None:
     """Re-deliver a not-accepted obligation under its key (Gate/EIE dedup it); after a
     zero-intake ack, which Gate cached as success, a derived key reaches EIE."""
@@ -769,4 +1041,5 @@ async def retry_pending(
         label=label,
         pending=PendingDelivery(entity_id=entity_id, pending_key=str(key), outputs=list(outputs)),
         wire_key=f"{key}:zero-intake-retry:{prior.get('attempts', 0)}" if zero_intake else prior.get("wire_key"),
+        watch_deferred=watch_deferred,
     )

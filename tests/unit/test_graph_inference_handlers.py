@@ -112,8 +112,18 @@ class FakeGraph:
                 )
                 written.append({"entity_id": row["entity_id"]})
             return written
+        if "ceg:inference:claim_send" in cypher:  # l-obl-order (D38): grant while still pending, no claim open
+            o = self.obligations.get((p["tenant"], p["label"], p["entity_id"]))
+            if o is None or o.get("pending_key") != p["pending_key"] or o.get("claim_open"):
+                return []
+            if o.get("status") not in ("pending", "blocked", "unconfirmed"):
+                return []
+            o.update(claim_open=True, claim_id=p["claim_id"], claimed_seq=p["seq"])
+            return [{"claim_id": p["claim_id"]}]
         if "ceg:inference:record_delivery" in cypher:
             o = self.obligations.get((p["tenant"], p["label"], p["entity_id"]))
+            if o is not None and p.get("claim_id") and o.get("claim_id") == p["claim_id"]:
+                o.update(claim_open=False, settled_seq=p["seq"])  # l-obl-order (D38): the claim is settled
             if o is not None and o.get("pending_key") == p["pending_key"]:
                 o.update(status=p["status"], last_detail=p["detail"], attempts=o.get("attempts", 0) + 1)
                 if p.get("wire_key") is not None:
