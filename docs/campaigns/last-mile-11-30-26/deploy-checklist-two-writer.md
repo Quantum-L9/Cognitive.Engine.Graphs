@@ -52,3 +52,8 @@ Also keep `SYNC_EXTENSION_PROMOTION_ENABLED=true` (default, settings.py:508; D22
 
 ## What the rails prove today
 The Gate seam (40/40) and docker (22/22) rails run with none of the variables above set, per the Gate CTO via the master (relayed 2026-12-01; the Gate revision those results cover was not stated and is not verifiable from CEG). They prove Gate's side only. Gate lane 4k adds a contract-live configuration.
+
+## Obligation key (#622)
+Merged as main 4b010654 (l-obl-key, D24-D32). `graph_inference_content_key_enabled` defaults ON (D25); nothing to set.
+- The outbound finding `provenance` string changes from `ceg:graph:<label>:<id>@<evidence_revision[:16]>/rules@<rule_revision[:16]>` to `ceg:graph:<label>:<id>/rules@<rule_revision[:16]>` (engine/feedback/graph_inference_trigger.py `_evaluation_row`, :564-568). The master found no parser of it in EIE `app/`, Gate or Gate_SDK, so this is a display and audit change only.
+- Deploy note (D25 + D32): the first emission per obligation after deploy re-keys once. The one-time re-key applies only to new emissions (changed content, or no stored pending key); an identical resend of a pre-deploy pending or unconfirmed obligation keeps its stored key.
