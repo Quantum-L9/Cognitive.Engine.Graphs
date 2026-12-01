@@ -29,6 +29,7 @@ probe and the closure check all key off those two maps.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import re
@@ -247,6 +248,20 @@ async def test_operational_gap_remains_open_until_native_proof(path: str, monkey
 _NODE_ID = re.compile(r"^(tests/[\w/]+\.py)::(?:(\w+)::)?(\w+)$")
 
 
+def _defines_test(source: str, cls: str | None, func: str) -> bool:
+    """True when the module defines ``func`` at module level, or inside class ``cls`` when named."""
+    tree = ast.parse(source)
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
+    if cls is None:
+        return any(isinstance(n, functions) and n.name == func for n in tree.body)
+    return any(
+        isinstance(n, ast.ClassDef)
+        and n.name == cls
+        and any(isinstance(b, functions) and b.name == func for b in n.body)
+        for n in tree.body
+    )
+
+
 def _pr_fast_tests() -> tuple[str, ...]:
     """The literal PR_FAST_TESTS selection that `make test-fast` runs (Repo.mk)."""
     block = re.search(r"^PR_FAST_TESTS := \\\n((?:\t.*\n)+)", (REPO_ROOT / "Repo.mk").read_text(), re.M)
@@ -280,9 +295,7 @@ def test_closed_capability_receipt_tests_are_run_by_the_named_ceg_ci(path: str) 
             f"{node_id}: module is not unit-marked, so `make test-fast` (-m unit) does not run it"
         )
         # Every receipt node, not only the CLOSED_GAPS subset, must name a real test.
-        if m.group(2):
-            assert re.search(rf"^class {m.group(2)}\b", source, re.M), node_id
-        assert re.search(rf"^\s*(async )?def {m.group(3)}\b", source, re.M), node_id
+        assert _defines_test(source, m.group(2), m.group(3)), node_id
 
 
 @pytest.mark.parametrize("path", sorted(CLOSED_GAPS))
@@ -299,9 +312,7 @@ def test_closed_capability_carries_ci_receipt_and_real_tests(path: str) -> None:
         m = _NODE_ID.match(node_id)
         assert m, node_id
         source = (REPO_ROOT / m.group(1)).read_text()
-        if m.group(2):
-            assert re.search(rf"^class {m.group(2)}\b", source, re.M), node_id
-        assert re.search(rf"^\s*(async )?def {m.group(3)}\b", source, re.M), node_id
+        assert _defines_test(source, m.group(2), m.group(3)), node_id
 
 
 def test_feedback_closure_rests_on_the_recorded_candidate_only_decision() -> None:
