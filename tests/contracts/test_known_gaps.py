@@ -165,8 +165,22 @@ async def _probe_otel_trace_continuity(monkeypatch: pytest.MonkeyPatch) -> None:
         assert persisted[0].header.trace_id == "trace-probe-0001", (
             f"ingress_packet_audit_enabled={audit_enabled}: audited request started a new root trace"
         )
-    # Span emission and export belong to Gate_SDK (Quantum-L9/Gate_SDK#75).
-    assert importlib.util.find_spec("opentelemetry") is not None, "no OpenTelemetry span emission"
+    # Span emission and export belong to Gate_SDK (Quantum-L9/Gate_SDK#75). The
+    # importable opentelemetry-api (a fastapi dependency) proves nothing: the
+    # wrapped handler must run inside a recording span.
+    otel = importlib.import_module("opentelemetry.trace") if importlib.util.find_spec("opentelemetry") else None
+    recording: list[bool] = []
+
+    async def _span_engine(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
+        recording.append(otel is not None and otel.get_current_span().is_recording())
+        return {"ok": True}
+
+    async def _discard(request: Any, response: Any) -> None:
+        return None
+
+    with patch.object(registration, "_persist", _discard):
+        await _invoke_handler(registration._with_packet_audit("match", _span_engine), inbound)
+    assert recording == [True], "no OpenTelemetry span emission: the handler runs outside a recording span"
 
 
 PROBES: dict[str, Callable[[pytest.MonkeyPatch], Awaitable[None]]] = {

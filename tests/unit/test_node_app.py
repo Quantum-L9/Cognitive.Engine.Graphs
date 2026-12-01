@@ -156,6 +156,7 @@ def test_audit_wrapper_flag_off_restores_reconstructed_request(
     from engine.config.settings import settings
 
     monkeypatch.setattr(settings, "ingress_packet_audit_enabled", False)
+    monkeypatch.setattr(settings, "trace_root_continuity_enabled", False)
 
     async def spy(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         return {"ok": True}
