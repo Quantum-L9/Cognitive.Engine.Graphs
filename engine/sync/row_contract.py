@@ -1140,9 +1140,14 @@ def extension_name_valid(name: str) -> bool:
 
 
 def confidence_valid(value: Any) -> bool:
-    """A2 (b): a finite number in [0.0, 1.0]."""
+    """A2 (b): a finite number in [0.0, 1.0].
+
+    The range is tested first: Python compares an int with a float exactly, so
+    an oversized int (``10**400``) is refused here instead of overflowing
+    ``math.isfinite``; NaN fails the range test as well.
+    """
     return (
-        isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) and 0.0 <= value <= 1.0
+        isinstance(value, int | float) and not isinstance(value, bool) and 0.0 <= value <= 1.0 and math.isfinite(value)
     )
 
 

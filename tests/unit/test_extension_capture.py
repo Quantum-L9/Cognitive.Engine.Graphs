@@ -197,7 +197,9 @@ def test_a_valid_confidence_travels_with_its_value(confidence: float) -> None:
     assert found.captured_confidence == {"extra": confidence}
 
 
-@pytest.mark.parametrize("confidence", [1.01, -0.01, float("nan"), float("inf"), True, "0.5", [0.5]])
+@pytest.mark.parametrize(
+    "confidence", [1.01, -0.01, float("nan"), float("inf"), 10**400, -(10**400), True, "0.5", [0.5]]
+)
 def test_an_invalid_confidence_refuses_the_map(confidence: Any) -> None:
     for values in ({"title": "T", "title_confidence": confidence}, {"extra": "v", "extra_confidence": confidence}):
         assert classify_extensions(values, DECLARED, TARGETS).refusal == REFUSAL_CONFIDENCE_INVALID
@@ -431,6 +433,26 @@ def test_derived_keys_of_a_maximum_length_name_compile() -> None:
         gen._key("a" * 65, part="confidence")
     with pytest.raises(ValueError, match="Invalid property key"):
         gen._projection("node_row", [("n} DETACH DELETE n //", "1")])
+
+
+def test_admission_refuses_extension_reads_not_extension_names(spec: Any, capture: None) -> None:
+    from engine.config.loader import admission_defects
+
+    def gate(update: dict[str, Any]) -> Any:
+        return _pack_with(spec, lambda data: data["gates"][0].update(update))
+
+    # A name or description is not a property read.
+    assert admission_defects(gate({"name": "xenr_audit"})) == []
+    assert admission_defects(gate({"description": "replaces xenr_grade once declared"})) == []
+    # A property-naming field or a Cypher property access is.
+    assert any("reads an 'xenr_' property" in d for d in admission_defects(gate({"candidateprop": "xenr_grade"})))
+    traversal = _pack_with(
+        spec,
+        lambda data: data.__setitem__(
+            "traversal", {"steps": [{"name": "s", "pattern": "(candidate)-[:R]->(m {k: m.xenr_grade})"}]}
+        ),
+    )
+    assert any("traversal: reads" in d for d in admission_defects(traversal))
 
 
 def test_admission_is_unchanged_with_capture_off(spec: Any, two_writer: None) -> None:

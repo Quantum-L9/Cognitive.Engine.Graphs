@@ -685,9 +685,38 @@ def _extension_declaration_defects(spec: DomainSpec) -> list[str]:
     if spec.traversal is not None:
         readers.append(("traversal", spec.traversal))
     for owner, model in readers:
-        if EXTENSION_PREFIX in model.model_dump_json():
+        if _reads_extension(model.model_dump(mode="json"), EXTENSION_PREFIX):
             defects.append(f"{owner}: reads an {EXTENSION_PREFIX!r} property; captured extensions are never scored")
     return defects
+
+
+# Fields that name nothing the graph stores: a gate called ``xenr_audit`` reads no property.
+_NON_READING_KEYS = frozenset({"name", "description", "alias", "weightkey"})
+
+
+def _reads_extension(value: Any, prefix: str, key: str = "") -> bool:
+    """Whether a dumped gate / scoring dimension / traversal reads a ``prefix`` property.
+
+    A read is a property-naming field (a key containing ``prop``, such as
+    ``candidateprop_min`` or ``metadata.outcome_community_property``, or an
+    ``edgepredicates`` key) whose name starts with ``prefix``, or a Cypher
+    fragment (``pattern``, ``condition``, ``expression``, ...) that accesses
+    one (``n.xenr_x``). Names, descriptions and literal operands are not reads.
+    """
+    if key in _NON_READING_KEYS:
+        return False
+    if isinstance(value, dict):
+        return any(
+            (key == "edgepredicates" and str(name).startswith(prefix)) or _reads_extension(item, prefix, str(name))
+            for name, item in value.items()
+        )
+    if isinstance(value, list):
+        return any(_reads_extension(item, prefix, key) for item in value)
+    if not isinstance(value, str):
+        return False
+    if "prop" in key and value.startswith(prefix):
+        return True
+    return re.search(rf"\.\s*`?{re.escape(prefix)}", value) is not None
 
 
 def _complete_native_defects(spec: DomainSpec) -> list[str]:
