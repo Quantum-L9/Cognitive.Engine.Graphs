@@ -25,6 +25,9 @@ tests/fixtures/design_packs/plasticos/spec.yaml (Facility line_provenance declar
 ## Acceptance & required tests
 The pack admits (`tools/validate_domain.py tests/fixtures/design_packs/plasticos/spec.yaml --complete` exits 0); a unit test asserts Facility declares line_provenance as enum[observed|enriched] and that with the two-writer flags on SyncRowContract for /v1/sync/facilities treats the target as two-writer (line_provenance required per row, processed_polymers items carry provenance); a test fails on main a39b1b65 and passes after; make check / make test green.
 
+## Scope amendment (CTO 2026-12-01)
+Flag pairing: for a pack that declares line_provenance, `sync_provenance_precedence_enabled` on requires `sync_writer_scoped_line_delete_enabled` on; otherwise refused. Widened exclusive write paths: tests/unit/test_pack_provenance.py, tests/unit/test_native_strict_compatibility.py, tests/fixtures/test_only_packs/plasticos/spec.yaml, tests/fixtures/test_only_packs/TEST_ONLY.json, tests/fixtures/native_authoring_predecessor_f8d933.json (digest re-pin only if it pins current bytes).
+
 ## Dependencies
 #604 merged (yes).
 
