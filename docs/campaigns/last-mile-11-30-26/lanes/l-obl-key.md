@@ -43,6 +43,8 @@ D24 acceptance, tests first:
 - (c) ≥20 concurrent resyncs: the read of the previous sent key and the write of the new pending key happen in one transaction; no two keys for the same content.
 - (d) Flag off = today's key, byte for byte.
 
+Open (for master, ../OPEN_QUESTIONS.md): Q3, key when an unconfirmed A returns after an unsent pending B; Q4, ordering of an in-flight send against a newer pending key. Not designed around here.
+
 ## Dependencies
 None beyond main (#599 merged). Shares settings.py/FEATURE_GATES.md with #600 and l-l10-capture: merge serialized.
 
