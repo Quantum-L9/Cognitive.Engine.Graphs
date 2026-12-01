@@ -597,6 +597,13 @@ def _provenance_scope_defects(scope: _EndpointScope, endpoint: SyncEndpointSpec)
             "contract writes it through batchstrategy UNWINDMERGE only"
         )
     if settings.sync_writer_scoped_line_delete_enabled and marker is not None and _is_provenance_declaration(marker):
+        if version is None:
+            # Each writer's stale-write guard reads the row's sync_version; without it an
+            # older snapshot would rewrite that writer's lines unguarded.
+            defects.append(
+                f"{scope.where}: {scope.target.label} declares {LINE_PROVENANCE!r}; the two-writer line "
+                f"contract requires an int {SYNC_VERSION!r}"
+            )
         defects.extend(_keyed_line_provenance_defects(scope, endpoint))
     governed = provenance_governed(scope.target.properties)
     updated = set(endpoint.fieldsupdated or [])
