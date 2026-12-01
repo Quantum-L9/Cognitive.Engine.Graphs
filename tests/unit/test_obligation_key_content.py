@@ -151,3 +151,46 @@ def test_flag_off_sends_todays_bytes_under_todays_key() -> None:
     assert sent.pending_key == trigger.obligation_key(TENANT, f"{REF}:{ENTITY}", evaluation)
     _, moved = _row(evidence=OTHER_EVIDENCE)
     assert moved.pending_key != sent.pending_key
+
+
+# ── Revert to an earlier accepted set (CodeRabbit #622, comment 4754556063) ────
+
+
+def _prior_after(row: dict[str, Any], *, accepted: bool) -> dict[str, Any]:
+    """The obligation as stored once ``row`` was written and its delivery recorded."""
+    prior = {
+        "evidence_revision": row["evidence_revision"],
+        "rule_revision": row["rule_revision"],
+        "pending_key": row["pending_key"],
+        "pending_findings_digest": row["findings_digest"],
+        "outputs_json": row["outputs_json"],
+    }
+    if accepted:
+        prior.update(accepted_key=row["pending_key"], accepted_findings_digest=row["findings_digest"])
+    return prior
+
+
+def _emit(prior: dict[str, Any], evidence: str, *findings: Any) -> tuple[dict[str, Any], Any]:
+    evaluation = trigger.Evaluation(
+        entity_id=ENTITY, evidence_revision=evidence, rule_revision=RULES, findings=list(findings)
+    )
+    assert trigger.decide(prior or None, evaluation) == trigger.DECISION_EMIT
+    return trigger._evaluation_row(
+        tenant=TENANT, ref_prefix=REF, entity_id=ENTITY, prior=prior, evaluation=evaluation, decision=trigger.DECISION_EMIT
+    )
+
+
+def test_a_revert_to_an_earlier_accepted_set_is_not_sent_under_that_sets_old_key(content_key_on: None) -> None:
+    """A accepted, then B accepted, then A again: the second A must reach EIE.
+
+    Gate answers a same-key packet from its terminal-success cache (86400 s) and EIE's
+    intake is unique on (tenant, sha256(key | fact)) for 7 days, so re-sending A under
+    A's first key is dropped by both receivers and EIE keeps B.
+    """
+    a, b = _finding(value="Northeast"), _finding(value="South")
+    row_a1, sent_a1 = _emit({}, "1" * 64, a)
+    row_b, sent_b = _emit(_prior_after(row_a1, accepted=True), "2" * 64, b)
+    _, sent_a2 = _emit(_prior_after(row_b, accepted=True), "3" * 64, a)
+    assert sent_a2.outputs == sent_a1.outputs  # byte-identical content ...
+    assert sent_a2.pending_key != sent_a1.pending_key  # ... but not the key Gate cached A's success under
+    assert sent_a2.pending_key != sent_b.pending_key
