@@ -64,6 +64,8 @@ Merged as main 4b010654 (l-obl-key, D24-D32). `graph_inference_content_key_enabl
 ## What the operator sets, in order
 Each step is one environment variable on the CEG service. Names are the settings fields upper-cased with no prefix. "Refused at startup" means CEG does not start and logs the quoted text.
 
+Order: set the CEG two-writer flags and writer map BEFORE deploying an EIE build that carries EIE #455 (full-mode rows). A flags-off CEG accepts EIE's enriched rows last-write-wins (generator.py:399-426) and its keyed line delete has no provenance filter (generator.py:546-562), so EIE would overwrite Odoo's observed values and delete Odoo's lines.
+
 1. `L9_GATE_SIGNING_KEY_IDS` = the key ids Gate signs with (staging/prod). Wrong: unset in staging/prod refuses startup: `L9_GATE_SIGNING_KEY_IDS is required in staging/prod (GATE-KEY-01): …` (chassis/node_app.py).
 2. Leave at their default `true`: `SYNC_DECLARED_PROJECTION_ENABLED`, `BUYER_LINE_IDENTITY_ENABLED`, `INGRESS_PACKET_AUDIT_ENABLED`. Wrong: any of them `false` together with step 4 refuses startup: `sync_writer_scoped_line_delete_enabled requires <names of the ones that are off>`.
 3. `SYNC_WRITER_NODE_PROVENANCE` = `{"odoo-plasticos-sync":"observed","enrichment-engine":"enriched"}` (exact JSON). Wrong:
