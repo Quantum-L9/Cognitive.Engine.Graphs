@@ -14,7 +14,7 @@ status: active
 Implement D18–D22 and contract A2 (undeclared enriched keys captured as `xenr_<name>`, X_confidence companions, ack v1.1 additive, extensions_report, promotion).
 
 ## Decisions
-D18–D22, A2 (../contracts/two-writer-contract-v1-A2.md), frozen v1+A1+A1.1 (../contracts/two-writer-contract-v1.md).
+D18–D22, A2 (../contracts/two-writer-contract-v1-A2.md, added by PR #609), frozen v1+A1+A1.1 (../contracts/two-writer-contract-v1.md).
 
 ## Scope & non-goals
 Scope: the objective above, limited to the exclusive write paths below. Non-goals: the campaign non-goals in ../CAMPAIGN_CONTRACT.md.
