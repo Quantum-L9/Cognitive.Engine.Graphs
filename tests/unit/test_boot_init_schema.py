@@ -465,3 +465,16 @@ async def test_schema_ddl_is_the_recovery_probe_once_the_open_window_passes() ->
     driver.circuit_breaker.recovery_timeout = 0.0  # the window has passed
     assert await _init_schema(driver, _spec(), strict=True) == 3  # type: ignore[arg-type]
     assert driver.circuit_breaker.is_closed
+
+
+@pytest.mark.asyncio
+async def test_ddl_itself_is_the_probe_when_no_edition_probe_runs() -> None:
+    """No required property, so no edition probe: the uniqueness DDL is the HALF_OPEN probe."""
+    spec = _spec()
+    spec.ontology.nodes[0].properties = [SimpleNamespace(name="station_id", required=False)]
+    driver = BreakerDriver()
+    await _seed_streak(driver, settings.neo4j_circuit_threshold)
+    driver.circuit_breaker.recovery_timeout = 0.0
+    assert await _init_schema(driver, spec, strict=True) == 1  # type: ignore[arg-type]
+    assert driver.statements == ["CREATE CONSTRAINT IF NOT EXISTS FOR (n:Station) REQUIRE n.station_id IS UNIQUE"]
+    assert driver.circuit_breaker.is_closed
