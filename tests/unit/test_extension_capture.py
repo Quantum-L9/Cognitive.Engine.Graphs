@@ -495,7 +495,13 @@ def test_the_proposal_declares_undeclared_keys_and_lists_pending_promotions(tmp_
     assert "xenr_" not in json.dumps(proposal)
     path = tmp_path / "report.json"
     path.write_text(json.dumps(report))
-    assert main(["--report", str(path)]) == 0
+    assert main(["--report", "report.json", "--root", str(tmp_path)]) == 0
+    # The shared CLI path policy: a report outside --root is refused, never read.
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps(report))
+    (tmp_path / "root").mkdir()
+    assert main(["--report", "../outside.json", "--root", str(tmp_path / "root")]) == 2
+    assert main(["--report", str(outside), "--root", str(tmp_path / "root")]) == 2
     path.write_text(json.dumps({"captures": [{"kind": "node", "key": "Bad"}]}))
-    assert main(["--report", str(path)]) == 2
+    assert main(["--report", "report.json", "--root", str(tmp_path)]) == 2
     assert yaml.safe_load(yaml.safe_dump(proposal)) == proposal

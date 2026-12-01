@@ -25,8 +25,10 @@ Usage::
     python tools/propose_pack_extension.py --report extensions_report.json
 
 ``--report`` takes the admin response (``{"captures": [...]}``) or the bare
-list, from a file or ``-`` for stdin. Exit codes: 0 proposal printed (possibly
-empty); 2 unreadable or malformed report.
+list, from a file under ``--root`` (default: the working directory; the
+shared CLI path policy, ``tools/path_policy.py``) or ``-`` for stdin. Exit
+codes: 0 proposal printed (possibly empty); 2 unreadable, out-of-root or
+malformed report.
 """
 
 from __future__ import annotations
@@ -39,6 +41,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from tools.path_policy import PathPolicyError, resolve_existing_file_under_root, resolve_root
 
 # D21: the names capture accepts; anything else in a report is not a capture.
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -116,18 +122,22 @@ def propose(report: Any) -> dict[str, Any]:
     }
 
 
-def _read(source: str) -> Any:
-    text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
-    return json.loads(text)
+def _read(source: str, root: str) -> Any:
+    """The report JSON from stdin, or from a regular file that resolves under ``root``."""
+    if source == "-":
+        return json.loads(sys.stdin.read())
+    path = resolve_existing_file_under_root(source, resolve_root(root), option="--report")
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1] if __doc__ else None)
-    parser.add_argument("--report", required=True, help="extensions_report JSON file, or - for stdin")
+    parser.add_argument("--report", required=True, help="extensions_report JSON file under --root, or - for stdin")
+    parser.add_argument("--root", default=".", help="directory the report must resolve under (default: .)")
     args = parser.parse_args(argv)
     try:
-        proposal = propose(_read(args.report))
-    except (OSError, json.JSONDecodeError, ReportError) as exc:
+        proposal = propose(_read(args.report, args.root))
+    except (OSError, json.JSONDecodeError, ReportError, PathPolicyError) as exc:
         print(f"propose_pack_extension: {exc}", file=sys.stderr)
         return 2
     sys.stdout.write(yaml.safe_dump(proposal, sort_keys=False, allow_unicode=True))
