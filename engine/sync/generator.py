@@ -503,7 +503,10 @@ class SyncGenerator:
                 "ORDER BY row_index",
                 f"MERGE (n:{target} {{{id_property}: row.node.{id_property}}})",
                 "SET n._tenant = $tenant",
-                "WITH n, row",
+                # Ordered again directly before the per-row CALL: an ORDER BY binds
+                # only the clause that follows it.
+                "WITH n, row, row_index",
+                "ORDER BY row_index",
                 "CALL {",
                 "  WITH n, row",
                 f"  WITH n, row, {stored_version} AS stored_version",
