@@ -584,6 +584,7 @@ def admission_defects(spec: DomainSpec, *, complete: bool = False) -> list[str]:
                 defects.append(f"{gate.name}: parameter {param!r} is not an identifier — {cypher}")
     defects.extend(_plugin_defects(spec))
     defects.extend(_sync_shape_defects(spec))
+    defects.extend(_extension_declaration_defects(spec))
     if complete or settings.scoring_admission_check_enabled or settings.admission_checks_full_match:
         defects.extend(
             _scoring_defects(
@@ -641,6 +642,89 @@ def _sync_shape_defects(spec: DomainSpec) -> list[str]:
     for endpoint in spec.sync.endpoints if spec.sync else []:
         defects.extend(endpoint_shape_defects(spec, endpoint))
     return defects
+
+
+def _extension_declaration_defects(spec: DomainSpec) -> list[str]:
+    """L10 (FROZEN addendum A2): a pack may not declare an ``xenr_`` property.
+
+    ``xenr_<name>`` is where enriched extension capture stores an undeclared
+    key; declaring it would let an unreviewed captured value reach a gate,
+    score or traversal. A reviewed pack declares the key itself (``<name>``),
+    and promotion (D22) moves the captured value into it. Checked with
+    ``sync_enriched_extension_capture_enabled`` on; off, packs are admitted as before.
+    """
+    from engine.sync.row_contract import EXTENSION_PREFIX, extension_capture_enabled
+
+    if not extension_capture_enabled():
+        return []
+
+    def walk(owner: str, properties: list[Any], path: str = "") -> list[str]:
+        found: list[str] = []
+        for prop in properties or []:
+            name = f"{path}{prop.name}"
+            if str(prop.name).startswith(EXTENSION_PREFIX):
+                found.append(
+                    f"{owner} property {name!r}: {EXTENSION_PREFIX!r} is the captured-extension prefix; "
+                    "declare the key without it"
+                )
+            nested = list(prop.properties or [])
+            if prop.items is not None:
+                nested.extend(prop.items.properties or [])
+            found.extend(walk(owner, nested, f"{name}."))
+        return found
+
+    defects: list[str] = []
+    for node in spec.ontology.nodes:
+        defects.extend(walk(node.label, list(node.properties)))
+    for edge in spec.ontology.edges:
+        defects.extend(walk(edge.type, list(edge.properties or [])))
+    # A gate, scoring dimension or traversal step that names an xenr_ property,
+    # declared or not, would read a captured value: refused the same way.
+    readers: list[tuple[str, Any]] = [(f"gate {gate.name}", gate) for gate in spec.gates]
+    readers.extend((f"scoring dimension {dim.name}", dim) for dim in spec.scoring.dimensions)
+    if spec.traversal is not None:
+        readers.append(("traversal", spec.traversal))
+    for owner, model in readers:
+        if _reads_extension(model.model_dump(mode="json"), EXTENSION_PREFIX):
+            defects.append(f"{owner}: reads an {EXTENSION_PREFIX!r} property; captured extensions are never scored")
+    return defects
+
+
+# A Cypher read of a captured property: dot access (``n.xenr_x``, ``n.`xenr_x```),
+# bracket access (``n['xenr_x']``, ``properties(n)["xenr_x"]``) or a property-map
+# key (``{xenr_x: 'A'}``, ``{`xenr_x`: 'A'}``). A literal pattern
+# (EXTENSION_PREFIX is ``xenr_``; tests/unit/test_extension_capture.py pins it)
+# with no nested quantifier, so its cost is linear in the fragment.
+_EXTENSION_READ = re.compile(r"\.\s*`?xenr_|\[\s*['\"]\s*xenr_|[{,]\s*`?xenr_\w*`?\s*:")
+
+# Fields that name nothing the graph stores: a gate called ``xenr_audit`` reads no property.
+_NON_READING_KEYS = frozenset({"name", "description", "alias", "weightkey"})
+# Spec fields whose text is spliced into Cypher (engine/config/schema.py).
+_CYPHER_FRAGMENT_KEYS = frozenset({"pattern", "condition", "cypheroverride", "strictwhen", "expression"})
+
+
+def _reads_extension(value: Any, prefix: str, key: str = "") -> bool:
+    """Whether a dumped gate / scoring dimension / traversal reads a ``prefix`` property.
+
+    A read is a property-naming field (a key containing ``prop``, such as
+    ``candidateprop_min``, an edge predicate's ``property`` or
+    ``metadata.outcome_community_property``) whose name starts with
+    ``prefix``, or a Cypher fragment field (``_CYPHER_FRAGMENT_KEYS``) that
+    accesses one (``n.xenr_x``, ``{xenr_x: ...}``). Names, descriptions and
+    literal operands (``equals``, ``mapping`` values, ...) are not reads: they
+    are bound as parameters or compared as values.
+    """
+    if key in _NON_READING_KEYS:
+        return False
+    if isinstance(value, dict):
+        return any(_reads_extension(item, prefix, str(name)) for name, item in value.items())
+    if isinstance(value, list):
+        return any(_reads_extension(item, prefix, key) for item in value)
+    if not isinstance(value, str):
+        return False
+    if "prop" in key and value.startswith(prefix):
+        return True
+    return key in _CYPHER_FRAGMENT_KEYS and _EXTENSION_READ.search(value) is not None
 
 
 def _complete_native_defects(spec: DomainSpec) -> list[str]:
@@ -877,11 +961,25 @@ def withholding_reason(spec: DomainSpec, *, complete: bool = False) -> str | Non
     2. The pack's gates do not compile to executable Cypher
        (``admission_defects``); ``unvalidated_domain_packs_enabled`` serves it
        anyway, knowing the gates will not execute faithfully.
+
+    With ``sync_enriched_extension_capture_enabled`` on, a pack that declares
+    or reads the captured-extension prefix is withheld first, with its own
+    reason, and no override serves it (L10, FROZEN addendum A2).
     """
     if spec.domain.activation is DomainActivation.DORMANT and (complete or not settings.dormant_domain_packs_enabled):
         return (
             f"Domain '{spec.domain.id}' is declared dormant by its pack (domain.activation: dormant); "
             "set DORMANT_DOMAIN_PACKS_ENABLED=true to serve it"
+        )
+    extension_defects = _extension_declaration_defects(spec)
+    if extension_defects:
+        # L10 (A2): captured extensions are never scored. The unvalidated-pack
+        # override serves packs whose Cypher may not execute faithfully; it does
+        # not let a gate, score or traversal read an unreviewed captured value.
+        return (
+            f"Domain '{spec.domain.id}' is withheld: {len(extension_defects)} captured-extension defect(s) "
+            f"({'; '.join(extension_defects)}); UNVALIDATED_DOMAIN_PACKS_ENABLED does not serve a pack that "
+            f"declares or reads the {_extension_prefix()!r} prefix"
         )
     if complete or not settings.unvalidated_domain_packs_enabled:
         defects = admission_defects(spec, complete=complete)
@@ -906,6 +1004,12 @@ def withholding_reason(spec: DomainSpec, *, complete: bool = False) -> str | Non
                 "set UNVALIDATED_DOMAIN_PACKS_ENABLED=true to serve it anyway"
             )
     return None
+
+
+def _extension_prefix() -> str:
+    from engine.sync.row_contract import EXTENSION_PREFIX
+
+    return EXTENSION_PREFIX
 
 
 def _match_admission_checks_enabled() -> bool:

@@ -32,6 +32,7 @@ from engine.config.schema import (
 )
 from engine.config.tenant_mapping import declared_ref_namespace
 from engine.sync.row_contract import (
+    ITEM_EXTENSIONS,
     ITEM_PROVENANCE,
     LINE_PROVENANCE,
     PROVENANCE_ENRICHED,
@@ -41,7 +42,7 @@ from engine.sync.row_contract import (
     SYNC_VERSION_BY_WRITER,
     ChildProjection,
     SyncRowContract,
-    provenance_companion,
+    extension_promotion_enabled,
 )
 from engine.utils.security import sanitize_label
 
@@ -49,6 +50,21 @@ logger = logging.getLogger(__name__)
 
 # Line counts a two-writer keyed line block returns (l9.ceg.sync-ack/v1 ``lines``).
 _LINE_STATS = SYNC_ACK_LINE_STATS
+
+
+# A derived key is a sanitized base name between fixed, identifier-safe
+# affixes: the 64-character label bound applies to the base name only, so a
+# companion of a maximum-length name (``xenr_<64>_confidence``) is still valid.
+# The affixes equal EXTENSION_PREFIX, CONFIDENCE_SUFFIX and PROVENANCE_SUFFIX
+# (tests/unit/test_extension_capture.py pins it).
+_LABEL_MAX_LEN = 64  # sanitize_label's bound
+_KEY_PREFIX = {"declared": "", "captured": "xenr_"}
+_KEY_SUFFIX = {"value": "", "confidence": "_confidence", "provenance": "_provenance"}
+
+
+def _key(name: str, *, store: str = "declared", part: str = "value") -> str:
+    """The stored property key for ``name``: declared or captured (``xenr_``), value or companion."""
+    return f"{_KEY_PREFIX[store]}{sanitize_label(name)}{_KEY_SUFFIX[part]}"
 
 
 def _provenance_keep(incoming: str, stored: str, name: str, *, fill_null: bool = False) -> str:
@@ -61,7 +77,7 @@ def _provenance_keep(incoming: str, stored: str, name: str, *, fill_null: bool =
     stored under an observed companion.
     """
     prop = sanitize_label(name)
-    companion = sanitize_label(provenance_companion(name))
+    companion = _key(name, part="provenance")
     filled = f" AND {stored}.{prop} IS NOT NULL" if fill_null else ""
     return (
         f"({incoming}.{prop} IS NULL OR (coalesce({incoming}.{companion}, $provenance_enriched) = "
@@ -76,7 +92,7 @@ def _provenance_entries(
     entries: list[tuple[str, str]] = []
     for name in sorted(names):
         prop = sanitize_label(name)
-        companion = sanitize_label(provenance_companion(name))
+        companion = _key(name, part="provenance")
         keep = _provenance_keep(incoming, stored, name, fill_null=fill_null)
         entries.append((prop, f"CASE WHEN {keep} THEN {stored}.{prop} ELSE {incoming}.{prop} END"))
         entries.append(
@@ -184,11 +200,116 @@ def _version_kept(incoming: str) -> tuple[str, str]:
     return (version, f"coalesce({incoming}.{version}, n.{version})")
 
 
+def _confidence_entries(incoming: str, stored: str, names: frozenset[str]) -> list[tuple[str, str]]:
+    """L10 (A2 (b)): each governed value's ``X_confidence`` moves with it under the two-writer precedence.
+
+    Kept when the value is kept (null, or enriched over a non-null observed);
+    otherwise the incoming confidence, which is null for an observed row or an
+    enriched one that sent none.
+    """
+    entries: list[tuple[str, str]] = []
+    for name in sorted(names):
+        companion = _key(name, part="confidence")
+        keep = _provenance_keep(incoming, stored, name, fill_null=True)
+        entries.append((companion, f"CASE WHEN {keep} THEN {stored}.{companion} ELSE {incoming}.{companion} END"))
+    return entries
+
+
+def _item_confidence_items(incoming: str, stored: str, names: frozenset[str]) -> list[str]:
+    """L10: ``SET`` items for a governed line value's confidence, read before the values move.
+
+    They precede the value items: a ``SET`` applies its items in order, so the
+    kept test still sees the stored value and the stored item provenance.
+    """
+    marker = sanitize_label(ITEM_PROVENANCE)
+    demoted = (
+        f"(coalesce({incoming}.{marker}, $provenance_enriched) = $provenance_enriched "
+        f"AND coalesce({stored}.{marker}, $provenance_observed) = $provenance_observed)"
+    )
+    items: list[str] = []
+    for name in sorted(names):
+        prop = sanitize_label(name)
+        companion = _key(name, part="confidence")
+        kept = f"{incoming}.{prop} IS NULL OR ({demoted} AND {stored}.{prop} IS NOT NULL)"
+        items.append(
+            f"{stored}.{companion} = CASE WHEN {kept} THEN {stored}.{companion} "
+            f"ELSE {incoming}.{sanitize_label(ITEM_EXTENSIONS)}.conf.{companion} END"
+        )
+    return items
+
+
+def _promotion_clauses(variable: str, names: frozenset[str], governed: frozenset[str], indent: str = "") -> list[str]:
+    """L10 D22: copy a captured ``xenr_<p>`` into the declared ``p`` where it is null, then drop the copy.
+
+    The confidence (and, for a governed node value, the ``enriched`` label)
+    moves with a copied value; a non-null declared value is left as stored.
+    """
+    clauses: list[str] = []
+    for name in sorted(names):
+        prop = sanitize_label(name)
+        captured = _key(name, store="captured")
+        captured_confidence = _key(name, store="captured", part="confidence")
+        captured_provenance = _key(name, store="captured", part="provenance")
+        confidence = _key(name, part="confidence")
+        items = [
+            (
+                f"{variable}.{confidence} = CASE WHEN {variable}.{prop} IS NULL "
+                f"THEN {variable}.{captured_confidence} ELSE {variable}.{confidence} END"
+            )
+        ]
+        if name in governed:
+            provenance = _key(name, part="provenance")
+            items.append(
+                f"{variable}.{provenance} = CASE WHEN {variable}.{prop} IS NULL "
+                f"THEN $provenance_enriched ELSE {variable}.{provenance} END"
+            )
+        items.append(f"{variable}.{prop} = coalesce({variable}.{prop}, {variable}.{captured})")
+        clauses.extend(
+            [
+                f"{indent}FOREACH (promote IN CASE WHEN {variable}.{captured} IS NOT NULL THEN [1] ELSE [] END |",
+                f"{indent}  SET {', '.join(items)}",
+                (
+                    f"{indent}  REMOVE {variable}.{captured}, {variable}.{captured_provenance}, "
+                    f"{variable}.{captured_confidence}"
+                ),
+                f"{indent})",
+            ]
+        )
+    return clauses
+
+
+def _entry_key(key: str) -> str:
+    """A ``(key, expression)`` entry's key, revalidated.
+
+    Entry keys come from ``sanitize_label`` or ``_key``. A key within the
+    64-character label bound is re-labelled; a longer one must be a derived
+    key of a valid base name (``xenr_<name>``, ``<name>_provenance``,
+    ``<name>_confidence``), and is rebuilt from that base.
+    """
+    if len(key) <= _LABEL_MAX_LEN:
+        return sanitize_label(key)
+    for store, prefix in _KEY_PREFIX.items():
+        for part, suffix in _KEY_SUFFIX.items():
+            if key.startswith(prefix) and key.endswith(suffix):
+                base = key[len(prefix) : len(key) - len(suffix)]
+                try:
+                    return _key(base, store=store, part=part)
+                except ValueError:
+                    continue
+    msg = f"Invalid property key: {key!r}"
+    raise ValueError(msg)
+
+
 def _projection(variable: str, entries: list[tuple[str, str]]) -> str:
-    """``variable`` as written, or its map projection with ``entries`` overriding keys."""
+    """``variable`` as written, or its map projection with ``entries`` overriding keys.
+
+    Each key is a property key its caller already validated (``sanitize_label``
+    or ``_key``); a derived companion key may exceed the 64-character label
+    bound, so it is checked against the identifier pattern here, not re-labelled.
+    """
     if not entries:
         return variable
-    return f"{variable}{{.*, {', '.join(f'{sanitize_label(key)}: {value}' for key, value in entries)}}}"
+    return f"{variable}{{.*, {', '.join(f'{_entry_key(key)}: {value}' for key, value in entries)}}}"
 
 
 class SyncGenerator:
@@ -382,16 +503,15 @@ class SyncGenerator:
         # identity the MERGE just bound and the next sync creates a second node.
         node_names = [name for name in names if name != sanitize_label(projection.targetid)]
         overrides = ", ".join(
-            [f"{name}: null" for name in node_names]
-            + [f"{sanitize_label(key)}: {value}" for key, value in node_entries]
+            [f"{name}: null" for name in node_names] + [f"{_entry_key(key)}: {value}" for key, value in node_entries]
         )
         # Governed line properties and the item provenance are written by the
         # precedence expressions (values first: their test reads the stored
         # provenance, which the last assignment then replaces).
         edge_entries = _item_provenance_entries("child_row", "rel", edge_governed)
-        governed_edge_keys = {sanitize_label(key) for key, _ in edge_entries}
+        governed_edge_keys = {_entry_key(key) for key, _ in edge_entries}
         rel_items = [f"rel.{name} = child_row.{name}" for name in names if name not in governed_edge_keys]
-        rel_items.extend(f"rel.{sanitize_label(key)} = {value}" for key, value in edge_entries)
+        rel_items.extend(f"rel.{_entry_key(key)} = {value}" for key, value in edge_entries)
         rel_set = ", ".join(rel_items)
         keyed = f"{keyed_open}{identity_name}: child_row.{identity_name}{keyed_close}"
         absent = f"child_row.{identity_name} IS NULL OR child_row.{identity_name} = ''"
@@ -462,6 +582,9 @@ class SyncGenerator:
         observed_watermark = f"coalesce(n.{observed_version}, n.{version})"
         # The shared version stays as stored: each writer's sequence lives in its own property.
         entries = [*_provenance_entries("node_row", "n", governed, fill_null=True), (version, f"n.{version}")]
+        capture = contract.captures_extensions
+        if capture:
+            entries.extend(_confidence_entries("node_row", "n", governed & contract.confidence_targets))
         body = [
             "WITH n, row, row.node AS node_row",
             f"SET n += {_projection('node_row', entries)}, n._tenant = $tenant,",
@@ -474,6 +597,11 @@ class SyncGenerator:
                 f"THEN coalesce(node_row.{version}, n.{enriched_version}) ELSE n.{enriched_version} END"
             ),
         ]
+        if capture:
+            # A2 (a): an enriched row's captured keys (an observed row's map is empty).
+            body.append("SET n += row.ext")
+            if extension_promotion_enabled():
+                body.extend(_promotion_clauses("n", contract.confidence_targets, governed))
         body.extend(self._taxonomy_clauses(spec, contract, governed))
         keyed: list[tuple[ChildSyncSpec, ChildProjection]] = []
         for child, projection in zip(spec.childsync or [], contract.children, strict=True):
@@ -483,7 +611,7 @@ class SyncGenerator:
                 body.extend(self._declared_child_clauses(spec.path, child, projection))
         carried: list[str] = []
         for index, (child, projection) in enumerate(keyed):
-            body.extend(self._writer_scoped_line_clauses(spec.path, child, projection, index, carried))
+            body.extend(self._writer_scoped_line_clauses(spec.path, child, projection, index, carried, capture=capture))
             carried.extend(f"l{index}_{stat}" for stat in _LINE_STATS)
         totals = ", ".join(
             f"{' + '.join(f'sum(l{index}_{stat})' for index in range(len(keyed))) or 'sum(0)'} AS lines_{stat}"
@@ -519,14 +647,21 @@ class SyncGenerator:
                 f"  RETURN stale_write, stored_version, {stats}",
                 "}",
                 (
-                    f"RETURN row.node.{id_property} AS id, row.node.{version} AS incoming_version, "
-                    f"stale_write, stored_version, {stats}"
+                    f"RETURN {'row_index, ' if capture else ''}row.node.{id_property} AS id, "
+                    f"row.node.{version} AS incoming_version, stale_write, stored_version, {stats}"
                 ),
             ]
         )
 
     def _writer_scoped_line_clauses(
-        self, endpoint_path: str, child: ChildSyncSpec, projection: ChildProjection, index: int, carried: list[str]
+        self,
+        endpoint_path: str,
+        child: ChildSyncSpec,
+        projection: ChildProjection,
+        index: int,
+        carried: list[str],
+        *,
+        capture: bool = False,
     ) -> list[str]:
         """One keyed line block under the two-writer contract, returning its line counts as ``l<index>_*``."""
         child_label = sanitize_label(child.targetnode)
@@ -555,16 +690,35 @@ class SyncGenerator:
         write = "ON CREATE SET" if projection.static else "SET"
         names = [sanitize_label(name) for name in (child.edgeproperties or []) if name in projection.edge_keys]
         node_names = [name for name in names if name != child_id]
-        overrides = ", ".join(f"{name}: null" for name in node_names)
+        extensions = sanitize_label(ITEM_EXTENSIONS)
+        # L10: the item's extension submap is read by the Cypher, never stored on the child node.
+        overrides = ", ".join(
+            [*(f"{name}: null" for name in node_names), *([f"{extensions}: null"] if capture else [])]
+        )
         edge_entries = _item_provenance_entries("child_row", "rel", projection.governed_edge, two_writer=True)
         if not edge_entries:
             # No governed line value: the provenance still never moves from observed
             # (or legacy) to enriched, so the other writer's delete cannot claim the line.
             edge_entries = [(marker, _line_owner_kept("child_row", "rel"))]
-        governed_edge_keys = {sanitize_label(key) for key, _ in edge_entries}
+        governed_edge_keys = {_entry_key(key) for key, _ in edge_entries}
         rel_items = [f"rel.{name} = child_row.{name}" for name in names if name not in governed_edge_keys]
-        rel_items.extend(f"rel.{sanitize_label(key)} = {value}" for key, value in edge_entries)
+        if capture:
+            rel_items.extend(
+                _item_confidence_items("child_row", "rel", projection.governed_edge & projection.confidence_edge)
+            )
+        rel_items.extend(f"rel.{_entry_key(key)} = {value}" for key, value in edge_entries)
         rel_set = ", ".join(rel_items)
+        line_extensions: list[str] = []
+        child_extensions: list[str] = []
+        if capture:
+            # A2: captured item keys and ungoverned edge confidences on the line edge.
+            line_extensions.append(f"      SET rel += child_row.{extensions}.rel")
+            if extension_promotion_enabled():
+                line_extensions.extend(
+                    _promotion_clauses("rel", projection.confidence_edge, frozenset(), indent="      ")
+                )
+            if not projection.static:
+                child_extensions.append(f"    SET c += child_row.{extensions}.node")
         lines_expr = f"coalesce(row.children.{child_field}, [])"
         keyed_lines = f"[line IN {lines_expr} WHERE line.{identity} IS NOT NULL AND line.{identity} <> '']"
         absent_line = f"child_row.{identity} IS NULL OR child_row.{identity} = ''"
@@ -603,6 +757,7 @@ class SyncGenerator:
             f"    {write} c += child_row{{.*, {overrides}}}, c._tenant = $tenant"
             if overrides
             else f"    {write} c += child_row, c._tenant = $tenant",
+            *child_extensions,
             f"    FOREACH (missing IN CASE WHEN {absent_line} THEN [1] ELSE [] END |",
             f"      MERGE {plain}",
             "    )",
@@ -610,6 +765,7 @@ class SyncGenerator:
             f"      MERGE {keyed}",
             f"      ON CREATE SET rel.{marker} = child_row.{marker}",
             f"      SET {rel_set}, rel._tenant = $tenant",
+            *line_extensions,
             "    )",
             "  )",
             "  WITH n, row, keyed_lines, removed_stale, retained_foreign, retained_legacy, unkeyed_skipped,",
@@ -742,9 +898,7 @@ class SyncGenerator:
         if spec.fieldsupdated:
             resolved = frozenset(field for field in spec.fieldsupdated if field in governed)
             # A governed companion moves only with its value: never assigned on its own.
-            written = {sanitize_label(name) for name in resolved} | {
-                sanitize_label(provenance_companion(name)) for name in governed
-            }
+            written = {sanitize_label(name) for name in resolved} | {_key(name, part="provenance") for name in governed}
             if versioned:
                 written.add(sanitize_label(SYNC_VERSION))  # kept below, never nulled
             set_clauses = [
@@ -753,11 +907,11 @@ class SyncGenerator:
                 if sanitize_label(field) not in written
             ]
             set_clauses.extend(
-                f"n.{sanitize_label(key)} = {value}" for key, value in _provenance_entries(row_source, "n", resolved)
+                f"n.{_entry_key(key)} = {value}" for key, value in _provenance_entries(row_source, "n", resolved)
             )
             if versioned:
                 key, value = _version_kept(row_source)
-                set_clauses.append(f"n.{sanitize_label(key)} = {value}")
+                set_clauses.append(f"n.{_entry_key(key)} = {value}")
             set_clauses.append("n._tenant = $tenant")
             set_clauses.append("n.updated_at = datetime()")
             cypher_parts.append("SET " + ",\n    ".join(set_clauses))

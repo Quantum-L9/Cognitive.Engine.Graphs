@@ -168,6 +168,10 @@ REFUSAL_NODE_PROVENANCE_NOT_OBSERVED = "node_provenance_not_observed"
 REFUSAL_NOT_PERMITTED_FOR_NODE = "line_provenance_not_permitted_for_node"
 REFUSAL_WRITER_NODE_UNMAPPED = "writer_node_unmapped"
 STALE_SYNC_VERSION = "stale_sync_version"
+# L10 (FROZEN addendum A2 (c), D19): a row whose extension keys break the D21
+# bounds, or whose confidence companion is invalid, is refused whole.
+REFUSAL_EXTENSION_PROPERTY_REJECTED = "extension_property_rejected"
+REFUSAL_CONFIDENCE_INVALID = "confidence_invalid"
 
 
 @dataclass(frozen=True)
@@ -837,11 +841,15 @@ class _Walk:
     refuse_undeclared: bool
     defects: list[str] = field(default_factory=list)
     undeclared: Counter[str] = field(default_factory=Counter)
+    # (row, path) of keys an enriched row's extension plan stores (L10): never undeclared.
+    skip: set[tuple[int, str]] = field(default_factory=set)
 
     def defect(self, row: int, path: str, declared: str, got: str) -> None:
         self.defects.append(f"row {row} {path}: expected {declared}, got {got}")
 
     def undeclared_key(self, row: int, path: str, *, counted_as: str, value: Any) -> None:
+        if (row, path) in self.skip:
+            return
         if self.refuse_undeclared:
             self.defect(row, path, "no such declared property", actual_type(value))
         else:
@@ -1031,6 +1039,241 @@ class ChildProjection:
             projected.append({key: _native_member(declared.get(key), value) for key, value in row.items()})
         return projected
 
+    @property
+    def confidence_edge(self) -> frozenset[str]:
+        """Line-edge values that take an ``X_confidence`` companion (A2 (b)): edge keys but the identity."""
+        excluded = {self.identity or "", ITEM_PROVENANCE}
+        return frozenset(key for key in self.edge_keys if key not in excluded and not key.endswith(PROVENANCE_SUFFIX))
+
+    @property
+    def confidence_node(self) -> frozenset[str]:
+        """Child-node values that take an ``X_confidence`` companion: written keys but the id (never static)."""
+        if self.static:
+            return frozenset()
+        excluded = {self.targetid, ITEM_PROVENANCE}
+        return frozenset(
+            key for key in self.writable - self.edge_keys if key not in excluded and not key.endswith(PROVENANCE_SUFFIX)
+        )
+
+
+# ── enriched extension capture (L10, FROZEN addendum A2, D18-D22) ─────────────
+#
+# With ``sync_enriched_extension_capture_enabled`` (on top of the two-writer
+# contract) a key an enriched row or keyed line item carries that the pack does
+# not declare is captured as ``xenr_<name>`` on the same node (row) or line
+# edge (item), with ``xenr_<name>_provenance = "enriched"`` and, when sent, its
+# ``<name>_confidence`` as ``xenr_<name>_confidence``. An enriched declared
+# value's ``X_confidence`` is stored beside it. Observed rows never capture: an
+# undeclared key or a confidence companion there is dropped and counted, as
+# before. Captured values reach no gate, score or traversal (pack admission
+# refuses ``xenr_`` declarations) until a reviewed pack declares the key and
+# promotion (D22) copies the value into it.
+
+EXTENSION_PREFIX = "xenr_"
+CONFIDENCE_SUFFIX = "_confidence"
+EXTENSION_MAX_KEYS = 32  # D21: extension keys per row (and per line item)
+EXTENSION_MAX_VALUE_BYTES = 4096  # D21: 4 KiB per value
+EXTENSION_NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")  # D21
+# The submap a projected line item carries into the Cypher; never stored.
+ITEM_EXTENSIONS = "_l9_ext"
+SYNC_ACK_EXTENSIONS_SCHEMA = "l9.ceg.sync-ack/v1.1"
+EXTENSION_REFUSALS = frozenset({REFUSAL_EXTENSION_PROPERTY_REJECTED, REFUSAL_CONFIDENCE_INVALID})
+_INT64 = (-(2**63), 2**63 - 1)
+
+
+def extension_capture_enabled() -> bool:
+    """A2 applies: capture is on and so is the two-writer contract it rides on."""
+    from engine.config.settings import settings
+
+    return settings.sync_enriched_extension_capture_enabled and settings.sync_writer_scoped_line_delete_enabled
+
+
+def extension_promotion_enabled() -> bool:
+    """D22 promotion applies (capture on and its own flag on)."""
+    from engine.config.settings import settings
+
+    return extension_capture_enabled() and settings.sync_extension_promotion_enabled
+
+
+def extension_key(name: str) -> str:
+    """Where a captured key is stored: ``xenr_<name>``."""
+    return f"{EXTENSION_PREFIX}{name}"
+
+
+def confidence_companion(name: str) -> str:
+    """Where a value's confidence is stored: ``<name>_confidence``."""
+    return f"{name}{CONFIDENCE_SUFFIX}"
+
+
+def _extension_scalar(value: Any) -> bool:
+    if isinstance(value, bool | str):
+        return True
+    if isinstance(value, int):
+        return _INT64[0] <= value <= _INT64[1]
+    return isinstance(value, float) and math.isfinite(value)
+
+
+def _extension_value_size(value: Any) -> int:
+    """A string's UTF-8 bytes; anything else, its compact JSON encoding."""
+    import json
+
+    if isinstance(value, str):
+        return len(value.encode())
+    return len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode())
+
+
+def extension_value_valid(value: Any) -> bool:
+    """D21: a scalar, or a homogeneous list of scalars, of at most 4 KiB."""
+    if isinstance(value, list):
+        if not all(_extension_scalar(element) for element in value):
+            return False
+        if len({type(element) for element in value}) > 1:
+            return False  # Neo4j stores homogeneous lists only
+    elif not _extension_scalar(value):
+        return False
+    return _extension_value_size(value) <= EXTENSION_MAX_VALUE_BYTES
+
+
+def extension_name_valid(name: str) -> bool:
+    """D21 name rule; a name already carrying the ``xenr_`` prefix is refused."""
+    return bool(EXTENSION_NAME.fullmatch(name)) and not name.startswith(EXTENSION_PREFIX)
+
+
+def confidence_valid(value: Any) -> bool:
+    """A2 (b): a finite number in [0.0, 1.0].
+
+    The range is tested first: Python compares an int with a float exactly, so
+    an oversized int (``10**400``) is refused here instead of overflowing
+    ``math.isfinite``; NaN fails the range test as well.
+    """
+    return (
+        isinstance(value, int | float) and not isinstance(value, bool) and 0.0 <= value <= 1.0 and math.isfinite(value)
+    )
+
+
+@dataclass(frozen=True)
+class MapExtensions:
+    """How one enriched map (a row, or a keyed line item) splits its undeclared keys."""
+
+    captured: dict[str, Any]  # name -> non-null value, stored as xenr_<name>
+    captured_confidence: dict[str, Any]  # captured name -> confidence (None: none sent)
+    declared_confidence: dict[str, Any]  # declared value name -> confidence (None: none sent)
+    handled: frozenset[str]  # keys stored or deliberately ignored: never counted as dropped
+    refusal: str | None
+
+
+def _confidence_entry(value: Any) -> tuple[Any, bool]:
+    """``(confidence, valid)``: an explicit null is no confidence."""
+    if value is None:
+        return None, True
+    return value, confidence_valid(value)
+
+
+def classify_extensions(
+    values: dict[str, Any], declared: frozenset[str], confidence_targets: frozenset[str]
+) -> MapExtensions:
+    """Split an enriched map's undeclared keys into captures and confidences (A2 (a), (b); D21).
+
+    ``declared`` are the keys the pack declares on this map (never captured);
+    ``confidence_targets`` the declared values that take an ``X_confidence``.
+    A key ending ``_provenance`` is never captured (dropped, as before); one
+    ending ``_confidence`` is a companion: of a declared target or of a
+    captured key sent beside it, else dropped. A null extension value is
+    ignored (null never clears). The first bound broken refuses the map.
+    """
+    candidates = [
+        key
+        for key in values
+        if key not in declared and not key.endswith(CONFIDENCE_SUFFIX) and not key.endswith(PROVENANCE_SUFFIX)
+    ]
+    rejected = len(candidates) > EXTENSION_MAX_KEYS
+    captured: dict[str, Any] = {}
+    handled: set[str] = set()
+    for key in candidates:
+        value = values[key]
+        handled.add(key)
+        if not extension_name_valid(key):
+            rejected = True
+        elif value is not None:
+            if not extension_value_valid(value):
+                rejected = True
+            else:
+                captured[key] = value
+    invalid_confidence = False
+    captured_confidence: dict[str, Any] = {}
+    declared_confidence: dict[str, Any] = {}
+    for key, value in values.items():
+        if key in declared or not key.endswith(CONFIDENCE_SUFFIX):
+            continue
+        base = key[: -len(CONFIDENCE_SUFFIX)]
+        if base in confidence_targets and values.get(base) is not None:
+            target = declared_confidence
+        elif base in captured:
+            target = captured_confidence
+        else:
+            continue  # the confidence of no value written: dropped and counted
+        confidence, valid = _confidence_entry(value)
+        invalid_confidence = invalid_confidence or not valid
+        target[base] = confidence
+        handled.add(key)
+    for name in captured:
+        captured_confidence.setdefault(name, None)
+    for name in confidence_targets:
+        if values.get(name) is not None:
+            declared_confidence.setdefault(name, None)
+    refusal = None
+    if rejected:
+        refusal = REFUSAL_EXTENSION_PROPERTY_REJECTED
+    elif invalid_confidence:
+        refusal = REFUSAL_CONFIDENCE_INVALID
+    return MapExtensions(captured, captured_confidence, declared_confidence, frozenset(handled), refusal)
+
+
+def stored_extensions(found: MapExtensions) -> dict[str, Any]:
+    """The ``xenr_`` properties a map writes: each captured value, its enriched label and its confidence.
+
+    A captured value written without a confidence removes the stored one (it
+    moved with the old value); an omitted key writes nothing.
+    """
+    stored: dict[str, Any] = {}
+    for name, value in sorted(found.captured.items()):
+        key = extension_key(name)
+        stored[key] = value
+        stored[provenance_companion(key)] = PROVENANCE_ENRICHED
+        stored[confidence_companion(key)] = found.captured_confidence.get(name)
+    return stored
+
+
+@dataclass(frozen=True)
+class RowExtensions:
+    """One enriched row's extension plan: the row map, then each keyed line item by (field, index)."""
+
+    row: MapExtensions
+    items: dict[tuple[str, int], MapExtensions]
+
+    @property
+    def refusal(self) -> str | None:
+        if self.row.refusal is not None:
+            return self.row.refusal
+        for _key, item in sorted(self.items.items()):
+            if item.refusal is not None:
+                return item.refusal
+        return None
+
+    def skipped_paths(self) -> set[str]:
+        """Walk paths of the keys this plan stores or ignores: never an undeclared defect or drop."""
+        paths = set(self.row.handled)
+        for (field_name, index), item in self.items.items():
+            paths.update(f"{field_name}[{index}].{key}" for key in item.handled)
+        return paths
+
+    def captured_names(self) -> list[str]:
+        """Captured keys by ack name: ``<key>`` on the row, ``<field>[].<key>`` on a line item."""
+        names = sorted(self.row.captured)
+        for (field_name, _index), item in sorted(self.items.items()):
+            names.extend(f"{field_name}[].{key}" for key in sorted(item.captured))
+        return names
+
 
 @dataclass(frozen=True)
 class SyncRowContract:
@@ -1096,6 +1339,46 @@ class SyncRowContract:
 
         return settings.sync_writer_scoped_line_delete_enabled and self.declares_line_provenance
 
+    @property
+    def captures_extensions(self) -> bool:
+        """A2 applies to this endpoint: the two-writer contract does and capture is on."""
+        return self.writer_scoped and extension_capture_enabled()
+
+    @property
+    def confidence_targets(self) -> frozenset[str]:
+        """Stored node values that take an ``X_confidence`` (A2 (b)): not the id, marker, versions or companions."""
+        excluded = {self.idproperty, LINE_PROVENANCE, SYNC_VERSION, *SYNC_VERSION_BY_WRITER.values()}
+        return frozenset(
+            name
+            for name in self.stored
+            if name not in excluded
+            and not name.endswith(PROVENANCE_SUFFIX)
+            and not _is_list_of_map(self.properties[name])
+        )
+
+    def _declared_row_keys(self) -> frozenset[str]:
+        """Row keys the pack declares: target properties and keys a childsync carries (``fromrow``)."""
+        carried = {key for child in self.children for key in child.fromrow}
+        return frozenset(self.properties) | frozenset(carried)
+
+    def extension_plan(self, row: Any) -> RowExtensions | None:
+        """The capture plan of an enriched row under A2; None for any other row or with capture off."""
+        if not self.captures_extensions or not isinstance(row, dict):
+            return None
+        if row.get(LINE_PROVENANCE) != PROVENANCE_ENRICHED:
+            return None
+        items: dict[tuple[str, int], MapExtensions] = {}
+        for child in self.children:
+            values = row.get(child.field)
+            if not child.keyed or not isinstance(values, list):
+                continue
+            declared = frozenset(prop.name for prop in _item_properties(child.item))
+            targets = child.confidence_edge | child.confidence_node
+            for index, item in enumerate(values):
+                if isinstance(item, dict):
+                    items[(child.field, index)] = classify_extensions(item, declared, targets)
+        return RowExtensions(classify_extensions(row, self._declared_row_keys(), self.confidence_targets), items)
+
     def _row_refusal(self, row: dict[str, Any], permitted: str) -> str | None:
         """Why the two-writer admission refuses ``row`` whole, else None (first reason wins).
 
@@ -1139,7 +1422,8 @@ class SyncRowContract:
                 line_id = item.get(child.identity or "")
                 if line_id is None or (isinstance(line_id, str) and not line_id.strip()):
                     return REFUSAL_LINE_ID_ABSENT
-        return None
+        plan = self.extension_plan(row)
+        return plan.refusal if plan is not None else None
 
     def writer_refusals(self, batch: list[Any]) -> list[WriterRefusal]:
         """Rows the two-writer admission refuses whole; empty when the contract does not apply.
@@ -1224,6 +1508,9 @@ class SyncRowContract:
     def _walk(self, batch: list[Any], *, refuse_undeclared: bool) -> _Walk:
         walk = _Walk(refuse_undeclared=refuse_undeclared)
         for index, row in enumerate(batch):
+            plan = self.extension_plan(row)
+            if plan is not None:
+                walk.skip.update((index, path) for path in plan.skipped_paths())
             self._walk_row(walk, index, row)
         return walk
 
@@ -1283,7 +1570,50 @@ class SyncRowContract:
         if writer_scoped:
             for projected, row in zip(rows, batch, strict=True):
                 projected[LINE_PROVENANCE] = row.get(LINE_PROVENANCE)
+        if self.captures_extensions:
+            for projected, row in zip(rows, batch, strict=True):
+                self._project_extensions(projected, row)
         return rows, dict(sorted(dropped.items()))
+
+    def _project_extensions(self, projected: dict[str, Any], row: dict[str, Any]) -> None:
+        """Add A2's write shape to one projected row (capture on).
+
+        ``row.ext`` holds the row's ``xenr_`` properties. Each value the row
+        writes takes its ``X_confidence`` beside it in ``row.node`` (null when
+        none is sent, or when the row is observed: the confidence moves with
+        the value it described). Each keyed line item carries ``_l9_ext``:
+        ``rel`` (its ``xenr_`` properties and the confidences of ungoverned
+        edge values), ``conf`` (confidences of governed edge values, resolved
+        with their value's precedence) and ``node`` (child-node confidences).
+        """
+        plan = self.extension_plan(row)
+        enriched = plan is not None
+        node = projected["node"]
+        for name in sorted(self.confidence_targets):
+            if node.get(name) is not None:
+                node[confidence_companion(name)] = plan.row.declared_confidence.get(name) if plan else None
+        projected["ext"] = stored_extensions(plan.row) if plan else {}
+        for child in self.children:
+            items = projected["children"].get(child.field)
+            if not child.keyed or items is None:
+                continue
+            sources = [item for item in row.get(child.field) or [] if isinstance(item, dict)]
+            for index, (item, source) in enumerate(zip(items, sources, strict=True)):
+                found = plan.items.get((child.field, index)) if plan else None
+                rel: dict[str, Any] = stored_extensions(found) if found else {}
+                conf: dict[str, Any] = {}
+                child_node: dict[str, Any] = {}
+                for name in sorted(child.confidence_edge | child.confidence_node):
+                    if source.get(name) is None:
+                        continue
+                    value = found.declared_confidence.get(name) if (enriched and found) else None
+                    if name in child.confidence_node:
+                        child_node[confidence_companion(name)] = value
+                    elif name in child.governed_edge:
+                        conf[confidence_companion(name)] = value
+                    else:
+                        rel[confidence_companion(name)] = value
+                item[ITEM_EXTENSIONS] = {"rel": rel, "conf": conf, "node": child_node}
 
 
 # ── two-writer admission and ack (FROZEN two-writer contract v1, L5) ──────────
@@ -1300,6 +1630,8 @@ class WriterAdmission:
     admitted: list[Any]
     refusals: list[WriterRefusal]
     applies: bool
+    # The endpoint's contract when it applies (L10 reads the extension plans from it).
+    contract: SyncRowContract | None = None
 
 
 def writer_admission(domain_spec: DomainSpec, endpoint: SyncEndpointSpec, batch: list[Any]) -> WriterAdmission:
@@ -1324,7 +1656,7 @@ def writer_admission(domain_spec: DomainSpec, endpoint: SyncEndpointSpec, batch:
     refusals = contract.writer_refusals(batch)
     refused = {refusal.index for refusal in refusals}
     admitted = [row for index, row in enumerate(batch) if index not in refused]
-    return WriterAdmission(admitted, refusals, applies=True)
+    return WriterAdmission(admitted, refusals, applies=True, contract=contract)
 
 
 def _ack_version(value: Any) -> int | None:
@@ -1378,3 +1710,37 @@ def sync_ack(refusals: list[WriterRefusal], write_rows: list[Any]) -> tuple[dict
         "lines": lines,
     }
     return ack, stale
+
+
+def extensions_ack(
+    admission: WriterAdmission, write_rows: list[Any], written: list[Any] | None = None
+) -> dict[str, Any]:
+    """A2 (c) additions to the ack, or ``{}`` when capture does not apply.
+
+    ``extensions.captured`` counts each captured key (``<key>``, or
+    ``<field>[].<key>`` on a line item) over the rows that reached the write
+    (``written``, default the admitted rows) and were not stale; a returned
+    ``row_index`` indexes ``written``. Rows causal edge validation removed
+    before the write never reach it, so they capture nothing; they are the
+    sync result's ``rejected_count``, not ``extensions.rejected_rows``, which
+    counts only rows refused ``extension_property_rejected`` or
+    ``confidence_invalid``. ``ack_schema`` stays ``l9.ceg.sync-ack/v1``.
+    """
+    contract = admission.contract
+    if not admission.applies or contract is None or not contract.captures_extensions:
+        return {}
+    stale = {
+        record.get("row_index")
+        for record in write_rows
+        if isinstance(record, dict) and record.get("stale_write") and record.get("row_index") is not None
+    }
+    captured: Counter[str] = Counter()
+    for index, row in enumerate(admission.admitted if written is None else written):
+        plan = contract.extension_plan(row)
+        if plan is not None and index not in stale:
+            captured.update(plan.captured_names())
+    rejected = sum(1 for refusal in admission.refusals if refusal.reason in EXTENSION_REFUSALS)
+    return {
+        "ack_extensions": SYNC_ACK_EXTENSIONS_SCHEMA,
+        "extensions": {"captured": dict(sorted(captured.items())), "rejected_rows": rejected},
+    }
