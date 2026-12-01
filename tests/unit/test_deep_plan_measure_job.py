@@ -134,12 +134,13 @@ def test_deep_job_is_still_the_admitted_apply_job(workflow: dict[str, Any]) -> N
 def test_benchmark_and_evaluation_run_in_measure_mode(measure: dict[str, Any]) -> None:
     bench = _step(measure, "Release benchmark (measure mode)")
     evaluate = _step(measure, "Release evaluation (measure mode)")
-    assert bench["run"].strip() == "make bench"
+    assert bench["run"].strip().splitlines()[-1] == "make bench"
+    assert 'export NEO4J_PASSWORD="${NEO4J_TEST_PASSWORD}"' in bench["run"]
     assert evaluate["run"].strip() == "make eval"
     for step in (bench, evaluate):
         assert "--thresholds" not in step["run"]
         assert "THRESHOLDS" not in json.dumps(step)
-    assert {"NEO4J_URI", "NEO4J_PASSWORD"} <= set(bench["env"])
+    assert {"NEO4J_URI", "NEO4J_TEST_PASSWORD"} <= set(bench["env"])
     assert {"NEO4J_TEST_URI", "NEO4J_TEST_PASSWORD"} <= set(evaluate["env"])
     names = _names(measure)
     # The benchmark needs an empty orbital-logistics database; the evaluation keeps its seed.
