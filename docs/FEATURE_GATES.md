@@ -90,6 +90,7 @@ independently of the code default.
 | Observed Association Required | `OBSERVED_ASSOCIATION_REQUIRED` (`observed_association_required`) | `False` | unset | staged (D-9, #386); a present `observed_association` is always checked; on, an observed row on an `observedfrom` endpoint must carry one — see §28 |
 | Evidence Identity Per Type | `EVIDENCE_IDENTITY_PER_TYPE_ENABLED` (`evidence_identity_per_type_enabled`) | `True` | unset | active; score dedupes on `(relationship_type, evidence_ref)`; `false` restores `evidence_ref` alone — see §28 |
 | Domain Database Provisioning | `AUTO_CREATE_DOMAIN_DATABASE` (`auto_create_domain_database`) | `False` | unset | dormant; create the tenant domain database on first use — see §14 |
+| Schema Init at Boot | `INIT_SCHEMA_AT_BOOT_ENABLED` (`init_schema_at_boot_enabled`) | `True` | unset | active (D8); boot runs `init_schema` for every loaded domain, idempotently; a schema failure with Neo4j reachable fails startup — see §14a |
 | Health API (admin health_* subactions) | `HEALTH_API_ENABLED` (`health_api_enabled`) | `True` | unset | active (operator decision 2026-11-15); AI-readiness assess/report surface for EIE's enrichment trigger — see §15 |
 | Unvalidated Domain Packs | `UNVALIDATED_DOMAIN_PACKS_ENABLED` (`unvalidated_domain_packs_enabled`) | `False` | unset | dormant; seven packs whose gates do not compile to executable, faithful Cypher — see §16 |
 | SDK Participation | `SDK_PARTICIPATION_ENABLED` (`sdk_participation_enabled`) | `True` | unset | active; Gate_SDK owns registration and readiness; off restores CEG's loop — see §17 |
@@ -1088,6 +1089,79 @@ Set the flag back to `False`. Provisioning stops; a query against an absent
 database then raises `DatabaseNotProvisionedError`, which names the missing
 database and the exact `CREATE DATABASE` command. That message is present
 whether or not the flag is on.
+
+---
+
+## 14a. Schema Init at Boot (D8, lane l-schema)
+
+**State**: Active
+**Flag**: `INIT_SCHEMA_AT_BOOT_ENABLED=True` (default on; operator decision D8,
+campaign LAST-MILE-MATCHING-2026-11-30)
+
+`init_schema` ran only as the `admin` subaction. Nothing at boot called it, so
+the graph-inference trigger (§13) wrote nothing and logged `obligation
+constraint missing; run admin init_schema`, and no spec-required property was
+enforced until an operator ran the subaction. With this flag on,
+`GraphLifecycle.startup` runs `init_schema` for every loaded domain after the
+handler dependencies are wired and before Gate registration.
+
+- **Idempotent.** Every statement is `CREATE CONSTRAINT ... IF NOT EXISTS`. Two
+  engines booting against one database at once both succeed and leave one
+  constraint each. Concurrent schema DDL deadlocks in Neo4j
+  (`Neo.TransientError.Transaction.DeadlockDetected`). At boot, `init_schema`
+  retries a transient error up to 4 attempts with jitter. Boot runs domains one
+  after another before the engine serves, so no other schema DDL in the process
+  overlaps it. `admin init_schema` makes one attempt per statement, as before.
+- **Circuit breaker.** Schema DDL never pushes an existing failure streak of the
+  process-wide Neo4j breaker to `NEO4J_CIRCUIT_THRESHOLD`. Before every
+  statement, including the edition probe, it reads the breaker's streak, which
+  carries across statements and domains. When one more counted failure would
+  reach the threshold, or the breaker is open within its recovery window, the
+  statement is not sent and fails as `schema DDL not sent: …`. Once the
+  window has passed, the next schema statement goes to the breaker as its
+  recovery probe. A statement from a clean streak is ordinary traffic: with
+  `NEO4J_CIRCUIT_THRESHOLD=1` the breaker is configured to open on any single
+  counted failure, schema DDL included.
+- **Required properties.** Each `required: true` ontology property gets a
+  property-existence constraint (`REQUIRE n.<prop> IS NOT NULL`) where the
+  server enforces one: Neo4j Enterprise. On Community Edition, which has no
+  property-existence constraint, they are skipped and logged as `property
+  existence constraints not enforceable on Neo4j community edition`, naming
+  each `Label.property`. Uniqueness and the obligation constraint are still
+  created. The obligation constraint is attempted before any strict
+  failure is raised; in strict mode its own failure is reported with the rest. If the edition probe fails, the constraints are attempted as before.
+- **Uniqueness at boot comes from declared identity.** Boot creates a
+  uniqueness constraint only for a node sync endpoint's `idproperty` (the key
+  sync MERGEs on). A name match such as `provider_id` or `valid` is not
+  identity and could fail boot on existing data. `admin init_schema` keeps its
+  pre-D8 rule (required and the name contains `id`).
+- **Failure policy.** A domain whose schema cannot be initialised while Neo4j
+  is reachable fails startup with `SchemaInitAtBootError`. The error names every
+  failed domain, and the other domains are still attempted. Boot runs
+  `init_schema` strictly: any constraint that cannot be created fails the
+  domain. That covers a missing tenant database, a missing privilege, and
+  existing data that violates the constraint. `admin init_schema` still logs
+  and skips such failures, and the Community existence skip applies to both. When Neo4j is
+  unreachable at connect, the existing boot contract stands: the container
+  comes up and health reports `neo4j=error`. The skip is logged at ERROR with
+  the affected domains. Recovery is a restart once Neo4j is reachable, which
+  runs the same strict path. `admin init_schema` is best-effort and keeps the
+  name heuristic for uniqueness, so it is not equivalent to boot.
+
+### Validation
+
+`D8: init_schema at boot for domain=<id> (<n> constraints ensured)` is logged
+per domain. `SHOW CONSTRAINTS` in the tenant database lists
+`ceg_inference_obligation_key` (trigger on) and one `NODE_PROPERTY_EXISTENCE`
+constraint per required property (Enterprise). Witnesses:
+`tests/integration/test_boot_init_schema.py`, `tests/unit/test_boot_init_schema.py`.
+
+### Rollback
+
+Set `INIT_SCHEMA_AT_BOOT_ENABLED=false`. Boot no longer touches the schema;
+`admin init_schema` remains the only way to run it, as before D8. Constraints
+already created stay. The Community-edition skip and the deadlock retry stay in
+`init_schema` either way.
 
 ---
 

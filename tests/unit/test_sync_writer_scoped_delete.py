@@ -70,6 +70,12 @@ MAIN_CYPHER_SHA256 = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _no_deployment_writer_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Settings() reads SYNC_WRITER_NODE_PROVENANCE and merges it into a passed map: clear it."""
+    monkeypatch.delenv("SYNC_WRITER_NODE_PROVENANCE", raising=False)
+
+
 @pytest.fixture
 def spec() -> DomainSpec:
     return DomainPackLoader(config_path=str(PACKS)).load_domain("twowriter")
@@ -503,6 +509,7 @@ def test_a1_the_map_is_read_from_settings(
 
 def test_a1_default_map_and_startup_validation() -> None:
     # Deployment identity: empty in code, so an unset map fails closed (writer_node_unmapped).
+    # The autouse fixture clears the deployment variable, whatever the runner sets.
     assert Settings().sync_writer_node_provenance == {}
     with pytest.raises(ValidationError, match="sync_writer_node_provenance"):
         Settings(sync_writer_node_provenance={"erp-a": "consumer"})
@@ -548,8 +555,14 @@ async def test_a1_the_chassis_binds_the_verified_packets_source_node(monkeypatch
 
 
 # ── review findings (#604) ────────────────────────────────────────────────────
+# Finding ids are lane-scoped (L5-604-NN), one per review finding on #604:
+# 01 keyed line without a stored item provenance; 02 a line governing no value keeps
+# its owner; 03 writer-map keys are canonical; 04 `line` beside the marker is
+# ambiguous; 05 an unset writer map refuses every row (A1.1); 06 a marked target
+# declares an int sync_version.
 
 
+@pytest.mark.finding("L5-604-01")
 def test_a_keyed_line_without_a_stored_item_provenance_is_refused_at_admission(
     spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
 ) -> None:
@@ -562,6 +575,7 @@ def test_a_keyed_line_without_a_stored_item_provenance_is_refused_at_admission(
     assert endpoint_shape_defects(spec, endpoint) == []
 
 
+@pytest.mark.finding("L5-604-02")
 def test_a_line_governing_no_value_still_keeps_its_owner(
     spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
 ) -> None:
@@ -580,6 +594,7 @@ def test_a_line_governing_no_value_still_keeps_its_owner(
     ) in cypher
 
 
+@pytest.mark.finding("L5-604-03")
 def test_a1_writer_map_keys_must_be_canonical() -> None:
     with pytest.raises(ValidationError, match="sync_writer_node_provenance"):
         Settings(sync_writer_node_provenance={" erp-a ": "observed"})
@@ -588,6 +603,7 @@ def test_a1_writer_map_keys_must_be_canonical() -> None:
     }
 
 
+@pytest.mark.finding("L5-604-04")
 def test_a_target_declaring_line_beside_the_marker_is_refused(
     spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
 ) -> None:
@@ -607,6 +623,7 @@ def test_a_target_declaring_line_beside_the_marker_is_refused(
     assert any("declares both 'line' and 'line_provenance'" in defect for defect in defects)
 
 
+@pytest.mark.finding("L5-604-05")
 def test_an_unset_writer_map_refuses_every_row(
     spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -615,6 +632,7 @@ def test_an_unset_writer_map_refuses_every_row(
     assert [refusal.reason for refusal in refusals] == [REFUSAL_WRITER_NODE_UNMAPPED, REFUSAL_WRITER_NODE_UNMAPPED]
 
 
+@pytest.mark.finding("L5-604-06")
 def test_a_marked_target_without_a_sync_version_is_refused(
     spec: DomainSpec, endpoint: SyncEndpointSpec, two_writer_on: None
 ) -> None:

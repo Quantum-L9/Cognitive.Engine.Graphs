@@ -3178,30 +3178,149 @@ async def _handle_evaluate(
     }
 
 
-async def _init_schema(driver: GraphDriver, spec: DomainSpec) -> int:
-    """Create Neo4j constraints and indexes from ontology."""
+async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = False) -> int:
+    """Create Neo4j constraints and indexes from ontology.
+
+    Idempotent: every statement is ``CREATE CONSTRAINT ... IF NOT EXISTS``, so
+    boot (D8, ``init_schema_at_boot_enabled``) and ``admin init_schema`` may both
+    run it, concurrently included. Spec-required properties get a
+    property-existence constraint where the server enforces one (Neo4j
+    Enterprise). On Community Edition they are reported as not enforceable and
+    skipped rather than failed: Community has no property-existence constraint.
+
+    ``strict`` (boot): a required-property or uniqueness constraint that cannot
+    be created raises once every statement has been attempted, instead of being
+    logged and skipped (missing tenant database, missing privilege, data that
+    violates the constraint). ``admin init_schema`` keeps the best-effort default.
+    The Community-edition skip applies either way.
+    """
+    import asyncio as _schema_asyncio
+    import random as _schema_random
+    import time as _schema_time
+
+    from neo4j.exceptions import TransientError as _SchemaTransientError
+
     db = spec.domain.id
     count = 0
+    failed: list[str] = []
+
+    from engine.graph.circuit_breaker import CircuitBreaker as _SchemaBreaker
+
+    _driver_breaker = getattr(driver, "circuit_breaker", None)
+    breaker = _driver_breaker if isinstance(_driver_breaker, _SchemaBreaker) else None
+
+    def breaker_refusal() -> str | None:
+        # Every statement init_schema sends (DDL and the edition probe) passes
+        # this check. While the breaker is CLOSED it never extends an existing
+        # failure streak to neo4j_circuit_threshold; a statement from a clean
+        # streak is ordinary traffic (with a threshold of 1 that statement can
+        # open the breaker, as configured). While it is OPEN within its recovery
+        # window nothing is sent. Once the window has passed, or while it is
+        # HALF_OPEN, the statement goes to CircuitBreaker.call(), which admits it
+        # as the recovery probe under its own half-open limit.
+        if breaker is None:
+            return None
+        from engine.graph.circuit_breaker import BreakerState as _SchemaBreakerState
+
+        if breaker.state == _SchemaBreakerState.HALF_OPEN:
+            return None
+        metrics = breaker.get_metrics()
+        if breaker.is_open:
+            if _schema_time.monotonic() - metrics.last_state_change_time >= breaker.recovery_timeout:
+                return None
+            return "schema DDL not sent: Neo4j circuit breaker is open"
+        streak = metrics.consecutive_failures
+        if streak > 0 and streak + 1 >= breaker.failure_threshold:
+            return (
+                f"schema DDL not sent: Neo4j circuit breaker at {streak}/{breaker.failure_threshold} "
+                "consecutive failures; one more would open it"
+            )
+        return None
+
+    async def ensure(cypher: str) -> None:
+        # Concurrent schema DDL from engines booting at once deadlocks in Neo4j
+        # (Neo.TransientError.Transaction.DeadlockDetected); IF NOT EXISTS makes a
+        # retry safe. Schema DDL honors the process-wide Neo4j breaker through
+        # breaker_refusal (the streak carries across statements, so a retry
+        # budget per statement alone is not enough). A refusal is an ordinary
+        # failure of that statement.
+        # Retries run only under strict (boot), which initialises domains one
+        # after another before the engine serves, so no other schema DDL in
+        # this process can overlap it and race the breaker check. Best-effort
+        # (admin) keeps one attempt per statement, as before D8.
+        attempts = 4 if strict else 1
+        for attempt in range(attempts):
+            refusal = breaker_refusal()
+            if refusal is not None:
+                raise RuntimeError(refusal)
+            try:
+                await driver.execute_query(cypher, database=db)
+            except Exception as exc:
+                transient = isinstance(exc, _SchemaTransientError) or isinstance(exc.__cause__, _SchemaTransientError)
+                if not transient or attempt == attempts - 1:
+                    raise
+                await _schema_asyncio.sleep(_schema_random.uniform(0.05, 0.25) * (attempt + 1))
+            else:
+                return
+
+    required = [
+        (sanitize_label(node.label), sanitize_label(prop.name))
+        for node in spec.ontology.nodes
+        for prop in node.properties
+        if prop.required
+    ]
+    edition = ""
+    probe_refusal = breaker_refusal() if required else None
+    if probe_refusal is not None:
+        logger.warning("init_schema: Neo4j edition probe skipped for %s: %s", db, probe_refusal)
+    elif required:
+        try:
+            rows = await driver.execute_query("CALL dbms.components() YIELD edition RETURN edition", database=db)
+            edition = str(rows[0].get("edition", "")).lower() if rows and isinstance(rows[0], dict) else ""
+        except Exception as exc:
+            logger.warning("init_schema: Neo4j edition probe failed for %s: %s", db, exc)
+    if edition == "community":
+        logger.warning(
+            "init_schema: property existence constraints not enforceable on Neo4j community edition (database=%s): %s",
+            db,
+            ", ".join(f"{label}.{name}" for label, name in required),
+        )
+    else:
+        for label, name in required:
+            cypher = f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:{label}) REQUIRE n.{name} IS NOT NULL"
+            try:
+                await ensure(cypher)
+                count += 1
+            except Exception as exc:
+                logger.warning("Constraint failed for %s.%s: %s", label, name, exc)
+                failed.append(f"{label}.{name} IS NOT NULL: {type(exc).__name__}: {exc}")
+    # Uniqueness. Strict (boot) creates it only for declared identity: the
+    # ``idproperty`` of a node sync endpoint for that label, the key sync
+    # MERGEs on. A name heuristic would also select non-identity properties
+    # (``valid``, a repeated ``provider_id``) and fail boot on existing data.
+    # Best-effort (admin) keeps the pre-D8 heuristic: required and the name
+    # contains ``id``.
+    declared_ids: set[tuple[str, str]] = set()
+    if strict and spec.sync:
+        declared_ids = {
+            (endpoint.targetnode, endpoint.idproperty)
+            for endpoint in spec.sync.endpoints
+            if endpoint.targetnode and endpoint.idproperty
+        }
     for node in spec.ontology.nodes:
         label = sanitize_label(node.label)
-        for prop in node.properties:
-            if prop.required:
-                cypher = (
-                    f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:{label}) REQUIRE n.{sanitize_label(prop.name)} IS NOT NULL"
-                )
-                try:
-                    await driver.execute_query(cypher, database=db)
-                    count += 1
-                except Exception as exc:
-                    logger.warning("Constraint failed for %s.%s: %s", label, prop.name, exc)
-        id_props = [p for p in node.properties if p.required and "id" in p.name.lower()]
+        if strict:
+            id_props = [p for p in node.properties if (node.label, p.name) in declared_ids]
+        else:
+            id_props = [p for p in node.properties if p.required and "id" in p.name.lower()]
         for prop in id_props:
             cypher = f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:{label}) REQUIRE n.{sanitize_label(prop.name)} IS UNIQUE"
             try:
-                await driver.execute_query(cypher, database=db)
+                await ensure(cypher)
                 count += 1
             except Exception as exc:
                 logger.warning("Uniqueness constraint failed %s.%s: %s", label, prop.name, exc)
+                failed.append(f"{label}.{prop.name} IS UNIQUE: {type(exc).__name__}: {exc}")
     # A3: one graph-inference obligation per (tenant, entity_type, entity_id), so
     # two concurrent syncs of one entity cannot MERGE two obligation nodes.
     # Created only while the trigger that writes those nodes is enabled.
@@ -3211,9 +3330,19 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec) -> int:
         from engine.feedback.graph_inference_trigger import obligation_constraint_cypher
 
         # Propagated, not logged: without the constraint the trigger refuses to
-        # write obligations, so a silent failure would leave it inert.
-        await driver.execute_query(obligation_constraint_cypher(), database=db)
-        count += 1
+        # write obligations, so a silent failure would leave it inert. Attempted
+        # before any strict failure is raised; under strict it joins them.
+        try:
+            await ensure(obligation_constraint_cypher())
+            count += 1
+        except Exception as exc:
+            if not strict:
+                raise
+            logger.warning("Obligation constraint failed in %s: %s", db, exc)
+            failed.append(f"ceg_inference_obligation_key: {type(exc).__name__}: {exc}")
+    if strict and failed:
+        msg = f"init_schema failed for {len(failed)} constraint(s) in database {db}: " + "; ".join(failed)
+        raise RuntimeError(msg)
     return count
 
 
