@@ -33,9 +33,12 @@ from engine.config.schema import (
 from engine.config.tenant_mapping import declared_ref_namespace
 from engine.sync.row_contract import (
     ITEM_PROVENANCE,
+    LINE_PROVENANCE,
     PROVENANCE_ENRICHED,
     PROVENANCE_OBSERVED,
+    SYNC_ACK_LINE_STATS,
     SYNC_VERSION,
+    SYNC_VERSION_BY_WRITER,
     ChildProjection,
     SyncRowContract,
     provenance_companion,
@@ -44,29 +47,37 @@ from engine.utils.security import sanitize_label
 
 logger = logging.getLogger(__name__)
 
+# Line counts a two-writer keyed line block returns (l9.ceg.sync-ack/v1 ``lines``).
+_LINE_STATS = SYNC_ACK_LINE_STATS
 
-def _provenance_keep(incoming: str, stored: str, name: str) -> str:
+
+def _provenance_keep(incoming: str, stored: str, name: str, *, fill_null: bool = False) -> str:
     """Cypher predicate: the stored value of ``name`` stays.
 
     A null never clears; an enriched value (an absent companion counts as
     enriched) never overwrites a stored observed one. Everything else applies:
-    observed over anything, enriched over enriched or unknown.
+    observed over anything, enriched over enriched or unknown. With
+    ``fill_null`` (two-writer contract, F-L5-1) an enriched value fills a null
+    stored under an observed companion.
     """
     prop = sanitize_label(name)
     companion = sanitize_label(provenance_companion(name))
+    filled = f" AND {stored}.{prop} IS NOT NULL" if fill_null else ""
     return (
         f"({incoming}.{prop} IS NULL OR (coalesce({incoming}.{companion}, $provenance_enriched) = "
-        f"$provenance_enriched AND {stored}.{companion} = $provenance_observed))"
+        f"$provenance_enriched AND {stored}.{companion} = $provenance_observed{filled}))"
     )
 
 
-def _provenance_entries(incoming: str, stored: str, names: frozenset[str]) -> list[tuple[str, str]]:
+def _provenance_entries(
+    incoming: str, stored: str, names: frozenset[str], *, fill_null: bool = False
+) -> list[tuple[str, str]]:
     """``(property, expression)`` pairs: each governed value, then its provenance, resolved in Cypher."""
     entries: list[tuple[str, str]] = []
     for name in sorted(names):
         prop = sanitize_label(name)
         companion = sanitize_label(provenance_companion(name))
-        keep = _provenance_keep(incoming, stored, name)
+        keep = _provenance_keep(incoming, stored, name, fill_null=fill_null)
         entries.append((prop, f"CASE WHEN {keep} THEN {stored}.{prop} ELSE {incoming}.{prop} END"))
         entries.append(
             (
@@ -80,25 +91,35 @@ def _provenance_entries(incoming: str, stored: str, names: frozenset[str]) -> li
     return entries
 
 
-def _item_provenance_entries(incoming: str, stored: str, names: frozenset[str]) -> list[tuple[str, str]]:
+def _item_provenance_entries(
+    incoming: str, stored: str, names: frozenset[str], *, two_writer: bool = False
+) -> list[tuple[str, str]]:
     """Pairs for an item governed by one item-level ``provenance``: each value, then the provenance.
 
     A value stays when it is null or when the item is enriched (or carries no
     provenance) over a stored observed item. The provenance moves only when the
     item writes at least one value.
+
+    ``two_writer`` (FROZEN two-writer contract v1): an enriched item fills a
+    value stored null on an observed item, which keeps its provenance
+    (F-L5-1), and a stored item without provenance (legacy) counts as observed
+    (D10). The keyed MERGE stamps a line it creates with the incoming
+    provenance, so a new line is never mistaken for a legacy one.
     """
     if not names:
         return []
     marker = sanitize_label(ITEM_PROVENANCE)
+    stored_marker = f"coalesce({stored}.{marker}, $provenance_observed)" if two_writer else f"{stored}.{marker}"
     demoted = (
         f"(coalesce({incoming}.{marker}, $provenance_enriched) = $provenance_enriched "
-        f"AND {stored}.{marker} = $provenance_observed)"
+        f"AND {stored_marker} = $provenance_observed)"
     )
     entries: list[tuple[str, str]] = []
     for name in sorted(names):
         prop = sanitize_label(name)
+        kept = f"({demoted} AND {stored}.{prop} IS NOT NULL)" if two_writer else demoted
         entries.append(
-            (prop, f"CASE WHEN {incoming}.{prop} IS NULL OR {demoted} THEN {stored}.{prop} ELSE {incoming}.{prop} END")
+            (prop, f"CASE WHEN {incoming}.{prop} IS NULL OR {kept} THEN {stored}.{prop} ELSE {incoming}.{prop} END")
         )
     all_null = " AND ".join(f"{incoming}.{sanitize_label(name)} IS NULL" for name in sorted(names))
     entries.append(
@@ -111,6 +132,20 @@ def _item_provenance_entries(incoming: str, stored: str, names: frozenset[str]) 
         )
     )
     return entries
+
+
+def _line_owner_kept(incoming: str, stored: str) -> str:
+    """A line's item provenance under the two-writer contract when it governs no value.
+
+    Enriched (or unlabelled) over a stored observed or legacy line keeps the stored
+    provenance; anything else takes the incoming one.
+    """
+    marker = sanitize_label(ITEM_PROVENANCE)
+    return (
+        f"CASE WHEN coalesce({incoming}.{marker}, $provenance_enriched) = $provenance_enriched "
+        f"AND coalesce({stored}.{marker}, $provenance_observed) = $provenance_observed "
+        f"THEN {stored}.{marker} ELSE coalesce({incoming}.{marker}, $provenance_enriched) END"
+    )
 
 
 def _versioned_write(head: list[str], body: list[str], tail: str) -> list[str]:
@@ -223,6 +258,8 @@ class SyncGenerator:
         id_property = sanitize_label(contract.idproperty)
         precedence = settings.sync_provenance_precedence_enabled
         governed = contract.governed if precedence else frozenset()
+        if contract.writer_scoped:
+            return self._generate_writer_scoped_merge(spec, contract)
         if precedence and contract.versioned:
             entries = [*_provenance_entries("node_row", "n", governed), _version_kept("node_row")]
             body = [
@@ -253,6 +290,15 @@ class SyncGenerator:
 
     def _declared_tail(self, spec: SyncEndpointSpec, contract: SyncRowContract, governed: frozenset[str]) -> list[str]:
         """Taxonomy links and childsync blocks after the node write."""
+        cypher_parts = self._taxonomy_clauses(spec, contract, governed)
+        for child, projection in zip(spec.childsync or [], contract.children, strict=True):
+            cypher_parts.extend(self._declared_child_clauses(spec.path, child, projection))
+        return cypher_parts
+
+    def _taxonomy_clauses(
+        self, spec: SyncEndpointSpec, contract: SyncRowContract, governed: frozenset[str]
+    ) -> list[str]:
+        """Taxonomy links after the node write."""
         cypher_parts: list[str] = []
         for tax_edge in spec.taxonomyedges or []:
             edge_type = sanitize_label(tax_edge.edgetype)
@@ -281,8 +327,6 @@ class SyncGenerator:
                         ")",
                     ]
                 )
-        for child, projection in zip(spec.childsync or [], contract.children, strict=True):
-            cypher_parts.extend(self._declared_child_clauses(spec.path, child, projection))
         return cypher_parts
 
     def _declared_child_clauses(
@@ -381,6 +425,197 @@ class SyncGenerator:
             f"    SET {rel_set}, rel._tenant = $tenant",
             "  )",
             ")",
+        ]
+
+    # ── two writers (FROZEN two-writer contract v1, L5) ────────────────────────
+
+    def _generate_writer_scoped_merge(self, spec: SyncEndpointSpec, contract: SyncRowContract) -> str:
+        """UNWINDMERGE for a target declaring ``line_provenance``: one result row per batch row.
+
+        Each row names its writer (``row.line_provenance``). The stale-write
+        guard compares ``sync_version`` with that writer's own stored version
+        (``sync_version_observed`` / ``sync_version_enriched``), so neither writer's
+        sequence refuses the other's rows (F-L5-2); the shared ``sync_version``
+        is left as stored. An absent observed version is seeded from the legacy
+        shared one on the first write under the flag (the previous single writer
+        was the system of record); the enriched version starts absent. A keyed line block deletes only absent lines of the
+        row's own provenance (legacy unlabelled lines count as observed) and
+        counts what it upserted, removed and retained. Each result row carries
+        the row id, both versions, whether it was stale and its line counts.
+        """
+        from engine.config.settings import settings, writer_scoped_line_delete_missing
+
+        missing = writer_scoped_line_delete_missing(settings)
+        if missing:
+            msg = f"sync_writer_scoped_line_delete_enabled requires {', '.join(missing)}"
+            raise ValueError(msg)
+        target = sanitize_label(contract.target_label)
+        id_property = sanitize_label(contract.idproperty)
+        version = sanitize_label(SYNC_VERSION)
+        writer = sanitize_label(LINE_PROVENANCE)
+        observed_version = sanitize_label(SYNC_VERSION_BY_WRITER[PROVENANCE_OBSERVED])
+        enriched_version = sanitize_label(SYNC_VERSION_BY_WRITER[PROVENANCE_ENRICHED])
+        governed = contract.governed
+        # Activation: the previous single writer was the system of record, so an
+        # absent observed version is seeded from the legacy shared one; the
+        # enriched version starts absent (never stale).
+        observed_watermark = f"coalesce(n.{observed_version}, n.{version})"
+        # The shared version stays as stored: each writer's sequence lives in its own property.
+        entries = [*_provenance_entries("node_row", "n", governed, fill_null=True), (version, f"n.{version}")]
+        body = [
+            "WITH n, row, row.node AS node_row",
+            f"SET n += {_projection('node_row', entries)}, n._tenant = $tenant,",
+            (
+                f"  n.{observed_version} = CASE WHEN row.{writer} = $provenance_observed "
+                f"THEN coalesce(node_row.{version}, {observed_watermark}) ELSE {observed_watermark} END,"
+            ),
+            (
+                f"  n.{enriched_version} = CASE WHEN row.{writer} = $provenance_enriched "
+                f"THEN coalesce(node_row.{version}, n.{enriched_version}) ELSE n.{enriched_version} END"
+            ),
+        ]
+        body.extend(self._taxonomy_clauses(spec, contract, governed))
+        keyed: list[tuple[ChildSyncSpec, ChildProjection]] = []
+        for child, projection in zip(spec.childsync or [], contract.children, strict=True):
+            if projection.keyed:
+                keyed.append((child, projection))
+            else:
+                body.extend(self._declared_child_clauses(spec.path, child, projection))
+        carried: list[str] = []
+        for index, (child, projection) in enumerate(keyed):
+            body.extend(self._writer_scoped_line_clauses(spec.path, child, projection, index, carried))
+            carried.extend(f"l{index}_{stat}" for stat in _LINE_STATS)
+        totals = ", ".join(
+            f"{' + '.join(f'sum(l{index}_{stat})' for index in range(len(keyed))) or 'sum(0)'} AS lines_{stat}"
+            for stat in _LINE_STATS
+        )
+        body.append(f"RETURN {totals}")
+        stats = ", ".join(f"lines_{stat}" for stat in _LINE_STATS)
+        stored_version = (
+            f"CASE row.{writer} WHEN $provenance_observed THEN {observed_watermark} ELSE n.{enriched_version} END"
+        )
+        # Rows apply in batch position: two rows for one node id resolve as two
+        # sequential writes, the later one judged against what the earlier stored.
+        return "\n".join(
+            [
+                "UNWIND range(0, size($batch) - 1) AS row_index",
+                "WITH row_index, $batch[row_index] AS row",
+                "ORDER BY row_index",
+                f"MERGE (n:{target} {{{id_property}: row.node.{id_property}}})",
+                "SET n._tenant = $tenant",
+                # Ordered again directly before the per-row CALL: an ORDER BY binds
+                # only the clause that follows it.
+                "WITH n, row, row_index",
+                "ORDER BY row_index",
+                "CALL {",
+                "  WITH n, row",
+                f"  WITH n, row, {stored_version} AS stored_version",
+                f"  WITH n, row, stored_version, coalesce(row.node.{version} < stored_version, false) AS stale_write",
+                "  CALL {",
+                "    WITH n, row, stale_write",
+                "    WITH n, row, stale_write WHERE NOT stale_write",
+                *(f"    {line}" for line in body),
+                "  }",
+                f"  RETURN stale_write, stored_version, {stats}",
+                "}",
+                (
+                    f"RETURN row.node.{id_property} AS id, row.node.{version} AS incoming_version, "
+                    f"stale_write, stored_version, {stats}"
+                ),
+            ]
+        )
+
+    def _writer_scoped_line_clauses(
+        self, endpoint_path: str, child: ChildSyncSpec, projection: ChildProjection, index: int, carried: list[str]
+    ) -> list[str]:
+        """One keyed line block under the two-writer contract, returning its line counts as ``l<index>_*``."""
+        child_label = sanitize_label(child.targetnode)
+        child_edge = sanitize_label(child.edgetype)
+        child_field = sanitize_label(projection.field)
+        child_id = sanitize_label(projection.targetid)
+        identity = sanitize_label(projection.identity or "")
+        marker = sanitize_label(ITEM_PROVENANCE)
+        writer = sanitize_label(LINE_PROVENANCE)
+        if child.edgedirection == "parenttochild":
+            plain = f"(n)-[:{child_edge}]->(c)"
+            keyed = f"(n)-[rel:{child_edge} {{{identity}: child_row.{identity}}}]->(c)"
+            stale_match = f"(n)-[stale:{child_edge}]->(stale_target:{child_label})"
+            unkeyed_match = f"(n)-[unkeyed:{child_edge}]->(:{child_label})"
+        elif child.edgedirection == "childtoparent":
+            plain = f"(n)<-[:{child_edge}]-(c)"
+            keyed = f"(n)<-[rel:{child_edge} {{{identity}: child_row.{identity}}}]-(c)"
+            stale_match = f"(n)<-[stale:{child_edge}]-(stale_target:{child_label})"
+            unkeyed_match = f"(n)<-[unkeyed:{child_edge}]-(:{child_label})"
+        else:
+            msg = (
+                f"Endpoint '{endpoint_path}': childsync '{child.field}' edgedirection must be "
+                f"'parenttochild' or 'childtoparent', got {child.edgedirection!r}"
+            )
+            raise ValueError(msg)
+        write = "ON CREATE SET" if projection.static else "SET"
+        names = [sanitize_label(name) for name in (child.edgeproperties or []) if name in projection.edge_keys]
+        node_names = [name for name in names if name != child_id]
+        overrides = ", ".join(f"{name}: null" for name in node_names)
+        edge_entries = _item_provenance_entries("child_row", "rel", projection.governed_edge, two_writer=True)
+        if not edge_entries:
+            # No governed line value: the provenance still never moves from observed
+            # (or legacy) to enriched, so the other writer's delete cannot claim the line.
+            edge_entries = [(marker, _line_owner_kept("child_row", "rel"))]
+        governed_edge_keys = {sanitize_label(key) for key, _ in edge_entries}
+        rel_items = [f"rel.{name} = child_row.{name}" for name in names if name not in governed_edge_keys]
+        rel_items.extend(f"rel.{sanitize_label(key)} = {value}" for key, value in edge_entries)
+        rel_set = ", ".join(rel_items)
+        lines_expr = f"coalesce(row.children.{child_field}, [])"
+        keyed_lines = f"[line IN {lines_expr} WHERE line.{identity} IS NOT NULL AND line.{identity} <> '']"
+        absent_line = f"child_row.{identity} IS NULL OR child_row.{identity} = ''"
+        supplied = f"row.children.{child_field} IS NOT NULL"
+        prior = "".join(f", {name}" for name in carried)
+        stored_writer = f"coalesce(e.{marker}, $provenance_observed)"
+        stats = ", ".join(f"{stat} AS l{index}_{stat}" for stat in _LINE_STATS)
+        return [
+            f"WITH n, row{prior}",
+            "CALL {",
+            "  WITH n, row",
+            f"  WITH n, row, {keyed_lines} AS keyed_lines",
+            f"  OPTIONAL MATCH {stale_match}",
+            f"  WHERE {supplied}",
+            f"    AND stale.{identity} IS NOT NULL",
+            (
+                f"    AND NOT any(line IN keyed_lines WHERE line.{identity} = stale.{identity} "
+                f"AND stale_target.{child_id} = line.{child_id})"
+            ),
+            "  WITH n, row, keyed_lines, collect(stale) AS absent",
+            "  WITH n, row, keyed_lines,",
+            f"    [e IN absent WHERE {stored_writer} = row.{writer}] AS removable,",
+            f"    size([e IN absent WHERE e.{marker} IS NOT NULL AND e.{marker} <> row.{writer}]) AS retained_foreign,",
+            f"    size([e IN absent WHERE e.{marker} IS NULL AND row.{writer} <> $provenance_observed]) AS retained_legacy",
+            "  WITH n, row, keyed_lines, removable, size(removable) AS removed_stale, retained_foreign, retained_legacy",
+            "  FOREACH (e IN removable | DELETE e)",
+            "  WITH n, row, keyed_lines, removed_stale, retained_foreign, retained_legacy",
+            f"  OPTIONAL MATCH {unkeyed_match}",
+            f"  WHERE {supplied} AND unkeyed.{identity} IS NULL",
+            (
+                "  WITH n, row, keyed_lines, removed_stale, retained_foreign, retained_legacy, "
+                "count(unkeyed) AS unkeyed_skipped"
+            ),
+            f"  FOREACH (child_row IN {lines_expr} |",
+            f"    MERGE (c:{child_label} {{{child_id}: child_row.{child_id}}})",
+            f"    {write} c += child_row{{.*, {overrides}}}, c._tenant = $tenant"
+            if overrides
+            else f"    {write} c += child_row, c._tenant = $tenant",
+            f"    FOREACH (missing IN CASE WHEN {absent_line} THEN [1] ELSE [] END |",
+            f"      MERGE {plain}",
+            "    )",
+            f"    FOREACH (present IN CASE WHEN {absent_line} THEN [] ELSE [1] END |",
+            f"      MERGE {keyed}",
+            f"      ON CREATE SET rel.{marker} = child_row.{marker}",
+            f"      SET {rel_set}, rel._tenant = $tenant",
+            "    )",
+            "  )",
+            "  WITH n, row, keyed_lines, removed_stale, retained_foreign, retained_legacy, unkeyed_skipped,",
+            "    size(keyed_lines) AS upserted",
+            f"  RETURN {stats}",
+            "}",
         ]
 
     def _generate_unwind_merge(self, spec: SyncEndpointSpec) -> str:
