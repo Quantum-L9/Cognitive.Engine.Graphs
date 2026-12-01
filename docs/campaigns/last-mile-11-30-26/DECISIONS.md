@@ -79,6 +79,7 @@ Superseded: D3 by D6. D9's "batch-level" wording superseded by master decision 2
 - M8 (~23:45Z–00:32Z) viability rule: operator tiers 12,000 lbs→200 mi; 20,000→300; 40,000→full score to 300, hard limit 500; weight-only keys; tunable from CRM by System Admin only; query.viability v2 shape stands; CEG lane on hold until GO.
 - M9 (~23:51Z) L-GATE-CFG held pending explicit operator approval (protected deploy files).
 - M10 (2026-12-01 ~00:44Z) operator ruling: campaign pack published in-repo; no lane without its spec here.
+- M-XCONF (master 2026-12-01T17:03Z, CTO NOTICE interface-change, clarification of frozen A2 (b), no wire change): the X_confidence companion EIE sends on converge v1 (EIE #459) is EIE's consensus field score — agreement on the winning value weighted by each provider reply's normalised overall confidence, bounded 0-1, UNCALIBRATED; not a provider-stated per-field probability. CEG check 2026-12-01: no gate, scoring dimension or traversal in CEG or the PlasticOS design pack reads X_confidence for a declared field (see OPEN_QUESTIONS/none).
 
 ## L10 decisions (operator 2026-12-01 via master; L10 GO for the CEG capture lane after #604)
 
