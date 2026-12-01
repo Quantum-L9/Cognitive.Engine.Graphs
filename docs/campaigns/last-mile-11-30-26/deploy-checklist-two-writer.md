@@ -68,7 +68,7 @@ Order: set the CEG two-writer flags and writer map BEFORE deploying an EIE build
 
 Deploy order (M16): CEG flags and writer map first (steps below) → EIE → Odoo live. Odoo-to-graph sync goes live last.
 
-Guard (lands with l-unlive-contract-refusal; M16): with `SYNC_PROVENANCE_PRECEDENCE_ENABLED` off and `SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED` on (its default), EIE-enriched batches are refused whole, before any write, with `TwoWriterContractNotLiveError`, which the EIE carve-out treats as terminal for the tenant. Observed or unmarked Odoo rows are unaffected.
+Guard (lands with l-unlive-contract-refusal, PR #639; M16): with `SYNC_PROVENANCE_PRECEDENCE_ENABLED` off and `SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED` on (its default), EIE-enriched batches are refused whole, before any write, with `TwoWriterContractNotLiveError`, which the EIE carve-out treats as terminal for the tenant. Observed or unmarked Odoo rows are unaffected.
 
 1. `L9_GATE_SIGNING_KEY_IDS` = the key ids Gate signs with (staging/prod). Wrong: unset in staging/prod refuses startup: `L9_GATE_SIGNING_KEY_IDS is required in staging/prod (GATE-KEY-01): …` (chassis/node_app.py).
 2. Leave at their default `true`: `SYNC_DECLARED_PROJECTION_ENABLED`, `BUYER_LINE_IDENTITY_ENABLED`, `INGRESS_PACKET_AUDIT_ENABLED`. Wrong: any of them `false` together with step 4 refuses startup: `sync_writer_scoped_line_delete_enabled requires <names of the ones that are off>`.
@@ -81,6 +81,6 @@ Guard (lands with l-unlive-contract-refusal; M16): with `SYNC_PROVENANCE_PRECEDE
    - only if the pack is served anyway (`UNVALIDATED_DOMAIN_PACKS_ENABLED=true`) does a sync reach row admission and get refused `Sync refused, nothing written: … provenance companion of no storable property declared beside it`; once #630 merges, that served case instead refuses startup (`LineProvenanceConfigurationError`): `sync_provenance_precedence_enabled is on but sync_writer_scoped_line_delete_enabled is off, and domain(s) <ids> declare 'line_provenance': the legacy stale-line delete would remove lines across writers. Turn sync_writer_scoped_line_delete_enabled on (two-writer contract) or sync_provenance_precedence_enabled off.`
 6. `SYNC_ENRICHED_EXTENSION_CAPTURE_ENABLED` = `true`. Wrong: `true` while step 4 is `false` refuses startup: `sync_enriched_extension_capture_enabled requires sync_writer_scoped_line_delete_enabled`.
 7. Leave `SYNC_EXTENSION_PROMOTION_ENABLED` at its default `true` (D22), `ENRICH_LOCAL_WRITER_ENABLED` at `false` (see "Local enrich writer"), and `UNVALIDATED_DOMAIN_PACKS_ENABLED` at `false`.
-8. `GRAPH_INFERENCE_DELIVERY_ORDERING_ENABLED`: lane l-obl-order is not merged yet; its default is decided per D33 in that PR. This step is completed when it merges.
+8. `GRAPH_INFERENCE_DELIVERY_ORDERING_ENABLED`: #631 merged (efa6b16c); default ON (D38). Leave it at its default.
 
 Steps 3-6 are one change: set them together, then start CEG once.
