@@ -1144,11 +1144,13 @@ off, B is sent while A is in flight and A lands after it.
   `deferred`, the obligation stays pending, and a watcher (an in-flight task,
   drained like a delivery) re-reads the obligation once a second and retries it
   through `retry_pending` as soon as no claim is open, or, while one is, once its
-  lease may have expired, when the claim takes the stale claim over. So a holder
-  that crashed, was cancelled or could not record its disposition strands no newer
-  emission. The watcher stops when the obligation is sent or no longer to be sent,
+  lease may have expired, when the claim takes the stale claim over. So a newer
+  emission behind a holder that crashed, was cancelled or could not record its
+  disposition is sent once the lease has expired, within the watcher's limit. The watcher stops when the obligation is sent or no longer to be sent,
   and gives up after twice the lease (the obligation then stays pending, as a
-  failed send does today). `record_delivery` settles the claim it holds
+  failed send does today, until a later sync or `retry_pending`). At the
+  in-flight bound (`MAX_INFLIGHT_DELIVERIES`) no watcher starts, as no delivery
+  starts there today. `record_delivery` settles the claim it holds
   (`claim_id`) in the same statement that records the disposition, even when a
   newer emission has meanwhile replaced the pending key, and the disposition is
   recorded only against its own pending key and claim. If a newer sequence is
