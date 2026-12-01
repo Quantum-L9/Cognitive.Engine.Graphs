@@ -12,7 +12,7 @@ status: active
 Lane l-obl-key on Neo4j: the graph-inference obligation's idempotency key (what
 CEG sends as the packet header ``idempotency_key``) follows the content CEG
 sends, not the evidence revision, with ``graph_inference_content_key_enabled``
-on (default off; the last test pins that off keeps today's revision-bound key).
+on (the default since D25; the last test pins that off keeps today's revision-bound key).
 
 Gate caches a terminal success per (tenant, action, idempotency_key) and answers
 a same-key packet from that cache; EIE keys intake on the header key plus the
@@ -83,6 +83,7 @@ class RecordingGate:
     def __init__(self) -> None:
         self.sent: list[dict[str, Any]] = []
         self.refuse = False
+        self.readable_ack = True  # False: Gate succeeds but CEG reads no intake ack (``unconfirmed``)
 
     async def execute(self, **kwargs: Any) -> Any:
         self.sent.append(kwargs)
@@ -96,6 +97,8 @@ class RecordingGate:
             "targets_queued": len(kwargs["payload"]["inference_outputs"]),
             "tenant": kwargs["tenant"],
         }
+        if not self.readable_ack:
+            response.payload = {"tenant": kwargs["tenant"]}
         return response
 
     def keys(self) -> list[str]:
@@ -227,6 +230,8 @@ async def test_concurrent_resyncs_send_one_key_per_content(
         await trigger.drain_inflight()
         assert len(await _obligations(graph_driver, "k-4")) == 1, f"round {round_no}"
     assert len(set(gate.keys())) == 1, f"one content sent under {len(set(gate.keys()))} keys"
+    [obligation] = await _obligations(graph_driver, "k-4")
+    assert obligation["pending_key"] == obligation["last_sent_key"] == gate.keys()[0]
 
 
 @pytest.mark.asyncio
@@ -242,3 +247,77 @@ async def test_flag_off_keeps_the_revision_bound_key(
     first, second = gate.keys()
     assert first != second
     assert all("@" in o["provenance"] for s in gate.sent for o in s["payload"]["inference_outputs"])
+
+
+# ── D24: chained key on Neo4j ───────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("readable_ack", [True, False], ids=["b-accepted", "b-gate-success-unconfirmed"])
+async def test_a_then_b_then_a_sends_under_three_keys(
+    neo4j_pack: Any, gate: RecordingGate, graph_driver: Any, readable_ack: bool
+) -> None:
+    """CodeRabbit #622 (4754556063): the return to A must not reuse A's first key, which Gate cached a
+    terminal success under (86400 s) and EIE took intake on (7 days); else EIE keeps B."""
+    await neo4j_pack([BAND])
+    gate.readable_ack = readable_ack
+    for score in (650, 750, 650):  # A ("rated", 0.6) -> B ("rated", 0.9) -> A
+        await _settled_sync(_row("k-6", credit_score=score))
+    [obligation] = await _obligations(graph_driver, "k-6")
+    assert obligation["status"] == ("accepted" if readable_ack else "unconfirmed"), obligation
+
+    first, second, third = (s["payload"]["inference_outputs"] for s in gate.sent)
+    assert first != second
+    assert first == third  # byte-identical content ...
+    assert len(set(gate.keys())) == 3, gate.keys()  # ... under a new key
+    assert obligation["pending_key"] == obligation["last_sent_key"] == gate.keys()[-1]
+
+
+@pytest.mark.asyncio
+async def test_identical_pending_content_keeps_its_key_across_a_restart(
+    neo4j_pack: Any, gate: RecordingGate, graph_driver: Any
+) -> None:
+    """The previous sent key and the pending bytes come from the stored obligation, never process memory."""
+    from engine.state import get_state
+
+    await neo4j_pack([GEO])
+    gate.refuse = True
+    await _settled_sync(_row("k-7"))
+    [first] = await _obligations(graph_driver, "k-7")
+    await neo4j_pack([GEO])  # a fresh process: state reset, dependencies re-bound
+    assert not get_state().inference_deliveries
+    await _settled_sync(_row("k-7", name="Plant k-7 after restart"))
+    [second] = await _obligations(graph_driver, "k-7")
+    assert second["evidence_revision"] != first["evidence_revision"]
+    assert len(set(gate.keys())) == 1, gate.keys()
+    assert second["pending_key"] == first["pending_key"] == first["last_sent_key"]
+
+
+@pytest.mark.asyncio
+async def test_a_stale_chain_read_does_not_write(neo4j_pack: Any, gate: RecordingGate, graph_driver: Any) -> None:
+    """The read of the previous sent key and the write of the new pending key commit as one: a row derived
+    from a last sent key that has since moved is refused, even with matching revisions."""
+    await neo4j_pack([BAND])
+    gate.refuse = True
+    await _settled_sync(_row("k-8", credit_score=650))
+    [stored] = await _obligations(graph_driver, "k-8")
+    stale = {
+        "entity_id": "k-8",
+        "prior_evidence_revision": stored["evidence_revision"],
+        "prior_rule_revision": stored["rule_revision"],
+        "prior_accepted_findings_digest": stored.get("accepted_findings_digest"),
+        "evidence_revision": "x" * 64,
+        "rule_revision": stored["rule_revision"],
+        "decision": trigger.DECISION_EMIT,
+        "findings_digest": "d",
+        "pending_key": "ceg:stale",
+        "outputs_json": "[]",
+        "chain_checked": True,
+        "prior_pending_key": stored["pending_key"],
+        "prior_last_sent_key": "ceg:an-earlier-key",
+    }
+    spec = _spec([BAND])
+    written = await trigger.record_evaluations(graph_driver, spec, tenant=PLASTICOS, label=LABEL, rows=[stale])
+    assert written == set()
+    [after] = await _obligations(graph_driver, "k-8")
+    assert after["pending_key"] == after["last_sent_key"] == stored["pending_key"]

@@ -241,12 +241,14 @@ def canonical_outputs(outputs: Iterable[Mapping[str, Any]]) -> list[dict[str, An
     )
 
 
-def content_key(tenant: str, entity_ref: str, outputs: Sequence[Mapping[str, Any]]) -> str:
+def content_key(tenant: str, entity_ref: str, outputs: Sequence[Mapping[str, Any]], previous_key: str = "") -> str:
     """Idempotency key over the canonical bytes CEG sends (l-obl-key, ``graph_inference_content_key_enabled``).
 
-    The preimage is the action, the tenant, the entity and the exact ``payload`` sent, so the key is
-    stable while those bytes are, and changes with any value, rule, entity, tenant or confidence.
-    ``outputs`` must already be in ``canonical_outputs`` order (the order they are sent in).
+    ``sha256(canonical bytes || previous sent key)`` (D24): the canonical bytes are the action, the tenant,
+    the entity and the exact ``payload`` sent, so the key changes with any value, rule, entity, tenant or
+    confidence; chaining the key of the obligation's previous emission (empty on the first) makes a return to
+    earlier content (A -> B -> A) a new key, never one Gate cached a terminal success under or EIE took intake
+    on. ``outputs`` must already be in ``canonical_outputs`` order (the order they are sent in).
     """
     from engine.gate_egress import GRAPH_INFERENCE_ACTION
 
@@ -258,8 +260,26 @@ def content_key(tenant: str, entity_ref: str, outputs: Sequence[Mapping[str, Any
             "payload": {"inference_outputs": list(outputs)},
         }
     )
-    digest = hashlib.sha256(preimage.encode("utf-8")).hexdigest()
+    digest = hashlib.sha256((preimage + previous_key).encode("utf-8")).hexdigest()
     return f"ceg:graph-inference:{tenant}:{entity_ref}:c{digest[:32]}"
+
+
+def chained_content_key(
+    tenant: str, entity_ref: str, outputs: Sequence[Mapping[str, Any]], prior: Mapping[str, Any]
+) -> str:
+    """The key for an emission of ``outputs``, read only from the stored obligation ``prior`` (D24).
+
+    Byte-identical to the stored pending outputs: the stored pending key, unchanged (an identical resend,
+    across an evidence revision or a restart). Otherwise ``content_key`` chained on the last key emitted for
+    the obligation (``last_sent_key``; an obligation written before it existed falls back to its stored
+    pending, then accepted, key).
+    """
+    pending_key = prior.get("pending_key")
+    pending_json = prior.get("pending_outputs_json")
+    if pending_key and pending_json and _canonical_json(json.loads(pending_json)) == _canonical_json(list(outputs)):
+        return str(pending_key)
+    previous = prior.get("last_sent_key") or pending_key or prior.get("accepted_key") or ""
+    return content_key(tenant, entity_ref, outputs, previous_key=str(previous))
 
 
 def decide(prior: Mapping[str, Any] | None, evaluation: Evaluation) -> str:
@@ -328,7 +348,8 @@ async def record_evaluations(
     """Compare-and-set each evaluation; return the entity ids whose write applied.
 
     A row applies only while the stored revisions equal its ``prior_*`` (node write-locked first), so an older
-    evaluation cannot replace newer state. ``same_findings`` / ``no_findings`` retire pending work; ``accepted_*`` stays.
+    evaluation cannot replace newer state. A chained-key row (``chain_checked``) also requires the stored pending
+    and last sent keys it derived its key from, so that read and the new pending key commit as one (D24). ``same_findings`` / ``no_findings`` retire pending work; ``accepted_*`` stays.
     """
     if not rows:
         return set()
@@ -343,6 +364,9 @@ async def record_evaluations(
         "WHERE coalesce(o.evidence_revision, '') = coalesce(row.prior_evidence_revision, '')\n"
         "  AND coalesce(o.rule_revision, '') = coalesce(row.prior_rule_revision, '')\n"
         "  AND coalesce(o.accepted_findings_digest, '') = coalesce(row.prior_accepted_findings_digest, '')\n"
+        "  AND (NOT coalesce(row.chain_checked, false)\n"
+        "       OR (coalesce(o.pending_key, '') = coalesce(row.prior_pending_key, '')\n"
+        "           AND coalesce(o.last_sent_key, '') = coalesce(row.prior_last_sent_key, '')))\n"
         "WITH o, row, row.decision = 'emit' AS emit\n"
         "SET o.evidence_revision = row.evidence_revision, o.rule_revision = row.rule_revision,\n"
         "    o.decision = row.decision, o.evaluated_at = datetime(),\n"
@@ -351,6 +375,8 @@ async def record_evaluations(
         "    o.pending_key = CASE WHEN emit THEN row.pending_key ELSE null END,\n"
         "    o.pending_findings_digest = CASE WHEN emit THEN row.findings_digest ELSE null END,\n"
         "    o.pending_outputs_json = CASE WHEN emit THEN row.outputs_json ELSE null END,\n"
+        "    o.last_sent_key = CASE WHEN emit AND coalesce(row.chain_checked, false) THEN row.pending_key\n"
+        "                           ELSE o.last_sent_key END,\n"
         "    o.attempts = CASE WHEN emit THEN 0 ELSE coalesce(o.attempts, 0) END,\n"
         "    o.wire_key = CASE WHEN emit THEN null ELSE o.wire_key END,\n"
         "    o.last_detail = CASE WHEN emit THEN null ELSE o.last_detail END\n"
@@ -470,6 +496,9 @@ def _evaluation_row(
         "findings_digest": evaluation.findings_digest,
         "pending_key": None,
         "outputs_json": None,
+        "chain_checked": False,
+        "prior_pending_key": None,
+        "prior_last_sent_key": None,
     }
     if decision != DECISION_EMIT:
         return row, None
@@ -485,7 +514,10 @@ def _evaluation_row(
     ]
     if content_keyed:
         outputs = canonical_outputs(outputs)
-        key = content_key(tenant, entity_ref, outputs)
+        key = chained_content_key(tenant, entity_ref, outputs, prior)
+        row["chain_checked"] = True
+        row["prior_pending_key"] = prior.get("pending_key")
+        row["prior_last_sent_key"] = prior.get("last_sent_key")
     else:
         key = obligation_key(tenant, entity_ref, evaluation)
     row["pending_key"] = key

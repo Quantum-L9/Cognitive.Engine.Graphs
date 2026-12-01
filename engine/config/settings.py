@@ -1212,15 +1212,16 @@ class Settings(BaseSettings):
     # are not evidence and are left out of the digest. Off: today's digest of
     # every first-party property, byte for byte. FEATURE_GATES §13.
     graph_inference_evidence_excludes_sync_version_enabled: bool = True
-    # l-obl-key (#591, D23): the obligation key (the `graph-inference-result`
+    # l-obl-key (#591; D24, D25): the obligation key (the `graph-inference-result`
     # header idempotency_key) was bound to evidence_revision, so an unaccepted
     # obligation re-sent with identical findings got a new key and Gate/EIE could
-    # not dedup it. On: each finding's `provenance` drops the evidence revision
-    # and the key is a digest of the canonical bytes sent (action, tenant,
-    # entity, payload with every value and confidence). Off (default; turning it
-    # on changes a field EIE receives and awaits a cross-CTO decision): today's
+    # not dedup it. On (default): each finding's `provenance` drops the evidence
+    # revision; identical pending bytes keep their stored key, any other emission
+    # is keyed sha256(canonical bytes sent || previous sent key), the bytes being
+    # action, tenant, entity and payload with every value and confidence. The
+    # first emission per obligation after deploy re-keys once. Off: today's
     # payload and key, byte for byte. FEATURE_GATES §13.
-    graph_inference_content_key_enabled: bool = False
+    graph_inference_content_key_enabled: bool = True
 
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> "Settings":

@@ -11,9 +11,10 @@ status: active
 
 Lane l-obl-key: the graph-inference obligation key is what CEG sends as the
 packet header ``idempotency_key``, and with ``graph_inference_content_key_enabled``
-it is a digest of the canonical bytes sent, not of the evidence revision
-(docs/campaigns/last-mile-11-30-26/lanes/l-obl-key.md). Off (the default) keeps
-today's payload and key byte for byte. Real-Neo4j behaviour
+(the default) it is sha256 over the canonical bytes sent chained with the
+previous sent key, not over the evidence revision; identical pending bytes keep
+their stored key (docs/campaigns/last-mile-11-30-26/lanes/l-obl-key.md, D24/D25).
+Off keeps today's payload and key byte for byte. Real-Neo4j behaviour
 lives in tests/integration/test_obligation_key_content.py.
 """
 
@@ -93,10 +94,10 @@ def content_key_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "graph_inference_content_key_enabled", True)
 
 
-def test_the_flag_defaults_off() -> None:
+def test_the_flag_defaults_on() -> None:
     from engine.config.settings import Settings
 
-    assert Settings.model_fields["graph_inference_content_key_enabled"].default is False
+    assert Settings.model_fields["graph_inference_content_key_enabled"].default is True
 
 
 def test_identical_content_keeps_its_key_across_an_evidence_revision_change(content_key_on: None) -> None:
@@ -141,7 +142,8 @@ def test_canonicalisation_is_independent_of_finding_and_key_order(content_key_on
     assert trigger.content_key(TENANT, f"{REF}:{ENTITY}", reordered) == forward.pending_key
 
 
-def test_flag_off_sends_todays_bytes_under_todays_key() -> None:
+def test_flag_off_sends_todays_bytes_under_todays_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "graph_inference_content_key_enabled", False)
     row, sent = _row()
     provenance = f"ceg:graph:{REF}:{ENTITY}@{EVIDENCE[:16]}/rules@{RULES[:16]}"
     expected = [{**o, "provenance": provenance} for o in build_inference_outputs(ENTITY, [_finding()])]
@@ -153,21 +155,31 @@ def test_flag_off_sends_todays_bytes_under_todays_key() -> None:
     assert moved.pending_key != sent.pending_key
 
 
-# ── Revert to an earlier accepted set (CodeRabbit #622, comment 4754556063) ────
+# ── Chained key (D24): revert to an earlier set, restart, resend ───────────────
+# CodeRabbit #622 (comment 4754556063): with a pure content key, A -> B -> A re-sent A
+# under A's first key; Gate answers that key from its terminal-success cache (86400 s)
+# and EIE's intake is unique on (tenant, sha256(key | fact)) for 7 days, so the revert
+# never reached EIE. D24: identical pending bytes reuse the stored pending key; any other
+# emission is keyed sha256(canonical bytes || previous sent key).
 
 
-def _prior_after(row: dict[str, Any], *, accepted: bool) -> dict[str, Any]:
-    """The obligation as stored once ``row`` was written and its delivery recorded."""
-    prior = {
+def _store(prior: dict[str, Any], row: dict[str, Any], *, status: str) -> dict[str, Any]:
+    """The obligation as ``record_evaluations`` then ``record_delivery`` leave it, JSON round-tripped
+    (what a restarted process reads back: nothing is carried in process memory)."""
+    stored = {
+        **prior,
         "evidence_revision": row["evidence_revision"],
         "rule_revision": row["rule_revision"],
+        "decision": row["decision"],
+        "status": status,
         "pending_key": row["pending_key"],
         "pending_findings_digest": row["findings_digest"],
-        "outputs_json": row["outputs_json"],
+        "pending_outputs_json": row["outputs_json"],
+        "last_sent_key": row["pending_key"] if row.get("chain_checked") else prior.get("last_sent_key"),
     }
-    if accepted:
-        prior.update(accepted_key=row["pending_key"], accepted_findings_digest=row["findings_digest"])
-    return prior
+    if status == "accepted":
+        stored.update(accepted_key=row["pending_key"], accepted_findings_digest=row["findings_digest"])
+    return json.loads(json.dumps(stored))
 
 
 def _emit(prior: dict[str, Any], evidence: str, *findings: Any) -> tuple[dict[str, Any], Any]:
@@ -176,21 +188,65 @@ def _emit(prior: dict[str, Any], evidence: str, *findings: Any) -> tuple[dict[st
     )
     assert trigger.decide(prior or None, evaluation) == trigger.DECISION_EMIT
     return trigger._evaluation_row(
-        tenant=TENANT, ref_prefix=REF, entity_id=ENTITY, prior=prior, evaluation=evaluation, decision=trigger.DECISION_EMIT
+        tenant=TENANT,
+        ref_prefix=REF,
+        entity_id=ENTITY,
+        prior=prior,
+        evaluation=evaluation,
+        decision=trigger.DECISION_EMIT,
     )
 
 
-def test_a_revert_to_an_earlier_accepted_set_is_not_sent_under_that_sets_old_key(content_key_on: None) -> None:
-    """A accepted, then B accepted, then A again: the second A must reach EIE.
+A, B = _finding(value="Northeast"), _finding(value="South")
 
-    Gate answers a same-key packet from its terminal-success cache (86400 s) and EIE's
-    intake is unique on (tenant, sha256(key | fact)) for 7 days, so re-sending A under
-    A's first key is dropped by both receivers and EIE keeps B.
-    """
-    a, b = _finding(value="Northeast"), _finding(value="South")
-    row_a1, sent_a1 = _emit({}, "1" * 64, a)
-    row_b, sent_b = _emit(_prior_after(row_a1, accepted=True), "2" * 64, b)
-    _, sent_a2 = _emit(_prior_after(row_b, accepted=True), "3" * 64, a)
+
+@pytest.mark.parametrize("b_status", ["accepted", "unconfirmed"])
+def test_a_then_b_then_a_is_three_distinct_keys(content_key_on: None, b_status: str) -> None:
+    """B accepted, and B Gate-success but recorded unconfirmed by CEG (A likewise, so A re-emits)."""
+    row_a1, sent_a1 = _emit({}, "1" * 64, A)
+    stored = _store({}, row_a1, status=b_status)
+    row_b, sent_b = _emit(stored, "2" * 64, B)
+    stored = _store(stored, row_b, status=b_status)
+    _, sent_a2 = _emit(stored, "3" * 64, A)
     assert sent_a2.outputs == sent_a1.outputs  # byte-identical content ...
-    assert sent_a2.pending_key != sent_a1.pending_key  # ... but not the key Gate cached A's success under
-    assert sent_a2.pending_key != sent_b.pending_key
+    assert len({sent_a1.pending_key, sent_b.pending_key, sent_a2.pending_key}) == 3  # ... three keys
+
+
+def test_the_key_chains_the_previous_sent_key(content_key_on: None) -> None:
+    row_a, sent_a = _emit({}, "1" * 64, A)
+    assert sent_a.pending_key == trigger.content_key(TENANT, f"{REF}:{ENTITY}", sent_a.outputs)  # empty previous
+    _, sent_b = _emit(_store({}, row_a, status="accepted"), "2" * 64, B)
+    assert sent_b.pending_key == trigger.content_key(
+        TENANT, f"{REF}:{ENTITY}", sent_b.outputs, previous_key=sent_a.pending_key
+    )
+
+
+@pytest.mark.parametrize("status", ["pending", "unconfirmed", "partial"])
+def test_identical_pending_content_keeps_its_key_across_revision_and_restart(content_key_on: None, status: str) -> None:
+    row_a, sent_a = _emit({}, "1" * 64, A)
+    stored = _store({}, row_a, status=status)  # read back as a restarted process would
+    row_again, sent_again = _emit(stored, "2" * 64, A)
+    assert sent_again.pending_key == sent_a.pending_key
+    assert row_again["prior_pending_key"] == sent_a.pending_key  # the compare-and-set guards the chain read
+    assert row_again["prior_last_sent_key"] == sent_a.pending_key
+
+
+def test_retired_pending_content_is_not_reused(content_key_on: None) -> None:
+    """A sent, then no findings (pending retired), then A: the earlier send may be cached, so a new key."""
+    row_a, sent_a = _emit({}, "1" * 64, A)
+    retired = {**_store({}, row_a, status="pending"), "pending_key": None, "pending_outputs_json": None}
+    _, sent_again = _emit(retired, "2" * 64, A)
+    assert sent_again.pending_key != sent_a.pending_key
+
+
+def test_a_legacy_obligation_chains_its_stored_key(content_key_on: None) -> None:
+    """Written before this flag (no last_sent_key): its stored key is the last one sent."""
+    legacy = {"evidence_revision": "0" * 64, "rule_revision": RULES, "pending_key": "ceg:legacy", "status": "pending"}
+    _, sent = _emit(legacy, "1" * 64, A)
+    assert sent.pending_key == trigger.content_key(TENANT, f"{REF}:{ENTITY}", sent.outputs, previous_key="ceg:legacy")
+
+
+def test_flag_off_rows_skip_the_chain_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "graph_inference_content_key_enabled", False)
+    row, _ = _emit({}, "1" * 64, A)
+    assert row["chain_checked"] is False

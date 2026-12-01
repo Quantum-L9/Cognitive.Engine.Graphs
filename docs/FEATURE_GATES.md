@@ -83,7 +83,7 @@ independently of the code default.
 | Graph Inference Feedback | `GRAPH_INFERENCE_FEEDBACK_ENABLED` (`graph_inference_feedback_enabled`) | `False` | unset | dormant; CEG → Gate → EIE `graph-inference-result` — see §13 |
 | Graph Inference Trigger | `GRAPH_INFERENCE_TRIGGER_ENABLED` (`graph_inference_trigger_enabled`) | `False` | unset | dormant; inference reads the node from the graph (not a caller `entity`), a committed node `sync` evaluates it, findings are recorded as `CegInferenceObligation` and delivered after the write; needs `graph_inference_feedback_enabled` and the tenant's `plugins.inference_rules` — see §13 |
 | Graph Inference Evidence Excludes Sync Version | `GRAPH_INFERENCE_EVIDENCE_EXCLUDES_SYNC_VERSION_ENABLED` (`graph_inference_evidence_excludes_sync_version_enabled`) | `True` | unset | active (correctness, A8 P22); `sync_version` / `sync_version_observed` / `sync_version_enriched` are left out of the obligation's `evidence_revision`, so an identical resync keeps it; off restores the previous digest — see §13 |
-| Graph Inference Content Key | `GRAPH_INFERENCE_CONTENT_KEY_ENABLED` (`graph_inference_content_key_enabled`) | `False` | unset | dormant (l-obl-key, D23; activation awaits a cross-CTO decision because it changes the `provenance` EIE receives); on: the obligation's header `idempotency_key` is a digest of the canonical bytes sent and `provenance` drops the evidence revision, so identical content keeps its key; off: today's payload and key — see §13 |
+| Graph Inference Content Key | `GRAPH_INFERENCE_CONTENT_KEY_ENABLED` (`graph_inference_content_key_enabled`) | `True` | unset | active (l-obl-key, D24, D25); the obligation's header `idempotency_key` reuses the stored pending key for byte-identical pending content, otherwise is sha256(canonical bytes sent \|\| previous sent key), and `provenance` drops the evidence revision; the first emission per obligation after deploy re-keys once; off: today's payload and key — see §13 |
 | Relationship Evidence Sync | `RELATIONSHIP_SYNC_ENABLED` (`relationship_sync_enabled`) | `True` | unset | active; `sync` to a `targetedge` endpoint writes typed evidence edges; requires Neo4j Enterprise 5.7+ — see §28 |
 | Declared Temporal Value Types | `SYNC_TEMPORAL_NATIVE_VALUES_ENABLED` (`sync_temporal_native_values_enabled`), `EGRESS_VALUE_NORMALISATION_ENABLED` (`egress_value_normalisation_enabled`), `FRESHNESS_GATE_DECLARED_TEMPORAL_ENABLED` (`freshness_gate_declared_temporal_enabled`) | `True` | unset | active (hardening, D1); declared datetime/date/duration stored as native Neo4j temporals, timezone-naive datetimes refused at sync; egress temporals → ISO-8601, non-finite floats → `EgressValueError`; freshness on a date property compares against `date()` — see "Declared temporal value types" |
 | ISO 8601 Duration Grammar | `ISO8601_DURATION_STRICT_ENABLED` (`iso8601_duration_strict_enabled`) | `True` | unset | active (hardening, L1-duration); a declared duration accepts exactly ISO 8601 `P[nY][nM][nW][nD][T[nH][nM][nS]]`, with a fraction only on the last component; off restores the legacy regex — see "ISO 8601 duration grammar" |
@@ -1052,33 +1052,43 @@ Turning it on changes the stored revision of any obligation written before:
 the next sync of each such entity re-evaluates it once and resends nothing whose
 findings were already accepted. Rollback: set it to `false`.
 
-### Content-derived obligation key (l-obl-key, `GRAPH_INFERENCE_CONTENT_KEY_ENABLED`, default off — dormant)
+### Content-derived obligation key (l-obl-key, `GRAPH_INFERENCE_CONTENT_KEY_ENABLED`, default on)
 
-Added 2026-12-01 (#591, decision D23). The obligation key is the
-`graph-inference-result` packet header `idempotency_key` (`obligation_key` →
-`pending_key` → `emit_graph_inference_result` → SDK `TransportHeader`). It was
-bound to `evidence_revision`, so an obligation sent but not accepted (`pending`,
+Added 2026-12-01 (#591; decisions D23, D24, D25). The obligation key is the
+`graph-inference-result` packet header `idempotency_key` (`pending_key` →
+`emit_graph_inference_result` → SDK `TransportHeader`). It was bound to
+`evidence_revision`, so an obligation sent but not accepted (`pending`,
 `unconfirmed`, `partial`) whose evidence moved while its findings did not was
 re-sent under a new key; Gate (which dedups only on the header key) and EIE (whose
 intake key starts from it) could not recognise the duplicate. Witnessed on Neo4j
 (`tests/integration/test_obligation_key_content.py`): one content under 2 keys
 after a rename, under 36 keys across 20 concurrent resync rounds.
 
-- **On.** Each finding's `provenance` drops the evidence revision
-  (`ceg:graph:<label>:<id>/rules@<rule_revision[:16]>`), findings are sent in a
-  defined order (rule, field, canonical bytes), and the key is
+- **On (default).** Each finding's `provenance` drops the evidence revision
+  (`ceg:graph:<label>:<id>/rules@<rule_revision[:16]>`) and findings are sent in a
+  defined order (rule, field, canonical bytes). The canonical bytes are the
+  canonical JSON (sorted keys, no insignificant whitespace, shortest round-trip
+  floats) of the action, the tenant, the entity and the exact payload sent, every
+  value and confidence included. When they equal the obligation's stored pending
+  output bytes, the stored `pending_key` is reused unchanged (an identical resend,
+  across an evidence-revision change or a restart). Otherwise the key is
   `ceg:graph-inference:<tenant>:<label>:<id>:c<sha256[:32]>` over the canonical
-  JSON (sorted keys, no insignificant whitespace, shortest round-trip floats) of
-  the action, the tenant, the entity and the exact payload sent. Identical bytes
-  keep the key; a change in any value, rule, entity, tenant or confidence makes a
-  new one, so Gate never answers different content from its cache and EIE never
-  loses a confidence change under a reused key. `evidence_revision` stays on the
-  obligation for change detection and audit.
-- **Off (default).** Today's payload and key, byte for byte
-  (`tests/unit/test_obligation_key_content.py`).
-
-Not active: turning it on changes the `provenance` EIE receives, so activation is
-a cross-CTO decision. Rollback: set it to `false`.
+  bytes followed by the previous sent key: the obligation's `last_sent_key`, the
+  key of its last emission (empty on the first; an obligation written before
+  `last_sent_key` existed chains its stored pending, then accepted, key). So a
+  change in any value, rule, entity, tenant or confidence is a new key, and so is
+  a return to earlier content (A → B → A): Gate caches a terminal success per key
+  for `GATE_IDEMPOTENCY_TTL_SECONDS` (86400) and EIE's intake is unique per key and
+  fact for 7 days, so reusing A's first key would leave EIE holding B. The read of
+  the stored pending and last sent keys and the write of the new pending key
+  commit as one: `record_evaluations` applies a chained row only while both still
+  equal what the key was derived from. Every key read comes from the stored
+  obligation, never process memory. `evidence_revision` stays on the obligation
+  for change detection and audit.
+- **Deploy.** The first emission per obligation after deploy re-keys once (its
+  stored bytes still carry the evidence revision in `provenance`).
+- **Off.** Today's payload and key, byte for byte
+  (`tests/unit/test_obligation_key_content.py`). Rollback: set it to `false`.
 
 ---
 
