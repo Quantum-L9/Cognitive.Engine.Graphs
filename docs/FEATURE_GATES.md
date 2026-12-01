@@ -85,6 +85,7 @@ independently of the code default.
 | Graph Inference Evidence Excludes Sync Version | `GRAPH_INFERENCE_EVIDENCE_EXCLUDES_SYNC_VERSION_ENABLED` (`graph_inference_evidence_excludes_sync_version_enabled`) | `True` | unset | active (correctness, A8 P22); `sync_version` / `sync_version_observed` / `sync_version_enriched` are left out of the obligation's `evidence_revision`, so an identical resync keeps it; off restores the previous digest — see §13 |
 | Graph Inference Content Key | `GRAPH_INFERENCE_CONTENT_KEY_ENABLED` (`graph_inference_content_key_enabled`) | `True` | unset | active (l-obl-key, D24, D25); the obligation's header `idempotency_key` reuses the stored pending key for byte-identical pending content, otherwise is sha256(canonical bytes sent \|\| previous sent key), and `provenance` drops the evidence revision; the first emission per obligation after deploy re-keys once; off: today's payload and key — see §13 |
 | Relationship Evidence Sync | `RELATIONSHIP_SYNC_ENABLED` (`relationship_sync_enabled`) | `True` | unset | active; `sync` to a `targetedge` endpoint writes typed evidence edges; requires Neo4j Enterprise 5.7+ — see §28 |
+| Unlive Two-Writer Contract Refusal | `SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED` (`sync_unlive_contract_refusal_enabled`) | `True` | unset | active (safety, operator decision M16); while `sync_provenance_precedence_enabled` is off, `handle_sync` refuses a whole batch carrying any enriched provenance marker with `TwoWriterContractNotLiveError` before anything is recorded or written; off restores today's last-write-wins byte for byte — see §39c |
 | Declared Temporal Value Types | `SYNC_TEMPORAL_NATIVE_VALUES_ENABLED` (`sync_temporal_native_values_enabled`), `EGRESS_VALUE_NORMALISATION_ENABLED` (`egress_value_normalisation_enabled`), `FRESHNESS_GATE_DECLARED_TEMPORAL_ENABLED` (`freshness_gate_declared_temporal_enabled`) | `True` | unset | active (hardening, D1); declared datetime/date/duration stored as native Neo4j temporals, timezone-naive datetimes refused at sync; egress temporals → ISO-8601, non-finite floats → `EgressValueError`; freshness on a date property compares against `date()` — see "Declared temporal value types" |
 | ISO 8601 Duration Grammar | `ISO8601_DURATION_STRICT_ENABLED` (`iso8601_duration_strict_enabled`) | `True` | unset | active (hardening, L1-duration); a declared duration accepts exactly ISO 8601 `P[nY][nM][nW][nD][T[nH][nM][nS]]`, with a fraction only on the last component; off restores the legacy regex — see "ISO 8601 duration grammar" |
 | Relationship Sync Audit On Commit | `RELATIONSHIP_SYNC_AUDIT_ON_COMMIT_ENABLED` (`relationship_sync_audit_on_commit_enabled`) | `True` | unset | active (hardening); refused/rolled-back batches leave no success audit record — see §28 |
@@ -3275,6 +3276,63 @@ ingress packet only the packet-aware wrapper receives. Tests (land
 in the stacked PRs on this one: #606 for the unit suite, #607 for the
 witnesses): `tests/unit/test_sync_writer_scoped_delete.py`,
 `tests/integration/test_two_writer_lines.py` (W1-W6, W5 concurrent).
+
+## 39c. Unlive two-writer contract refusal (operator decision M16, 2026-12-01)
+
+`sync_unlive_contract_refusal_enabled` (env `SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED`,
+default **`True`**; operator decision M16 = BOTH, "with CEG's new flag on by
+default").
+
+**Why.** While `sync_provenance_precedence_enabled` is off the two-writer
+contract (§39) is not live: node sync is last write wins, so an enriched value
+from the enrichment writer overwrites an observed one from the system of
+record, and an enriched keyed line list replaces the observed lines.
+
+**Semantics.** With the flag on **and** precedence off, `handle_sync` refuses
+the **whole** batch when any row carries enriched provenance:
+
+* `line_provenance == "enriched"`, or
+* any `<X>_provenance == "enriched"`, or
+* any keyed or unkeyed line item `provenance == "enriched"` (an item of a list
+  field).
+
+The test is exact equality with the string `"enriched"`: `None`, `1`,
+`"ENRICHED"` and any other casing or type are not enriched and are left to the
+existing validation. A non-mapping row has no marker and falls through to it.
+The refusal runs after the endpoint is resolved and before two-writer
+admission, the D-13 namespace check, the D-9 association check, the typed row
+check, compliance and audit recording, causal edge validation, inference
+obligations and every `GraphDriver` call: nothing is recorded or written. It is
+an exception, never a `rows[]` refusal: there is no partial ack, and an accepted
+batch's result (ack fields included) is unchanged.
+
+The message is
+`Sync refused, nothing written: two_writer_contract_not_live: row <i> carries enriched provenance (<where>)`,
+where `<i>` is the first enriched row's index and `<where>` is `line_provenance`,
+`<X>_provenance` or `<field>[<n>].provenance`; it names no value. The exception
+carries `action="sync"` and the tenant.
+
+**Frozen class name.** `TwoWriterContractNotLiveError` (a `ValidationError`, in
+`engine/handlers.py`) is a contract with EIE: the SDK failure packet carries the
+class name as `payload["error"]` (the reason code reaches the message only with
+`expose_internal_errors`), and EIE's retry carve-out matches that name (a
+refused intent is otherwise retried 8 times). The class defines no `problem`
+attribute, which would replace the class name in the packet. A rename, alias or
+subclass is a contract change.
+
+**Who is refused now.** Under the shipped defaults (precedence off), every
+enrichment-writer row: EIE's rows carry `line_provenance: enriched` or enriched
+companions. Observed rows (the system of record) and unmarked legacy rows are
+written exactly as before.
+
+**Unchanged.** With precedence on, the flag changes nothing (§39 resolves
+precedence in Cypher). With the flag off, behaviour is byte-identical to before.
+
+Tests: `tests/unit/test_unlive_contract_refusal.py`,
+`tests/integration/test_unlive_contract_refusal.py`;
+the flag-off witnesses `test_precedence_off_and_refusal_off_keeps_last_write_wins`
+(`tests/integration/test_sync_provenance_precedence.py`) and
+`test_flag_off_keeps_todays_delete_and_ack` (`tests/integration/test_two_writer_lines.py`).
 
 ## 39a. Confidence flag is always a list (SCR-13 / L10, 2026-11-27)
 

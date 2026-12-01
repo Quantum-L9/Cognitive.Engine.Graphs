@@ -21,7 +21,7 @@ import math
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, cast
 
 from neo4j.exceptions import ConstraintError
@@ -120,6 +120,33 @@ class SyncRowRejectedError(ValidationError):
     def __init__(self, defects: list[str], *, action: str, tenant: str) -> None:
         self.defects = list(defects)
         message = f"Sync refused, nothing written: {len(self.defects)} defect(s): {'; '.join(self.defects)}"
+        super().__init__(message, action=action, tenant=tenant)
+
+
+class TwoWriterContractNotLiveError(ValidationError):
+    """A node sync batch carries enriched provenance while the two-writer contract is not live.
+
+    Raised by ``handle_sync`` when ``sync_provenance_precedence_enabled`` is off
+    and ``sync_unlive_contract_refusal_enabled`` is on (operator decision M16):
+    without precedence an enriched value would overwrite an observed one, so the
+    whole batch is refused before anything is recorded or written. The message is
+    ``Sync refused, nothing written: two_writer_contract_not_live: row <i>
+    carries enriched provenance (<where>)`` and names only the row index and the
+    marker path, never a value.
+
+    FROZEN NAME: the SDK failure packet carries this class name as
+    ``payload["error"]``, and EIE's retry carve-out matches it by name (a
+    refused intent is otherwise retried 8 times). Renaming it, aliasing it,
+    subclassing it, or giving it a ``problem`` attribute (which would replace the
+    class name in the failure packet) is a contract change with EIE.
+    """
+
+    reason = "two_writer_contract_not_live"
+
+    def __init__(self, row: int, where: str, *, action: str, tenant: str) -> None:
+        self.row = row
+        self.where = where
+        message = f"Sync refused, nothing written: {self.reason}: row {row} carries enriched provenance ({where})"
         super().__init__(message, action=action, tenant=tenant)
 
 
@@ -1691,6 +1718,47 @@ def _check_sync_rows(domain_spec: DomainSpec, endpoint_spec: Any, batch: list[An
         raise SyncRowRejectedError(defects, action="sync", tenant=tenant)
 
 
+_ENRICHED = "enriched"
+
+
+def _enriched_marker(row: Any) -> str | None:
+    """The path of the first enriched provenance marker in ``row``, or None.
+
+    Checked in order: ``line_provenance``; any ``<X>_provenance`` key; any line
+    item ``provenance`` in a list field (``<field>[<n>].provenance``), keyed or
+    not. Only a value exactly equal to ``"enriched"`` counts; a non-mapping row
+    or item has no marker and is left to the other checks.
+    """
+    if not isinstance(row, Mapping):
+        return None
+    if row.get("line_provenance") == _ENRICHED:
+        return "line_provenance"
+    for key, value in row.items():
+        if isinstance(key, str) and key.endswith("_provenance") and value == _ENRICHED:
+            return key
+    for key, value in row.items():
+        if not isinstance(key, str) or not isinstance(value, list):
+            continue
+        for index, item in enumerate(value):
+            if isinstance(item, Mapping) and item.get("provenance") == _ENRICHED:
+                return f"{key}[{index}].provenance"
+    return None
+
+
+def _refuse_unlive_two_writer_batch(batch: list[Any], *, tenant: str) -> None:
+    """M16: refuse the whole batch when any row is enriched while precedence is off."""
+    from engine.config.settings import settings as _unlive_settings
+
+    if not _unlive_settings.sync_unlive_contract_refusal_enabled:
+        return
+    if _unlive_settings.sync_provenance_precedence_enabled:
+        return
+    for index, row in enumerate(batch):
+        where = _enriched_marker(row)
+        if where is not None:
+            raise TwoWriterContractNotLiveError(index, where, action="sync", tenant=tenant)
+
+
 async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Batch UNWIND MERGE/MATCH SET for graph entities."""
     graph_driver, domain_loader = _require_deps()
@@ -1799,6 +1867,11 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     # anything is recorded; the other rows proceed. It runs before the D-13
     # namespace check so that check sees only admitted rows.
     from engine.sync.row_contract import extensions_ack, sync_ack, writer_admission
+
+    # M16: while precedence is off the two-writer contract is not live, so an
+    # enriched row is refused with its whole batch before admission, the D-13
+    # namespace check, compliance and any graph access.
+    _refuse_unlive_two_writer_batch(batch, tenant=tenant)
 
     admission = writer_admission(domain_spec, endpoint_spec, batch)
     batch = admission.admitted

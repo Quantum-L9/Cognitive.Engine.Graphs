@@ -22,6 +22,7 @@ TEST_ONLY ``synthneutral`` pack (``tests/fixtures/test_only_packs``).
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
@@ -257,7 +258,9 @@ async def test_synthneutral_accepts_observed_and_refuses_enriched(unlive: list[s
             },
         ),
     ):
-        with pytest.raises(TwoWriterContractNotLiveError, match=rf"row 0 carries enriched provenance \({marker}\)"):
+        with pytest.raises(
+            TwoWriterContractNotLiveError, match=re.escape(f"row 0 carries enriched provenance ({marker})")
+        ):
             await sync(SYNTHNEUTRAL, "stations", row)
         assert await graph_driver.execute_query(query, parameters={}, database=SYNTHNEUTRAL) == before
 
