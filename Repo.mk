@@ -59,8 +59,24 @@ PAYLOAD_COMPILER_ARGS := --stdout-only --domains-root tests/fixtures/domains \
 
 # ── Core Repository Execution V2 phases (make-v2 ABI) ──────
 
-repo-setup:	## Create $(VENV) if absent; install the full profile (project + every group) from uv.lock
-	@test -x "$(VENV)/bin/python" || python3 -m venv "$(VENV)"
+repo-setup:	## Create $(VENV) if absent or repair its interpreter if it cannot run; install the full profile (project + every group) from uv.lock
+	@test -n "$(VENV)" || { echo "repo-setup: VENV is empty" >&2; exit 2; }
+	@# No working interpreter (absent, or one that cannot start): move every existing file the
+	@# venv module writes (interpreter entries, pyvenv.cfg, .gitignore, activation scripts) aside
+	@# under a new unique name, whether or not the directory is already a venv, so nothing is
+	@# deleted or overwritten; then create it with a python3 found outside $(VENV). A VENV that is
+	@# the checkout itself (or holds .git) is never created or rebuilt automatically.
+	@"$(VENV)/bin/python" -c '' 2>/dev/null || { \
+	  if [ -e "$(VENV)/.git" ] || [ "$(abspath $(VENV))" = "$(CURDIR)" ]; then \
+	    echo "repo-setup: $(VENV) is a checkout and has no working interpreter; set it up by hand" >&2; exit 1; fi; \
+	  stamp="unusable-$$(date +%Y%m%dT%H%M%S)-$$$$"; \
+	  for f in "$(VENV)/bin/python" "$(VENV)/bin/python3" "$(VENV)"/bin/python3.[0-9]* "$(VENV)/pyvenv.cfg" \
+	    "$(VENV)/.gitignore" "$(VENV)"/bin/activate* "$(VENV)/bin/Activate.ps1"; do \
+	    case "$${f##*/}" in *.unusable*) continue ;; *) ;; esac; \
+	    if [ -e "$$f" ] || [ -L "$$f" ]; then mv -n "$$f" "$$f.$$stamp" && [ ! -e "$$f" ] && [ ! -L "$$f" ] \
+	      || { echo "repo-setup: cannot move $$f aside" >&2; exit 1; }; fi; \
+	  done; \
+	  PATH="$$(printf '%s' "$$PATH" | tr ':' '\n' | grep -vxF "$(abspath $(VENV))/bin" | paste -sd: -)" python3 -m venv --without-pip "$(VENV)"; }
 	@UV_PROJECT_ENVIRONMENT="$(abspath $(VENV))" PYTHON="$(VENV)/bin/python" bash tools/deps/install_locked.sh full
 
 repo-validate:	## Action refs, contract files + scan, payload contract compiler, C-18 L9_META headers, compliance layout, PacketEnvelope ledger, uv lock --check
