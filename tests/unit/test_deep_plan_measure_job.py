@@ -79,8 +79,13 @@ def test_measure_needs_admission_and_runs_in_apply_mode_only(measure: dict[str, 
 
 def test_measure_proves_the_admitted_sha_before_any_heavy_step(measure: dict[str, Any]) -> None:
     names = _names(measure)
-    checkout = _step(measure, "Checkout expected SHA")
-    assert checkout["with"]["ref"] == "${{ inputs.expected_sha }}"
+    checkout = _step(measure, "Checkout admitted SHA")
+    # No dispatch-input ref: the job checks out github.sha, which `admit` proved equals expected_sha.
+    assert "ref" not in checkout["with"]
+    assert checkout["with"]["persist-credentials"] is False
+    prove = _step(measure, "Prove the checkout is the admitted SHA")
+    assert prove["env"] == {"EXPECTED_SHA": "${{ inputs.expected_sha }}"}
+    assert '[[ "${head}" == "${EXPECTED_SHA}" ]]' in prove["run"]
     assert names.index("Prove the checkout is the admitted SHA") < names.index("Install dependencies")
 
 

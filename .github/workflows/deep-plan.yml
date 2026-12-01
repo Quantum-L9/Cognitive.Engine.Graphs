@@ -349,10 +349,12 @@ jobs:
           --health-retries 30
           --health-start-period 20s
     steps:
-      - name: Checkout expected SHA
+      # Checks out github.sha, the run's own default-branch commit, not a ref
+      # taken from dispatch input: `admit` already refused any run whose
+      # github.sha differs from expected_sha, and the next step proves it again.
+      - name: Checkout admitted SHA
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
-          ref: ${{ inputs.expected_sha }}
           persist-credentials: false
           fetch-depth: 1
 
