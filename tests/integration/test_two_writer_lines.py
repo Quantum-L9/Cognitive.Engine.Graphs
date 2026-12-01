@@ -441,6 +441,76 @@ async def test_a_stale_row_is_refused_by_its_own_writers_version_only(
     assert (await site_props(graph_driver, "st"))["title"] == "Odoo 5"
 
 
+# ── batch position, sibling labels, admission order ──────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_two_rows_for_one_site_apply_in_batch_position(
+    two_writer_deps: None, graph_driver: Any, two_writer_on: None
+) -> None:
+    result = await sync(
+        odoo("dup", 1, [line("A", OBSERVED, direction="in")], title="first"),
+        odoo("dup", 2, [line("B", OBSERVED, direction="in")], title="second"),
+    )
+    assert (result["synced_count"], result["stale_count"]) == (2, 0)
+    assert set(await keyed(graph_driver, "dup")) == {"B"}
+    props = await site_props(graph_driver, "dup")
+    assert (props["title"], props["sync_version_observed"]) == ("second", 2)
+    # Reversed: the later, lower version is judged against what the earlier stored.
+    result = await sync(
+        odoo("dup-r", 2, [line("B", OBSERVED, direction="in")], title="second"),
+        odoo("dup-r", 1, [line("A", OBSERVED, direction="in")], title="first"),
+    )
+    assert (result["synced_count"], result["stale_count"]) == (1, 1)
+    assert result["rows"] == [
+        {"id": "dup-r", "outcome": "stale", "reason": "stale_sync_version", "stored_version": 2, "incoming_version": 1}
+    ]
+    assert set(await keyed(graph_driver, "dup-r")) == {"B"}
+    assert (await site_props(graph_driver, "dup-r"))["title"] == "second"
+
+
+@pytest.mark.asyncio
+async def test_a_sibling_label_on_the_line_edge_is_never_a_stale_line(
+    two_writer_deps: None, graph_driver: Any, two_writer_on: None
+) -> None:
+    await sync(odoo("sib", 1, [line("1", OBSERVED, direction="in")]))
+    await graph_driver.execute_query(
+        "MATCH (s:Site {site_id: $site}) "
+        "CREATE (s)-[:HANDLES {line_id: 'X', provenance: 'observed'}]->(:Other {code: 'Z'})",
+        parameters={"site": "sib"},
+        database=DOMAIN,
+    )
+    result = await sync(odoo("sib", 2, []))
+    assert result["lines"]["removed_stale"] == 1
+    rows = await graph_driver.execute_query(
+        "MATCH (:Site {site_id: $site})-[r:HANDLES]->(o:Other) RETURN r.line_id AS line_id",
+        parameters={"site": "sib"},
+        database=DOMAIN,
+    )
+    assert [row["line_id"] for row in rows] == ["X"]
+
+
+@pytest.mark.asyncio
+async def test_the_namespace_check_sees_only_admitted_rows(
+    two_writer_deps: None, graph_driver: Any, two_writer_on: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine import handlers
+
+    seen: list[list[Any]] = []
+    original = handlers.ref_namespace_defects
+
+    def spy(domain_spec: Any, endpoint_spec: Any, batch: list[Any]) -> list[str]:
+        seen.append(list(batch))
+        return original(domain_spec, endpoint_spec, batch)
+
+    monkeypatch.setattr(handlers, "ref_namespace_defects", spy)
+    refused = odoo("ns-bad", 1)
+    del refused["line_provenance"]
+    result = await sync(odoo("ns-ok", 1, title="ok"), refused)
+    assert result["synced_count"] == 1
+    assert [[row["site_id"] for row in batch] for batch in seen] == [["ns-ok"]]
+
+
 # ── flag off ──────────────────────────────────────────────────────────────────
 
 
