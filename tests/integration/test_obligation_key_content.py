@@ -342,3 +342,71 @@ async def test_back_to_the_accepted_set_with_b_unconfirmed_is_sent_again(
     assert len(set(gate.keys())) == 3, gate.keys()
     [obligation] = await _obligations(graph_driver, "k-9")
     assert obligation["status"] == "accepted"
+
+
+# ── D31 / D32 ─────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_sent_b_never_sent_back_to_a_reuses_a_key(
+    neo4j_pack: Any, gate: RecordingGate, graph_driver: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D31: A sent and recorded unconfirmed, B pending but never sent (Gate not configured), then A: A's key,
+    so Gate answers the resend from its cache and EIE takes no second intake."""
+    await neo4j_pack([BAND])
+    gate.readable_ack = False
+    await _settled_sync(_row("k-10", credit_score=650))  # A: sent, unconfirmed
+    [after_a] = await _obligations(graph_driver, "k-10")
+    monkeypatch.delenv("GATE_URL")
+    await _settled_sync(_row("k-10", credit_score=750))  # B: blocked, never left CEG
+    [after_b] = await _obligations(graph_driver, "k-10")
+    assert after_b["status"] == "blocked", after_b
+    assert after_b["last_sent_key"] == after_a["pending_key"] != after_b["pending_key"]
+    monkeypatch.setenv("GATE_URL", "http://gate.test")
+    await _settled_sync(_row("k-10", credit_score=650))  # back to A
+    assert gate.keys() == [after_a["pending_key"], after_a["pending_key"]]
+    [final] = await _obligations(graph_driver, "k-10")
+    assert final["pending_key"] == final["last_sent_key"] == after_a["pending_key"]
+    assert final["last_sent_outputs_digest"] == after_a["last_sent_outputs_digest"]
+
+
+@pytest.mark.asyncio
+async def test_the_last_sent_digest_survives_a_no_findings_write(
+    neo4j_pack: Any, gate: RecordingGate, graph_driver: Any
+) -> None:
+    await neo4j_pack([BAND])
+    gate.readable_ack = False
+    await _settled_sync(_row("k-11", credit_score=650))  # A: sent, unconfirmed
+    [after_a] = await _obligations(graph_driver, "k-11")
+    await _settled_sync(_row("k-11", credit_score=None))  # no findings: pending retired
+    [empty] = await _obligations(graph_driver, "k-11")
+    assert (empty["decision"], empty.get("pending_key")) == ("no_findings", None), empty
+    assert empty["last_sent_key"] == after_a["pending_key"]
+    assert empty["last_sent_outputs_digest"] == after_a["last_sent_outputs_digest"]
+    await _settled_sync(_row("k-11", credit_score=650))
+    assert len(set(gate.keys())) == 1, gate.keys()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("readable_ack", [False, None], ids=["unconfirmed", "pending"])
+async def test_a_pre_flag_obligation_resent_unchanged_keeps_its_stored_key(
+    neo4j_pack: Any, gate: RecordingGate, graph_driver: Any, monkeypatch: pytest.MonkeyPatch, readable_ack: bool | None
+) -> None:
+    """D32: the one-time re-key is for new emissions only; an identical resend of an obligation stored with
+    the flag off (pending or unconfirmed) keeps its stored key once the flag is on."""
+    monkeypatch.setattr(settings, "graph_inference_content_key_enabled", False)
+    await neo4j_pack([GEO])
+    if readable_ack is None:
+        gate.refuse = True
+    else:
+        gate.readable_ack = readable_ack
+    await _settled_sync(_row("k-12"))
+    [before] = await _obligations(graph_driver, "k-12")
+    assert before["status"] in ("pending", "unconfirmed"), before
+    assert "last_sent_key" not in before
+    monkeypatch.setattr(settings, "graph_inference_content_key_enabled", True)
+    await _settled_sync(_row("k-12", name="Plant k-12 after deploy"))  # evidence moves, finding does not
+    [after] = await _obligations(graph_driver, "k-12")
+    assert after["evidence_revision"] != before["evidence_revision"]
+    assert after["pending_key"] == before["pending_key"]
+    assert len(set(gate.keys())) == 1, gate.keys()

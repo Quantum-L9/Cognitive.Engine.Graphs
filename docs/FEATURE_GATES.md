@@ -1070,22 +1070,36 @@ after a rename, under 36 keys across 20 concurrent resync rounds.
   defined order (rule, field, canonical bytes). The canonical bytes are the
   canonical JSON (sorted keys, no insignificant whitespace, shortest round-trip
   floats) of the action, the tenant, the entity and the exact payload sent, every
-  value and confidence included. When they equal the obligation's stored pending
-  output bytes, the stored `pending_key` is reused unchanged (an identical resend,
-  across an evidence-revision change or a restart). Otherwise the key is
-  `ceg:graph-inference:<tenant>:<label>:<id>:c<sha256[:32]>` over the canonical
-  bytes followed by the previous sent key: the obligation's `last_sent_key`, the
-  key of its last emission (empty on the first; an obligation written before
-  `last_sent_key` existed chains its stored pending, then accepted, key). So a
-  change in any value, rule, entity, tenant or confidence is a new key, and so is
-  a return to earlier content (A → B → A): Gate caches a terminal success per key
-  for `GATE_IDEMPOTENCY_TTL_SECONDS` (86400) and EIE's intake is unique per key and
-  fact for 7 days, so reusing A's first key would leave EIE holding B. The read of
-  the stored pending and last sent keys and the write of the new pending key
-  commit as one: `record_evaluations` applies a chained row only while both still
-  equal what the key was derived from. Every key read comes from the stored
-  obligation, never process memory. `evidence_revision` stays on the obligation
-  for change detection and audit.
+  value and confidence included. The key, in precedence order (D24, D31):
+  1. the canonical bytes equal the obligation's stored pending output bytes: the
+     stored `pending_key`, unchanged (an identical resend, across an
+     evidence-revision change or a restart);
+  2. they equal the bytes of the last emission CEG sent
+     (`last_sent_outputs_digest`): `last_sent_key` (a pending emission that never
+     left CEG, e.g. Gate not configured, does not re-key a return to what was
+     sent);
+  3. otherwise `ceg:graph-inference:<tenant>:<label>:<id>:c<sha256[:32]>` over the
+     canonical bytes followed by `last_sent_key` (empty on the first emission; an
+     obligation written before `last_sent_key` existed chains its stored pending,
+     then accepted, key).
+
+  So a change in any value, rule, entity, tenant or confidence is a new key, and
+  so is a return to earlier content after a different send (A → B sent → A):
+  Gate caches a terminal success per key for `GATE_IDEMPOTENCY_TTL_SECONDS`
+  (86400) and EIE's intake is unique per key and fact for 7 days, so reusing A's
+  first key would leave EIE holding B. New stored fields on
+  `CegInferenceObligation` (none on the wire): `last_sent_key` and
+  `last_sent_outputs_digest` (sha256 of the canonical outputs), written by
+  `record_delivery` in the same statement that records the send, for every
+  delivery that may have left CEG (all but `blocked` and `skipped`), whether or
+  not it is still the active pending key; an evaluation never writes them.
+  `record_evaluations` applies a chained row only while the stored `pending_key`
+  and `last_sent_key` still equal what the key was derived from, so that read and
+  the write of the new pending key commit as one; a row that loses to a
+  concurrent delivery record is `superseded` and re-evaluated on the next sync,
+  as one that loses to a concurrent evaluation. Every key read comes from the
+  stored obligation, never process memory. `evidence_revision` stays on the
+  obligation for change detection and audit.
 - **Return to the accepted set (D27, D28).** When the findings return to the
   accepted set while a later emission is outstanding (it may have reached EIE),
   the decision is `emit`, under a new chained key, not `same_findings`; with
@@ -1097,8 +1111,11 @@ after a rename, under 36 keys across 20 concurrent resync rounds.
 - **Delivery order.** Deliveries for one obligation are not ordered: an
   in-flight older send can reach EIE after a newer one. The key chain does not
   sequence sends; tracked in #624 (since #599).
-- **Deploy.** The first emission per obligation after deploy re-keys once (its
-  stored bytes still carry the evidence revision in `provenance`).
+- **Deploy.** The first emission per obligation after deploy re-keys once.
+  The one-time re-key applies only to new emissions (changed content or no
+  stored pending key); an identical resend of a pre-deploy pending or
+  unconfirmed obligation keeps its stored key (D32: its stored bytes are
+  compared with the evidence revision dropped from `provenance`).
 - **Off.** Today's payload and key, byte for byte
   (`tests/unit/test_obligation_key_content.py`). Rollback: set it to `false`.
 

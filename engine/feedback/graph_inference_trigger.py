@@ -32,6 +32,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -264,21 +265,53 @@ def content_key(tenant: str, entity_ref: str, outputs: Sequence[Mapping[str, Any
     return f"ceg:graph-inference:{tenant}:{entity_ref}:c{digest[:32]}"
 
 
+def outputs_digest(outputs: Iterable[Mapping[str, Any]]) -> str:
+    """sha256 of the canonical bytes of ``outputs`` in ``canonical_outputs`` order (``last_sent_outputs_digest``)."""
+    return hashlib.sha256(_canonical_json(canonical_outputs(outputs)).encode("utf-8")).hexdigest()
+
+
+_CONTENT_KEY = re.compile(r":c[0-9a-f]{32}$")
+_LEGACY_PROVENANCE = re.compile(r"@[^/@]+(/rules@)")
+
+
+def _stored_pending_outputs(prior: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    """The stored pending outputs in the form CEG now sends (D32).
+
+    An obligation stored before the chained key (its pending key is not a content key) holds today's bytes:
+    each ``provenance`` still carries the evidence revision. Dropping it is the only difference, so an
+    identical resend of such a pending/unconfirmed obligation compares equal and keeps its stored key.
+    """
+    raw = prior.get("pending_outputs_json")
+    if not raw:
+        return None
+    outputs = [dict(o) for o in json.loads(raw)]
+    if not _CONTENT_KEY.search(str(prior.get("pending_key") or "")):
+        for output in outputs:
+            if isinstance(output.get("provenance"), str):
+                output["provenance"] = _LEGACY_PROVENANCE.sub(r"\1", output["provenance"], count=1)
+    return canonical_outputs(outputs)
+
+
 def chained_content_key(
     tenant: str, entity_ref: str, outputs: Sequence[Mapping[str, Any]], prior: Mapping[str, Any]
 ) -> str:
-    """The key for an emission of ``outputs``, read only from the stored obligation ``prior`` (D24).
+    """The key for an emission of ``outputs``, read only from the stored obligation ``prior`` (D24, D31, D32).
 
-    Byte-identical to the stored pending outputs: the stored pending key, unchanged (an identical resend,
-    across an evidence revision or a restart). Otherwise ``content_key`` chained on the last key emitted for
-    the obligation (``last_sent_key``; an obligation written before it existed falls back to its stored
-    pending, then accepted, key).
+    In precedence order: (1) the canonical bytes equal the stored pending output bytes: the stored pending key,
+    unchanged (an identical resend across an evidence revision, a restart, or the deploy: D32); (2) they equal
+    the bytes of the last emission CEG sent (``last_sent_outputs_digest``): ``last_sent_key`` (D31: a pending
+    emission that never left CEG does not re-key a return to what was sent); (3) otherwise ``content_key``
+    chained on ``last_sent_key`` (empty on the first emission; an obligation written before it existed falls
+    back to its stored pending, then accepted, key).
     """
     pending_key = prior.get("pending_key")
-    pending_json = prior.get("pending_outputs_json")
-    if pending_key and pending_json and _canonical_json(json.loads(pending_json)) == _canonical_json(list(outputs)):
+    stored = _stored_pending_outputs(prior) if pending_key else None
+    if stored is not None and _canonical_json(stored) == _canonical_json(list(outputs)):
         return str(pending_key)
-    previous = prior.get("last_sent_key") or pending_key or prior.get("accepted_key") or ""
+    last_sent = prior.get("last_sent_key")
+    if last_sent and prior.get("last_sent_outputs_digest") == outputs_digest(outputs):
+        return str(last_sent)
+    previous = last_sent or pending_key or prior.get("accepted_key") or ""
     return content_key(tenant, entity_ref, outputs, previous_key=str(previous))
 
 
@@ -393,8 +426,6 @@ async def record_evaluations(
         "    o.pending_key = CASE WHEN emit THEN row.pending_key ELSE null END,\n"
         "    o.pending_findings_digest = CASE WHEN emit THEN row.findings_digest ELSE null END,\n"
         "    o.pending_outputs_json = CASE WHEN emit THEN row.outputs_json ELSE null END,\n"
-        "    o.last_sent_key = CASE WHEN emit AND coalesce(row.chain_checked, false) THEN row.pending_key\n"
-        "                           ELSE o.last_sent_key END,\n"
         "    o.attempts = CASE WHEN emit THEN 0 ELSE coalesce(o.attempts, 0) END,\n"
         "    o.wire_key = CASE WHEN emit THEN null ELSE o.wire_key END,\n"
         "    o.last_detail = CASE WHEN emit THEN null ELSE o.last_detail END\n"
@@ -441,14 +472,22 @@ async def record_delivery(
     status: str,
     detail: str,
     wire_key: str | None = None,
+    sent_outputs_digest: str | None = None,
 ) -> None:
-    """Record a disposition (and the wire key it used) only against its own pending key."""
+    """Record a disposition (and the wire key it used) only against its own pending key.
+
+    ``sent_outputs_digest`` (chained key only, D31): the delivery left CEG, so the same statement records
+    ``last_sent_key`` and ``last_sent_outputs_digest`` on the obligation, whether or not ``pending_key`` is
+    still the active one: the send happened either way.
+    """
     cypher = (
         "// ceg:inference:record_delivery\n"
         "MATCH "
         + _pattern("o", OBLIGATION_LABEL, "{tenant: $tenant, entity_type: $label, entity_id: $entity_id}")
         + "\n"
-        + "WHERE o.pending_key = $pending_key\n"
+        + "SET o.last_sent_key = CASE WHEN $sent_outputs_digest IS NULL THEN o.last_sent_key ELSE $pending_key END,\n"
+        "    o.last_sent_outputs_digest = coalesce($sent_outputs_digest, o.last_sent_outputs_digest)\n"
+        "WITH o WHERE o.pending_key = $pending_key\n"
         "SET o.status = $status, o.last_detail = $detail, o.attempts = coalesce(o.attempts, 0) + 1,\n"
         "    o.wire_key = coalesce($wire_key, o.wire_key),\n"
         "    o.delivered_at = CASE WHEN $status = 'accepted' THEN datetime() ELSE o.delivered_at END,\n"
@@ -466,6 +505,7 @@ async def record_delivery(
             "status": status,
             "detail": detail,
             "wire_key": wire_key,
+            "sent_outputs_digest": sent_outputs_digest,
         },
         database=_database(domain_spec),
     )
@@ -654,6 +694,8 @@ async def deliver(
         idempotency_key=wire_key or pending.pending_key,
     )
     status, detail = classify_intake_ack(dispatch)
+    # D31: anything but "not configured" / "skipped" may have left CEG, so it is recorded as sent.
+    sent = settings.graph_inference_content_key_enabled and status not in (STATUS_BLOCKED, "skipped")
     try:
         await record_delivery(
             driver,
@@ -665,6 +707,7 @@ async def deliver(
             status=status,
             detail=detail,
             wire_key=wire_key or pending.pending_key,
+            sent_outputs_digest=outputs_digest(pending.outputs) if sent else None,
         )
     except Exception:
         # Sent but unrecorded: stays pending; a same-key retry is deduped.

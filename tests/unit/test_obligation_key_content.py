@@ -163,9 +163,10 @@ def test_flag_off_sends_todays_bytes_under_todays_key(monkeypatch: pytest.Monkey
 # emission is keyed sha256(canonical bytes || previous sent key).
 
 
-def _store(prior: dict[str, Any], row: dict[str, Any], *, status: str) -> dict[str, Any]:
+def _store(prior: dict[str, Any], row: dict[str, Any], *, status: str, sent: bool = True) -> dict[str, Any]:
     """The obligation as ``record_evaluations`` then ``record_delivery`` leave it, JSON round-tripped
-    (what a restarted process reads back: nothing is carried in process memory)."""
+    (what a restarted process reads back: nothing is carried in process memory). ``sent``: the delivery
+    left CEG, so ``last_sent_key`` / ``last_sent_outputs_digest`` record it (D31)."""
     stored = {
         **prior,
         "evidence_revision": row["evidence_revision"],
@@ -175,8 +176,12 @@ def _store(prior: dict[str, Any], row: dict[str, Any], *, status: str) -> dict[s
         "pending_key": row["pending_key"],
         "pending_findings_digest": row["findings_digest"],
         "pending_outputs_json": row["outputs_json"],
-        "last_sent_key": row["pending_key"] if row.get("chain_checked") else prior.get("last_sent_key"),
     }
+    if sent and row.get("chain_checked"):
+        stored.update(
+            last_sent_key=row["pending_key"],
+            last_sent_outputs_digest=trigger.outputs_digest(json.loads(row["outputs_json"])),
+        )
     if status == "accepted":
         stored.update(accepted_key=row["pending_key"], accepted_findings_digest=row["findings_digest"])
     return json.loads(json.dumps(stored))
@@ -231,12 +236,36 @@ def test_identical_pending_content_keeps_its_key_across_revision_and_restart(con
     assert row_again["prior_last_sent_key"] == sent_a.pending_key
 
 
-def test_retired_pending_content_is_not_reused(content_key_on: None) -> None:
-    """A sent, then no findings (pending retired), then A: the earlier send may be cached, so a new key."""
+def _no_findings(stored: dict[str, Any], evidence: str) -> dict[str, Any]:
+    """What a ``no_findings`` write leaves: pending retired, ``last_sent_*`` untouched (D28, D31)."""
+    retired = {
+        **stored,
+        "evidence_revision": evidence,
+        "decision": "no_findings",
+        "status": "no_findings",
+        "pending_key": None,
+        "pending_findings_digest": None,
+        "pending_outputs_json": None,
+    }
+    return json.loads(json.dumps(retired))
+
+
+def test_retired_content_that_was_sent_returns_under_its_sent_key(content_key_on: None) -> None:
+    """D31 rule 2: A sent, then no findings (pending retired), then A: the bytes equal the last sent
+    bytes, so A's sent key (Gate and EIE dedup the resend; EIE still holds A)."""
     row_a, sent_a = _emit({}, "1" * 64, A)
-    retired = {**_store({}, row_a, status="pending"), "pending_key": None, "pending_outputs_json": None}
-    _, sent_again = _emit(retired, "2" * 64, A)
-    assert sent_again.pending_key != sent_a.pending_key
+    retired = _no_findings(_store({}, row_a, status="pending"), "2" * 64)
+    _, sent_again = _emit(retired, "3" * 64, A)
+    assert sent_again.pending_key == sent_a.pending_key
+
+
+def test_retired_content_never_sent_is_keyed_afresh(content_key_on: None) -> None:
+    row_a, sent_a = _emit({}, "1" * 64, A)
+    retired = _no_findings(_store({}, row_a, status="pending", sent=False), "2" * 64)
+    _, sent_again = _emit(retired, "3" * 64, A)
+    assert (
+        sent_again.pending_key == sent_a.pending_key == trigger.content_key(TENANT, f"{REF}:{ENTITY}", sent_a.outputs)
+    )  # nothing was sent: the first emission's key, empty previous key
 
 
 def test_a_legacy_obligation_chains_its_stored_key(content_key_on: None) -> None:
@@ -318,3 +347,123 @@ def test_a_legacy_row_keeps_the_pending_digest_test(content_key_on: None) -> Non
     }
     assert trigger.decide(legacy, evaluation) == trigger.DECISION_SAME_FINDINGS
     assert trigger.decide(legacy | {"pending_findings_digest": "b"}, evaluation) == trigger.DECISION_EMIT
+
+
+# ── Review of #623 (held with the master): R4, R1 ──────────────────────────────
+
+
+def _pre_flag_pending(status: str) -> dict[str, Any]:
+    """An obligation stored before ``graph_inference_content_key_enabled`` existed: flag-off bytes and key,
+    no ``last_sent_key``."""
+    evaluation = trigger.Evaluation(ENTITY, "1" * 64, RULES, [A])
+    row, _ = trigger._evaluation_row(
+        tenant=TENANT, ref_prefix=REF, entity_id=ENTITY, prior={}, evaluation=evaluation, decision=trigger.DECISION_EMIT
+    )
+    stored = {
+        "evidence_revision": row["evidence_revision"],
+        "rule_revision": row["rule_revision"],
+        "status": status,
+        "pending_key": row["pending_key"],
+        "pending_findings_digest": row["findings_digest"],
+        "pending_outputs_json": row["outputs_json"],
+    }
+    return json.loads(json.dumps(stored))
+
+
+@pytest.mark.parametrize("status", ["pending", "unconfirmed"])
+def test_r4_identical_resend_of_a_pre_flag_obligation_keeps_its_stored_key(
+    monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    monkeypatch.setattr(settings, "graph_inference_content_key_enabled", False)
+    stored = _pre_flag_pending(status)
+    monkeypatch.setattr(settings, "graph_inference_content_key_enabled", True)
+    _, sent = _emit(stored, "2" * 64, A)  # same findings; the evidence moved
+    assert sent.pending_key == stored["pending_key"]
+
+
+def test_r1_a_sent_then_b_never_sent_then_a_reuses_a_key(content_key_on: None) -> None:
+    """D31: A sent and recorded unconfirmed; B recorded pending but never sent; back to A: A's key."""
+    row_a, sent_a = _emit({}, "1" * 64, A)
+    stored = _store({}, row_a, status="unconfirmed")
+    row_b, sent_b = _emit(stored, "2" * 64, B)
+    stored = _store(stored, row_b, status="pending", sent=False)  # B never left CEG
+    _, sent_a2 = _emit(stored, "3" * 64, A)
+    assert sent_a2.pending_key == sent_a.pending_key != sent_b.pending_key
+
+
+def test_r1_last_sent_digest_survives_a_no_findings_write_and_a_restart(content_key_on: None) -> None:
+    row_a, sent_a = _emit({}, "1" * 64, A)
+    stored = _store({}, row_a, status="unconfirmed")
+    row_b, _ = _emit(stored, "2" * 64, B)
+    stored = _no_findings(_store(stored, row_b, status="pending", sent=False), "3" * 64)  # JSON round-tripped
+    assert stored["last_sent_key"] == sent_a.pending_key
+    assert stored["last_sent_outputs_digest"] == trigger.outputs_digest(sent_a.outputs)
+    _, sent_a2 = _emit(stored, "4" * 64, A)
+    assert sent_a2.pending_key == sent_a.pending_key
+
+
+def test_pending_bytes_take_precedence_over_last_sent_bytes(content_key_on: None) -> None:
+    """D31 rule order: (1) stored pending bytes, (2) last sent bytes, (3) chained."""
+    row_a, sent_a = _emit({}, "1" * 64, A)
+    stored = _store({}, row_a, status="unconfirmed")
+    row_b, sent_b = _emit(stored, "2" * 64, B)
+    stored = _store(stored, row_b, status="pending", sent=False)
+    _, again_b = _emit(stored, "3" * 64, B)
+    assert again_b.pending_key == sent_b.pending_key  # rule 1, though A is the last sent
+    assert sent_b.pending_key == trigger.content_key(
+        TENANT, f"{REF}:{ENTITY}", sent_b.outputs, previous_key=sent_a.pending_key
+    )  # rule 3 for B's first emission
+
+
+def test_an_evaluation_never_writes_the_last_sent_fields() -> None:
+    """D31: ``last_sent_*`` is written only with a send (``record_delivery``); evaluation only compares it."""
+    import inspect
+
+    writes = inspect.getsource(trigger.record_evaluations).split("AS emit", 1)[1]
+    assert "last_sent" not in writes
+
+
+class _DeliveryDriver:
+    """Answers ``read_obligations`` with one active obligation and records every statement's parameters."""
+
+    def __init__(self, pending_key: str) -> None:
+        self.pending_key = pending_key
+        self.deliveries: list[dict[str, Any]] = []
+
+    async def execute_query(self, *, cypher: str, parameters: dict[str, Any], database: str) -> Any:
+        if "read_obligations" in cypher:
+            return [{"entity_id": ENTITY, "obligation": {"pending_key": self.pending_key}}]
+        if "record_delivery" in cypher:
+            self.deliveries.append(parameters)
+        return []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("flag", "dispatch", "recorded"),
+    [
+        (True, {"status": "ok", "sent_outputs": 1, "payload": {"status": "accepted", "targets_queued": 1}}, True),
+        (True, {"status": "ok", "sent_outputs": 1, "payload": {}}, True),  # unconfirmed: it left CEG
+        (True, {"status": "failed", "error": "timeout"}, True),  # may have reached Gate
+        (True, {"status": "failed", "error": "gate_not_configured"}, False),  # never left CEG
+        (False, {"status": "ok", "sent_outputs": 1, "payload": {"status": "accepted", "targets_queued": 1}}, False),
+    ],
+    ids=["accepted", "unconfirmed", "failed", "blocked", "flag-off"],
+)
+async def test_a_delivery_records_the_send_with_its_outputs_digest(
+    monkeypatch: pytest.MonkeyPatch, flag: bool, dispatch: dict[str, Any], recorded: bool
+) -> None:
+    monkeypatch.setattr(settings, "graph_inference_content_key_enabled", flag)
+    _, pending = _emit({}, "1" * 64, A)
+
+    async def emit(**kwargs: Any) -> dict[str, Any]:
+        return dispatch
+
+    monkeypatch.setattr("engine.gate_egress.emit_graph_inference_result", emit)
+    driver = _DeliveryDriver(pending.pending_key)
+    spec = MagicMock()
+    await trigger.deliver(driver, spec, tenant=TENANT, label=REF, pending=pending)
+    [params] = driver.deliveries
+    expected = trigger.outputs_digest(pending.outputs) if recorded else None
+    assert params["sent_outputs_digest"] == expected
+    assert params["pending_key"] == pending.pending_key
