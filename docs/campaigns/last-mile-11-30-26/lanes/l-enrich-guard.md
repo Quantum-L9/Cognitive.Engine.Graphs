@@ -17,14 +17,14 @@ Close finding F-A: the dormant local enrich writer (`handle_enrich`, `engine/han
 Master approval 2026-12-01T19:44Z (CTO ASSIGN). Two-writer contract v1 + A2 (../contracts/).
 
 ## Scope & non-goals
-Scope: refuse both name classes inside the existing refusal, with the same `ValidationError(msg, action="enrich", tenant=...)` shape as today's refusals, before any Cypher runs. Non-goals: no `handle_enrich` signature change, no flag-default change, no change to any currently allowed write, and the campaign non-goals in ../CAMPAIGN_CONTRACT.md.
+Scope: refuse both name classes inside the existing refusal, with the same `ValidationError(msg, action="enrich", tenant=...)` shape as today's refusals, before any Cypher runs. Non-goals: no `handle_enrich` signature change, no flag-default change, no change to any currently allowed write other than the two newly refused name classes, and the campaign non-goals in ../CAMPAIGN_CONTRACT.md.
 
 ## Exclusive write paths
 engine/handlers.py (the enrich refusal only: `_enrich_refuse_owned` and its call site in `handle_enrich`), tests/unit/test_enrich_guard_generated_names.py (new)
 
 ## Acceptance & required tests (tests first)
 - With `enrich_local_writer_enabled=True`: an enrichment naming `<X>_confidence` for a governed `X`, or any `xenr_*` name, is refused with the existing error shape and no query is executed.
-- Every existing refusal (system names, sync-owned names) and every currently allowed write is unchanged.
+- Apart from the two newly refused name classes, every existing refusal (system names, sync-owned names) and every currently allowed write is unchanged.
 - Flag off behaves as today (`FeatureNotEnabled` before any spec load or graph access).
 - Proof: `Analyze (central Core)` green on a head containing then-current main.
 

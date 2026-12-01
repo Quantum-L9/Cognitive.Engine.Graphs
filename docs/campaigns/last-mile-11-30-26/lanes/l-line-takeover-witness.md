@@ -17,7 +17,7 @@ Witness on real Neo4j, with tests only, how a keyed line edge written by the enr
 Master approval 2026-12-01T19:44Z (CTO ASSIGN). Two-writer contract v1 + A1/A1.1 + A2 (../contracts/).
 
 ## Setup
-Two-writer flags on, writer map `odoo-plasticos-sync` -> observed and `enrichment-engine` -> enriched, writer-node context bound as `tests/integration/test_two_writer_lines.py` does.
+Two-writer flags on (`sync_provenance_precedence_enabled`, `sync_writer_scoped_line_delete_enabled`), writer map `odoo-plasticos-sync` -> observed and `enrichment-engine` -> enriched, writer-node context bound as `tests/integration/test_two_writer_lines.py` does. `sync_enriched_extension_capture_enabled` is on as well: it is what stores an enriched line value's `X_confidence` and an undeclared item key as `xenr_<name>`. Each case first asserts the enriched line as written (X, `X_confidence` 0.8, enriched provenance, the captured `xenr_*`) before the observed write.
 
 ## Cases (expected per code reading)
 (a) EIE writes an enriched line L (line_id k, child target t) with a governed edge value X and `X_confidence` 0.8. Odoo then sends line_id k, target t, X=u:
@@ -27,7 +27,7 @@ Two-writer flags on, writer map `odoo-plasticos-sync` -> observed and `enrichmen
 - any edge `xenr_*` is untouched;
 - a later empty EIE list does not delete L; a later Odoo list without k deletes it.
 
-(b) As (a), but Odoo sends X null or omits it: X and `X_confidence` are kept.
+(b) Same setup as (a), but Odoo sends X null or omits it: the same edge keeps X and `X_confidence` (and the captured `xenr_*`). Case (b) asserts only these values; the line's ownership and later deletions are not part of it.
 
 (c) Odoo sends line_id k with a different child target t2: a second edge is created, and the enriched edge stays, counted `retained_foreign` (`generator.py:778-779`).
 
