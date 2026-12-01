@@ -99,6 +99,7 @@ independently of the code default.
 | Causal Rejection Enforcement | `CAUSAL_REJECTION_ENFORCEMENT_ENABLED` (`causal_rejection_enforcement_enabled`) | `True` | unset | active; an R3-rejected RESULTED_IN edge is not written — see §18 |
 | Ingress Packet Audit | `INGRESS_PACKET_AUDIT_ENABLED` (`ingress_packet_audit_enabled`) | `True` | unset | active; SDK audit pairs record Gate's ingress packet — see §19 |
 | Trace-root Continuity | `TRACE_ROOT_CONTINUITY_ENABLED` (`trace_root_continuity_enabled`) | `True` | unset | active (CEG #441, D4); CEG never starts a second root trace on the SDK audit paths or `/v1/execute` — see "Trace-root continuity" |
+| Enriched Extension Capture | `SYNC_ENRICHED_EXTENSION_CAPTURE_ENABLED` (`sync_enriched_extension_capture_enabled`), `SYNC_EXTENSION_PROMOTION_ENABLED` (`sync_extension_promotion_enabled`) | `False`, `True` | unset | staged (L10, two-writer addendum A2, D18-D22); undeclared enriched keys stored as `xenr_<name>`, never scored; requires the two-writer contract — see §39b |
 | Constellation Orchestration | — | — | — | accepted architectural gap — see §9 |
 | Gate Explicit Null Behavior | `GATE_EXPLICIT_NULLBEHAVIOR` (`gate_explicit_nullbehavior`) | `True` | unset | active; a gate's declared `nullbehavior` wins over the per-type default (C-14) — see §20 |
 | Spec-declared Candidate Id | `SPEC_DECLARED_CANDIDATE_ID` (`spec_declared_candidate_id`) | `True` | unset | active; `handle_match` identifies candidates by the domain's declared id property, not `entity_id`; since RU-002 the outcome edges, legacy `resolve`, `enrich` by ids and admin `evaluate` do too — see §20 |
@@ -3298,6 +3299,35 @@ that compared the field with a string must read list membership instead.
 Tests: `tests/unit/test_confidence_flag_list.py`,
 `tests/unit/test_confidence_flag_contract.py`,
 `tests/integration/test_match_confidence_flag_list.py`.
+
+## 39b. Enriched extension capture (L10, FROZEN two-writer addendum A2, D18-D22)
+
+Contract: `docs/campaigns/last-mile-11-30-26/contracts/two-writer-contract-v1-A2.md`
+(on top of the frozen v1 + A1 + A1.1 and §39); decisions D18-D22.
+
+| Flag (env var) | Default | Behaviour when on | Behaviour when off |
+|---|---|---|---|
+| `sync_enriched_extension_capture_enabled` (`SYNC_ENRICHED_EXTENSION_CAPTURE_ENABLED`) | `false` (until proven) | Requires `sync_writer_scoped_line_delete_enabled` (refuses to start otherwise). On a target under the two-writer contract: a key an **enriched** row or keyed line item carries that the pack does not declare is captured as `xenr_<name>` on the same node (row) or line edge (item), with `xenr_<name>_provenance = "enriched"` and, when sent, `<name>_confidence` as `xenr_<name>_confidence`; an **observed** row never captures (its undeclared keys and any `X_confidence` are dropped and counted in `undeclared_properties`, as before). An enriched declared value's `X_confidence` is stored beside it on the node, line edge or (non-static) child node and moves with it: written only when X is written (null when none is sent), kept when X is kept by precedence, removed when an observed value replaces X. Omitted = no change; an explicit null never clears a captured value. Bounds (D21): at most 32 extension keys per row and per line item; a value is a scalar (string, bool, 64-bit int, finite float) or a homogeneous list of scalars of at most 4 KiB (a string's UTF-8 bytes, a list's compact JSON); a name matches `^[a-z][a-z0-9_]{0,63}$` and does not start `xenr_`. A key named in the pack's `compliance.pii.fields` is never captured: the row is refused whole `extension_property_rejected`. A row breaking a bound is refused whole `extension_property_rejected`; an invalid confidence (not a finite number in [0, 1]) is refused whole `confidence_invalid`. The ack keeps `ack_schema` `l9.ceg.sync-ack/v1` and adds `ack_extensions` `l9.ceg.sync-ack/v1.1` and `extensions: {captured: {<key> or <field>[].<key>: count over written rows}, rejected_rows}`. Pack admission withholds a pack that declares an `xenr_` property or whose gate, scoring dimension or traversal names one. Admin `extensions_report` (D20, read-only) lists per writer-scoped target and keyed line edge each captured key, the entities carrying it, its value types and whether the served pack declares it; no value is returned | Today's sync: undeclared keys dropped and counted; the generated Cypher is byte-identical to main (`tests/unit/test_extension_capture.py`); `extensions_report` answers `disabled`; admission unchanged |
+| `sync_extension_promotion_enabled` (`SYNC_EXTENSION_PROMOTION_ENABLED`) | `true` (effective only with capture on) | D22: each sync of a node (or keyed line) copies a captured `xenr_<p>` into the declared property `p` where `p` is null — its confidence and the enriched label with it (`p_provenance = "enriched"`, so a promoted value keeps the enriched label) — then removes the `xenr_` copy (also when `p` already held a value, which is kept with its label). When the pack declares its own `p_provenance` for an ungoverned `p`, that property keeps its value and `xenr_<p>_provenance` stays as the label | Captured values stay as `xenr_` until promotion is turned on |
+
+Never scored: `tests/contracts/test_extension_never_scored.py` compiles every
+admitted pack's gate, scoring and traversal Cypher with capture on and asserts
+no `xenr_`. Admission also withholds a pack whose Cypher fragment reads every
+property of an entity (`keys()`, `properties()`), since captures would be
+included. The report lists at most 100 keys per scope (`truncated: true` when a
+scope held more). With promotion on, a taxonomy link reads the stored value, so
+a promoted taxonomy code links. An explicit null that clears an ungoverned value
+clears its `X_confidence`; a declared property named like a companion
+(`quality_confidence` beside `quality`) keeps its own value.
+
+The L10 stack lands bottom-up (#616 engine, #617 tool, #618 unit + contract
+tests, #614 integration witnesses). From #617 on,
+`tools/propose_pack_extension.py --report <extensions_report.json>` prints the
+declarations a reviewer would add (never an `xenr_` name, never a value).
+
+Tests (#618 and #614): `tests/unit/test_extension_capture.py`,
+`tests/integration/test_extension_capture.py` (Neo4j 5.18 Enterprise, incl. 24
+concurrent enriched + observed rounds), `tests/contracts/test_extension_never_scored.py`.
 
 ## Resolution on the declared identity (CEG-NATIVE-CLOSURE-001, A1 / L-RES)
 

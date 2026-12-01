@@ -277,6 +277,9 @@ class PropertySpec(BaseModel):
     description: str | None = None
     items: ItemSpec | None = None  # For list types
     properties: list[PropertySpec] | None = None  # For map types
+    # L10 (l-l10-capture amendment): the field lives only in the graph (no CRM
+    # column). A marker for consumers; it changes no gate, score or sync by itself.
+    graphonly: bool = False
 
     @model_validator(mode="after")
     def validate_shape(self) -> PropertySpec:

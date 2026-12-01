@@ -305,7 +305,7 @@ def test_resolve_write_permission_and_fail_closed_behavior_are_source_aligned() 
     assert rbac["inconsistency"]["status"] == "source_remediated_local"
     additional = {x["id"]: x["status"] for x in rbac["additional_inconsistencies"]}
     assert additional["AUTH-CAPSET-02"] == "source_remediated_local"
-    assert additional["AUTH-GATE-03"] == "unverified"
+    assert additional["AUTH-GATE-03"] == "verified"  # Gate#37 items 1-3 (D2 = A); release_ready stays False
     assert "write" in _schema("resolve")["x-side-effects"]
 
 

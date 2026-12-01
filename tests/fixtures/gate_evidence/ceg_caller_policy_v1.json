@@ -1,0 +1,95 @@
+{
+  "_l9_meta": {
+    "l9_schema": 1,
+    "origin": "engine-specific",
+    "engine": "graph",
+    "layer": ["test"],
+    "tags": ["test", "fixtures", "authorization", "gate-evidence"],
+    "owner": "engine-team",
+    "status": "active"
+  },
+  "schema": "l9.ceg.gate-evidence.caller-policy/v1",
+  "description": "Pinned evidence that Constellation.Gate main enforces a caller policy for every CEG action (Gate#37 items 1-3). Root-registration binding (item 4) is not covered.",
+  "gate_repo": "Quantum-L9/Constellation.Gate",
+  "gate_issue": 37,
+  "gate_pr": 38,
+  "merge_sha": "1de18c4b6410547b925cee39123c6b9414511b77",
+  "merge_message": "Boundary: caller-policy matrix for every CEG action; restore Semgrep test ignores (#37) (#38)",
+  "ci": {
+    "run_id": 46529344504,
+    "workflow": "ci",
+    "event": "push",
+    "head_sha": "1de18c4b6410547b925cee39123c6b9414511b77",
+    "conclusion": "success"
+  },
+  "provenance": {
+    "read_by": "CEG CTO via REST",
+    "read_at": "2026-12-01",
+    "read_by_this_lane": false,
+    "note": "The lane session had no read access to Constellation.Gate (REST 403, git authentication); every Gate fact here was read by the CEG CTO and relayed to the lane."
+  },
+  "test_file": "constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py",
+  "test_node_ids": [
+    "constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py::test_gate_owns_exactly_the_actions_ceg_advertises",
+    "constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py::test_ceg_operator_actions_are_health_assess_and_score",
+    "constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py::test_ceg_cannot_register_its_local_admin_handler",
+    "constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py::test_ceg_cannot_register_enrich_which_eie_owns",
+    "constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py::test_worker_may_invoke_a_listed_ceg_seam_action",
+    "constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py::test_the_only_ceg_worker_exemption_is_eie_health_assess",
+    "constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py::test_worker_is_refused_a_ceg_operator_action_even_when_listed",
+    "constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py::test_exempt_worker_may_invoke_its_listed_ceg_operator_action",
+    "constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py::test_consumer_may_invoke_a_listed_ceg_action",
+    "constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py::test_an_unlisted_ceg_action_is_refused",
+    "constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py::test_a_ceg_action_for_another_tenant_is_refused",
+    "constellation-gate/tests/boundary/test_ceg_caller_policy_matrix.py::test_an_unsigned_ceg_request_is_refused"
+  ],
+  "ceg_advertised_actions": ["health-assess", "match", "outcomes", "resolve", "score", "sync"],
+  "ceg_advertised_actions_source": "CEG engine/spec.yaml node.actions, main 2026-11-11 (as pinned by the Gate matrix)",
+  "seam_actions": ["match", "outcomes", "resolve", "sync"],
+  "operator_only_actions": ["health-assess", "score"],
+  "worker_exemptions": [{ "worker": "enrichment-engine", "action": "health-assess" }],
+  "refused_for_every_ceg_action": ["unlisted_action", "another_tenant", "unsigned_request"],
+  "policy_rows": {
+    "match": {
+      "gate_route": "routed",
+      "worker": "admitted_when_listed",
+      "consumer": "admitted_when_listed"
+    },
+    "sync": {
+      "gate_route": "routed",
+      "worker": "admitted_when_listed",
+      "consumer": "admitted_when_listed"
+    },
+    "outcomes": {
+      "gate_route": "routed",
+      "worker": "admitted_when_listed",
+      "consumer": "admitted_when_listed"
+    },
+    "resolve": {
+      "gate_route": "routed",
+      "worker": "admitted_when_listed",
+      "consumer": "admitted_when_listed"
+    },
+    "health-assess": {
+      "gate_route": "routed",
+      "worker": "refused_unless_exempt",
+      "consumer": "admitted_when_listed"
+    },
+    "score": {
+      "gate_route": "routed",
+      "worker": "refused_unless_exempt",
+      "consumer": "admitted_when_listed"
+    },
+    "admin": {
+      "gate_route": "registration_refused",
+      "ceg_ingress": "admitted",
+      "ceg_guard": "admin:write",
+      "decision": "operator 2026-11-11 (Constellation.Gate#37); admitted as route policy by operator decision D2 = A, 2026-11-30"
+    },
+    "enrich": {
+      "gate_route": "registration_refused",
+      "ceg_ingress": "refused",
+      "reason": "Gate owns the enrich action name for EIE"
+    }
+  }
+}

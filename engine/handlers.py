@@ -1798,13 +1798,20 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     # writer marker or line provenance is malformed is refused alone, before
     # anything is recorded; the other rows proceed. It runs before the D-13
     # namespace check so that check sees only admitted rows.
-    from engine.sync.row_contract import sync_ack, writer_admission
+    from engine.sync.row_contract import extensions_ack, sync_ack, writer_admission
 
     admission = writer_admission(domain_spec, endpoint_spec, batch)
     batch = admission.admitted
     if admission.applies and not batch:
         ack, _ = sync_ack(admission.refusals, [])
-        return {"status": "success", "entity_type": entity_type, "synced_count": 0, "stale_count": 0, **ack}
+        return {
+            "status": "success",
+            "entity_type": entity_type,
+            "synced_count": 0,
+            "stale_count": 0,
+            **ack,
+            **extensions_ack(admission, []),
+        }
 
     # D-13: node ids outside the tenant's declared ref namespaces are refused
     # before compliance records the request or anything touches the graph.
@@ -1928,6 +1935,8 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         result["stale_count"] = stale
         result["synced_count"] = len(batch) - stale
         result.update(ack)
+        # L10 (A2 (c)): ack_extensions / extensions, only with extension capture on.
+        result.update(extensions_ack(admission, list(write_rows or []), batch))
     elif write_rows and isinstance(write_rows[0], dict) and "stale_count" in write_rows[0]:
         stale = int(write_rows[0].get("stale_count") or 0)
         result["stale_count"] = stale
@@ -1942,6 +1951,155 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         result["rejected_count"] = rejected_count
     await _schedule_graph_inference(graph_driver, domain_spec, endpoint_spec, batch, tenant=tenant)
     return result
+
+
+# ── L10 extensions_report (FROZEN addendum A2, D20) ───────────────────────────
+
+_EXTENSION_TYPE_SAMPLES = 5
+# Distinct captured keys reported per scope (node label or line edge): it bounds
+# the report's queries at one count query plus this many sample queries per scope.
+_EXTENSION_REPORT_MAX_KEYS = 100
+
+
+def _extension_value_type(value: Any) -> str:
+    """The pack type a captured value would be declared as (``list<...>`` for a list)."""
+    if isinstance(value, list):
+        inner = sorted({_extension_value_type(element) for element in value})
+        return f"list<{inner[0]}>" if len(inner) == 1 else "list"
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "int"
+    if isinstance(value, float):
+        return "float"
+    return "string"
+
+
+async def _extension_keys(
+    graph_driver: GraphDriver, database: str, match: str, variable: str
+) -> tuple[list[dict[str, Any]], bool]:
+    """Captured key names under ``match``, how many entities carry each, and their value types.
+
+    Values are read (at most ``_EXTENSION_TYPE_SAMPLES`` per key) only to name
+    their type; none is returned: a captured value may be personal data. At
+    most ``_EXTENSION_REPORT_MAX_KEYS`` keys are reported (the first by name);
+    the flag says whether the scope held more.
+    """
+    from engine.sync.row_contract import CONFIDENCE_SUFFIX, EXTENSION_PREFIX, PROVENANCE_SUFFIX
+
+    rows = await graph_driver.execute_query(
+        cypher=(
+            f"MATCH {match} "
+            f"UNWIND [key IN keys({variable}) WHERE key STARTS WITH $prefix "
+            "AND NOT key ENDS WITH $confidence AND NOT key ENDS WITH $provenance] AS key "
+            "RETURN key, count(*) AS count ORDER BY key LIMIT $max_keys"
+        ),
+        parameters={
+            "prefix": EXTENSION_PREFIX,
+            "confidence": CONFIDENCE_SUFFIX,
+            "provenance": PROVENANCE_SUFFIX,
+            "max_keys": _EXTENSION_REPORT_MAX_KEYS + 1,
+        },
+        database=database,
+    )
+    rows = list(rows or [])
+    truncated = len(rows) > _EXTENSION_REPORT_MAX_KEYS
+    found: list[dict[str, Any]] = []
+    for row in rows[:_EXTENSION_REPORT_MAX_KEYS]:
+        samples = await graph_driver.execute_query(
+            cypher=(
+                f"MATCH {match} WHERE {variable}[$key] IS NOT NULL RETURN {variable}[$key] AS value LIMIT $samples"
+            ),
+            parameters={"key": row["key"], "samples": _EXTENSION_TYPE_SAMPLES},
+            database=database,
+        )
+        found.append(
+            {
+                "key": str(row["key"])[len(EXTENSION_PREFIX) :],
+                "stored_as": row["key"],
+                "count": int(row["count"]),
+                "types": sorted({_extension_value_type(sample["value"]) for sample in samples or []}),
+            }
+        )
+    return found, truncated
+
+
+async def _extensions_report(
+    tenant: str, payload: dict[str, Any], graph_driver: GraphDriver, domain_loader: DomainPackLoader
+) -> dict[str, Any]:
+    """Admin ``extensions_report`` (D20): what enriched extension capture has stored, read-only.
+
+    Per node sync endpoint under the two-writer contract: each captured key on
+    the target nodes and on its keyed line edges, with the entity count, the
+    value types, and whether the served pack now declares the key (promotion
+    pending, D22). Values are never returned.
+    """
+    from engine.config.settings import settings as _ext_settings
+    from engine.sync.row_contract import SyncRowContract, extension_capture_enabled
+    from engine.utils.security import sanitize_label
+
+    if not extension_capture_enabled():
+        return {
+            "status": "disabled",
+            "message": (
+                "Enriched extension capture is disabled. Set SYNC_ENRICHED_EXTENSION_CAPTURE_ENABLED=True "
+                f"(requires SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED, now {_ext_settings.sync_writer_scoped_line_delete_enabled})."
+            ),
+        }
+    domain_id = _bind_admin_domain(tenant, payload, required=False, default=tenant)
+    spec = domain_loader.load_domain(domain_id)
+    database = spec.domain.id
+    captures: list[dict[str, Any]] = []
+    truncated = False
+    try:
+        for endpoint in spec.sync.endpoints if spec.sync else []:
+            if endpoint.targetedge:
+                continue
+            try:
+                contract = SyncRowContract.from_spec(spec, endpoint)
+            except ValueError:
+                continue
+            if not contract.writer_scoped:
+                continue
+            label = sanitize_label(contract.target_label)
+            node_keys, node_truncated = await _extension_keys(graph_driver, database, f"(n:{label})", "n")
+            truncated = truncated or node_truncated
+            for entry in node_keys:
+                captures.append(
+                    {
+                        "kind": "node",
+                        "label": contract.target_label,
+                        **entry,
+                        "declared": entry["key"] in contract.stored,
+                    }
+                )
+            for child, projection in zip(endpoint.childsync or [], contract.children, strict=True):
+                if not projection.keyed:
+                    continue
+                edge = sanitize_label(child.edgetype)
+                arrow = f"-[r:{edge}]->" if child.edgedirection == "parenttochild" else f"<-[r:{edge}]-"
+                match = f"(:{label}){arrow}(:{sanitize_label(child.targetnode)})"
+                line_keys, line_truncated = await _extension_keys(graph_driver, database, match, "r")
+                truncated = truncated or line_truncated
+                for entry in line_keys:
+                    captures.append(
+                        {
+                            "kind": "line",
+                            "label": contract.target_label,
+                            "edge": child.edgetype,
+                            "field": child.field,
+                            **entry,
+                            "declared": entry["key"] in projection.edge_keys,
+                        }
+                    )
+    except EngineError:
+        raise
+    except Exception as exc:
+        raise ExecutionError(
+            "Failed to read captured extensions", action="admin", tenant=tenant, detail=str(exc)
+        ) from exc
+    logger.info("admin extensions_report tenant=%s domain=%s keys=%d", tenant, domain_id, len(captures))
+    return {"status": "extensions_report", "domain_id": domain_id, "captures": captures, "truncated": truncated}
 
 
 async def _schedule_graph_inference(
@@ -2929,6 +3087,9 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             "results_produced": len(results),
             "dispatch": dispatch,
         }
+
+    if subaction == "extensions_report":
+        return await _extensions_report(tenant, payload, graph_driver, domain_loader)
 
     raise ValidationError(f"Unknown admin subaction: {subaction!r}", action="admin", tenant=tenant)
 
