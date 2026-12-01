@@ -33,3 +33,14 @@ Squash by master on a ready line naming this spec.
 
 ## PR & status
 Not yet dispatched (GO after #604).
+
+## Proposed amendment (pending master confirmation): graphonly declaration
+The graph-only marker is a domain-spec declaration, not a wire member; A2 unchanged.
+
+Proposed field: engine/config/schema.py PropertySpec (line ~254) gains `graphonly: bool = False` — Ask-First (schema.py affects all domain specs). Meaning: the declared field lives in the graph and has no CRM column; it is a normal declared field for gates/scores; consumers (Odoo, EIE graph-only toggle) read it to know not to expect a CRM mapping.
+
+Captured `xenr_<name>` keys are graph-only by construction and never reach a gate/score until a reviewed spec declares them (contract test tests/contracts/test_extension_never_scored.py; not on main 296082d6, added by this lane).
+
+Lane paths would widen by engine/config/schema.py (that field only) and a unit test that the field parses, defaults False and changes no compiled gate/scoring Cypher.
+
+Status: awaiting master confirmation; not to be built until confirmed.
