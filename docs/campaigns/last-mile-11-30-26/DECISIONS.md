@@ -1,0 +1,81 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [campaign, last-mile, campaign-pack, decisions]
+owner: engine-team
+status: active
+/L9_META -->
+
+# Decisions acted on
+
+Source: CTO decision ledger, answers relayed by the master; the master ledger is authoritative.
+
+```text
+OPERATOR DECISIONS (verbatim from decisions.json; binding on this lane; a superseded decision is omitted):
+D1 [2026-11-30T21:01:57Z] Feedback #462: weight-recalculation policy for learned_weight_auto_apply_enabled
+  Answer: A — candidate_only - keep default false; recalculations stay unapplied DimensionWeightChange records; record decision + CI receipt and close
+  Note: operator 2026-11-30 via master; applying a candidate is unbuilt
+D2 [2026-11-30T22:23:10Z] RBAC: admit the Gate #38 caller-policy matrix as the owner route policy for every advertised CEG action (admin admitted at ingress guarded by admin:write, enrich refused) and close rbac-policy.yaml once #38 is on Gate main
+  Answer: A — close on Gate#37 items 1-3; root-registration binding (item 4) stays must_not_claim, release_ready stays false
+  Note: operator 2026-11-30 via master; #38 matrix admitted as route policy (admin admitted at ingress guarded by admin:write; enrich refused); L-RBAC-2 after #38 merges
+D4 [2026-11-30T21:01:57Z] OTel #441: build CEG trace-root continuity (remove uuid4 fallbacks) now and pin it as a hard regression test, leaving the gap open only on span emission (org telemetry node)
+  Answer: A — yes, behind a new flag defaulting on
+  Note: operator 2026-11-30 via master
+D5 [2026-11-30T20:58:28Z] Closure PRs all edit tests/contracts/test_known_gaps.py: serialize closure PRs one at a time after build lanes
+  Answer: A — serialize
+  Note: master CTO ANSWER 2026-11-30
+D6 [2026-11-30T20:58:28Z] Eval #440: build the measure-mode eval runner + benchmark runner now; owner signs thresholds after the first measured run. CI placement? (integration tests run only in nightly deep-plan since #588)
+  Answer: A — both in nightly deep-plan; closure receipt is a deep-plan run id
+  Note: master CTO ANSWER 2026-11-30
+  Supersedes: D3
+D7 [2026-11-30T21:22:03Z] Two-writer provenance: an absent *_provenance companion counts as enriched. With Odoo as a writer that omits it, Odoo values become 'enriched' and EIE can overwrite them. Which rule?
+  Answer: A — Odoo writer contract must always send <field>_provenance: observed; admission refuses an Odoo row without it (CEG lane: sync admission check + test)
+  Note: master 2026-11-30 21:21Z, realization of operator D1 (both writers; Odoo observed, EIE enriched)
+D9 [2026-11-30T21:22:03Z] L5: how does a sync name its writer?
+  Answer: A — batch-level line_provenance field required under the flag; every item must carry the same provenance, mixed or absent is refused; Gate binds caller->allowed provenance (cross-CTO)
+  Note: master 2026-11-30 21:21Z, realization of operator D1 (both writers; Odoo observed, EIE enriched)
+D10 [2026-11-30T21:22:03Z] L5: unlabelled legacy lines
+  Answer: A — treat as observed under the flag for both delete and value precedence (EIE can neither delete nor overwrite them; Odoo's first labelled sync replaces or removes them)
+  Note: master 2026-11-30 21:21Z, realization of operator D1 (both writers; Odoo observed, EIE enriched)
+D11 [2026-11-30T21:22:03Z] L5: sync_version is one node-level counter shared by both writers, so the writer with the lower sequence has every row refused as stale
+  Answer: A — per-writer version property (sync_version_observed / sync_version_enriched) under the flag
+  Note: master 2026-11-30 21:21Z, realization of operator D1 (both writers; Odoo observed, EIE enriched)
+D12 [2026-11-30T21:22:03Z] L5 line identity
+  Answer: A — line_id = bare decimal string of Odoo plasticos.material.profile.id, both writers
+  Note: operator decision relayed by master 2026-11-30
+D13 [2026-11-30T21:22:04Z] Semgrep: 91 pre-existing findings on CEG main
+  Answer: A — read-only triage lane: classify each as real defect / fixture false positive / ignore-file gap, propose fix per class; no code change
+  Note: master 2026-11-30
+D14 [2026-11-30T22:23:11Z] L-L5 build
+  Answer: A — approved as designed: writer-scoped stale-line delete, per-writer sync_version, F-L5-1/2/3 fixes, l9.ceg.sync-ack/v1 per FROZEN two-writer contract v1, witnesses W1-W6 incl. concurrent, behind its flag
+  Note: operator 2026-11-30 via master
+D8 [2026-11-30T22:23:21Z] init_schema at boot
+  Answer: A — run init_schema at boot behind a flag defaulting on
+  Note: operator 2026-11-30 via master; boot.py change approved for exactly init_schema at boot
+D15 [2026-11-30T23:51:10Z] A1.1 default writer map
+  Answer: A — engine default {} ; deployment sets SYNC_WRITER_NODE_PROVENANCE
+  Note: master 2026-11-30 23:51Z (A1.1)
+D16 [2026-11-30T23:51:10Z] A1.1 enriched row with observed companion
+  Answer: A — refuse whole row with line_provenance_mismatch
+  Note: master 2026-11-30 23:51Z (A1.1)
+D17 [2026-11-30T23:51:10Z] A1.1 activation watermark
+  Answer: A — seed sync_version_observed from legacy sync_version; enriched starts absent
+  Note: master 2026-11-30 23:51Z (A1.1)
+```
+
+Superseded: D3 by D6. D9's "batch-level" wording superseded by master decision 2026-11-30 22:22Z: line_provenance is a ROW property declared in the domain spec (not a TransportPacket field).
+
+## Other master/operator decisions acted on
+
+- M1 (2026-11-30 ~21:25Z) L-P22, L-F08, L-PIN approved; L-P22/L-F08 serial.
+- M2 (~22:22Z) integration proof = throwaway "DO NOT MERGE" PR on the merged tree, closed after read; L-SETUP approved; semgrep triage accepted, no CEG change.
+- M3 (~23:00Z, ~23:20Z) proof form accepted: a head containing current main with its own Analyze (central Core) run; merges performed by the master on the operator's standing "merge when green"; merge order relaxed (~23:51Z): master merges in the order proofs arrive.
+- M4 (~22:45Z) Gate decision DG2 = C (A1 writer attestation via provenance.original_source_node; CEG owns node→line_provenance map).
+- M5 (~23:20Z) policy: EIE's PlasticOS spec sets syncobserved: false on every governed Facility property; EIE rows carry only enriched companions.
+- M6 (~23:20Z) obligation_key direction option A, design only, until Gate and EIE dedup answers are forwarded.
+- M7 (~23:41Z) L10 beyond-crm-fields-01 added, design only, hold.
+- M8 (~23:45Z–00:32Z) viability rule: operator tiers 12,000 lbs→200 mi; 20,000→300; 40,000→full score to 300, hard limit 500; weight-only keys; tunable from CRM by System Admin only; query.viability v2 shape stands; CEG lane on hold until GO.
+- M9 (~23:51Z) L-GATE-CFG held pending explicit operator approval (protected deploy files).
+- M10 (2026-12-01 ~00:44Z) operator ruling: campaign pack published in-repo; no lane without its spec here.

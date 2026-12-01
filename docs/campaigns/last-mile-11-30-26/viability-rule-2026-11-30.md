@@ -27,3 +27,18 @@ Step B (note only): net-back per lb = buyer price per lb − freight cost per lb
 Who may tune: any match caller within pack bounds (System Admin restriction enforced in the CRM).
 
 Open decisions V1–V12: see the CTO transcript summary; recorded by the master in MASTER_LEDGER.md.
+
+## Decisions
+
+- V1 [Ask-First] generic georadius gate (approve/reject; rec approve).
+- V2 [Ask-First] plateau scoring: A geodecay plateau+cutoff / B new type / C pack customcypher (rec A).
+- V3 missing load weight: A no cut-off + load_weight_absent / B refuse (rec A).
+- V4 tier values settled by operator (closed).
+- V5 net-back data owners: CRM observed, EIE enriched allowed, observed wins (rec).
+- V6 per-value out of bounds: A clamp+report / B refuse key (rec A).
+- V8 who may tune: A any match caller within bounds / B extra Gate capability (rec A; System Admin enforced in CRM).
+- V9 [Ask-First] tier-table parameter group + tier_interpolate (rec approve).
+- V10 refused key: A pack defaults + reason / B 422 (rec A).
+- V11 max_miles non-decreasing (rec require).
+- V12 bounds ≤8 tiers, 1,000–80,000 lbs, 0–1,500 mi (rec approve).
+- V7 superseded by V9.
