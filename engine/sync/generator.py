@@ -417,9 +417,18 @@ class SyncGenerator:
         return cypher_parts
 
     def _taxonomy_clauses(
-        self, spec: SyncEndpointSpec, contract: SyncRowContract, governed: frozenset[str]
+        self,
+        spec: SyncEndpointSpec,
+        contract: SyncRowContract,
+        governed: frozenset[str],
+        promoted: frozenset[str] = frozenset(),
     ) -> list[str]:
-        """Taxonomy links after the node write."""
+        """Taxonomy links after the node write.
+
+        ``promoted`` (L10 D22, capture and promotion on) are fields promotion
+        may have filled from a captured value: like a governed field, they link
+        what ``n`` finally holds, not what the row sent.
+        """
         cypher_parts: list[str] = []
         for tax_edge in spec.taxonomyedges or []:
             edge_type = sanitize_label(tax_edge.edgetype)
@@ -427,7 +436,7 @@ class SyncGenerator:
             tax_id = sanitize_label(tax_edge.targetid)
             tax_field = sanitize_label(tax_edge.field)
             # A governed field may have kept its stored value: link what was accepted.
-            tax_source = "n" if tax_edge.field in governed else "row.node"
+            tax_source = "n" if tax_edge.field in governed or tax_edge.field in promoted else "row.node"
             if tax_edge.field in contract.taxonomy_lists:
                 # One edge per element; an element naming no taxonomy node links nothing.
                 cypher_parts.extend(
@@ -600,9 +609,10 @@ class SyncGenerator:
         if capture:
             # A2 (a): an enriched row's captured keys (an observed row's map is empty).
             body.append("SET n += row.ext")
-            if extension_promotion_enabled():
-                body.extend(_promotion_clauses("n", contract.confidence_targets, governed))
-        body.extend(self._taxonomy_clauses(spec, contract, governed))
+        promoted = contract.confidence_targets if capture and extension_promotion_enabled() else frozenset()
+        if promoted:
+            body.extend(_promotion_clauses("n", promoted, governed))
+        body.extend(self._taxonomy_clauses(spec, contract, governed, promoted))
         keyed: list[tuple[ChildSyncSpec, ChildProjection]] = []
         for child, projection in zip(spec.childsync or [], contract.children, strict=True):
             if projection.keyed:

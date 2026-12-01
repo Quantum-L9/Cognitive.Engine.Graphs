@@ -1956,6 +1956,9 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
 # ── L10 extensions_report (FROZEN addendum A2, D20) ───────────────────────────
 
 _EXTENSION_TYPE_SAMPLES = 5
+# Distinct captured keys reported per scope (node label or line edge): it bounds
+# the report's queries at one count query plus this many sample queries per scope.
+_EXTENSION_REPORT_MAX_KEYS = 100
 
 
 def _extension_value_type(value: Any) -> str:
@@ -1972,11 +1975,15 @@ def _extension_value_type(value: Any) -> str:
     return "string"
 
 
-async def _extension_keys(graph_driver: GraphDriver, database: str, match: str, variable: str) -> list[dict[str, Any]]:
+async def _extension_keys(
+    graph_driver: GraphDriver, database: str, match: str, variable: str
+) -> tuple[list[dict[str, Any]], bool]:
     """Captured key names under ``match``, how many entities carry each, and their value types.
 
     Values are read (at most ``_EXTENSION_TYPE_SAMPLES`` per key) only to name
-    their type; none is returned: a captured value may be personal data.
+    their type; none is returned: a captured value may be personal data. At
+    most ``_EXTENSION_REPORT_MAX_KEYS`` keys are reported (the first by name);
+    the flag says whether the scope held more.
     """
     from engine.sync.row_contract import CONFIDENCE_SUFFIX, EXTENSION_PREFIX, PROVENANCE_SUFFIX
 
@@ -1985,13 +1992,20 @@ async def _extension_keys(graph_driver: GraphDriver, database: str, match: str, 
             f"MATCH {match} "
             f"UNWIND [key IN keys({variable}) WHERE key STARTS WITH $prefix "
             "AND NOT key ENDS WITH $confidence AND NOT key ENDS WITH $provenance] AS key "
-            "RETURN key, count(*) AS count ORDER BY key"
+            "RETURN key, count(*) AS count ORDER BY key LIMIT $max_keys"
         ),
-        parameters={"prefix": EXTENSION_PREFIX, "confidence": CONFIDENCE_SUFFIX, "provenance": PROVENANCE_SUFFIX},
+        parameters={
+            "prefix": EXTENSION_PREFIX,
+            "confidence": CONFIDENCE_SUFFIX,
+            "provenance": PROVENANCE_SUFFIX,
+            "max_keys": _EXTENSION_REPORT_MAX_KEYS + 1,
+        },
         database=database,
     )
+    rows = list(rows or [])
+    truncated = len(rows) > _EXTENSION_REPORT_MAX_KEYS
     found: list[dict[str, Any]] = []
-    for row in rows or []:
+    for row in rows[:_EXTENSION_REPORT_MAX_KEYS]:
         samples = await graph_driver.execute_query(
             cypher=(
                 f"MATCH {match} WHERE {variable}[$key] IS NOT NULL RETURN {variable}[$key] AS value LIMIT $samples"
@@ -2007,7 +2021,7 @@ async def _extension_keys(graph_driver: GraphDriver, database: str, match: str, 
                 "types": sorted({_extension_value_type(sample["value"]) for sample in samples or []}),
             }
         )
-    return found
+    return found, truncated
 
 
 async def _extensions_report(
@@ -2036,6 +2050,7 @@ async def _extensions_report(
     spec = domain_loader.load_domain(domain_id)
     database = spec.domain.id
     captures: list[dict[str, Any]] = []
+    truncated = False
     try:
         for endpoint in spec.sync.endpoints if spec.sync else []:
             if endpoint.targetedge:
@@ -2047,7 +2062,9 @@ async def _extensions_report(
             if not contract.writer_scoped:
                 continue
             label = sanitize_label(contract.target_label)
-            for entry in await _extension_keys(graph_driver, database, f"(n:{label})", "n"):
+            node_keys, node_truncated = await _extension_keys(graph_driver, database, f"(n:{label})", "n")
+            truncated = truncated or node_truncated
+            for entry in node_keys:
                 captures.append(
                     {
                         "kind": "node",
@@ -2062,7 +2079,9 @@ async def _extensions_report(
                 edge = sanitize_label(child.edgetype)
                 arrow = f"-[r:{edge}]->" if child.edgedirection == "parenttochild" else f"<-[r:{edge}]-"
                 match = f"(:{label}){arrow}(:{sanitize_label(child.targetnode)})"
-                for entry in await _extension_keys(graph_driver, database, match, "r"):
+                line_keys, line_truncated = await _extension_keys(graph_driver, database, match, "r")
+                truncated = truncated or line_truncated
+                for entry in line_keys:
                     captures.append(
                         {
                             "kind": "line",
@@ -2080,7 +2099,7 @@ async def _extensions_report(
             "Failed to read captured extensions", action="admin", tenant=tenant, detail=str(exc)
         ) from exc
     logger.info("admin extensions_report tenant=%s domain=%s keys=%d", tenant, domain_id, len(captures))
-    return {"status": "extensions_report", "domain_id": domain_id, "captures": captures}
+    return {"status": "extensions_report", "domain_id": domain_id, "captures": captures, "truncated": truncated}
 
 
 async def _schedule_graph_inference(
