@@ -91,7 +91,7 @@ Superseded: D3 by D6. D9's "batch-level" wording superseded by master decision 2
 - D23 graphonly field on PropertySpec (`graphonly: bool = False`; domain-spec declaration, not a wire member; master 2026-12-01 09:4xZ; see lanes/l-l10-capture.md).
 - M11: operator requirement "EIE and CEG interoperability must be on by default" (see interop-default-on-2026-12-01.md, added by PR #609).
 
-## l-obl-key decisions (master 2026-12-01T16:40Z; D26–D34 CEG CTO and master 2026-12-01T17:05Z–17:52Z)
+## l-obl-key decisions (master 2026-12-01T16:40Z; D26–D36 CEG CTO and master 2026-12-01T17:05Z–17:52Z)
 
 ```text
 D24 [2026-12-01T16:42:03Z] l-obl-key #622 Q1: obligation key derivation so a reverted findings set (A->B->A) never reuses an earlier key
@@ -120,4 +120,8 @@ D33 l-obl-order O1 — Answer: A — default ON in lane PR, conditional.
   Note: master 2026-12-01T17:50Z; lane l-obl-order APPROVED as specified (spec at 55e9de8e). Default ON only if the multi-process test reproduces the defect with flag off and proves ordered non-overlapping sends with it on, on the PR head, and the auditor confirms both halves ran; if reproduction cannot be made deterministic, ship default OFF and return to master. 'Does NOT guarantee' (crash-after-send, network reordering after send) also in PR body. Dispatch after #622 merges.
 D34 L-EVAL-CI EC1/EC2 — Answer: A — second job in deep-plan.yml gated on mode=apply and admission job, no continue-on-error; setup/execution failure fails the run (Core retries the sha); measured values never fail (measure-only, thresholds unsigned); run-name byte-identical; cancel-in-progress stays false.
   Note: master 2026-12-01T17:51Z relaying l9-ci-core CTO (l9-ci-core docs/nightly-deep-consumer-contract.md DC:48,50,51,53-55,62-64; tools/nightly_apply.py NA:229). Core judges run conclusion only and reads only display_title/head_sha/conclusion; no wall-time ceiling from Core. Spec states the measured-value vs setup-failure distinction; tests prove both. If the first nightly turns the deep run red for a reason outside CEG -> CTO-QUESTION, never continue-on-error.
+D35 L-EVAL-CI #626 gitleaks — Answer: B — merge #626 as is (squash); literal is the throwaway Neo4j service-container password already used by the existing deep-plan job on main, not a credential.
+  Note: CEG CTO 2026-12-01T18:15Z; same literal at deep-plan.yml test-deep job on main; non-required checks; avoids PR churn.
+D36 l-obl-key #622 size policy — Answer: C — no restructure; non-required check, as for the L10 stack (#616/#618 merged with it red).
+  Note: CEG CTO 2026-12-01T18:15Z.
 ```
