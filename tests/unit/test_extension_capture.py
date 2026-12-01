@@ -431,8 +431,10 @@ def test_derived_keys_of_a_maximum_length_name_compile() -> None:
     assert gen._projection("node_row", entries).startswith(f"node_row{{.*, {name}_confidence: ")
     with pytest.raises(ValueError, match="maximum length"):
         gen._key("a" * 65, part="confidence")
-    with pytest.raises(ValueError, match="Invalid property key"):
+    with pytest.raises(ValueError, match="Invalid label or type"):
         gen._projection("node_row", [("n} DETACH DELETE n //", "1")])
+    with pytest.raises(ValueError, match="Invalid property key"):
+        gen._projection("node_row", [("a" * 65 + "_confidence", "1")])  # no valid base name
 
 
 def test_admission_refuses_extension_reads_not_extension_names(spec: Any, capture: None) -> None:
@@ -453,6 +455,39 @@ def test_admission_refuses_extension_reads_not_extension_names(spec: Any, captur
         ),
     )
     assert any("traversal: reads" in d for d in admission_defects(traversal))
+
+
+def test_a_maximum_length_governed_name_compiles_on_match_set(spec: Any) -> None:
+    """UNWINDMATCHSET with ``fieldsupdated``: a 64-character governed name's ``_provenance`` key (75) is valid."""
+    from engine.sync.generator import SyncGenerator
+
+    name = "g" * 64
+
+    def add_depot(data: dict[str, Any]) -> None:
+        data["ontology"]["nodes"].append(
+            {
+                "label": "Depot",
+                "managedby": "sync",
+                "properties": [
+                    {"name": "depot_id", "type": "string", "required": True},
+                    {"name": name, "type": "string"},
+                    {"name": f"{name}_provenance", "type": "enum", "values": ["observed", "enriched"]},
+                ],
+            }
+        )
+        data["sync"]["endpoints"].append(
+            {
+                "path": "/v1/sync/depots",
+                "targetnode": "Depot",
+                "idproperty": "depot_id",
+                "batchstrategy": "UNWINDMATCHSET",
+                "fieldsupdated": [name],
+            }
+        )
+
+    pack = _pack_with(spec, add_depot)
+    cypher = SyncGenerator(pack).generate_sync_query(pack.sync.endpoints[-1], [{"depot_id": "d1", name: "x"}])
+    assert f"n.{name}_provenance = CASE WHEN" in cypher
 
 
 def test_admission_is_unchanged_with_capture_off(spec: Any, two_writer: None) -> None:

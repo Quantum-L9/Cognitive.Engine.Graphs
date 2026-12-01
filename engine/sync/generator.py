@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import logging
 import math
-import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -58,7 +57,7 @@ _LINE_STATS = SYNC_ACK_LINE_STATS
 # companion of a maximum-length name (``xenr_<64>_confidence``) is still valid.
 # The affixes equal EXTENSION_PREFIX, CONFIDENCE_SUFFIX and PROVENANCE_SUFFIX
 # (tests/unit/test_extension_capture.py pins it).
-_PROPERTY_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_LABEL_MAX_LEN = 64  # sanitize_label's bound
 _KEY_PREFIX = {"declared": "", "captured": "xenr_"}
 _KEY_SUFFIX = {"value": "", "confidence": "_confidence", "provenance": "_provenance"}
 
@@ -279,6 +278,28 @@ def _promotion_clauses(variable: str, names: frozenset[str], governed: frozenset
     return clauses
 
 
+def _entry_key(key: str) -> str:
+    """A ``(key, expression)`` entry's key, revalidated.
+
+    Entry keys come from ``sanitize_label`` or ``_key``. A key within the
+    64-character label bound is re-labelled; a longer one must be a derived
+    key of a valid base name (``xenr_<name>``, ``<name>_provenance``,
+    ``<name>_confidence``), and is rebuilt from that base.
+    """
+    if len(key) <= _LABEL_MAX_LEN:
+        return sanitize_label(key)
+    for store, prefix in _KEY_PREFIX.items():
+        for part, suffix in _KEY_SUFFIX.items():
+            if key.startswith(prefix) and key.endswith(suffix):
+                base = key[len(prefix) : len(key) - len(suffix)]
+                try:
+                    return _key(base, store=store, part=part)
+                except ValueError:
+                    continue
+    msg = f"Invalid property key: {key!r}"
+    raise ValueError(msg)
+
+
 def _projection(variable: str, entries: list[tuple[str, str]]) -> str:
     """``variable`` as written, or its map projection with ``entries`` overriding keys.
 
@@ -288,11 +309,7 @@ def _projection(variable: str, entries: list[tuple[str, str]]) -> str:
     """
     if not entries:
         return variable
-    for key, _ in entries:
-        if not _PROPERTY_KEY.fullmatch(key):
-            msg = f"Invalid property key: {key!r}"
-            raise ValueError(msg)
-    return f"{variable}{{.*, {', '.join(f'{key}: {value}' for key, value in entries)}}}"
+    return f"{variable}{{.*, {', '.join(f'{_entry_key(key)}: {value}' for key, value in entries)}}}"
 
 
 class SyncGenerator:
@@ -486,16 +503,15 @@ class SyncGenerator:
         # identity the MERGE just bound and the next sync creates a second node.
         node_names = [name for name in names if name != sanitize_label(projection.targetid)]
         overrides = ", ".join(
-            [f"{name}: null" for name in node_names]
-            + [f"{sanitize_label(key)}: {value}" for key, value in node_entries]
+            [f"{name}: null" for name in node_names] + [f"{_entry_key(key)}: {value}" for key, value in node_entries]
         )
         # Governed line properties and the item provenance are written by the
         # precedence expressions (values first: their test reads the stored
         # provenance, which the last assignment then replaces).
         edge_entries = _item_provenance_entries("child_row", "rel", edge_governed)
-        governed_edge_keys = {sanitize_label(key) for key, _ in edge_entries}
+        governed_edge_keys = {_entry_key(key) for key, _ in edge_entries}
         rel_items = [f"rel.{name} = child_row.{name}" for name in names if name not in governed_edge_keys]
-        rel_items.extend(f"rel.{sanitize_label(key)} = {value}" for key, value in edge_entries)
+        rel_items.extend(f"rel.{_entry_key(key)} = {value}" for key, value in edge_entries)
         rel_set = ", ".join(rel_items)
         keyed = f"{keyed_open}{identity_name}: child_row.{identity_name}{keyed_close}"
         absent = f"child_row.{identity_name} IS NULL OR child_row.{identity_name} = ''"
@@ -684,13 +700,13 @@ class SyncGenerator:
             # No governed line value: the provenance still never moves from observed
             # (or legacy) to enriched, so the other writer's delete cannot claim the line.
             edge_entries = [(marker, _line_owner_kept("child_row", "rel"))]
-        governed_edge_keys = {sanitize_label(key) for key, _ in edge_entries}
+        governed_edge_keys = {_entry_key(key) for key, _ in edge_entries}
         rel_items = [f"rel.{name} = child_row.{name}" for name in names if name not in governed_edge_keys]
         if capture:
             rel_items.extend(
                 _item_confidence_items("child_row", "rel", projection.governed_edge & projection.confidence_edge)
             )
-        rel_items.extend(f"rel.{sanitize_label(key)} = {value}" for key, value in edge_entries)
+        rel_items.extend(f"rel.{_entry_key(key)} = {value}" for key, value in edge_entries)
         rel_set = ", ".join(rel_items)
         line_extensions: list[str] = []
         child_extensions: list[str] = []
@@ -891,11 +907,11 @@ class SyncGenerator:
                 if sanitize_label(field) not in written
             ]
             set_clauses.extend(
-                f"n.{sanitize_label(key)} = {value}" for key, value in _provenance_entries(row_source, "n", resolved)
+                f"n.{_entry_key(key)} = {value}" for key, value in _provenance_entries(row_source, "n", resolved)
             )
             if versioned:
                 key, value = _version_kept(row_source)
-                set_clauses.append(f"n.{sanitize_label(key)} = {value}")
+                set_clauses.append(f"n.{_entry_key(key)} = {value}")
             set_clauses.append("n._tenant = $tenant")
             set_clauses.append("n.updated_at = datetime()")
             cypher_parts.append("SET " + ",\n    ".join(set_clauses))
