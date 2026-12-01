@@ -66,7 +66,20 @@ Each step is one environment variable on the CEG service. Names are the settings
 
 Order: set the CEG two-writer flags and writer map BEFORE deploying an EIE build that carries EIE #455 (full-mode rows). A flags-off CEG accepts EIE's enriched rows last-write-wins (generator.py:399-426) and its keyed line delete has no provenance filter (generator.py:546-562), so EIE would overwrite Odoo's observed values and delete Odoo's lines.
 
-Deploy order (M16): CEG flags and writer map first (steps below) → EIE → Odoo live. Odoo-to-graph sync goes live last.
+Deploy order (M16). Recommended order, not a deploy instruction; the operator executes deploys.
+
+Precondition: l-unlive-contract-refusal (#639) is deployed on the target CEG before EIE #455.
+
+RECOMMENDED order, option A. Valid only once BOTH M16 guards are merged and deployed: CEG l-unlive-contract-refusal (#639) and EIE #455 + L5-GUARD.
+1. EIE with #455 + L5-GUARD, on a CEG that already runs l-unlive-contract-refusal (precondition).
+2. CEG's four flags + writer map (the "Must set" table).
+3. Odoo sync to shadow, then live.
+
+Why each step is safe:
+- EIE's guard sends no shared field until CEG's ack carries `ack_schema` `"l9.ceg.sync-ack/v1"` (contract live), and it defers those fields durably.
+- CEG's default-ON refusal rejects any enriched-marked batch whole, before any write, while precedence is off.
+
+Option B (CEG flags first): every enrichment EIE produces before it ships #455 is refused at CEG with `line_provenance_absent`. EIE marks that intent `failed_terminal` after ONE attempt and never re-drives it, so those enrichments are dropped and need a re-convergence run.
 
 Guard (lands with l-unlive-contract-refusal, PR #639; M16): with `SYNC_PROVENANCE_PRECEDENCE_ENABLED` off and `SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED` on (its default), EIE-enriched batches are refused whole, before any write, with `TwoWriterContractNotLiveError`, which the EIE carve-out treats as terminal for the tenant. Observed or unmarked Odoo rows are unaffected.
 
