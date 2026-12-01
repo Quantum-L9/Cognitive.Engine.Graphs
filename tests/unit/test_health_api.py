@@ -33,6 +33,7 @@ about the scoring math, which tests/unit/test_health_engine.py owns.
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
@@ -56,7 +57,7 @@ TENANT = "plasticos"
 
 
 def _settings(**overrides: Any) -> Settings:
-    return Settings(neo4j_password="test-pw", api_secret_key="test-key", **overrides)
+    return Settings(neo4j_password=secrets.token_hex(16), api_secret_key="test-key", **overrides)
 
 
 def _fh(name: str, *, populated: bool, gate_critical: bool = False) -> FieldHealth:

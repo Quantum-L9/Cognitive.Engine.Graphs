@@ -80,6 +80,17 @@ def _with_user(dsn: str, user: str, password: str) -> str:
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
+async def _execute_quoted(conn: Any, template: str, *args: str) -> None:
+    """Run a utility statement whose identifiers and literals PostgreSQL itself quotes.
+
+    CREATE/DROP DATABASE, CREATE ROLE and DROP OWNED take no bind parameters, so the
+    statement is built server-side by ``format()`` (``%I`` quotes an identifier,
+    ``%L`` a literal) from bound arguments, never by Python string formatting.
+    """
+    statement = await conn.fetchval("SELECT format($1, VARIADIC $2::text[])", template, list(args))
+    await conn.execute(statement)
+
+
 @pytest.fixture(scope="module")
 async def packet_db() -> AsyncIterator[str]:
     """Create a fresh database with packet_store.sql applied; yield its owner DSN."""
@@ -87,7 +98,7 @@ async def packet_db() -> AsyncIterator[str]:
     name = f"ceg_packet_store_{uuid.uuid4().hex[:12]}"
     admin = await asyncpg.connect(_ADMIN_DSN)
     try:
-        await admin.execute(f'CREATE DATABASE "{name}"')
+        await _execute_quoted(admin, "CREATE DATABASE %I", name)
     finally:
         await admin.close()
     dsn = _with_database(_ADMIN_DSN, name)
@@ -99,7 +110,7 @@ async def packet_db() -> AsyncIterator[str]:
     yield dsn
     admin = await asyncpg.connect(_ADMIN_DSN)
     try:
-        await admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        await _execute_quoted(admin, "DROP DATABASE IF EXISTS %I WITH (FORCE)", name)
     finally:
         await admin.close()
 
@@ -188,14 +199,14 @@ async def product_dsn(packet_db: str) -> AsyncIterator[str]:
     password = uuid.uuid4().hex
     conn = await asyncpg.connect(packet_db)
     try:
-        await conn.execute(f"CREATE ROLE {role} LOGIN PASSWORD '{password}' IN ROLE l9_product")
+        await _execute_quoted(conn, "CREATE ROLE %I LOGIN PASSWORD %L IN ROLE l9_product", role, password)
     finally:
         await conn.close()
     yield _with_user(packet_db, role, password)
     conn = await asyncpg.connect(packet_db)
     try:
-        await conn.execute(f"DROP OWNED BY {role}")
-        await conn.execute(f"DROP ROLE IF EXISTS {role}")
+        await _execute_quoted(conn, "DROP OWNED BY %I", role)
+        await _execute_quoted(conn, "DROP ROLE IF EXISTS %I", role)
     finally:
         await conn.close()
 
@@ -240,7 +251,7 @@ async def _fresh_database() -> tuple[str, str]:
     name = f"ceg_packet_store_{uuid.uuid4().hex[:12]}"
     admin = await asyncpg.connect(_ADMIN_DSN)
     try:
-        await admin.execute(f'CREATE DATABASE "{name}"')
+        await _execute_quoted(admin, "CREATE DATABASE %I", name)
     finally:
         await admin.close()
     return name, _with_database(_ADMIN_DSN, name)
@@ -250,7 +261,7 @@ async def _drop_database(name: str) -> None:
     assert _ADMIN_DSN is not None
     admin = await asyncpg.connect(_ADMIN_DSN)
     try:
-        await admin.execute(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+        await _execute_quoted(admin, "DROP DATABASE IF EXISTS %I WITH (FORCE)", name)
     finally:
         await admin.close()
 

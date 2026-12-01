@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import base64
 import json
+import secrets
 from typing import Any
 
 import pytest
@@ -49,7 +50,7 @@ pytestmark = pytest.mark.unit
 
 # ── Test fixtures ────────────────────────────────────────────
 
-TEST_API_KEY = "test-key-abc123-secure-token-xyz789"
+TEST_API_KEY = secrets.token_hex(24)
 
 
 def _build_test_app(api_key: str = TEST_API_KEY) -> FastAPI:
@@ -398,7 +399,7 @@ async def test_legacy_auth_flag_off_restores_unauthenticated_factory(monkeypatch
 def test_legacy_factory_refuses_prod(monkeypatch: pytest.MonkeyPatch) -> None:
     """Launching chassis.chassis_app:create_app directly cannot bypass the entrypoint guard."""
     prod = Settings(
-        l9_env="prod", neo4j_password="test-pw", api_secret_key="test-key", require_sdk_chassis_in_prod=True
+        l9_env="prod", neo4j_password=secrets.token_hex(16), api_secret_key="test-key", require_sdk_chassis_in_prod=True
     )
     monkeypatch.setattr("engine.config.settings.settings", prod)
     with pytest.raises(ValueError, match="must be 'sdk'"):
@@ -407,7 +408,10 @@ def test_legacy_factory_refuses_prod(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_legacy_factory_builds_in_prod_when_guard_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     prod = Settings(
-        l9_env="prod", neo4j_password="test-pw", api_secret_key="test-key", require_sdk_chassis_in_prod=False
+        l9_env="prod",
+        neo4j_password=secrets.token_hex(16),
+        api_secret_key="test-key",
+        require_sdk_chassis_in_prod=False,
     )
     monkeypatch.setattr("engine.config.settings.settings", prod)
     assert isinstance(create_app(lifecycle_hook=_EchoHook(), settings=ChassisSettings(cors_origins=[])), FastAPI)

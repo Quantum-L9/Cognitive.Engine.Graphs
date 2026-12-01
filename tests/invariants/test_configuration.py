@@ -137,4 +137,8 @@ class TestWave1Settings:
         from engine.config.settings import Settings
 
         with pytest.raises(ValidationError, match="must be changed from default"):
-            Settings(l9_env="prod", neo4j_password="password", api_secret_key="change-me-in-production")
+            Settings(
+                l9_env="prod",
+                neo4j_password=Settings.model_fields["neo4j_password"].default,
+                api_secret_key="change-me-in-production",
+            )

@@ -142,7 +142,7 @@ def test_safe_writer_refuses_dangling_child_symlink(tmp_path: Path) -> None:
 def test_safe_writer_writes_child_of_nonreadable_directory(tmp_path: Path) -> None:
     drop = tmp_path / "dropbox"
     drop.mkdir()
-    drop.chmod(0o333)
+    drop.chmod(0o300)
     try:
         if os.geteuid() != 0:
             with pytest.raises(PermissionError):
@@ -158,7 +158,7 @@ def test_safe_writer_writes_through_nonreadable_ancestor(tmp_path: Path) -> None
     ancestor.mkdir()
     leaf = ancestor / "nested"
     leaf.mkdir()
-    ancestor.chmod(0o333)
+    ancestor.chmod(0o300)
     try:
         path_policy.write_text_no_follow(leaf, "summary.json", "payload")
         assert (leaf / "summary.json").read_text(encoding="utf-8") == "payload"
