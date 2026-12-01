@@ -60,7 +60,7 @@ D31/D32 acceptance, tests first:
 
 Not in this lane (D29): delivery ordering across processes is lane l-obl-order (../lanes/l-obl-order.md).
 
-Questions raised by review of PR #623: R1 → D31, R2 → D29 (l-obl-order), R3 → D28, R4 → D32. Open: R5 (review of PR #625), whether the revision-dependent `provenance` string is part of the canonical key input (../OPEN_QUESTIONS.md).
+Questions raised by review of PR #623: R1 → D31, R2 → D29 (l-obl-order), R3 → D28, R4 → D32. R5 (review of PR #625) closed by #622: the evidence revision is dropped from `provenance` and from the key input with the flag on (../OPEN_QUESTIONS.md).
 
 ## Dependencies
 None beyond main (#599 merged). Shares settings.py/FEATURE_GATES.md with #600 and l-l10-capture: merge serialized.
@@ -69,4 +69,4 @@ None beyond main (#599 merged). Shares settings.py/FEATURE_GATES.md with #600 an
 Squash by master on a ready line naming this spec.
 
 ## PR & status
-PR #622 (open), head f32e00d73b9479cf376645b8afffc3d3af782159; Q1/Q2 answered by master as D24/D25 (remediation to the amended conditions and acceptance (a)–(d) in progress); audit pending (auditor session_013kCcgPggaaDBr5K8B1yYgF).
+PR #622 MERGED as main 4b010654a9c1ad6763853bc2bc4a100cf91ed3fe. Deploy note in ../deploy-checklist-two-writer.md ("Obligation key (#622)").

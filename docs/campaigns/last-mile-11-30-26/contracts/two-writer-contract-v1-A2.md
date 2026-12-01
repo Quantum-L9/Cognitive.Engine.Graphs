@@ -22,3 +22,7 @@ Semantics of the value: producer-defined, uncalibrated; see EIE M-XCONF.
 **Omission:** an enriched row with no extension keys (e.g. EIE graph-only enrichment switched off for that run) leaves previously captured `xenr_*` values and their confidences untouched; omitted = no change; an explicit null never clears a captured value. Captured values are removed only by promotion (D22: copied into the declared property where it is null, then the `xenr_` copy removed).
 
 **Never scored:** captured keys reach no gate, score or traversal until a reviewed pack declares them; pack admission refuses `xenr_` declarations; a contract test asserts compiled gate/scoring/traversal Cypher never contains `xenr_`.
+
+## A4 (clarification of A2 (b), 2026-12-01, M-XCONF-2; not a new wire field)
+
+Whenever an enriched write changes or re-writes X and carries no `X_confidence`, CEG removes the stored confidence (declared: `X_confidence`; captured: `xenr_X_confidence`). A value kept by precedence, or an omitted X, leaves its confidence untouched. No wire change; an explicit clear marker (option B) and documenting the limit (option C) were rejected.
