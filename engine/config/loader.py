@@ -698,31 +698,32 @@ _EXTENSION_READ = re.compile(r"\.\s*`?xenr_|[{,]\s*`?xenr_\w*`?\s*:")
 
 # Fields that name nothing the graph stores: a gate called ``xenr_audit`` reads no property.
 _NON_READING_KEYS = frozenset({"name", "description", "alias", "weightkey"})
+# Spec fields whose text is spliced into Cypher (engine/config/schema.py).
+_CYPHER_FRAGMENT_KEYS = frozenset({"pattern", "condition", "cypheroverride", "strictwhen", "expression"})
 
 
 def _reads_extension(value: Any, prefix: str, key: str = "") -> bool:
     """Whether a dumped gate / scoring dimension / traversal reads a ``prefix`` property.
 
     A read is a property-naming field (a key containing ``prop``, such as
-    ``candidateprop_min`` or ``metadata.outcome_community_property``, or an
-    ``edgepredicates`` key) whose name starts with ``prefix``, or a Cypher
-    fragment (``pattern``, ``condition``, ``expression``, ...) that accesses
-    one (``n.xenr_x``). Names, descriptions and literal operands are not reads.
+    ``candidateprop_min``, an edge predicate's ``property`` or
+    ``metadata.outcome_community_property``) whose name starts with
+    ``prefix``, or a Cypher fragment field (``_CYPHER_FRAGMENT_KEYS``) that
+    accesses one (``n.xenr_x``, ``{xenr_x: ...}``). Names, descriptions and
+    literal operands (``equals``, ``mapping`` values, ...) are not reads: they
+    are bound as parameters or compared as values.
     """
     if key in _NON_READING_KEYS:
         return False
     if isinstance(value, dict):
-        return any(
-            (key == "edgepredicates" and str(name).startswith(prefix)) or _reads_extension(item, prefix, str(name))
-            for name, item in value.items()
-        )
+        return any(_reads_extension(item, prefix, str(name)) for name, item in value.items())
     if isinstance(value, list):
         return any(_reads_extension(item, prefix, key) for item in value)
     if not isinstance(value, str):
         return False
     if "prop" in key and value.startswith(prefix):
         return True
-    return _EXTENSION_READ.search(value) is not None
+    return key in _CYPHER_FRAGMENT_KEYS and _EXTENSION_READ.search(value) is not None
 
 
 def _complete_native_defects(spec: DomainSpec) -> list[str]:

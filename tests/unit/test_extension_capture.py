@@ -446,6 +446,9 @@ def test_admission_refuses_extension_reads_not_extension_names(spec: Any, captur
     # A name or description is not a property read.
     assert admission_defects(gate({"name": "xenr_audit"})) == []
     assert admission_defects(gate({"description": "replaces xenr_grade once declared"})) == []
+    # A literal operand is bound as a parameter, never read as a property.
+    literal = {"edgepredicates": [{"property": "direction", "equals": "v1.xenr_grade"}]}
+    assert not any("reads an" in d for d in admission_defects(gate(literal)))
     # A property-naming field or a Cypher property access is.
     assert any("reads an 'xenr_' property" in d for d in admission_defects(gate({"candidateprop": "xenr_grade"})))
     traversal = _pack_with(
