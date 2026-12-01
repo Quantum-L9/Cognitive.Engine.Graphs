@@ -690,11 +690,12 @@ def _extension_declaration_defects(spec: DomainSpec) -> list[str]:
     return defects
 
 
-# A Cypher read of a captured property: dot access (``n.xenr_x``, ``n.`xenr_x```) or
-# a property-map key (``{xenr_x: 'A'}``, ``{`xenr_x`: 'A'}``). A literal pattern
+# A Cypher read of a captured property: dot access (``n.xenr_x``, ``n.`xenr_x```),
+# bracket access (``n['xenr_x']``, ``properties(n)["xenr_x"]``) or a property-map
+# key (``{xenr_x: 'A'}``, ``{`xenr_x`: 'A'}``). A literal pattern
 # (EXTENSION_PREFIX is ``xenr_``; tests/unit/test_extension_capture.py pins it)
 # with no nested quantifier, so its cost is linear in the fragment.
-_EXTENSION_READ = re.compile(r"\.\s*`?xenr_|[{,]\s*`?xenr_\w*`?\s*:")
+_EXTENSION_READ = re.compile(r"\.\s*`?xenr_|\[\s*['\"]\s*xenr_|[{,]\s*`?xenr_\w*`?\s*:")
 
 # Fields that name nothing the graph stores: a gate called ``xenr_audit`` reads no property.
 _NON_READING_KEYS = frozenset({"name", "description", "alias", "weightkey"})

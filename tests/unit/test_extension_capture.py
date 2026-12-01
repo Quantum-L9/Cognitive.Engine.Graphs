@@ -473,6 +473,31 @@ def test_the_extension_read_pattern_names_the_capture_prefix() -> None:
     assert EXTENSION_PREFIX in _EXTENSION_READ.pattern
 
 
+@pytest.mark.parametrize(
+    "fragment",
+    [
+        "n.xenr_g",
+        "n.`xenr_g`",
+        "n['xenr_g']",
+        'properties(n)["xenr_g"]',
+        "n[ 'xenr_g' ]",
+        "{xenr_g: 1}",
+        "{a: 1, `xenr_g`: 2}",
+    ],
+)
+def test_every_cypher_property_access_form_is_an_extension_read(fragment: str) -> None:
+    from engine.config.loader import _EXTENSION_READ
+
+    assert _EXTENSION_READ.search(fragment) is not None
+
+
+@pytest.mark.parametrize("fragment", ["n.grade", "n['grade']", "'xenr_g'", "xenr_audit", "{grade: 'xenr_g'}"])
+def test_a_non_read_mention_is_not_an_extension_read(fragment: str) -> None:
+    from engine.config.loader import _EXTENSION_READ
+
+    assert _EXTENSION_READ.search(fragment) is None
+
+
 def test_a_maximum_length_governed_name_compiles_on_match_set(spec: Any) -> None:
     """UNWINDMATCHSET with ``fieldsupdated``: a 64-character governed name's ``_provenance`` key (75) is valid."""
     from engine.sync.generator import SyncGenerator
