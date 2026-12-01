@@ -63,7 +63,7 @@ The same table goes into docs/FEATURE_GATES.md in the fix PR.
 | off | on | — | Invalid: startup refused (settings.py:27-35, :1265-1273). |
 
 ## Exclusive write paths
-Witness: a new test file (e.g. tests/unit/test_line_provenance_cross_writer_delete.py, and/or tests/integration/ for real Neo4j). Option A: engine/sync/row_contract.py (`provenance_defects` only), a new unit test file, docs/FEATURE_GATES.md (the configuration table). Option C: engine/config/settings.py (the validator only) or, if domains load later, the boot-time load site after a CTO-QUESTION (engine/boot.py is Ask-First), a new unit test file, tests/integration/test_inference_resync_identity.py (the settings fixture only, assertions unchanged), docs/FEATURE_GATES.md (the configuration table).
+Witness: a new test file (e.g. tests/unit/test_line_provenance_cross_writer_delete.py, and/or tests/integration/ for real Neo4j). Option A: engine/sync/row_contract.py (`provenance_defects` only), a new unit test file, docs/FEATURE_GATES.md (the configuration table). Option C (D37): engine/config/settings.py (the pure helper only), engine/boot.py (the call beside the init_schema loop only, approved by D37), tests/unit/test_line_provenance_boot_check.py (new), tests/integration/test_inference_resync_identity.py (fixture lines only, assertions unchanged), docs/FEATURE_GATES.md (the configuration table).
 
 ## Acceptance
 - The witness test states its answer to both FACT questions and the delete clause's file:line.
@@ -79,11 +79,17 @@ Witness: a new test file (e.g. tests/unit/test_line_provenance_cross_writer_dele
 2. engine/config/loader.py admission (`admission_defects` / `withholding_reason`): withhold such a pack instead of failing startup (does not match "startup fails").
 The settings validator part (settings.py beside :27-35 / :1265-1273) is still added as a pure helper the boot check calls, so the rule lives in one place.
 
+## Finding while building C (2026-12-01, open CTO-QUESTION)
+Read at main e79b1aaf, confirmed by test:
+1. In the half-configuration the loader already withholds a pack that declares `line_provenance`: `validate_native_bytes` → `withholding_reason` → `admission_defects` → `_sync_shape_defects` reaches `provenance_defects` (engine/config/loader.py:298-315, :629-645), so `list_domains` omits it (logged at INFO, engine/config/loader.py:1237-1258) and `load_domain` raises `DomainNotFoundError`. Sync refuses it too (row_contract.py:227). So the cross-writer delete the witness proved in Cypher is not reachable through admission: the configuration is refused quietly today, not served. The witness tests reach it only by bypassing admission.
+2. Consequence for D37 (1): a boot check that reads domains through the admitted loader API never sees a withheld pack, so it cannot refuse the half-configuration. Seeing the declaration needs a read of the pack before admission, which the loader does not expose publicly (engine/config/loader.py is outside this lane's paths).
+3. Consequence for D37 (4): with `sync_writer_scoped_line_delete_enabled` on in their fixture, the 5 resync-identity tests refuse every row `writer_node_unmapped` (their rows carry no `line_provenance` and no verified writer node; observed `synced_count: 0`). Passing that way needs more than the settings fixture: rows with `line_provenance`, a writer map and the packet-aware call. Removing `line_provenance` from Facility inside the test's own `_spec()` (which already edits the pack) leaves precedence-only with no marker, a valid configuration: all 5 then pass on neo4j:5.18-enterprise with assertions unchanged (probe, not committed).
+
 ## Dependencies
-CTO answer on the check placement (above). Separately, the Gate seam flag set (point 4 above).
+CTO answer on the two consequences above. Separately, the Gate seam flag set (point 4 under the product question).
 
 ## Merge method
 Squash by master on a ready line naming this spec.
 
 ## PR & status
-Witness done (tests committed on branch agent/claude-code/ceg-591-l-p22-provenance-marker). Option C fix held on the CTO-QUESTION about the check placement (engine/boot.py is Ask-First).
+Witness done (PR #630). D37 approved C in engine/boot.py. Pure helper committed on the #630 branch (not yet called at boot). Boot wiring and the resync fixture held on the CTO-QUESTION under "Finding while building C".
