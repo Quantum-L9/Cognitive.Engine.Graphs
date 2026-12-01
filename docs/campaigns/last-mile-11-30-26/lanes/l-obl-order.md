@@ -11,7 +11,7 @@ status: active
 # Lane spec: l-obl-order
 
 ## Status
-SPECIFIED, awaiting master approval. Starts only after #622 (l-obl-key) merges: they share engine/feedback/graph_inference_trigger.py, engine/config/settings.py and the flag docs.
+APPROVED as specified (D33, master 2026-12-01T17:50Z; spec at 55e9de8e). Tracking issue #624. Dispatch after #622 (l-obl-key) merges: they share engine/feedback/graph_inference_trigger.py, engine/config/settings.py and the flag docs.
 
 ## Objective
 Per-obligation delivery ordering that holds across processes. Production is one container running 4 uvicorn workers (docker-compose.prod.yml:22, Dockerfile.prod:52,:67, per the D29 master ruling), so ordering inside one process does not close the gap. The arbiter is the stored obligation record, not process memory.
@@ -38,7 +38,7 @@ Rules:
 1. A sender may send sequence n only when n is the current `emit_seq`, `pending_key` still equals its key, and no earlier claim is unsettled (`coalesce(claimed_seq, 0) = coalesce(settled_seq, 0)`). An earlier sequence that was never claimed was never on the wire and is simply superseded; it is not waited for (otherwise a superseded unsent sequence would block forever).
 2. The claim is a conditional update in its own write-locked statement, made before `emit_graph_inference_result`. Zero rows returned = do not send; the obligation stays pending and the delivery reports `deferred`.
 3. `record_delivery` settles the claim in the same statement that records the disposition (`settled_seq = claimed_seq`, guarded by `claimed_seq = $seq` and `pending_key = $pending_key`). After it settles, if `emit_seq > settled_seq`, the newest pending obligation is scheduled (through the existing `schedule_deliveries` bound).
-4. A claim older than a lease (`claimed_at` before now minus a configured TTL) may be taken over: the stale claim is settled as `claim_expired` and the newer sequence claimed, in one conditional statement. A sender that crashed after sending may have put that send on the wire; see "does NOT guarantee".
+4. A claim older than a lease (`claimed_at` before now minus the lease TTL) may be taken over: the stale claim is settled as `claim_expired` and the newer sequence claimed, in one conditional statement. Lease TTL (D30) = delivery timeout + margin. The delivery timeout today is not a setting: it is `DEFAULT_INFERENCE_TIMEOUT_MS = 10_000` in engine/gate_egress.py:56, the default `timeout_ms` of `emit_graph_inference_result`; the builder derives the lease from that value plus a stated margin (proposed 20 s, lease 30 s) and records the number in the PR. A takeover keeps the same wire idempotency key (D30, no rotation). EIE deduplicates a duplicate by that key for seven days. Gate's cache is per process and not durable, so Gate does not deduplicate a duplicate after a restart or when another worker handles the takeover.
 
 Cypher shapes (parameterized, through `GraphDriver.execute_query`, labels via `sanitize_label` as `_pattern` already does):
 
@@ -66,7 +66,7 @@ WHERE o.pending_key = $pending_key AND ($seq IS NULL OR o.claimed_seq = $seq)
 SET ..., o.settled_seq = CASE WHEN $seq IS NULL THEN o.settled_seq ELSE $seq END
 ```
 
-`PendingDelivery` carries `seq` (read with the obligation). Flag: new `graph_inference_delivery_ordering_enabled` in engine/config/settings.py; off = today's statements byte for byte (no `emit_seq`, no claim). Default: open question O1.
+`PendingDelivery` carries `seq` (read with the obligation). Flag: new `graph_inference_delivery_ordering_enabled` in engine/config/settings.py; off = today's statements byte for byte (no `emit_seq`, no claim). Default (D33): ON in the lane PR only if the multi-process test reproduces the defect with the flag off and proves ordered, non-overlapping sends with it on, on the PR head, and the auditor confirms both halves ran; if the reproduction cannot be made deterministic, ship default OFF and return to the master.
 
 ## Exclusive write paths
 engine/feedback/graph_inference_trigger.py, engine/config/settings.py (the new flag only), docs/FEATURE_GATES.md, .claude/rules/feature-flags.md, tests/unit/test_obligation_delivery_order.py, tests/integration/test_obligation_delivery_order.py, tests/integration/test_obligation_delivery_order_multiprocess.py
@@ -77,20 +77,21 @@ engine/feedback/graph_inference_trigger.py, engine/config/settings.py (the new f
 - Multi-process (at least 2 OS processes against one real Neo4j, a stub emitter that records arrival order): on main the test reproduces an older send landing after a newer one for the same obligation; with the flag on, sends for one obligation arrive in `emit_seq` order and never overlap.
 - Flag off: existing graph-inference unit and integration tests unchanged.
 
-## Does NOT guarantee
-- Network reordering between CEG and Gate after a send leaves CEG, including a send already on the wire from a sender whose claim expired.
+## Does NOT guarantee (also stated in the PR body, D33)
+- Crash after send: a sender that crashed after its send left CEG, before its disposition was recorded, may have that send arrive after a newer one sent under a takeover (the same key is kept, D30, so receivers deduplicate a duplicate of the same content).
+- A paused sender: a sender that claimed a sequence and then stalled (event-loop stall, GC pause, slow I/O) past the lease, before sending, can still send after a takeover has sent a newer sequence. The lease alone cannot revoke its permission; there is no fencing at the receiver (that would be option B). The lease must exceed the longest expected pause, and the acceptance tests cover the crash and pause cases only as these stated limits, not as ordered.
+- Network reordering between CEG and Gate after a send leaves CEG.
 - Receiver-side ordering at Gate or EIE (option B, a wire change, next campaign).
 - Ordering across different obligations.
 
-## Open questions (also in ../OPEN_QUESTIONS.md)
-- O1: flag default. Off until proven, or on by M11 (interop on by default)?
-- O2: lease TTL value and whether a takeover after a possible send should rotate the wire key.
+## Open questions
+O1 answered by D33, O2 by D30. Open (CTO, ../OPEN_QUESTIONS.md): confirm the narrowed guarantee for a paused sender past the lease (stated under "Does NOT guarantee"), or require fencing. The approval (D33) predates this limit.
 
 ## Dependencies
-After #622 merges (shared files). Master approval before dispatch. Tracking issue: number pending (opened by A1; the CTO will send it).
+After #622 merges (shared files). Approved by the master (D33). Tracking issue #624.
 
 ## Merge method
 Squash by master on a ready line naming this spec.
 
 ## PR & status
-Specified; not dispatched.
+Approved; not dispatched (after #622 merges).
