@@ -24,6 +24,26 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEFAULT_SECRETS = frozenset({"password", "change-me-in-production"})
 
+# L5: flags sync_writer_scoped_line_delete_enabled needs on (FROZEN two-writer contract v1).
+WRITER_SCOPED_LINE_DELETE_REQUIRES = (
+    "sync_provenance_precedence_enabled",
+    "sync_declared_projection_enabled",
+    "buyer_line_identity_enabled",
+    # A1: the writer node is read from the SDK-verified ingress packet, which only
+    # the packet-aware handler wrapper receives (chassis/handler_registration.py).
+    "ingress_packet_audit_enabled",
+)
+
+
+# A1: the line_provenance values a writer node may be mapped to.
+WRITER_PROVENANCE_VALUES = frozenset({"observed", "enriched"})
+
+
+def writer_scoped_line_delete_missing(config: object) -> list[str]:
+    """The prerequisite flags of the two-writer line contract that ``config`` has off."""
+    return [name for name in WRITER_SCOPED_LINE_DELETE_REQUIRES if not getattr(config, name)]
+
+
 # Under pytest, ignore a developer's local .env so test suites stay hermetic
 # and reflect code-level defaults (or explicit monkeypatch/patch overrides)
 # rather than whatever opt-in flags the operator activated for local dev.
@@ -445,6 +465,24 @@ class Settings(BaseSettings):
     # refuses a malformed companion. Requires sync_declared_projection_enabled.
     # Off: last write wins, as before. Ships off; the rail enables it per run.
     sync_provenance_precedence_enabled: bool = False
+    # Two-writer buyer lines (L5, FROZEN two-writer contract v1, operator D14).
+    # On: a node sync target that declares line_provenance: enum[observed|enriched]
+    # names its writer per row (system of record observed, enrichment writer enriched). The stale-line delete
+    # removes only keyed lines of the row's own provenance (legacy unlabelled lines
+    # count as observed), each writer has its own version (sync_version_observed /
+    # sync_version_enriched), enriched may fill a null value on an observed line,
+    # admission refuses a malformed row alone, and the ack carries
+    # l9.ceg.sync-ack/v1 rows and line counts. Requires
+    # sync_provenance_precedence_enabled, sync_declared_projection_enabled and
+    # buyer_line_identity_enabled (refuses to start otherwise). Off: today's Cypher.
+    sync_writer_scoped_line_delete_enabled: bool = False
+    # A1 writer attestation (FROZEN two-writer contract v1 addendum, Gate DG2 = C):
+    # the verified packet's provenance.original_source_node -> the only
+    # line_provenance that node may declare. Deployment identity, not domain pack:
+    # empty in code, set by the deployment (env SYNC_WRITER_NODE_PROVENANCE, JSON).
+    # An unmapped node refuses every row (writer_node_unmapped), so an unset map
+    # fails closed. Enforced only with the flag above.
+    sync_writer_node_provenance: dict[str, str] = Field(default_factory=dict)
     # Null and non-finite match scores stay ineligible. Off restores the previous
     # wire, where a missing score was sent as 0.0 and could be ranked.
     null_score_ineligible_enabled: bool = True
@@ -1185,6 +1223,29 @@ class Settings(BaseSettings):
         if self.compliance_audit_soft_sink and self.compliance_buffer_max < 1:
             msg = f"compliance_buffer_max must be >= 1 when compliance_audit_soft_sink is on (got {self.compliance_buffer_max})"
             raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _validate_writer_node_provenance(self) -> "Settings":
+        """A1: every writer node maps to observed or enriched."""
+        invalid = sorted(
+            node
+            for node, provenance in self.sync_writer_node_provenance.items()
+            if provenance not in WRITER_PROVENANCE_VALUES or not node.strip() or node != node.strip()
+        )
+        if invalid:
+            msg = f"sync_writer_node_provenance maps {invalid} outside {sorted(WRITER_PROVENANCE_VALUES)}"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _validate_writer_scoped_line_delete(self) -> "Settings":
+        """L5: the two-writer line contract needs precedence, declared projection and line identity."""
+        if self.sync_writer_scoped_line_delete_enabled:
+            missing = writer_scoped_line_delete_missing(self)
+            if missing:
+                msg = f"sync_writer_scoped_line_delete_enabled requires {', '.join(missing)}"
+                raise ValueError(msg)
         return self
 
     @property

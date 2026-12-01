@@ -3023,6 +3023,117 @@ Undeclared: today's statement. Tests: `tests/unit/test_sync_version_guard.py`,
 Tests: `tests/unit/test_sync_provenance.py`,
 `tests/integration/test_sync_provenance_precedence.py`.
 
+### Two writers on buyer lines (L5, 2026-11-30)
+
+`sync_writer_scoped_line_delete_enabled` (env
+`SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED`, default `False`; operator D14,
+FROZEN two-writer contract v1). Requires `sync_provenance_precedence_enabled`,
+`sync_declared_projection_enabled`, `buyer_line_identity_enabled` and
+`ingress_packet_audit_enabled`; settings refuse to start otherwise, and the
+generator refuses at runtime.
+
+Applies to a node sync target that declares the writer marker
+`line_provenance: enum[observed|enriched]` (a row property, never a companion
+and never stored on the node). The system of record sends `observed` with an
+`observed` companion for every governed value it sends; the enrichment writer
+sends `enriched`. Each line item carries `line_id` and a `provenance` equal to
+the row's `line_provenance`. On, per row:
+
+* **List semantics.** An omitted or null line list touches no line; `[]`
+  removes every keyed line of the row's provenance; a list upserts its items
+  and removes the row's own keyed lines it does not name. Legacy unlabelled
+  keyed lines count as `observed` (D10). Unkeyed links are never removed.
+* **Values.** Enriched never overwrites a non-null value on an observed line or
+  under an observed companion; it fills a null one, and the line stays
+  `observed` (F-L5-1). A line the MERGE creates is stamped with its incoming
+  provenance.
+* **Versions.** The stale-write guard compares `sync_version` with the
+  writer's own stored version, `sync_version_observed` or
+  `sync_version_enriched` (F-L5-2, D11); the shared `sync_version` is left as
+  stored. On the first write under the flag an absent `sync_version_observed`
+  is seeded from the legacy shared `sync_version` (the previous single writer
+  was the system of record); `sync_version_enriched` starts absent (never
+  stale) (master decision A1.1 (3)). Rows apply in batch position: two rows
+  for one node id in a batch are two sequential writes, the later judged
+  against what the earlier stored.
+* **Admission.** A malformed row is refused whole (nothing written) and the
+  other rows proceed: `line_provenance_absent`, `line_provenance_invalid`,
+  `line_provenance_mismatch`, `item_provenance_absent`, `line_id_absent`,
+  `node_provenance_not_observed` (and the A1 reasons below). An enriched row
+  that sends any `X_provenance: observed` is refused `line_provenance_mismatch`:
+  only the system of record asserts an observed value (master decision A1.1
+  (2)). Admission runs before the D-13 ref-namespace check, which then sees
+  only admitted rows. A non-`UNWINDMERGE` endpoint declaring the marker is an
+  admission defect, and so is a marked target that declares no int
+  `sync_version`.
+* **Writer attestation (A1, Gate DG2 = C).** Gate keeps the payload opaque and
+  attests the caller only through the re-signed packet's
+  `provenance.original_source_node`. The chassis binds that node from the
+  SDK-verified ingress packet (`chassis/handler_registration.py`) into the
+  engine accessor `engine/sync/writer_context.py`; the admission checks every
+  row's `line_provenance` against `sync_writer_node_provenance` (env
+  `SYNC_WRITER_NODE_PROVENANCE`, JSON; empty in code: it is deployment identity,
+  never domain vocabulary (ADR-112), so an unset map fails closed; values other
+  than observed/enriched, or a key with surrounding whitespace, refuse
+  start-up). A mapped node declaring
+  the other value: `line_provenance_not_permitted_for_node`. No verified node,
+  or one absent from the map: every row `writer_node_unmapped`, nothing written.
+* **Ack.** The sync result keeps `status`, `entity_type`, `synced_count`,
+  `stale_count` and `rejected_count`, and adds `ack_schema:
+  l9.ceg.sync-ack/v1`, `rows` (refused, then `stale` with
+  `stale_sync_version` and both versions; at most 100), `rows_truncated` and
+  `lines` (`upserted`, `removed_stale`, `retained_foreign`, `retained_legacy`,
+  `unkeyed_skipped`).
+
+Off: today's Cypher, byte for byte. That restores today's statements, not the
+state they expect, so turning the flag off after writers have used it is **not
+a safe in-place rollback**: the shared `sync_version` stopped advancing (the
+legacy guard reads it), and today's delete removes every keyed line absent from
+a list, including the other writer's. Supported procedure, in order:
+
+1. Pause both writers, and do not start step 2 until every writer-scoped
+   write already accepted has committed or failed.
+2. While both stay paused, lift the shared watermark to the observed one on
+   every node the flag wrote: `sync_version` to the greater of `sync_version`
+   and `sync_version_observed` (never `sync_version_enriched`). The legacy guard
+   reads only the shared value, which stopped advancing under the flag; without
+   this a delayed observed snapshot the flag would refuse passes the legacy
+   guard and replaces newer lines. A fresh observed version above it still
+   passes.
+3. Stop every producer sending `line_provenance`, and publish a
+   legacy-compatible pack that no longer declares the `line_provenance` marker.
+   Keep sending item-level `provenance: observed` from the system of record
+   while `sync_provenance_precedence_enabled` stays on: legacy precedence still
+   reads it, and an unlabelled update counts as enriched and cannot overwrite
+   an observed line value. With the flag off a pack declaring the marker is
+   refused at admission (`provenance_defects`), so turning the flag off first
+   would withhold the pack.
+4. Keep the enrichment writer paused for good: today's delete removes every
+   keyed line absent from an observed list, so its lines would be deleted by
+   the next observed list.
+5. Turn the flag off and resume the system of record.
+
+Re-enabling after writes made with the flag off is **not supported as is**:
+the per-writer watermarks do not reset. `sync_version_observed` keeps its value
+from before the rollback while the legacy writes advanced only the shared
+`sync_version`, and the first-activation seed applies only while
+`sync_version_observed` is absent; `sync_version_enriched` likewise keeps its
+old value. Before re-enabling, reconcile both on every affected node against
+the writers' authoritative sequences (at least `sync_version_observed` set to
+the shared `sync_version` the legacy writes reached, and
+`sync_version_enriched` to the enrichment writer's last applied sequence or
+removed), with both writers paused.
+Activation: the observed watermark is the stored `sync_version_observed`, else
+the legacy shared `sync_version`, so a delayed pre-activation observed snapshot
+is stale; the enriched writer starts with no version. Set
+`SYNC_WRITER_NODE_PROVENANCE` before turning the flag on.
+`sync_writer_scoped_line_delete_enabled` also requires
+`ingress_packet_audit_enabled`: the writer node is read from the verified
+ingress packet only the packet-aware wrapper receives. Tests (land
+in the stacked PRs on this one: #606 for the unit suite, #607 for the
+witnesses): `tests/unit/test_sync_writer_scoped_delete.py`,
+`tests/integration/test_two_writer_lines.py` (W1-W6, W5 concurrent).
+
 ## 39a. Confidence flag is always a list (SCR-13 / L10, 2026-11-27)
 
 `confidence_flag_list_enabled` (env `CONFIDENCE_FLAG_LIST_ENABLED`, default
