@@ -48,7 +48,7 @@ D26/D27 acceptance:
 - (f) Flag off keeps today's same_findings behaviour (#599) unchanged.
 - (g) D26: the two out-of-lane tests assert the default-on form; the flag-off form stays covered by test_flag_off_sends_todays_bytes_under_todays_key.
 
-Open (for master, ../OPEN_QUESTIONS.md): R1, key when an unconfirmed A returns after an unsent pending B; R2, ordering of an in-flight send against a newer pending key; R3, D27 outstanding-emission test by digest equality cannot tell a staged unsent revert from a delivered one. Not designed around here.
+Open (for master, ../OPEN_QUESTIONS.md): R1, key when an unconfirmed A returns after an unsent pending B; R2, ordering of an in-flight send against a newer pending key; R3, D27 outstanding-emission test by digest equality cannot tell a staged unsent revert from a delivered one; R4, whether the D25 one-time deploy re-key applies to an identical resend of a still-pending obligation. Not designed around here.
 
 ## Dependencies
 None beyond main (#599 merged). Shares settings.py/FEATURE_GATES.md with #600 and l-l10-capture: merge serialized.
