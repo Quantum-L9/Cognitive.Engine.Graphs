@@ -10,7 +10,7 @@ status: active
 
 # Deploy checklist: two-writer contract live on a PlasticOS production CEG
 
-**Status: the whole two-writer go-live is operator decision M9, PENDING.** The operator decides on this list; CEG does not decide option B (both flags on by default). Verified against CEG main e79b1aaf, engine/config/settings.py.
+**Status: M9 answered DEPLOY (operator 2026-12-01 via master, ../DECISIONS.md).** CEG engine defaults stay off; the production deployment sets the values below. M9 authorises no deploy or configuration change by CEG: that remains the operator's own action. Option B (both flags on by default) is not taken. Verified against CEG main e79b1aaf, engine/config/settings.py.
 
 Environment variables are the settings field names upper-cased with no prefix (`Settings.model_config` sets no `env_prefix`, engine/config/settings.py:59-64; the class docstring's "prefixed L9_" does not apply to these fields). Every startup refusal below is a pydantic `ValidationError` raised by a `Settings` model validator, so CEG does not start.
 
@@ -57,3 +57,24 @@ The Gate seam (40/40) and docker (22/22) rails run with none of the variables ab
 Merged as main 4b010654 (l-obl-key, D24-D32). `graph_inference_content_key_enabled` defaults ON (D25); nothing to set.
 - The outbound finding `provenance` string changes from `ceg:graph:<label>:<id>@<evidence_revision[:16]>/rules@<rule_revision[:16]>` to `ceg:graph:<label>:<id>/rules@<rule_revision[:16]>` (engine/feedback/graph_inference_trigger.py `_evaluation_row`, :564-568). The master found no parser of it in EIE `app/`, Gate or Gate_SDK, so this is a display and audit change only.
 - Deploy note (D25 + D32): the first emission per obligation after deploy re-keys once. The one-time re-key applies only to new emissions (changed content, or no stored pending key); an identical resend of a pre-deploy pending or unconfirmed obligation keeps its stored key.
+
+## Local enrich writer
+`ENRICH_LOCAL_WRITER_ENABLED` must stay false until lane l-enrich-guard merges: before that, handle_enrich would accept generated `<X>_confidence` and `xenr_*` names outside the two-writer contract. Default `false` (engine/config/settings.py `enrich_local_writer_enabled`).
+
+## What the operator sets, in order
+Each step is one environment variable on the CEG service. Names are the settings fields upper-cased with no prefix. "Refused at startup" means CEG does not start and logs the quoted text.
+
+1. `L9_GATE_SIGNING_KEY_IDS` = the key ids Gate signs with (staging/prod). Wrong: unset in staging/prod refuses startup: `L9_GATE_SIGNING_KEY_IDS is required in staging/prod (GATE-KEY-01): …` (chassis/node_app.py).
+2. Leave at their default `true`: `SYNC_DECLARED_PROJECTION_ENABLED`, `BUYER_LINE_IDENTITY_ENABLED`, `INGRESS_PACKET_AUDIT_ENABLED`. Wrong: any of them `false` together with step 4 refuses startup: `sync_writer_scoped_line_delete_enabled requires <names of the ones that are off>`.
+3. `SYNC_WRITER_NODE_PROVENANCE` = `{"odoo-plasticos-sync":"observed","enrichment-engine":"enriched"}` (exact JSON). Wrong:
+   - a value other than `observed`/`enriched`, or a blank or padded node id, refuses startup: `sync_writer_node_provenance maps [<nodes>] outside ['enriched', 'observed']`;
+   - unset, empty, or a sync-sending Gate node missing from it: CEG starts, and every row from that node is refused at sync with reason `writer_node_unmapped`.
+4. `SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED` = `true`. Wrong: `true` while step 5 is `false` refuses startup: `sync_writer_scoped_line_delete_enabled requires sync_provenance_precedence_enabled`.
+5. `SYNC_PROVENANCE_PRECEDENCE_ENABLED` = `true`. Wrong: `true` while step 4 is `false`:
+   - a plain domain pack declaring `line_provenance` is withheld by the loader (not served, logged "not admitted") and any sync to it is refused `Sync refused, nothing written: … provenance companion of no storable property declared beside it`;
+   - once #630 merges, if such a pack is served anyway (`UNVALIDATED_DOMAIN_PACKS_ENABLED=true`), startup is refused (`LineProvenanceConfigurationError`): `sync_provenance_precedence_enabled is on but sync_writer_scoped_line_delete_enabled is off, and domain(s) <ids> declare 'line_provenance': the legacy stale-line delete would remove lines across writers. Turn sync_writer_scoped_line_delete_enabled on (two-writer contract) or sync_provenance_precedence_enabled off.`
+6. `SYNC_ENRICHED_EXTENSION_CAPTURE_ENABLED` = `true`. Wrong: `true` while step 4 is `false` refuses startup: `sync_enriched_extension_capture_enabled requires sync_writer_scoped_line_delete_enabled`.
+7. Leave `SYNC_EXTENSION_PROMOTION_ENABLED` at its default `true` (D22), `ENRICH_LOCAL_WRITER_ENABLED` at `false` (see "Local enrich writer"), and `UNVALIDATED_DOMAIN_PACKS_ENABLED` at `false`.
+8. `GRAPH_INFERENCE_DELIVERY_ORDERING_ENABLED`: lane l-obl-order is not merged yet; its default is decided per D33 in that PR. This step is completed when it merges.
+
+Steps 3-6 are one change: set them together, then start CEG once.
