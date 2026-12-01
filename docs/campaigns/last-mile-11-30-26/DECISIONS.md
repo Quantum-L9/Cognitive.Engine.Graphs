@@ -79,3 +79,12 @@ Superseded: D3 by D6. D9's "batch-level" wording superseded by master decision 2
 - M8 (~23:45Z–00:32Z) viability rule: operator tiers 12,000 lbs→200 mi; 20,000→300; 40,000→full score to 300, hard limit 500; weight-only keys; tunable from CRM by System Admin only; query.viability v2 shape stands; CEG lane on hold until GO.
 - M9 (~23:51Z) L-GATE-CFG held pending explicit operator approval (protected deploy files).
 - M10 (2026-12-01 ~00:44Z) operator ruling: campaign pack published in-repo; no lane without its spec here.
+
+## L10 decisions (operator 2026-12-01 via master; L10 GO for the CEG capture lane after #604)
+
+- D18 L10 storage = prefixed `xenr_<name>` on the same node/edge.
+- D19 additive ack v1.1 with `extension_property_rejected`.
+- D20 admin `extensions_report` read subaction now.
+- D21 bounds 32 keys/row, 4 KiB/value, `^[a-z][a-z0-9_]{0,63}$`, scalars or lists of scalars.
+- D22 automatic flag-gated promotion when a reviewed pack declares the key, captured values keep the enriched label.
+- M11: operator requirement "EIE and CEG interoperability must be on by default" (see interop-default-on-2026-12-01.md).
