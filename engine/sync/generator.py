@@ -238,11 +238,21 @@ def _item_confidence_items(incoming: str, stored: str, names: frozenset[str]) ->
     return items
 
 
-def _promotion_clauses(variable: str, names: frozenset[str], governed: frozenset[str], indent: str = "") -> list[str]:
+def _promotion_clauses(
+    variable: str,
+    names: frozenset[str],
+    governed: frozenset[str],
+    indent: str = "",
+    declared: frozenset[str] = frozenset(),
+) -> list[str]:
     """L10 D22: copy a captured ``xenr_<p>`` into the declared ``p`` where it is null, then drop the copy.
 
-    The confidence (and, for a governed node value, the ``enriched`` label)
-    moves with a copied value; a non-null declared value is left as stored.
+    The confidence and the ``enriched`` label move with a copied value (D22:
+    captured values keep the enriched label): ``p_provenance`` is set to
+    ``enriched`` where ``p`` was null. A non-null declared value is left as
+    stored, with its label. When the pack declares its own ``p_provenance``
+    for an ungoverned ``p`` (``declared``), that property keeps its value and
+    the captured ``xenr_<p>_provenance`` is kept as the label instead.
     """
     clauses: list[str] = []
     for name in sorted(names):
@@ -257,21 +267,22 @@ def _promotion_clauses(variable: str, names: frozenset[str], governed: frozenset
                 f"THEN {variable}.{captured_confidence} ELSE {variable}.{confidence} END"
             )
         ]
-        if name in governed:
-            provenance = _key(name, part="provenance")
+        provenance = _key(name, part="provenance")
+        own_label = name not in governed and f"{name}{_KEY_SUFFIX['provenance']}" in declared
+        if not own_label:
             items.append(
                 f"{variable}.{provenance} = CASE WHEN {variable}.{prop} IS NULL "
                 f"THEN $provenance_enriched ELSE {variable}.{provenance} END"
             )
         items.append(f"{variable}.{prop} = coalesce({variable}.{prop}, {variable}.{captured})")
+        removed = [f"{variable}.{captured}", f"{variable}.{captured_confidence}"]
+        if not own_label:
+            removed.insert(1, f"{variable}.{captured_provenance}")
         clauses.extend(
             [
                 f"{indent}FOREACH (promote IN CASE WHEN {variable}.{captured} IS NOT NULL THEN [1] ELSE [] END |",
                 f"{indent}  SET {', '.join(items)}",
-                (
-                    f"{indent}  REMOVE {variable}.{captured}, {variable}.{captured_provenance}, "
-                    f"{variable}.{captured_confidence}"
-                ),
+                f"{indent}  REMOVE {', '.join(removed)}",
                 f"{indent})",
             ]
         )
@@ -611,7 +622,7 @@ class SyncGenerator:
             body.append("SET n += row.ext")
         promoted = contract.confidence_targets if capture and extension_promotion_enabled() else frozenset()
         if promoted:
-            body.extend(_promotion_clauses("n", promoted, governed))
+            body.extend(_promotion_clauses("n", promoted, governed, declared=frozenset(contract.properties)))
         body.extend(self._taxonomy_clauses(spec, contract, governed, promoted))
         keyed: list[tuple[ChildSyncSpec, ChildProjection]] = []
         for child, projection in zip(spec.childsync or [], contract.children, strict=True):
@@ -725,7 +736,13 @@ class SyncGenerator:
             line_extensions.append(f"      SET rel += child_row.{extensions}.rel")
             if extension_promotion_enabled():
                 line_extensions.extend(
-                    _promotion_clauses("rel", projection.confidence_edge, frozenset(), indent="      ")
+                    _promotion_clauses(
+                        "rel",
+                        projection.confidence_edge,
+                        frozenset(),
+                        indent="      ",
+                        declared=frozenset(projection.edge_keys),
+                    )
                 )
             if not projection.static:
                 child_extensions.append(f"    SET c += child_row.{extensions}.node")
