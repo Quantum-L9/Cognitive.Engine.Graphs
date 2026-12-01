@@ -3060,7 +3060,8 @@ the row's `line_provenance`. On, per row:
   only the system of record asserts an observed value (master decision A1.1
   (2)). Admission runs before the D-13 ref-namespace check, which then sees
   only admitted rows. A non-`UNWINDMERGE` endpoint declaring the marker is an
-  admission defect.
+  admission defect, and so is a marked target that declares no int
+  `sync_version`.
 * **Writer attestation (A1, Gate DG2 = C).** Gate keeps the payload opaque and
   attests the caller only through the re-signed packet's
   `provenance.original_source_node`. The chassis binds that node from the
@@ -3087,15 +3088,22 @@ legacy guard reads it), and today's delete removes every keyed line absent from
 a list, including the other writer's. Supported procedure, in order:
 
 1. Pause both writers.
-2. Stop every producer sending `line_provenance` (and item `provenance` that
+2. While both stay paused, lift the shared watermark to the observed one on
+   every node the flag wrote: `sync_version` to the greater of `sync_version`
+   and `sync_version_observed` (never `sync_version_enriched`). The legacy guard
+   reads only the shared value, which stopped advancing under the flag; without
+   this a delayed observed snapshot the flag would refuse passes the legacy
+   guard and replaces newer lines. A fresh observed version above it still
+   passes.
+3. Stop every producer sending `line_provenance` (and item `provenance` that
    only the flag gives meaning to), and publish a legacy-compatible pack that
    no longer declares the `line_provenance` marker: with the flag off a pack
    declaring it is refused at admission (`provenance_defects`), so turning the
    flag off first would withhold the pack.
-3. Keep the enrichment writer paused for good: today's delete removes every
+4. Keep the enrichment writer paused for good: today's delete removes every
    keyed line absent from an observed list, so its lines would be deleted by
    the next observed list.
-4. Turn the flag off and resume the system of record.
+5. Turn the flag off and resume the system of record.
 
 Re-enabling after writes made with the flag off is **not supported as is**:
 the per-writer watermarks do not reset. `sync_version_observed` keeps its value
