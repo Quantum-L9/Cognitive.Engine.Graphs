@@ -30,6 +30,7 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 import pytest
 import yaml
@@ -148,7 +149,7 @@ def test_benchmark_and_evaluation_run_in_measure_mode(measure: dict[str, Any]) -
     assert {"NEO4J_URI", "NEO4J_TEST_PASSWORD"} <= set(bench["env"])
     assert {"NEO4J_TEST_URI", "NEO4J_TEST_PASSWORD"} <= set(evaluate["env"])
     names = _names(measure)
-    # The benchmark needs an empty orbital-logistics database; the evaluation keeps its seed.
+    # Separate services make order irrelevant to correctness; the job keeps bench first.
     assert names.index("Release benchmark (measure mode)") < names.index("Release evaluation (measure mode)")
 
 
@@ -171,10 +172,29 @@ def test_receipts_are_uploaded_as_artifacts(measure: dict[str, Any], step_name: 
     assert names.index(step_name) > names.index("Release evaluation (measure mode)")
 
 
-def test_measure_job_has_its_own_neo4j_service(measure: dict[str, Any], workflow: dict[str, Any]) -> None:
-    neo4j = measure["services"]["neo4j"]
-    assert neo4j == workflow["jobs"]["deep"]["services"]["neo4j"]
-    assert neo4j["image"].startswith("neo4j:5.18-enterprise@sha256:")
+def test_each_runner_has_its_own_neo4j_service(measure: dict[str, Any], workflow: dict[str, Any]) -> None:
+    """Spec Design 1 (D34): one Neo4j service per runner, on separate host ports."""
+    reference = workflow["jobs"]["deep"]["services"]["neo4j"]
+    services = measure["services"]
+    assert set(services) == {"neo4j", "neo4j-bench"}
+    host_port: dict[str, int] = {}
+    for name, service in services.items():
+        # Same digest-pinned image, GDS plugin, throwaway auth and health check as `deep`.
+        assert {k: v for k, v in service.items() if k != "ports"} == {
+            k: v for k, v in reference.items() if k != "ports"
+        }, name
+        [mapping] = service["ports"]
+        host, _, container = str(mapping).partition(":")
+        assert container == "7687", name
+        host_port[name] = int(host)
+    assert host_port == {"neo4j": 7687, "neo4j-bench": 7688}
+
+    bench = _step(measure, "Release benchmark (measure mode)")["env"]
+    evaluate = _step(measure, "Release evaluation (measure mode)")["env"]
+    bench_port = urlparse(bench["NEO4J_URI"]).port
+    eval_port = urlparse(evaluate["NEO4J_TEST_URI"]).port
+    assert (bench_port, eval_port) == (host_port["neo4j-bench"], host_port["neo4j"])
+    assert bench_port != eval_port
 
 
 @pytest.mark.parametrize(
