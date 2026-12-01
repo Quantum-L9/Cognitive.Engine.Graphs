@@ -42,7 +42,8 @@
         "health_assess",
         "health_batch_assess",
         "health_report",
-        "emit_inference_feedback"
+        "emit_inference_feedback",
+        "extensions_report"
       ],
       "description": "Exact subaction branch in handle_admin; local/operator-only, never Gate advertised."
     },
