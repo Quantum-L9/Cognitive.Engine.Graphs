@@ -87,4 +87,5 @@ Superseded: D3 by D6. D9's "batch-level" wording superseded by master decision 2
 - D20 admin `extensions_report` read subaction now.
 - D21 bounds 32 keys/row, 4 KiB/value, `^[a-z][a-z0-9_]{0,63}$`, scalars or lists of scalars.
 - D22 automatic flag-gated promotion when a reviewed pack declares the key, captured values keep the enriched label.
+- D23 graphonly field on PropertySpec (`graphonly: bool = False`; domain-spec declaration, not a wire member; master 2026-12-01 09:4xZ; see lanes/l-l10-capture.md).
 - M11: operator requirement "EIE and CEG interoperability must be on by default" (see interop-default-on-2026-12-01.md, added by PR #609).
