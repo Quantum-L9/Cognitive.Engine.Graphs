@@ -90,7 +90,7 @@ Superseded: D3 by D6. D9's "batch-level" wording superseded by master decision 2
 - D23 graphonly field on PropertySpec (`graphonly: bool = False`; domain-spec declaration, not a wire member; master 2026-12-01 09:4xZ; see lanes/l-l10-capture.md).
 - M11: operator requirement "EIE and CEG interoperability must be on by default" (see interop-default-on-2026-12-01.md, added by PR #609).
 
-## l-obl-key decisions (master 2026-12-01T16:40Z)
+## l-obl-key decisions (master 2026-12-01T16:40Z; D26–D27 CEG CTO 2026-12-01T17:05Z)
 
 ```text
 D24 [2026-12-01T16:42:03Z] l-obl-key #622 Q1: obligation key derivation so a reverted findings set (A->B->A) never reuses an earlier key
@@ -99,4 +99,10 @@ D24 [2026-12-01T16:42:03Z] l-obl-key #622 Q1: obligation key derivation so a rev
 D25 [2026-12-01T16:42:05Z] l-obl-key #622 Q2: graph_inference_content_key_enabled default
   Answer: ON — default True in this PR (spec, M11)
   Note: master CTO ANSWER 2026-12-01T16:40Z; remove off-pinning test and 'awaits a cross-CTO decision' comment; FEATURE_GATES.md and .claude/rules/feature-flags.md state default True and that the first emission per obligation after deploy re-keys once (deploy note in ready line)
+D26 [2026-12-01T16:59:45Z] l-obl-key #622 Q3: D25 default-on breaks two out-of-lane unit tests asserting the flag-off provenance format
+  Answer: A — widen lane paths by tests/unit/test_graph_inference_trigger.py and tests/unit/test_graph_inference_handlers.py; update those assertions to the default-on form (flag-off form stays covered by test_flag_off_sends_todays_bytes_under_todays_key)
+  Note: CEG CTO 2026-12-01T17:05Z; test defect (encodes old default), assertion-only change, no other open lane owns those files
+D27 [2026-12-01T16:59:49Z] l-obl-key #622 Q4: decide() returns same_findings when findings return to the accepted set while a later emission (B) is outstanding unconfirmed/partial, so the revert is never sent (pre-existing since #599)
+  Answer: A — return same_findings only when no later emission is outstanding (pending_findings_digest absent or equal to accepted digest), else emit (new chained key per D24); gated by graph_inference_content_key_enabled
+  Note: CEG CTO 2026-12-01T17:05Z; fix in #622 behind graph_inference_content_key_enabled (default on per D25) so flag off keeps #599 behaviour; tests first incl. flag-off unchanged; master informed, may override
 ```

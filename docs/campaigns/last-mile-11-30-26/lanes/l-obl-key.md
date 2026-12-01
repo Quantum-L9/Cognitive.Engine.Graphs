@@ -32,7 +32,7 @@ Verbatim from the Gate and EIE CTOs, 2026-12-01, relayed by the master:
 - EIE: producer_key = header.idempotency_key or `packet:<packet_id>` (graph_return_channel.py:136-143); intake_key = sha256(producer_key | fact_key), fact_key = sha256(tenant | entity | field | rule | value_digest) (pg_store.py:1637-1648); graph_return_targets unique (tenant_id, intake_key), 7-day expiry; _unchanged_facts drops a fact already accepted with ≥ confidence (pg_store.py:1717-1739). Stable key across an evidence-revision change is safe; caveat: confidence must be part of identity or a confidence increase under a reused key is lost.
 
 ## Exclusive write paths
-engine/feedback/graph_inference_trigger.py, engine/gate_egress.py (only if the key derivation lives there), engine/config/settings.py, docs/FEATURE_GATES.md, .claude/rules/feature-flags.md, tests/unit/test_obligation_key_content.py, tests/integration/test_obligation_key_content.py
+engine/feedback/graph_inference_trigger.py, engine/gate_egress.py (only if the key derivation lives there), engine/config/settings.py, docs/FEATURE_GATES.md, .claude/rules/feature-flags.md, tests/unit/test_obligation_key_content.py, tests/integration/test_obligation_key_content.py, tests/unit/test_graph_inference_trigger.py and tests/unit/test_graph_inference_handlers.py (assertion lines only, D26)
 
 ## Acceptance & required tests
 Unit — identical canonical payload ⇒ identical key across an evidence_revision change; any change in a finding's value, rule, entity, tenant or confidence ⇒ new key; canonicalisation is order-independent (dict key order, finding order defined); flag off ⇒ today's key. Integration (real Neo4j) — resync that bumps evidence_revision with unchanged findings re-sends nothing new under a new key; a confidence-only change produces a new key; concurrent resync round (≥20) yields one key per content. A test proving the key is the packet header idempotency_key.
@@ -43,7 +43,12 @@ D24 acceptance, tests first:
 - (c) ≥20 concurrent resyncs: the read of the previous sent key and the write of the new pending key happen in one transaction; no two keys for the same content.
 - (d) Flag off = today's key, byte for byte.
 
-Open (for master, ../OPEN_QUESTIONS.md): Q3, key when an unconfirmed A returns after an unsent pending B; Q4, ordering of an in-flight send against a newer pending key. Not designed around here.
+D26/D27 acceptance:
+- (e) D27: findings that revert to the accepted set while a later emission is outstanding (unconfirmed or partial) are emitted under a new chained key (D24); same_findings is returned only when no later emission is outstanding (pending_findings_digest absent or equal to the accepted digest).
+- (f) Flag off keeps today's same_findings behaviour (#599) unchanged.
+- (g) D26: the two out-of-lane tests assert the default-on form; the flag-off form stays covered by test_flag_off_sends_todays_bytes_under_todays_key.
+
+Open (for master, ../OPEN_QUESTIONS.md): R1, key when an unconfirmed A returns after an unsent pending B; R2, ordering of an in-flight send against a newer pending key. Not designed around here.
 
 ## Dependencies
 None beyond main (#599 merged). Shares settings.py/FEATURE_GATES.md with #600 and l-l10-capture: merge serialized.
