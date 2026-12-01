@@ -55,13 +55,15 @@ EIE_NODE = "enrichment-engine"
 
 @pytest_asyncio.fixture
 async def two_writer_deps(graph_driver: Any) -> AsyncGenerator[None, None]:
-    """handle_sync over the twowriter pack; wipes its database after the test."""
+    """handle_sync over the twowriter pack; wipes its database before and after the test."""
     from engine.config.loader import DomainPackLoader
     from engine.handlers import init_dependencies
     from engine.state import get_state
     from tests.conftest import _create_database
 
     await _create_database(graph_driver, DOMAIN)
+    # Start empty: an interrupted earlier run can leave nodes behind in this fixed database.
+    await graph_driver.execute_write(cypher="MATCH (n) DETACH DELETE n", parameters={}, database=DOMAIN)
     get_state().reset()
     init_dependencies(graph_driver, DomainPackLoader(config_path=str(PACKS)))
     yield
