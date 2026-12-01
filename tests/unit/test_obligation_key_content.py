@@ -433,6 +433,8 @@ class _DeliveryDriver:
     async def execute_query(self, *, cypher: str, parameters: dict[str, Any], database: str) -> Any:
         if "read_obligations" in cypher:
             return [{"entity_id": ENTITY, "obligation": {"pending_key": self.pending_key}}]
+        if "claim_send" in cypher:  # l-obl-order (D38): the claim is granted
+            return [{"claim_id": parameters["claim_id"]}]
         if "record_delivery" in cypher:
             self.deliveries.append(parameters)
         return []
