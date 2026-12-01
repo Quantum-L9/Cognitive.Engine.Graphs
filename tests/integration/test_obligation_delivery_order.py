@@ -137,11 +137,18 @@ async def test_the_claim_rules(
     assert not await _claim(graph_driver, "o-1", b.pending_key, 2, "w2")  # an earlier claim is unsettled
     assert not await _claim(graph_driver, "o-1", b.pending_key, 1, "w2")  # not the current emit_seq
     assert not await _claim(graph_driver, "o-1", a.pending_key, 2, "w2")  # not the pending key
+    zero_intake = "targets_queued=0 < sent=1"  # the marker retry_pending derives a new wire key from
+    await graph_driver.execute_query(
+        cypher="MATCH (o:CegInferenceObligation {tenant: $tenant, entity_id: $id}) SET o.last_detail = $detail",
+        parameters={"tenant": PLASTICOS, "id": "o-1", "detail": zero_intake},
+        database=PLASTICOS,
+    )
     await _age_claim(graph_driver, "o-1")
     assert await _claim(graph_driver, "o-1", b.pending_key, 2, "w2")  # past the lease: taken over
     [taken] = await _obligations(graph_driver, "o-1")
     assert (taken["claimed_seq"], taken["settled_seq"], taken["claim_owner"]) == (2, 1, "w2")
-    assert taken["last_detail"] == "claim_expired"
+    assert taken["claim_detail"] == "claim_expired"
+    assert taken["last_detail"] == zero_intake  # the disposition is not overwritten by the takeover
     assert taken["pending_key"] == b.pending_key  # D30: the key is kept, no rotation
 
     # An earlier sequence that was never claimed was never on the wire: it is not waited for.

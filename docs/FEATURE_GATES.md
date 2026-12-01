@@ -1155,12 +1155,15 @@ off, B is sent while A is in flight and A lands after it.
   pending (`emit_seq > settled_seq`), it is scheduled through
   `schedule_deliveries`. `retry_pending` goes through the same claim. A claim open
   longer than the lease (`DEFAULT_INFERENCE_TIMEOUT_MS` 10 s + 20 s margin = 30 s)
-  is taken over in the claim statement: it is settled as `claim_expired` and the
+  is taken over in the claim statement (lease clock `datetime.realtime()`, read after
+  the node lock): it is settled, `claim_detail` reads `claim_expired` (the delivery
+  disposition `last_detail`, which carries the zero-intake marker, is left alone), and the
   newer claim is granted under the same wire key (D30, no rotation; EIE
   deduplicates by that key for seven days).
 - **New stored fields** on `CegInferenceObligation` (all optional; absent =
   legacy, claimed as sequence 0; none on the wire): `emit_seq`, `claimed_seq`,
-  `settled_seq`, `claimed_at`, `claim_owner`, `claim_id` and `claim_open`.
+  `settled_seq`, `claimed_at`, `claim_owner`, `claim_id`, `claim_open` and
+  `claim_detail`.
   `claim_open` / `claim_id`, beside the spec's sequence pair, mark a claim as open:
   a retry re-claims a sequence that is already settled, which a comparison of
   `claimed_seq` and `settled_seq` alone could not tell from a settled claim.

@@ -179,8 +179,9 @@ async def test_the_claim_names_the_sequence_read_with_the_obligation_and_its_gua
         "o.pending_key = $pending_key",
         "coalesce(o.emit_seq, 0) = $seq",
         "NOT coalesce(o.claim_open, false)",
-        "o.claimed_at < datetime() - duration({seconds: $lease_seconds})",
-        "'claim_expired'",
+        "o.claimed_at < datetime.realtime() - duration({seconds: $lease_seconds})",  # clock read after the lock
+        "o.claimed_at = datetime.realtime()",
+        "o.claim_detail = CASE WHEN expired THEN 'claim_expired'",
     ):
         assert guard in cypher, guard
     assert driver.tags().index("claim_send") < driver.tags().index("record_delivery")
@@ -370,3 +371,15 @@ async def test_the_watcher_retries_an_open_claim_only_once_its_lease_may_have_ex
     monkeypatch.setattr(trigger.asyncio, "sleep", _no_sleep)
     await trigger._watch_deferred_until_sent(ScriptedDriver(), spec, tenant=TENANT, label=LABEL, entity_id=ENTITY)
     assert script.retried == trigger.watch_max_polls() - trigger.delivery_claim_lease_seconds()
+
+
+@pytest.mark.asyncio
+async def test_a_takeover_leaves_the_delivery_disposition_alone(
+    spec: Any, ordering_on: None, emitted: list[dict[str, Any]]
+) -> None:
+    """CodeRabbit #631: ``last_detail`` carries the zero-intake marker ``retry_pending`` derives the wire key
+    from; a takeover records its expiry in ``claim_detail`` and never writes ``last_detail``."""
+    driver = ScriptedDriver({"read_obligations": _obligation(emit_seq=2), "claim_send": [{"claim_id": "c"}]})
+    await trigger.deliver(driver, spec, tenant=TENANT, label=LABEL, pending=_pending())
+    cypher, _ = driver.one("claim_send")
+    assert "last_detail" not in cypher

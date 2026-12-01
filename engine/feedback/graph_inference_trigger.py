@@ -518,8 +518,12 @@ async def claim_send(
     Granted only while ``seq`` is the current ``emit_seq``, ``pending_key`` is still the obligation's, and no
     claim is open (``claim_open``; a re-claim of an already settled sequence, a retry, opens a new one, which a
     sequence comparison alone could not tell from a settled claim): an earlier sequence that was never claimed
-    was never on the wire, so it is not waited for. A claim older than the lease is taken over in the same statement: it is settled as
-    ``claim_expired`` and the key is kept (D30). The node is write-locked first, so two senders cannot both pass.
+    was never on the wire, so it is not waited for. The obligation must still be to be sent (``pending``,
+    ``blocked``, ``unconfirmed``). A claim older than the lease is taken over in the same statement: it is settled,
+    ``claim_detail`` reads ``claim_expired`` (``last_detail``, the disposition ``retry_pending`` derives the wire
+    key from, is left alone), and the key is kept (D30). The node is write-locked first, so two senders cannot
+    both pass; the lease clock is ``datetime.realtime()``, read after the lock, so a lock wait is not charged
+    to the new claim.
     """
     cypher = (
         "// ceg:inference:claim_send\n"
@@ -532,11 +536,11 @@ async def claim_send(
         "  AND o.status IN ['pending', 'blocked', 'unconfirmed']\n"
         "  AND coalesce(o.emit_seq, 0) = $seq\n"
         "  AND (NOT coalesce(o.claim_open, false)\n"
-        "       OR o.claimed_at < datetime() - duration({seconds: $lease_seconds}))\n"
+        "       OR o.claimed_at < datetime.realtime() - duration({seconds: $lease_seconds}))\n"
         "WITH o, coalesce(o.claim_open, false) AS expired\n"
         "SET o.settled_seq = CASE WHEN expired THEN o.claimed_seq ELSE o.settled_seq END,\n"
-        "    o.last_detail = CASE WHEN expired THEN 'claim_expired' ELSE o.last_detail END,\n"
-        "    o.claimed_seq = $seq, o.claimed_at = datetime(), o.claim_owner = $owner,\n"
+        "    o.claim_detail = CASE WHEN expired THEN 'claim_expired' ELSE null END,\n"
+        "    o.claimed_seq = $seq, o.claimed_at = datetime.realtime(), o.claim_owner = $owner,\n"
         "    o.claim_id = $claim_id, o.claim_open = true\n"
         "RETURN $claim_id AS claim_id"
     )
