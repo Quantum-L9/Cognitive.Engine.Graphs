@@ -275,9 +275,14 @@ def test_closed_capability_receipt_tests_are_run_by_the_named_ceg_ci(path: str) 
         assert m, node_id
         module = m.group(1)
         assert any(module == s or module.startswith(f"{s}/") for s in selection), f"{node_id} not in PR_FAST_TESTS"
-        assert re.search(r"^pytestmark = pytest\.mark\.unit$", (REPO_ROOT / module).read_text(), re.M), (
+        source = (REPO_ROOT / module).read_text()
+        assert re.search(r"^pytestmark = pytest\.mark\.unit$", source, re.M), (
             f"{node_id}: module is not unit-marked, so `make test-fast` (-m unit) does not run it"
         )
+        # Every receipt node, not only the CLOSED_GAPS subset, must name a real test.
+        if m.group(2):
+            assert re.search(rf"^class {m.group(2)}\b", source, re.M), node_id
+        assert re.search(rf"^\s*(async )?def {m.group(3)}\b", source, re.M), node_id
 
 
 @pytest.mark.parametrize("path", sorted(CLOSED_GAPS))
