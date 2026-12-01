@@ -473,6 +473,8 @@ async def obligation_constraint_present(driver: Any, domain_spec: Any) -> bool:
 
 DELIVERY_CLAIM_MARGIN_SECONDS = 20
 DELIVERY_STATUS_DEFERRED = "deferred"
+WATCH_POLL_SECONDS = 1.0
+_TO_BE_SENT = (STATUS_PENDING, STATUS_BLOCKED, STATUS_UNCONFIRMED)
 
 
 def delivery_ordering_enabled() -> bool:
@@ -488,6 +490,11 @@ def delivery_claim_lease_seconds() -> int:
     from engine.gate_egress import DEFAULT_INFERENCE_TIMEOUT_MS
 
     return DEFAULT_INFERENCE_TIMEOUT_MS // 1000 + DELIVERY_CLAIM_MARGIN_SECONDS
+
+
+def watch_max_polls() -> int:
+    """A deferred delivery is watched for twice the lease (one poll a second), then left pending as today."""
+    return 2 * delivery_claim_lease_seconds() + 2
 
 
 def _claim_owner() -> str:
@@ -522,6 +529,7 @@ async def claim_send(
         "SET o._ceg_lock = true REMOVE o._ceg_lock\n"
         "WITH o\n"
         "WHERE o.pending_key = $pending_key\n"
+        "  AND o.status IN ['pending', 'blocked', 'unconfirmed']\n"
         "  AND coalesce(o.emit_seq, 0) = $seq\n"
         "  AND (NOT coalesce(o.claim_open, false)\n"
         "       OR o.claimed_at < datetime() - duration({seconds: $lease_seconds}))\n"
@@ -823,8 +831,13 @@ async def deliver(
     label: str,
     pending: PendingDelivery,
     wire_key: str | None = None,
+    watch_deferred: bool = True,
 ) -> dict[str, Any]:
-    """One delivery attempt; the disposition is recorded, never assumed."""
+    """One delivery attempt; the disposition is recorded, never assumed.
+
+    ``watch_deferred`` (ordering on): a refused claim starts a watcher that retries the obligation once the
+    claim is released or its lease may have expired, so a holder that never settles strands nothing.
+    """
     from engine.gate_egress import classify_intake_ack, emit_graph_inference_result
 
     current = (await read_obligations(driver, domain_spec, tenant=tenant, label=label, ids=[pending.entity_id])).get(
@@ -855,8 +868,11 @@ async def deliver(
             owner=_claim_owner(),
         )
     if ordered and claim_id is None:
-        # An earlier claim is unsettled, or a newer emission exists: nothing is sent, the obligation stays
-        # pending, and the settle of the earlier send schedules the newest emission.
+        # Another claim is open, a newer emission exists, or the obligation is no longer to be sent: nothing is
+        # sent. The settle of the open claim schedules the newest emission; the watcher covers a holder that
+        # never settles (crash, cancellation, an unrecorded disposition) by retrying past the lease.
+        if watch_deferred:
+            _watch_deferred(driver, domain_spec, tenant=tenant, label=label, entity_id=pending.entity_id)
         return {
             "status": "skipped",
             "error": DELIVERY_STATUS_DEFERRED,
@@ -910,6 +926,47 @@ async def deliver(
     return {**dispatch, "delivery_status": status, "delivery_detail": detail}
 
 
+def _watch_deferred(driver: Any, domain_spec: Any, *, tenant: str, label: str, entity_id: str) -> None:
+    """Start ``_watch_deferred_until_sent`` as a tracked in-flight task (drained like a delivery)."""
+    from engine.state import get_state
+
+    inflight = get_state().inference_deliveries
+    if len(inflight) >= MAX_INFLIGHT_DELIVERIES:
+        logger.warning("graph inference: in-flight bound reached; deferred %s is not watched", entity_id)
+        return
+    task = asyncio.get_running_loop().create_task(
+        _watch_deferred_until_sent(driver, domain_spec, tenant=tenant, label=label, entity_id=entity_id)
+    )
+    inflight.add(task)
+    task.add_done_callback(inflight.discard)
+
+
+async def _watch_deferred_until_sent(driver: Any, domain_spec: Any, *, tenant: str, label: str, entity_id: str) -> None:
+    """Retry a deferred obligation until it is sent, settled elsewhere, or no longer to be sent.
+
+    Polls the stored obligation once a second. It retries (through ``retry_pending``, whose status check never
+    resends an accepted or partial obligation) as soon as no claim is open, and, while one is, from the
+    moment the lease may have expired, when the claim statement itself takes the stale claim over. Gives up
+    after ``watch_max_polls()`` (twice the lease): the obligation then stays pending, as a failed send does today.
+    """
+    lease = delivery_claim_lease_seconds()
+    for poll in range(watch_max_polls()):
+        await asyncio.sleep(WATCH_POLL_SECONDS)
+        current = (await read_obligations(driver, domain_spec, tenant=tenant, label=label, ids=[entity_id])).get(
+            entity_id
+        )
+        if current is None or current.get("status") not in _TO_BE_SENT:
+            return
+        if current.get("claim_open") and poll < lease:
+            continue
+        result = await retry_pending(
+            driver, domain_spec, tenant=tenant, label=label, entity_id=entity_id, watch_deferred=False
+        )
+        if result is None or result.get("delivery_status") != DELIVERY_STATUS_DEFERRED:
+            return
+    logger.warning("graph inference: deferred %s still unsent after %d polls; it stays pending", entity_id, poll + 1)
+
+
 def _schedule_newest(
     driver: Any, domain_spec: Any, *, tenant: str, label: str, entity_id: str, after: Mapping[str, Any] | None
 ) -> None:
@@ -958,7 +1015,7 @@ async def drain_inflight() -> None:
 
 
 async def retry_pending(
-    driver: Any, domain_spec: Any, *, tenant: str, label: str, entity_id: str
+    driver: Any, domain_spec: Any, *, tenant: str, label: str, entity_id: str, watch_deferred: bool = True
 ) -> dict[str, Any] | None:
     """Re-deliver a not-accepted obligation under its key (Gate/EIE dedup it); after a
     zero-intake ack, which Gate cached as success, a derived key reaches EIE."""
@@ -980,4 +1037,5 @@ async def retry_pending(
         label=label,
         pending=PendingDelivery(entity_id=entity_id, pending_key=str(key), outputs=list(outputs)),
         wire_key=f"{key}:zero-intake-retry:{prior.get('attempts', 0)}" if zero_intake else prior.get("wire_key"),
+        watch_deferred=watch_deferred,
     )

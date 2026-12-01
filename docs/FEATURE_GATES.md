@@ -1138,8 +1138,17 @@ off, B is sent while A is in flight and A lands after it.
   write-locked statement (`claim_send`): granted only while that sequence is the
   current `emit_seq`, the pending key is still its own, and no claim is open. A
   sequence that was never claimed was never on the wire, so a newer one does not
-  wait for it. A refused claim sends nothing: the delivery reports `deferred` and
-  the obligation stays pending. `record_delivery` settles the claim it holds
+  wait for it. The claim also requires the obligation to be still to be sent
+  (`pending`, `blocked` or `unconfirmed`), so a late delivery never resends an
+  accepted or partial one. A refused claim sends nothing: the delivery reports
+  `deferred`, the obligation stays pending, and a watcher (an in-flight task,
+  drained like a delivery) re-reads the obligation once a second and retries it
+  through `retry_pending` as soon as no claim is open, or, while one is, once its
+  lease may have expired, when the claim takes the stale claim over. So a holder
+  that crashed, was cancelled or could not record its disposition strands no newer
+  emission. The watcher stops when the obligation is sent or no longer to be sent,
+  and gives up after twice the lease (the obligation then stays pending, as a
+  failed send does today). `record_delivery` settles the claim it holds
   (`claim_id`) in the same statement that records the disposition, even when a
   newer emission has meanwhile replaced the pending key, and the disposition is
   recorded only against its own pending key and claim. If a newer sequence is
@@ -1164,8 +1173,14 @@ off, B is sent while A is in flight and A lands after it.
   reordering between CEG and Gate after a send leaves CEG. Receiver-side ordering
   at Gate or EIE (a wire change, next campaign). Ordering across different
   obligations.
+- **Rollout.** Set the flag the same on every process that delivers for a tenant
+  (production's four uvicorn workers share one container environment, so they
+  switch together). A flag-off writer neither advances `emit_seq` nor respects or
+  clears a claim, so a mixed fleet loses the guarantee, and a claim left open by
+  a flag-on process is taken over only after its lease once the flag is back on.
 - **Off (default).** Today's statements and parameters, byte for byte
-  (`tests/unit/test_obligation_delivery_order.py`). Rollback: set it to `false`.
+  (`tests/unit/test_obligation_delivery_order.py`). Rollback: set it to `false`
+  on every process.
 
 ---
 

@@ -154,8 +154,9 @@ async def test_an_emit_increments_emit_seq_in_the_statement_that_sets_the_pendin
 
 @pytest.mark.asyncio
 async def test_a_refused_claim_defers_and_sends_nothing(
-    spec: Any, ordering_on: None, emitted: list[dict[str, Any]]
+    spec: Any, ordering_on: None, emitted: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(trigger, "_watch_deferred", lambda *a, **k: None)
     driver = ScriptedDriver({"read_obligations": _obligation(emit_seq=2), "claim_send": []})
     result = await trigger.deliver(driver, spec, tenant=TENANT, label=LABEL, pending=_pending())
     assert result["delivery_status"] == "deferred"
@@ -267,3 +268,105 @@ async def test_a_superseded_delivery_neither_claims_nor_sends(
     assert result["delivery_status"] == "superseded"
     assert driver.tags() == ["read_obligations"]
     assert emitted == []
+
+
+# ── A deferred delivery is not stranded (CodeRabbit #631 4760167135) ──────────
+
+
+@pytest.mark.asyncio
+async def test_a_refused_claim_starts_a_watcher_for_the_obligation(
+    spec: Any, ordering_on: None, emitted: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    watched: list[str] = []
+    monkeypatch.setattr(trigger, "_watch_deferred", lambda *a, entity_id, **k: watched.append(entity_id))
+    driver = ScriptedDriver({"read_obligations": _obligation(emit_seq=2), "claim_send": []})
+    await trigger.deliver(driver, spec, tenant=TENANT, label=LABEL, pending=_pending())
+    assert watched == [ENTITY]
+    driver = ScriptedDriver({"read_obligations": _obligation(emit_seq=2), "claim_send": []})
+    await trigger.deliver(driver, spec, tenant=TENANT, label=LABEL, pending=_pending(), watch_deferred=False)
+    assert watched == [ENTITY]  # a watcher's own retry does not start another
+
+
+@pytest.mark.asyncio
+async def test_the_claim_refuses_an_obligation_that_is_no_longer_to_be_sent(
+    spec: Any, ordering_on: None, emitted: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(trigger, "_watch_deferred", lambda *a, **k: None)
+    driver = ScriptedDriver({"read_obligations": _obligation(emit_seq=2), "claim_send": []})
+    await trigger.deliver(driver, spec, tenant=TENANT, label=LABEL, pending=_pending())
+    cypher, _ = driver.one("claim_send")
+    assert "o.status IN ['pending', 'blocked', 'unconfirmed']" in cypher  # accepted / partial: never resent
+
+
+class _Sequence:
+    """``read_obligations`` answers in turn (the last repeats); ``retry_pending`` results in turn."""
+
+    def __init__(self, obligations: list[dict[str, Any] | None], retries: list[dict[str, Any] | None]) -> None:
+        self.obligations = obligations
+        self.retries = retries
+        self.retried = 0
+
+    async def read(self, *a: Any, **k: Any) -> dict[str, Any]:
+        found = self.obligations.pop(0) if len(self.obligations) > 1 else self.obligations[0]
+        return {ENTITY: found} if found is not None else {}
+
+    async def retry(self, *a: Any, watch_deferred: bool = True, **k: Any) -> dict[str, Any] | None:
+        assert watch_deferred is False
+        self.retried += 1
+        return self.retries.pop(0) if len(self.retries) > 1 else self.retries[0]
+
+
+async def _no_sleep(_seconds: float) -> None:
+    return None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("obligations", "retries", "retried"),
+    [
+        ([{"status": "accepted"}], [None], 0),  # the settle path delivered it: nothing to do
+        ([None], [None], 0),  # gone
+        (
+            [{"status": "pending", "claim_open": True}, {"status": "pending", "claim_open": False}],
+            [{"delivery_status": "accepted"}],
+            1,
+        ),  # claim released: retried once, sent
+        (
+            [{"status": "pending", "claim_open": False}],
+            [
+                {"delivery_status": "deferred"},
+                {"delivery_status": "accepted"},
+            ],
+            2,
+        ),  # retried until it is no longer deferred
+    ],
+    ids=["already-accepted", "gone", "released-then-sent", "deferred-again"],
+)
+@pytest.mark.usefixtures("ordering_on")
+async def test_the_watcher_retries_until_the_obligation_is_sent_or_settled(
+    spec: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    obligations: list[dict[str, Any] | None],
+    retries: list[dict[str, Any] | None],
+    retried: int,
+) -> None:
+    script = _Sequence(obligations, retries)
+    monkeypatch.setattr(trigger, "read_obligations", script.read)
+    monkeypatch.setattr(trigger, "retry_pending", script.retry)
+    monkeypatch.setattr(trigger.asyncio, "sleep", _no_sleep)
+    await trigger._watch_deferred_until_sent(ScriptedDriver(), spec, tenant=TENANT, label=LABEL, entity_id=ENTITY)
+    assert script.retried == retried
+
+
+@pytest.mark.asyncio
+async def test_the_watcher_retries_an_open_claim_only_once_its_lease_may_have_expired(
+    spec: Any, ordering_on: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An open claim is retried every poll only through the claim itself (which takes it over past the lease),
+    and the watcher gives up after twice the lease: it never loops for ever."""
+    script = _Sequence([{"status": "pending", "claim_open": True}], [{"delivery_status": "deferred"}])
+    monkeypatch.setattr(trigger, "read_obligations", script.read)
+    monkeypatch.setattr(trigger, "retry_pending", script.retry)
+    monkeypatch.setattr(trigger.asyncio, "sleep", _no_sleep)
+    await trigger._watch_deferred_until_sent(ScriptedDriver(), spec, tenant=TENANT, label=LABEL, entity_id=ENTITY)
+    assert script.retried == trigger.watch_max_polls() - trigger.delivery_claim_lease_seconds()

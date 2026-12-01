@@ -233,3 +233,23 @@ async def test_a_retry_in_flight_holds_back_a_newer_sequence(
     gate.release.set()
     await retry
     assert await _claim(graph_driver, "o-6", newer.pending_key, 2, "w2")  # settled: now it may go
+
+
+@pytest.mark.asyncio
+async def test_a_deferred_delivery_behind_a_holder_that_never_settles_is_sent_after_the_lease(
+    pack: Any, gate: HoldingGate, graph_driver: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CodeRabbit #631 (4760167135): the holder of A's claim crashed before recording anything. B is deferred
+    behind it; the watcher retries once the lease (shortened here to 2 s) may have expired, the claim statement
+    takes the stale claim over, and B is sent under its own key."""
+    monkeypatch.setattr(trigger, "delivery_claim_lease_seconds", lambda: 2)
+    await pack([BAND])
+    a = await _evaluate(graph_driver, "o-7", monkeypatch, credit_score=650)
+    assert await _claim(graph_driver, "o-7", a.pending_key, 1, "crashed-worker")  # never settled
+    await _sync(_row("o-7", credit_score=750))  # B: deferred, watched
+    assert gate.sent == []
+    await trigger.drain_inflight()  # the watcher runs to completion
+    [after] = await _obligations(graph_driver, "o-7")
+    assert gate.keys() == [after["pending_key"]]  # B, once; A never left the crashed worker
+    assert (after["emit_seq"], after["claimed_seq"], after["settled_seq"]) == (2, 2, 2)
+    assert (after["status"], after["claim_open"]) == ("accepted", False)
