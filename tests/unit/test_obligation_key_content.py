@@ -286,3 +286,23 @@ def test_flag_off_back_to_the_accepted_set_is_same_findings_as_today(monkeypatch
     stored = _store(stored, row_b, status="unconfirmed")
     evaluation = trigger.Evaluation(ENTITY, "3" * 64, RULES, [A])
     assert trigger.decide(stored, evaluation) == trigger.DECISION_SAME_FINDINGS
+
+
+def test_an_empty_evaluation_does_not_hide_an_outstanding_emission(content_key_on: None) -> None:
+    """CodeRabbit #622 (4757974446): A accepted, B sent and recorded unconfirmed, then no findings
+    (``record_evaluations`` clears the pending digest), then A: B may still be at EIE, so A is emitted."""
+    row_a, _ = _emit({}, "1" * 64, A)
+    stored = _store({}, row_a, status="accepted")
+    row_b, _ = _emit(stored, "2" * 64, B)
+    stored = _store(stored, row_b, status="unconfirmed")
+    empty = trigger.Evaluation(ENTITY, "3" * 64, RULES, [])
+    assert trigger.decide(stored, empty) == trigger.DECISION_NO_FINDINGS
+    stored = {
+        **stored,
+        "evidence_revision": "3" * 64,
+        "status": "no_findings",
+        "pending_key": None,
+        "pending_findings_digest": None,
+        "pending_outputs_json": None,
+    }
+    assert trigger.decide(stored, trigger.Evaluation(ENTITY, "4" * 64, RULES, [A])) == trigger.DECISION_EMIT
