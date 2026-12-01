@@ -35,7 +35,9 @@ companions, ``F_confidence`` keys, and a keyed ``processed_polymers`` list.
 * (p1) an identity-only row, flags at default: a bare Facility when absent, only
   ``_tenant`` re-set on an existing one, no PROCESSES line touched.
 * (p2) a row without ``facility_id``, flags at default: refused by the row
-  contract, nothing written.
+  contract, nothing written; with writer-scoped delete on and the writer map,
+  one ``l9.ceg.sync-ack/v1`` row refused (``line_provenance_absent``, or
+  ``writer_node_unmapped`` for an unmapped node), nothing written.
 """
 
 from __future__ import annotations
@@ -319,4 +321,26 @@ async def test_flags_off_row_without_facility_id_is_refused_and_writes_nothing_t
         await sync({}, ODOO_NODE)
     assert "row 0 facility_id: expected string (required id), got missing" in str(refused.value)
 
+    assert await facility_count(graph_driver) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("node", "reason"),
+    [(EIE_NODE, "line_provenance_absent"), ("unmapped-writer-node", "writer_node_unmapped")],
+)
+async def test_writer_scoped_on_row_without_facility_id_is_acked_refused_and_writes_nothing_today(
+    design_pack_deps: None, graph_driver: Any, monkeypatch: pytest.MonkeyPatch, node: str, reason: str
+) -> None:
+    """(p2) batch [{}] with writer-scoped delete on and the writer map: one refused ack row, nothing written."""
+    monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
+    monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", True)
+    monkeypatch.setattr(settings, "sync_writer_node_provenance", {ODOO_NODE: OBSERVED, EIE_NODE: ENRICHED})
+    before = await facility_count(graph_driver)
+
+    result = await sync({}, node)
+
+    assert result["ack_schema"] == "l9.ceg.sync-ack/v1", result
+    (row,) = result["rows"]
+    assert (row["id"], row["outcome"], row["reason"]) == ("", "refused", reason), result
     assert await facility_count(graph_driver) == before
