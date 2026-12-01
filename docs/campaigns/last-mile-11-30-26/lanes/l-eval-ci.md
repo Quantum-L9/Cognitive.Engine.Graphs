@@ -16,7 +16,7 @@ Wire `tools/release_eval.py` (`make eval`) and `tools/release_benchmark.py` into
 The closure receipt for known gaps eval/eval-pipeline and eval/benchmarks stays a deep-plan apply run id plus owner threshold sign-off (D6). Both gaps stay OPEN after this lane; it does not touch `tests/contracts/test_known_gaps.py`.
 
 ## Decisions
-D6 (both runners in the nightly deep plan; closure receipt is a deep-plan run id; owner signs thresholds after the first measured run). Runners merged by #595 (l-eval) and #596 (l-bench).
+D34 (second job, failure semantics, unchanged run-name and concurrency). D6 (both runners in the nightly deep plan; closure receipt is a deep-plan run id; owner signs thresholds after the first measured run). Runners merged by #595 (l-eval) and #596 (l-bench).
 
 ## Facts read at CEG main 8c1d2a57 (2026-12-01)
 - `deep-plan.yml` is `workflow_dispatch` only (inputs expected_sha, utc_slot, deep_contract, dispatch_key, mode); it is not a pull_request or push trigger. Job `admit` refuses anything but this repository, the default ref, the exact default-branch SHA, the current UTC day, `deep_contract == ceg-deep/v1`, a safe dispatch key, and (apply) a duplicate apply run for the slot or key. Job `deep` runs only when `admit` succeeded with mode `apply`.
@@ -28,37 +28,33 @@ D6 (both runners in the nightly deep plan; closure receipt is a deep-plan run id
 - `.github/workflows/sonar.yml` consumes only a deep run whose conclusion is `success` (artifact `ceg-deep-coverage`).
 - Required checks on main (ruleset, `GET repos/Quantum-L9/Cognitive.Engine.Graphs/rules/branches/main`): `Analyze (central Core)` only.
 
-## Design (lane-local; the builder records final choices in the PR)
-1. In job `deep`, after `Run the one deep plan` and after `Upload the coverage artifact` (so coverage and its Sonar consumer are produced first), add:
-   - `Release evaluation (measure mode)`: `make eval` with the job's NEO4J_TEST_* values and no `EVAL_THRESHOLDS`.
-   - `Release benchmark (measure mode)`: `make bench` with NEO4J_URI / NEO4J_USERNAME / NEO4J_PASSWORD mapped from the same service values, no `--thresholds`.
-   - `Upload the release eval receipt` and `Upload the release benchmark receipt` (actions/upload-artifact pinned to the SHA the file already uses), each `if-no-files-found: error`, artifact names `ceg-release-eval` and `ceg-release-benchmark`.
-   - The step summary names both receipts and states measure mode.
-2. Steps run only after a green `make test-deep` (default step semantics): a receipt is bound to a tree whose deep catalog passed. A setup error (exit 2, no receipt) fails the job: Unknown is never PASS (see EC2).
-3. Database state: `make test-deep` runs on the same Neo4j service first. The builder determines whether any integration test leaves nodes in database `orbital-logistics`; if so, the CI invocation passes the runner's existing `--reset` (safe only because the service is ephemeral), through a Make variable on the `eval` target, never as a default.
-4. Add Repo.mk target `bench` (`BENCH_RECEIPT ?= artifacts/eval/release_benchmark_receipt.json`, `BENCH_THRESHOLDS ?=`; thresholds passed only when set), mirroring `eval`.
+## Design (D34; lane-local details recorded in the PR)
+1. A second job in `.github/workflows/deep-plan.yml` (proposed name `Release measure`), gated exactly like `deep`: `needs: admit` and `if: needs.admit.result == 'success' && needs.admit.outputs.mode == 'apply'`. It gets its own Neo4j Enterprise service (the same digest-pinned image, GDS plugin and auth as `deep`), so it never shares a database with `make test-deep` and needs no `--reset`. It checks out `inputs.expected_sha`, proves the checkout, sets up Python 3.12 and runs `bash tools/deps/install_locked.sh full`, as `deep` does. No `continue-on-error` anywhere.
+2. Steps: `Release evaluation (measure mode)` runs `make eval` with the job's NEO4J_TEST_* values and no `EVAL_THRESHOLDS`; `Release benchmark (measure mode)` runs `make bench` with NEO4J_URI / NEO4J_USERNAME / NEO4J_PASSWORD mapped from the same service values and no `--thresholds`; `Upload the release eval receipt` and `Upload the release benchmark receipt` (actions/upload-artifact pinned to the SHA the file already uses, `if-no-files-found: error`, artifact names `ceg-release-eval` and `ceg-release-benchmark`); the step summary names both receipts and states measure mode.
+3. Measured values never fail the run: both runners are in measure mode (thresholds unsigned), so no metric value can exit non-zero. A setup or execution failure (runner exit 2, no receipt, or a missing artifact) fails the job and therefore the run; Core retries the SHA (D34). Core judges the run conclusion only and reads only display_title, head_sha and conclusion; there is no wall-time ceiling from Core.
+4. Unchanged: the run-name (byte-identical), `concurrency.cancel-in-progress: false`, job `admit`, job `deep`, triggers, inputs, the checkout-external pin.
+5. Add Repo.mk target `bench` (`BENCH_RECEIPT ?= artifacts/eval/release_benchmark_receipt.json`, `BENCH_THRESHOLDS ?=`; thresholds passed only when set), mirroring `eval`.
+6. If the first nightly turns the deep run red for a reason outside CEG: CTO-QUESTION, never `continue-on-error`.
 
 ## Exclusive write paths
-- .github/workflows/deep-plan.yml (job `deep` steps only; `admit`, triggers, inputs, services, the checkout-external pin and the timeout unchanged)
-- Repo.mk (new `bench` target; `eval` target only for an opt-in reset variable per design 3)
+- .github/workflows/deep-plan.yml (the new second job only; `admit`, `deep`, run-name, concurrency, triggers, inputs and the checkout-external pin unchanged)
+- Repo.mk (new `bench` target only)
 - tests/unit/test_deep_plan_eval_wiring.py (new)
 
 ## Acceptance & required tests
-Unit (tests/unit/test_deep_plan_eval_wiring.py, parsing the workflow YAML): job `deep` runs `make eval` and `make bench` after `make test-deep`; neither step sets EVAL_THRESHOLDS / BENCH_THRESHOLDS or passes `--thresholds`; both receipts are uploaded with `if-no-files-found: error`; job `admit` and the workflow triggers are unchanged; the benchmark step provides NEO4J_URI and NEO4J_PASSWORD. Unit: `make -n bench` renders `--output` and no `--thresholds` when BENCH_THRESHOLDS is empty. Proof: `Analyze (central Core)` green on a head containing then-current main. Post-merge receipt (not a merge condition): the first deep-plan apply run id on main carrying both artifacts with `"mode": "measure"`, recorded in EVIDENCE.md for the owner's threshold sign-off.
+Unit (tests/unit/test_deep_plan_eval_wiring.py, parsing the workflow YAML): a second job needs `admit` and carries the same apply-mode `if` as `deep`; it runs `make eval` and `make bench`; neither step sets EVAL_THRESHOLDS / BENCH_THRESHOLDS or passes `--thresholds`; no job or step has `continue-on-error`; both receipts are uploaded with `if-no-files-found: error`; the run-name, `cancel-in-progress: false`, job `admit`, job `deep` and the triggers are unchanged; the benchmark step provides NEO4J_URI and NEO4J_PASSWORD. Measured-value vs setup-failure distinction (D34), proved by tests: a measure-mode run with any metric value exits 0 and writes its receipt (both runners); a setup or execution failure exits 2 with no receipt (both runners), so the upload step's `if-no-files-found: error` and the step exit fail the job. Unit: `make -n bench` renders `--output` and no `--thresholds` when BENCH_THRESHOLDS is empty. Proof: `Analyze (central Core)` green on a head containing then-current main. Post-merge receipt (not a merge condition): the first deep-plan apply run id on main carrying both artifacts with `"mode": "measure"`, recorded in EVIDENCE.md for the owner's threshold sign-off.
 
 ## Changes required check
 No. `deep-plan.yml` is not a pull-request workflow and the only required check on main is `Analyze (central Core)` (ruleset). The PR edits `.github/workflows/`, which CODEOWNERS assigns to @Quantum-L9/platform.
 
-## Open questions (also in ../OPEN_QUESTIONS.md)
-Status 2026-12-01: EC1 forwarded by the master to the l9-ci-core CTO; the lane is held until it is answered. EC2 accepted in principle (measure steps in a second job if the ceg-deep/v1 contract allows); follows EC1.
-- EC1: whether `ceg-deep/v1` (l9-ci-core `docs/nightly-deep-consumer-contract.md`, l9-ci-core-owned and outside this campaign's repository set) constrains the steps, runtime or artifact set of the apply job. Not designed around: the builder does not change `admit`, the contract string or the checkout-external pin, and stops on any contradiction.
-- EC2: a measure-step setup failure fails the `Deep plan` job, and sonar.yml then withholds coverage for that SHA. Accept, or isolate the measure steps in a second job that needs `deep`?
+## Open questions
+None. EC1 and EC2 answered by D34 (master 2026-12-01T17:51Z relaying the l9-ci-core CTO; l9-ci-core docs/nightly-deep-consumer-contract.md DC:48,50,51,53-55,62-64; tools/nightly_apply.py NA:229).
 
 ## Dependencies
-#595, #596 (merged). Answers to EC1 and EC2 before build.
+#595, #596 (merged). EC1/EC2 answered (D34).
 
 ## Merge method
 Squash by master on a ready line naming this spec.
 
 ## PR & status
-Specified; not dispatched. Build by CTO ASSIGN after this spec merges (pool A3).
+DISPATCHED (owner A2, session_013kCcgNCn1rtEsfUaKxPypw).

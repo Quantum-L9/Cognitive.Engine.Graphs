@@ -23,9 +23,7 @@ status: active
 - l-obl-key R3 (ADDRESSED by D28: with the flag on, outstanding = last_sent_key set and != accepted_key, not digest equality; raised by review of PR #623): D27 detects an outstanding emission by digest (pending_findings_digest absent or equal to the accepted digest). A staged revert to the accepted content A, after B was sent and is unconfirmed, also has a pending digest equal to A's; if that send fails, the next resync can return same_findings, mark the obligation accepted and clear the pending key, so A is never resent while the receiver may stay on B. Should D27 judge "outstanding" from the obligation's outstanding-emission state (an unconfirmed/partial or staged-unsent emission exists) rather than digest equality, so a staged emission is sent or retried under its key before the obligation becomes accepted?
 - l-obl-key R4 (D25 deploy re-key vs an identical pending resend) — ANSWERED by D32.
 - L-GATE-CFG — needs Gate's key id for node `graph` and operator provisioning of the ed25519 private key; protected deploy files (l-gate-cfg-proposal.md).
-- L-EVAL-CI — SPECIFIED (lanes/l-eval-ci.md); HELD on EC1. Its questions:
-  - EC1 (ceg-deep/v1 constraints): forwarded by the master to the l9-ci-core CTO; L-EVAL-CI held until answered.
-  - EC2 (measure-step failure withholds Sonar coverage): accepted in principle, with the measure steps in a second job if the ceg-deep/v1 contract allows; follows EC1.
+- L-EVAL-CI EC1 (ceg-deep/v1 constraints) and EC2 (measure-step failure vs Sonar) — ANSWERED by D34; lane dispatched (owner A2).
 - Semgrep 91 false positives — Core/SDK owner (semgrep-triage-2026-11-30.md).
 - Environment friction (reported to master for the governance CTO): campaign check-in line argument order; first-publication gate reads the repository from session cwd.
 - Finding — l9-ci-core: Dependabot PRs (#589, #590) fail Analyze (central Core) in checkout-external: job 141987731309 log line 26 'Secret source: Dependabot', line 375 L9_EXTERNAL_READ_TOKEN empty, line 379 403 cloning cryptoxdog/IB-Odoo_19. Owner: l9-ci-core; no CEG change; #589/#590 not merged.
