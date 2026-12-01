@@ -32,4 +32,4 @@ After l-trace.
 Squash by the master, on a ready-to-merge line naming PR, full head, proof run, tree and this spec path; integration = `Analyze (central Core)` on a head containing then-current main; closure PRs (`tests/contracts/test_known_gaps.py`) serialized (D5).
 
 ## PR & status
-Not yet published; proof NOT_RUN (in build); in progress. Open: release_ready stays false; root-registration binding stays must_not_claim.
+PR #621 merged as squash 796af807413a7664dd8ed743b14d49b4f9b1d3d4 (head 33a456550f839c866c4a6864f2dec179b9ca384f); auditor PASS@33a45655; Gate#38 1de18c4b verified by master over REST. Open: release_ready stays false; root-registration binding stays must_not_claim.

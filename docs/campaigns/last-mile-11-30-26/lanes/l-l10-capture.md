@@ -32,7 +32,7 @@ After #604/#606/#607 merge.
 Squash by master on a ready line naming this spec.
 
 ## PR & status
-Not yet dispatched (GO after #604).
+Landed. #616 merged (merge commit 27869b20291fee755cddc6e12f658fd1d702aadc, head d3e3adad5840e63c6cbcce2a621e001800870dc5). #614 merged as squash f7855471ca57b0dd9f4ab383075b3571502925db, the union of #617/#618/#614; #617 and #618 closed unmerged as superseded (history in the #614 squash; audited heads 617 9ae032149054349fe470f028fb4d19c301db4aa3, 618 050b5d473d244390e4e8c6e13513ba4b032c1969, 614 4f68199859166523bfeb92e4b07f96a25f406608 pre-retarget). Auditor union PASS@e741dfc9de1afe8bb0a7f5a8fd15e517e08bfe30. Audit PR #619 closed; its finding was resolved on #616.
 
 ## Amendment (CONFIRMED, D23): graphonly declaration
 The graph-only marker is a domain-spec declaration, not a wire member; A2 unchanged.
