@@ -3349,6 +3349,26 @@ in the stacked PRs on this one: #606 for the unit suite, #607 for the
 witnesses): `tests/unit/test_sync_writer_scoped_delete.py`,
 `tests/integration/test_two_writer_lines.py` (W1-W6, W5 concurrent).
 
+
+### Valid flag combinations (D37, M-P22, l-p22-provenance-marker)
+
+| `sync_provenance_precedence_enabled` | `sync_writer_scoped_line_delete_enabled` | `SYNC_WRITER_NODE_PROVENANCE` | Result |
+|---|---|---|---|
+| off | off | — | Valid (shipped default): last write wins, legacy stale-line delete, no provenance admission check. Startup unchanged. |
+| on | on | set, every writer node mapped | Valid: the two-writer contract (also needs `sync_declared_projection_enabled`, `buyer_line_identity_enabled`, `ingress_packet_audit_enabled`, all default on). |
+| on | off | — | Valid only while no **served** domain declares `line_provenance`. With one served, startup refuses (`LineProvenanceConfigurationError`, engine/boot.py), naming `sync_writer_scoped_line_delete_enabled` and the domains: the legacy stale-line delete matches stale lines by line identity alone and would remove the other writer's lines (witness: tests/integration/test_line_provenance_cross_writer_delete.py). |
+| off | on | — | Invalid: startup refused (`WRITER_SCOPED_LINE_DELETE_REQUIRES`). |
+
+"Served" means listed by the domain pack loader. In the on/off row the loader
+already withholds a plain pack declaring `line_provenance` (admission reaches
+`provenance_defects`), so such a pack is never served or synced and startup is
+not refused for it. `UNVALIDATED_DOMAIN_PACKS_ENABLED=true` skips that
+admission check and serves the pack; that is the case startup now refuses. The
+check runs in `GraphLifecycle.startup` right after `init_dependencies`, outside
+the `init_schema_at_boot_enabled` step, and loads nothing under any other flag
+combination. Pure rule: `line_provenance_configuration_defect` in
+engine/config/settings.py. Tests: tests/unit/test_line_provenance_boot_check.py.
+
 ## 39a. Confidence flag is always a list (SCR-13 / L10, 2026-11-27)
 
 `confidence_flag_list_enabled` (env `CONFIDENCE_FLAG_LIST_ENABLED`, default

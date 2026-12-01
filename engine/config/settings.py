@@ -17,6 +17,7 @@ Single source of truth for all L9_* configuration.
 """
 
 import sys
+from collections.abc import Iterable
 from pathlib import Path
 
 from pydantic import Field, model_validator
@@ -42,6 +43,49 @@ WRITER_PROVENANCE_VALUES = frozenset({"observed", "enriched"})
 def writer_scoped_line_delete_missing(config: object) -> list[str]:
     """The prerequisite flags of the two-writer line contract that ``config`` has off."""
     return [name for name in WRITER_SCOPED_LINE_DELETE_REQUIRES if not getattr(config, name)]
+
+
+# M-P22 / D37 (l-p22-provenance-marker option C): the row writer marker of the two-writer
+# contract (engine/sync/row_contract.py LINE_PROVENANCE, kept literal to avoid an import cycle).
+LINE_PROVENANCE_MARKER = "line_provenance"
+
+
+def domain_declares_line_provenance(spec: object) -> bool:
+    """Some ontology node of ``spec`` declares the writer marker ``line_provenance``."""
+    ontology = getattr(spec, "ontology", None)
+    return any(
+        prop.name == LINE_PROVENANCE_MARKER
+        for node in getattr(ontology, "nodes", None) or ()
+        for prop in getattr(node, "properties", None) or ()
+    )
+
+
+def line_provenance_check_applies(config: "Settings") -> bool:
+    """The half-configuration flags: precedence on, writer-scoped line delete off."""
+    return config.sync_provenance_precedence_enabled and not config.sync_writer_scoped_line_delete_enabled
+
+
+def line_provenance_configuration_defect(config: "Settings", declaring_domains: Iterable[str]) -> str | None:
+    """Why ``config`` must not start with ``declaring_domains`` loaded, or None.
+
+    With precedence on and the writer-scoped line delete off, a target declaring
+    ``line_provenance`` is written by the legacy stale-line delete, which matches stale
+    lines by line identity alone, so each writer removes the other's keyed lines
+    (witness: tests/integration/test_line_provenance_cross_writer_delete.py). Every other
+    combination is unaffected: the shipped defaults (both off), the two-writer contract
+    (both on) and precedence alone with no domain declaring the marker.
+    """
+    if not line_provenance_check_applies(config):
+        return None
+    domains = sorted(set(declaring_domains))
+    if not domains:
+        return None
+    return (
+        "sync_provenance_precedence_enabled is on but sync_writer_scoped_line_delete_enabled is off, "
+        f"and domain(s) {', '.join(domains)} declare {LINE_PROVENANCE_MARKER!r}: the legacy stale-line "
+        "delete would remove lines across writers. Turn sync_writer_scoped_line_delete_enabled on "
+        "(two-writer contract) or sync_provenance_precedence_enabled off."
+    )
 
 
 # Under pytest, ignore a developer's local .env so test suites stay hermetic
