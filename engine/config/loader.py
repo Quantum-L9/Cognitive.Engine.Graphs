@@ -706,9 +706,10 @@ def _extension_declaration_defects(spec: DomainSpec) -> list[str]:
 # with no nested quantifier, so its cost is linear in the fragment.
 _EXTENSION_READ = re.compile(r"\.\s*`?xenr_|\[\s*['\"]\s*xenr_|[{,]\s*`?xenr_\w*`?\s*:")
 
-# A Cypher fragment reading every property of an entity (keys(n), properties(n), n{.*}):
+# A Cypher fragment reading every property of an entity (keys(n), properties(n), or a map
+# projection with the all-properties selector in any position, n{.*} or n{.a, .*}):
 # it would include captures.
-_WHOLE_ENTITY_READ = re.compile(r"\b(?:keys|properties)\s*\(|\{\s*\.\s*\*", re.IGNORECASE)
+_WHOLE_ENTITY_READ = re.compile(r"\b(?:keys|properties)\s*\(|[{,]\s*\.\s*\*", re.IGNORECASE)
 
 # Fields that name nothing the graph stores: a gate called ``xenr_audit`` reads no property.
 _NON_READING_KEYS = frozenset({"name", "description", "alias", "weightkey"})
