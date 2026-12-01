@@ -1043,7 +1043,14 @@ class ChildProjection:
     def confidence_edge(self) -> frozenset[str]:
         """Line-edge values that take an ``X_confidence`` companion (A2 (b)): edge keys but the identity."""
         excluded = {self.identity or "", ITEM_PROVENANCE}
-        return frozenset(key for key in self.edge_keys if key not in excluded and not key.endswith(PROVENANCE_SUFFIX))
+        return frozenset(
+            key
+            for key in self.edge_keys
+            if key not in excluded
+            and not key.endswith(PROVENANCE_SUFFIX)
+            # A declared property named like the companion keeps its own value.
+            and confidence_companion(key) not in self.edge_keys
+        )
 
     @property
     def confidence_node(self) -> frozenset[str]:
@@ -1052,7 +1059,11 @@ class ChildProjection:
             return frozenset()
         excluded = {self.targetid, ITEM_PROVENANCE}
         return frozenset(
-            key for key in self.writable - self.edge_keys if key not in excluded and not key.endswith(PROVENANCE_SUFFIX)
+            key
+            for key in self.writable - self.edge_keys
+            if key not in excluded
+            and not key.endswith(PROVENANCE_SUFFIX)
+            and confidence_companion(key) not in self.writable
         )
 
 
@@ -1354,6 +1365,8 @@ class SyncRowContract:
             if name not in excluded
             and not name.endswith(PROVENANCE_SUFFIX)
             and not _is_list_of_map(self.properties[name])
+            # A declared property named like the companion keeps its own value.
+            and confidence_companion(name) not in self.properties
         )
 
     def _declared_row_keys(self) -> frozenset[str]:
@@ -1589,9 +1602,13 @@ class SyncRowContract:
         plan = self.extension_plan(row)
         enriched = plan is not None
         node = projected["node"]
+        governed = self.governed
         for name in sorted(self.confidence_targets):
             if node.get(name) is not None:
                 node[confidence_companion(name)] = plan.row.declared_confidence.get(name) if plan else None
+            elif name in node and name not in governed:
+                # An explicit null clears an ungoverned value, and its confidence with it.
+                node[confidence_companion(name)] = None
         projected["ext"] = stored_extensions(plan.row) if plan else {}
         for child in self.children:
             items = projected["children"].get(child.field)
@@ -1604,9 +1621,16 @@ class SyncRowContract:
                 conf: dict[str, Any] = {}
                 child_node: dict[str, Any] = {}
                 for name in sorted(child.confidence_edge | child.confidence_node):
-                    if source.get(name) is None:
+                    if source.get(name) is None and (
+                        name not in source or name in child.governed_edge or name in child.governed_node
+                    ):
+                        # Omitted, or a governed null (which never clears): the confidence stays.
                         continue
-                    value = found.declared_confidence.get(name) if (enriched and found) else None
+                    value = (
+                        found.declared_confidence.get(name)
+                        if (enriched and found and source.get(name) is not None)
+                        else None
+                    )
                     if name in child.confidence_node:
                         child_node[confidence_companion(name)] = value
                     elif name in child.governed_edge:

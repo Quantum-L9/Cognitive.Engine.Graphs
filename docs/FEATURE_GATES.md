@@ -3267,10 +3267,20 @@ Contract: `docs/campaigns/last-mile-11-30-26/contracts/two-writer-contract-v1-A2
 
 Never scored: `tests/contracts/test_extension_never_scored.py` compiles every
 admitted pack's gate, scoring and traversal Cypher with capture on and asserts
-no `xenr_`. `tools/propose_pack_extension.py --report <extensions_report.json>`
-prints the declarations a reviewer would add (never an `xenr_` name, never a value).
+no `xenr_`. Admission also withholds a pack whose Cypher fragment reads every
+property of an entity (`keys()`, `properties()`), since captures would be
+included. The report lists at most 100 keys per scope (`truncated: true` when a
+scope held more). With promotion on, a taxonomy link reads the stored value, so
+a promoted taxonomy code links. An explicit null that clears an ungoverned value
+clears its `X_confidence`; a declared property named like a companion
+(`quality_confidence` beside `quality`) keeps its own value.
 
-Tests: `tests/unit/test_extension_capture.py`,
+The L10 stack lands bottom-up (#616 engine, #617 tool, #618 unit + contract
+tests, #614 integration witnesses). From #617 on,
+`tools/propose_pack_extension.py --report <extensions_report.json>` prints the
+declarations a reviewer would add (never an `xenr_` name, never a value).
+
+Tests (#618 and #614): `tests/unit/test_extension_capture.py`,
 `tests/integration/test_extension_capture.py` (Neo4j 5.18 Enterprise, incl. 24
 concurrent enriched + observed rounds), `tests/contracts/test_extension_never_scored.py`.
 
