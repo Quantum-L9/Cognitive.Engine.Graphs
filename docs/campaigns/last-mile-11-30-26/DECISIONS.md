@@ -91,7 +91,7 @@ Superseded: D3 by D6. D9's "batch-level" wording superseded by master decision 2
 - D23 graphonly field on PropertySpec (`graphonly: bool = False`; domain-spec declaration, not a wire member; master 2026-12-01 09:4xZ; see lanes/l-l10-capture.md).
 - M11: operator requirement "EIE and CEG interoperability must be on by default" (see interop-default-on-2026-12-01.md, added by PR #609).
 
-## l-obl-key decisions (master 2026-12-01T16:40Z; D26–D27 CEG CTO 2026-12-01T17:05Z)
+## l-obl-key decisions (master 2026-12-01T16:40Z; D26–D29 CEG CTO 2026-12-01T17:05Z–17:31Z)
 
 ```text
 D24 [2026-12-01T16:42:03Z] l-obl-key #622 Q1: obligation key derivation so a reverted findings set (A->B->A) never reuses an earlier key
@@ -106,4 +106,8 @@ D26 [2026-12-01T16:59:45Z] l-obl-key #622 Q3: D25 default-on breaks two out-of-l
 D27 [2026-12-01T16:59:49Z] l-obl-key #622 Q4: decide() returns same_findings when findings return to the accepted set while a later emission (B) is outstanding unconfirmed/partial, so the revert is never sent (pre-existing since #599)
   Answer: A — return same_findings only when no later emission is outstanding (pending_findings_digest absent or equal to accepted digest), else emit (new chained key per D24); gated by graph_inference_content_key_enabled
   Note: CEG CTO 2026-12-01T17:05Z; fix in #622 behind graph_inference_content_key_enabled (default on per D25) so flag off keeps #599 behaviour; tests first incl. flag-off unchanged; master informed, may override
+D28 l-obl-key #622 Q5 — Answer: A — flag on: outstanding = last_sent_key set and != accepted_key (survives no_findings); legacy rows keep pending-digest test; flag off unchanged.
+  Note: CEG CTO 2026-12-01T17:27Z; refines D27's outstanding test, lane-local, no stored-field or wire change.
+D29 l-obl-key #622 Q6 — Answer: C — not in #622; record as finding, answer+resolve thread pointing to a tracking issue; fix direction escalated to master.
+  Note: Master ruling 2026-12-01T17:31Z: production is one container running 4 uvicorn workers (docker-compose.prod.yml:22, Dockerfile.prod:52,:67), so in-process serialization does not close it; new lane l-obl-order (A2, cross-process) specified, dispatch after #622 merges and master approval; receiver-side sequence (B, wire change) is a next-campaign candidate for the operator.
 ```

@@ -47,8 +47,11 @@ D26/D27 acceptance:
 - (e) D27: findings that revert to the accepted set while a later emission is outstanding (unconfirmed or partial) are emitted under a new chained key (D24); same_findings is returned only when no later emission is outstanding (pending_findings_digest absent or equal to the accepted digest).
 - (f) Flag off keeps today's same_findings behaviour (#599) unchanged.
 - (g) D26: the two out-of-lane tests assert the default-on form; the flag-off form stays covered by test_flag_off_sends_todays_bytes_under_todays_key.
+- (h) D28: with the flag on, an emission is outstanding while last_sent_key is set and differs from accepted_key, and this survives a no_findings evaluation; legacy rows keep the pending-digest test; flag off unchanged. No stored-field or wire change.
 
-Open (for master, ../OPEN_QUESTIONS.md): R1, key when an unconfirmed A returns after an unsent pending B; R2, ordering of an in-flight send against a newer pending key; R3, D27 outstanding-emission test by digest equality cannot tell a staged unsent revert from a delivered one; R4, whether the D25 one-time deploy re-key applies to an identical resend of a still-pending obligation. Not designed around here.
+Not in this lane (D29): delivery ordering across processes is lane l-obl-order (../lanes/l-obl-order.md).
+
+Open (for master, ../OPEN_QUESTIONS.md): R1, key when an unconfirmed A returns after an unsent pending B; R4, whether the D25 one-time deploy re-key applies to an identical resend of a still-pending obligation. R2 → D29 (l-obl-order); R3 → D28. Not designed around here.
 
 ## Dependencies
 None beyond main (#599 merged). Shares settings.py/FEATURE_GATES.md with #600 and l-l10-capture: merge serialized.
