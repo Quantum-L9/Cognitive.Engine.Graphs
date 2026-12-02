@@ -147,9 +147,13 @@ class TestNullSemanticsPassBehavior:
         await graph_driver.execute_query("MATCH (f:OrbitalDepot {depot_id: 9902}) DETACH DELETE f", database=db)
 
 
-@pytest.mark.integration
+@pytest.mark.unit
 class TestNullSemanticsUnit:
-    """Unit-level validation of NullHandler clause generation."""
+    """Unit-level validation of NullHandler clause generation.
+
+    No Neo4j: marked ``unit`` so the pull-request selection (`make test-fast`,
+    ``-m unit`` over ``tests/integration``) runs it (DEEP-GUARD CEG).
+    """
 
     def test_pass_wraps_with_or_is_null(self):
         clause = NullHandler.wrap_gate_with_null_logic(

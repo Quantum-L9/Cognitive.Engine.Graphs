@@ -235,3 +235,137 @@ is therefore about 17 % per head, or about 16 runner-minutes per PR.
 - **Blast radius:** jobs on pull requests into `main` only. Push, schedule,
   dispatch and stacked-base runs are unchanged. No required check changes.
 - **Rollback:** revert this PR.
+
+## DEEP-GUARD (CEG): test files no pull request runs (2026-12-02)
+
+Master ruling DEEP-GUARD, CEG part: name every test file that no pull request
+runs, classify it by running it with no services, move the PR-safe tests onto
+the pull-request path, and give every service-bound file its owner. The EIE
+part is Enrichment.Inference.Engine #500. The rule and its residual are in
+Quantum-L9/l9-ci-core #419, `docs/campaigns/ci-core-analyze-01/lanes/DEEP-GUARD.md`.
+
+### What no pull request runs (main `1e2df883`)
+
+The pull-request path is Core `make test-fast`, which runs
+`pytest $(PR_FAST_TESTS) -m unit` (`Repo.mk` `repo-test-fast`).
+
+| | Files | Tests |
+|---|---|---|
+| Collected under `pytest.ini` `testpaths = tests` | 366 | 7168 |
+| Selected by `-m unit` over `PR_FAST_TESTS` | 290 | 6714 |
+| **Files with no test selected** | **76** | 449 |
+
+- 74 of the 76 are in `tests/integration`. Every one is integration-marked, so
+  `-m unit` deselects it.
+- 2 are in `tests/performance`, which is not on the `PR_FAST_TESTS` list.
+- One more file runs only in part: `tests/integration/test_sync_handler.py`
+  (1 of its 6 tests is `unit`; the other 5 need Neo4j).
+
+The list was regenerated from two `--collect-only` runs: the whole of `tests`,
+and `PR_FAST_TESTS -m unit`.
+
+### Classification: each file run alone, no services
+
+Each file ran alone with no Neo4j, PostgreSQL or Odoo mapper reachable
+(`DOCKER_HOST` pointed at nothing, `NEO4J_TEST_URI` unset,
+`CEG_REQUIRE_INTEGRATION` unset):
+
+| Class | Files | Owner job and the service it needs |
+|---|---|---|
+| **PR-safe** | 3 tests in `test_null_semantics.py` (`TestNullSemanticsUnit`) | moved onto the pull-request path (below) |
+| Neo4j Enterprise (testcontainer, or `NEO4J_TEST_URI`) | 72 `tests/integration` files, listed below, and the 5 remaining tests of `test_sync_handler.py` | `deep-plan.yml` `make test-deep` (`CEG_REQUIRE_INTEGRATION=1`) |
+| Neo4j Enterprise, performance | `tests/performance/test_query_latency.py`, `test_sync_throughput.py` | `deep-plan.yml` `make test-deep` |
+| PostgreSQL (`PACKET_STORE_TEST_DSN`) | `test_packet_store_pg.py` (15 tests skip without it) | `deep-plan.yml` `make test-deep` |
+| Pinned Odoo mapper checkout (`L9_ODOO_CONSUMER`), no Neo4j: it records the driver | `test_plasticos_buyer_identity.py` (fails NOT_RUN without it) | `deep-plan.yml` `make test-deep` |
+
+`test_match_odoo_response.py` needs both Neo4j and the Odoo mapper.
+
+**Results with no services.** 435 tests errored at the Neo4j fixture
+(`DockerException`), 15 skipped (PostgreSQL), 1 failed NOT_RUN (Odoo mapper),
+and 3 passed. Every non-pass names its missing service. None is a code failure.
+
+**The Neo4j files** (tests per file): `test_a2_confidence_stale` (12),
+`test_admin_handler` (3), `test_boot_init_schema` (7),
+`test_causal_attribution_time_order` (1), `test_causal_serializer_depth` (1),
+`test_causal_serializer_identity` (5), `test_causal_temporal_decay` (1),
+`test_causal_write_attribution_closure` (8), `test_clamp_nan` (2),
+`test_community_membership` (1), `test_counterfactual_closure` (12),
+`test_dimension_knownness_real_graph` (2), `test_dimension_weight_roundtrip` (2),
+`test_enrich_gate` (1), `test_extension_capture` (11),
+`test_feedback_convergence_closure` (7), `test_feedback_dimension_scores` (4),
+`test_feedback_per_class_minimum` (2), `test_feedback_weight_governance` (4),
+`test_gds_cooccurrence_prune` (2), `test_gds_native_effects` (16),
+`test_gds_node_similarity` (4), `test_gds_temporal_recency` (2),
+`test_graph_driver` (3), `test_graph_evidence_reader` (5),
+`test_graph_evidence_score` (18), `test_idea_portfolio_hydration` (4),
+`test_inference_resync_identity` (5), `test_iso8601_duration_sync` (3),
+`test_line_provenance_cross_writer_delete` (2), `test_line_takeover_witness` (4),
+`test_match_arbitration_alias_known` (3), `test_match_arbitration_order` (8),
+`test_match_arbitration_typed_sources` (7), `test_match_confidence_flag_list` (4),
+`test_match_gate_row_scope` (1), `test_match_handler` (27),
+`test_match_odoo_response` (1), `test_multi_tenant` (7),
+`test_null_semantics` (5 of 8), `test_obligation_delivery_order` (6),
+`test_obligation_delivery_order_multiprocess` (2),
+`test_obligation_key_content` (14), `test_outcome_preference_history` (20),
+`test_outcomes_causal_integrity` (5), `test_outcomes_handler` (3),
+`test_pareto_precut` (1), `test_plasticos_flag_matrix_witness` (9),
+`test_preference_attention_sample` (3), `test_pricealignment_integer_operands` (2),
+`test_query_timeout` (3), `test_resolution_native_identity` (19),
+`test_resolve_handler_admitted_spec` (1), `test_resolver_merge_order` (1),
+`test_score_benchmark_separation` (1), `test_score_contract` (1),
+`test_score_malformed_evidence` (2), `test_score_outage_and_revision` (2),
+`test_score_propagator_integration` (3), `test_scoring_benchmark_separation` (3),
+`test_scoring_bounds_real_graph` (11),
+`test_scoring_compiler_defaults_real_graph` (16),
+`test_sync_provenance_precedence` (11), `test_sync_version_guard` (7),
+`test_temporal_storage_audit` (1), `test_temporal_sync_match` (5),
+`test_temporalproximity_default` (2), `test_temporalproximity_rescale_fixtures` (3),
+`test_tenant_mapping_identity` (5), `test_two_writer_lines` (30),
+`test_typed_sync_contract` (9), `test_unlive_contract_refusal` (8).
+
+### The one change: PR-safe tests onto the pull-request path
+
+`TestNullSemanticsUnit` in `tests/integration/test_null_semantics.py` compiles
+`NullHandler` clauses with no graph, but it was marked `integration`, so no
+pull request ran it. It is now marked `unit`. `tests/integration` is already on
+`PR_FAST_TESTS`, so `make test-fast` selects it with no `Repo.mk` edit. The
+other two classes in that file use `graph_driver` and keep `integration`.
+
+### Who runs the service-bound files: the nightly only
+
+- **`deep-plan.yml` (`make test-deep`) is `workflow_dispatch` only.** It has no
+  `schedule`, `pull_request` or `push` trigger. Nothing in this repository runs
+  these 76 files on a timer.
+- **Their only scheduled owner is Core's nightly.** Core's `org-nightly-dispatch.yml`
+  (cron `17 7 * * *`) dispatches `deep-plan.yml` with `mode=apply` and an
+  `nd1-` dispatch key (`tools/nightly_dispatch.py`).
+- **Evidence that the nightly runs them.** Run 46833534842 (2026-12-02 07:32Z,
+  `1f849d23`), job 143296311237, `make test-deep`, collected 7152 items. Its
+  log lists all 76 files, 440 tests. 9 failed:
+  - `test_sync_version_guard.py` (7);
+  - `test_obligation_delivery_order_multiprocess.py` (2).
+
+  That is the CEG regression. #643 (CEG-DEEP-FIX, merged `eb8f80ed`) fixed both.
+  On `1e2df883` both files pass against a Neo4j 5.18 Enterprise testcontainer
+  (9 passed, 61.6 s).
+- **The nightly does not run every day.** CEG has deep-plan runs on 11-21,
+  11-22, 11-23, 11-24, 11-25, 11-30, 12-01 and 12-02. There are none on
+  11-26 to 11-29, though Core's dispatcher ran on each of those days. The
+  run of 2026-12-01 (46599268550, `fb5b9aae`) ran 67 of the 76: the other 9
+  did not yet exist. The 2026-12-02 11:56Z dispatch at `eb8f80ed`
+  (46876221127) was refused at "Validate identity, slot, and exact SHA", so
+  #643's fix has no nightly receipt yet.
+
+### Tests executed per pull request
+
+| | Before (`1e2df883`) | After |
+|---|---|---|
+| `make test-fast` (`PR_FAST_TESTS -m unit`) | 6714 tests, 290 files | **6717** tests, 291 files |
+| Files no pull request runs | 76 | 75 (`test_null_semantics.py` now runs in part) |
+
+**Residual.** The other 451 tests stay nightly-only (7168 − 6717): 441 in the 75
+files, plus 5 in each of `test_null_semantics.py` and `test_sync_handler.py`. A pull request that breaks one passes PR CI, and the break
+is found by the next nightly that is dispatched (the CEG ValueError regression
+at `1f849d23` was found that way). Running them on a pull request needs the
+DEEP-GUARD (c′) job on CEG: services plus a changed-file selection, as EIE #500
+does. That is not built here.
