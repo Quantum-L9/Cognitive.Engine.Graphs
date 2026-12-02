@@ -69,7 +69,9 @@ Times are each check run's start-to-completion on #639.
 
   The job is therefore skipped **only on a pull request into the default
   branch**. It still runs:
-  - on `push` and `workflow_dispatch`;
+  - on `push`, and on `workflow_dispatch` where the workflow declares it
+    (`l9-lint-test.yml`, `l9-lint-test-node.yml`, `ci.yml`; `contracts.yml`
+    declares only `push` and `pull_request`);
   - on a pull request into any other base: a stacked lane base, or `develop`
     for `ci.yml`.
 
