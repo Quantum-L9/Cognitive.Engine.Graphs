@@ -91,11 +91,20 @@ def map_match_if_sibling(result: dict[str, Any]) -> Any | None:
     import sys
 
     root = str(mapper.parents[2])
-    if root not in sys.path:
+    # CEG-DEEP-FIX: the Odoo root is on sys.path only while the mapper is imported and
+    # runs. Left there, its own ``tests`` package shadows CEG's in every process spawned
+    # later in the session (spawn copies sys.path), so a worker cannot unpickle its
+    # ``tests.integration...`` target (ModuleNotFoundError).
+    added = root not in sys.path
+    if added:
         sys.path.insert(0, root)
-    from plasticos_gate.services.gate_mappers import map_match_response
+    try:
+        from plasticos_gate.services.gate_mappers import map_match_response
 
-    return map_match_response(result)
+        return map_match_response(result)
+    finally:
+        if added:
+            sys.path.remove(root)
 
 
 def require_unmodified_odoo_mapper(result: dict[str, Any]) -> Any:
