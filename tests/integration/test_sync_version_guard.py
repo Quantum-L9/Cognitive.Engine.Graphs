@@ -72,7 +72,7 @@ async def _state(graph_driver: Any) -> tuple[Any, Any, list[tuple[Any, Any]]]:
         "MATCH (f:Facility {facility_id: 'g-fac'}) "
         "OPTIONAL MATCH (f)-[r:PROCESSES]->(:PolymerFamily) "
         "WITH f, r ORDER BY r.line_id "
-        "RETURN f.tier AS tier, f.sync_version AS version, collect([r.line_id, r.direction]) AS lines",
+        "RETURN f.tier AS tier, f.sync_version_observed AS version, collect([r.line_id, r.direction]) AS lines",
         database=PLASTICOS,
     )
     return rows[0]["tier"], rows[0]["version"], [tuple(line) for line in rows[0]["lines"]]
@@ -141,7 +141,7 @@ async def test_one_stale_row_does_not_block_the_rest_of_the_batch(
     assert result["synced_count"] == 1
     assert await _state(graph_driver) == ("premium", 4, [("g-1", "in")])
     rows = await graph_driver.execute_query(
-        "MATCH (f:Facility {facility_id: 'g-other'}) RETURN f.sync_version AS version", database=PLASTICOS
+        "MATCH (f:Facility {facility_id: 'g-other'}) RETURN f.sync_version_observed AS version", database=PLASTICOS
     )
     assert rows[0]["version"] == 1
 

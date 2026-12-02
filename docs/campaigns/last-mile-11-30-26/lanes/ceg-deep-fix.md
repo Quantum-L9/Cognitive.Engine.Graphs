@@ -29,3 +29,21 @@ status: active
 - A dispatched deep-plan / test-deep run on the PR branch shows 0 failed. Report the run id; the CTO or master dispatches it if you cannot.
 - Assertions are byte-identical (diff them).
 - Report the master's diagnosis as VERIFIED or CORRECTED, with evidence: it is a read-only diagnosis, so verify it, do not trust it.
+
+## Ruling (master via Gate CTO, 2026-12-02): option (a)
+The Defect 1 STOP condition was raised as a CTO-QUESTION and answered: the two Cypher reads in
+`tests/integration/test_sync_version_guard.py` (`_state` and the `g-other` read) read
+`f.sync_version_observed` instead of `f.sync_version`. Those two reads are the only non-fixture
+change; every `assert` stays byte-identical. Authority:
+- CEG main `engine/sync/generator.py`, `_generate_writer_scoped_merge` ("two writers (FROZEN two-writer
+  contract v1, L5)"): "The stale-write guard compares ``sync_version`` with that writer's own stored
+  version (``sync_version_observed`` / ``sync_version_enriched``), so neither writer's sequence refuses
+  the other's rows (F-L5-2); the shared ``sync_version`` is left as stored."
+- D37 (l-p22-provenance-marker, #630): precedence alone over a served domain declaring
+  `line_provenance` is an invalid configuration that startup refuses (`LineProvenanceConfigurationError`);
+  precedence runs only under the two-writer contract, so this suite runs under it.
+- `tests/integration/test_two_writer_lines.py:641`: the existing two-writer witness asserts the
+  observed writer's sequence on `sync_version_observed`, with the shared `sync_version` held as stored.
+
+Finding recorded while applying the #630 pattern: under the two-writer contract an observed row must
+also label `name_provenance: observed`, else the row is refused (`node_provenance_not_observed`).
