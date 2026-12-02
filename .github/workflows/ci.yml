@@ -267,54 +267,18 @@ jobs:
           command -v rg
           rg --version | head -n 1
 
-      - name: Stage the change range for the staging-area hooks
-        # CEG-PRECOMMIT-CI (docs/campaigns/last-mile-11-30-26/lanes/ceg-precommit-ci.md).
-        # block-fastapi-in-engine, check-cypher-interpolation and
-        # terminology-guard read `git diff --cached`, and check-added-large-files
-        # keeps only files `git diff --staged --diff-filter=A` lists. On a plain
-        # checkout nothing is staged, so all four passed having read nothing.
-        # `git reset --soft <base>` moves HEAD to the base and leaves the tree
-        # and the index at the checked-out tree: the index now holds exactly the
-        # range's changes, which the hooks read unchanged (local behaviour is
-        # untouched). Base: the PR test merge's first parent (else the
-        # merge-base with the PR base), or the push's `before`. With no range
-        # (workflow_dispatch, a new-branch push) the four hooks are skipped, not
-        # passed; an unresolvable PR or push base fails this step.
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          hooks="block-fastapi-in-engine,check-cypher-interpolation,terminology-guard,check-added-large-files"
-          base=""
-          case "$EVENT_NAME" in
-            pull_request)
-              if git rev-parse -q --verify 'HEAD^2' >/dev/null; then
-                base=$(git rev-parse 'HEAD^1')
-              else
-                base=$(git merge-base HEAD "$PR_BASE_SHA")
-              fi
-              ;;
-            push)
-              if [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
-                git cat-file -e "${PUSH_BEFORE_SHA}^{commit}"
-                base="$PUSH_BEFORE_SHA"
-              fi
-              ;;
-          esac
-          if [ -z "$base" ]; then
-            echo "::warning::no change range for event '${EVENT_NAME}': ${hooks} read only the staging area, so they are skipped, not passed"
-            echo "PRECOMMIT_RANGE_SKIP=,${hooks}" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          head=$(git rev-parse HEAD)
-          git reset -q --soft "$base"
-          echo "Staged ${base}..${head} for the staging-area hooks:"
-          git diff --cached --name-status
-
       - name: Run Pre-commit Hooks
         uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
+        with:
+          # CEG-PRECOMMIT-CI (docs/campaigns/last-mile-11-30-26/lanes/ceg-precommit-ci.md):
+          # on a pull request every hook gets the PR's changed files
+          # (base...head, which pre-commit diffs from the merge base) as its file
+          # names; the hooks that read `git diff --cached` now take file names,
+          # so they check that range. push and workflow_dispatch keep --all-files.
+          extra_args: >-
+            ${{ github.event_name == 'pull_request'
+            && format('--from-ref {0} --to-ref {1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha)
+            || '--all-files' }}
         env:
           # gitleaks: the pre-commit hook runs `gitleaks protect --staged`,
           # which inspects the git *index*, not the diff of a plain
@@ -342,10 +306,7 @@ jobs:
           # l9-meta-check: owned by contracts.yml and Core `make validate`.
           # Skipped here so CI runs each once per owner, not again in this
           # hook pass. Locally, pre-commit still runs all of them.
-          #
-          # PRECOMMIT_RANGE_SKIP: set by the staging step only when there is no
-          # change range; it then skips the four staging-area hooks (CEG-PRECOMMIT-CI).
-          SKIP: gitleaks,pytest-unit,ruff,ruff-format,mypy,l9-contract-scan,l9-contract-files-exist,l9-meta-check${{ env.PRECOMMIT_RANGE_SKIP }}
+          SKIP: gitleaks,pytest-unit,ruff,ruff-format,mypy,l9-contract-scan,l9-contract-files-exist,l9-meta-check
 
 # ────────────────────────────────────────────────────────────────────────
 # Pytest catalogs moved to deep-plan.yml (workflow_dispatch only).

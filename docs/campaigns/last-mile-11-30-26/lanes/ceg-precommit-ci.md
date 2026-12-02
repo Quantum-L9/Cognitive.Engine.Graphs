@@ -10,62 +10,95 @@ status: active
 
 # Lane spec: CEG-PRECOMMIT-CI
 
-Lane builder: gate-c1. Assigned by: CTO ASSIGN, 2026-12-02. Repository: Quantum-L9/Cognitive.Engine.Graphs. Base: `origin/main` @ `1e2df883` (#644 merged).
+Lane builder: gate-c1. Repository: Quantum-L9/Cognitive.Engine.Graphs. Base: `origin/main` @ `1e2df883` (#644 merged).
 
-## Assignment (as given)
+## CTO SPEC (verbatim; relayed from the l9-ci-core CTO via the master; supersedes the earlier "read #644's spec")
 
-Four hooks in CEG's CI "Pre-commit" job pass vacuously, because they read `git diff --cached`, which is empty in CI. Make them run against the PR's changed files (the base...head diff in CI), with local behaviour unchanged.
-- Source: the hook table in CEG #644's spec, `docs/ci/CI-DEDUP-CEG.md` § "Finding: CI pre-commit hooks that check nothing" (lines 106-181).
-- Proof required: each hook must FAIL in CI on a deliberately bad changed file (an offline test of the file-selection logic is fine), and must still pass on a clean PR. No vacuous pass. Do not weaken any hook's rule.
-- Scope: one PR in CEG, with this spec committed unchanged (SPEC-IN-PR). No workflow change outside the Pre-commit job.
-- If the fix needs a change to a shared contract or l9-ci-core, STOP and tell the CTO.
+> Source: CEG main docs/ci/CI-DEDUP-CEG.md, section "Finding: CI pre-commit hooks that check nothing" (lines 106-183), verified against job 143057618794.
+> Four hooks pass vacuously in CI:
+> - block-fastapi-in-engine (.pre-commit-config.yaml:73-82). CI owner exists: compliance.yml FastAPI grep.
+> - check-cypher-interpolation (:87-99). Covered by cypher-lint.
+> - terminology-guard (:190-205). CI owner exists: terminology-guard.yml.
+> - check-added-large-files (:228-229, no --enforce-all). NO CI owner.
+> - gitleaks protect --staged would also be vacuous, but it is SKIPped. Note it in the spec; don't change it unless the doc says to.
+>
+> The lane:
+> 1. On PRs, ci.yml runs pre-commit with --from-ref <base> --to-ref <head>.
+> 2. The staged-reading hooks take file names (pass_filenames: true plus files: filters) instead of `git diff --cached`.
+> 3. check-added-large-files gets --enforce-all, or is declared local-only. Pick one and justify it from the doc. My lean is --enforce-all, since it has no other CI owner.
+> 4. A test forbids `git diff --cached` / `--staged` in hook entries.
+>
+> Paths: ONLY .pre-commit-config.yaml and .github/workflows/ci.yml, plus the test and the spec. Any other path means STOP and ask.
+> Proof (required in the PR): a PR-shaped run where EACH of the four FAILS on a planted violation and passes without it. Run it locally with `pre-commit run --from-ref --to-ref` over a scratch commit range, and record the commands and results. Do not commit the planted violations.
+> Do not weaken any hook's rule.
 
-## The four hooks (`.pre-commit-config.yaml` on `1e2df883`)
+The original CTO ASSIGN (2026-12-02) also required that each hook fails in CI on a deliberately bad changed file and passes on a clean PR (no vacuous pass), and that a needed change to a shared contract or l9-ci-core stops the lane. Neither change was needed.
 
-| Hook | Definition | What it reads |
+## Implementation
+
+**1. ci.yml (Pre-commit job only).**
+- "Run Pre-commit Hooks" passes `extra_args`: on `pull_request`, `--from-ref <pull_request.base.sha> --to-ref <pull_request.head.sha>`; otherwise `--all-files`. pre-commit diffs the range from its merge base (`base...head`), so each hook gets the PR's own changed files. The checkout keeps `fetch-depth: 0`, so both commits are present.
+- A new step, "Require ripgrep for check-cypher-interpolation", installs ripgrep if it is missing and fails if `rg` is still absent. The hook exits 0 without `rg` (its local behaviour, kept), and the Ubuntu runner image ships no ripgrep, so the hook checks nothing in CI without this step.
+
+**2. The three staged-reading hooks take file names.** Each has `pass_filenames: true` and a `files:` filter equal to the `grep` it replaces. Its script reads `"$@"`, and the entry ends in `--`, which is bash's `$0`, so pre-commit's appended file names all reach `"$@"`.
+
+| Hook | Was | Now (`files:`) | Rule, unchanged |
+|---|---|---|---|
+| `block-fastapi-in-engine` | `git diff --cached --name-only \| grep "^engine/.*\.py$"` | `^engine/.*\.py$` | `grep -l "from fastapi import\|import fastapi"`, minus `engine/handlers.py` |
+| `check-cypher-interpolation` | `git diff --cached --name-only \| grep "\.py$"` | `\.py$` | with `rg`: `rg -l 'f".*MATCH.*\(.*:\{'`, then files lacking `sanitize_label`, minus paths containing `test`; exits 0 without `rg` (unchanged) |
+| `terminology-guard` | `git diff --cached --name-only \| grep "\.py$" \| grep -E "^(engine\|tests)/"` | `^(engine\|tests)/.*\.py$` | `grep -l -P` for `\bprint\(`, `\bOptional\[`, `\bList\[`, `\bDict\[`, minus `__pycache__` |
+
+Locally, pre-commit hands each hook the staged files on commit, which are the files the old `git diff --cached` listed.
+
+**3. `check-added-large-files` gets `--enforce-all`** (`args: [--maxkb=1000, --enforce-all]`).
+- The doc's Finding: the hook keeps only `git diff --staged --name-only --diff-filter=A`, which is empty in CI under both `--all-files` and `--from-ref`. It has no other CI owner.
+- With `--enforce-all` it checks every file it is given: on a PR, the changed files; on push, every file.
+- No tracked file exceeds 1000 KB, so the push run is unaffected; all four hooks pass on `--all-files` over the whole tree.
+- Locally it now also checks modified, not only added, files. That is stricter, not weaker.
+- "Local-only" was rejected: it would leave the rule with no CI owner at all.
+
+**4. `tests/unit/test_precommit_ci_change_range.py`** forbids `--cached` and `--staged` in every hook's entry and args. The one exemption is `gitleaks`: its `protect --staged` would also read nothing in CI, but the job SKIPs it and the `security` job scans the commit range. Not changed, per the doc. The test also:
+- runs each hook's entry exactly as pre-commit spawns it (entry, args, file names) on planted and clean files written at test time; the planted violations are assembled from fragments, so the test file holds no forbidden string;
+- pins each hook's scope (`files:`), the `handlers.py` and `test`-path allowances, all four terminology terms, `--enforce-all`, the PR `--from-ref/--to-ref` expression, the ripgrep step's order, and `fetch-depth: 0`.
+
+Against main's config and ci.yml, 15 of its 21 tests fail. With this change all 21 pass. Where `rg` is absent on the test host, the cypher hook's execution tests skip with that reason; CI's job never runs without `rg`.
+
+## Effect on the other hooks
+
+On pull requests, every pass-filenames hook now gets only the PR's changed files instead of every file:
+- `check-yaml`, `end-of-file-fixer`, `trailing-whitespace`, and the deprecated-import hooks;
+- `check-added-large-files`.
+
+That is item 1 of the spec. `always_run` and `pass_filenames: false` hooks still check the whole tree: `cypher-lint`, `packet-envelope-prohibited`. Push and `workflow_dispatch` keep `--all-files`.
+
+## Proof: a PR-shaped run per hook (local, scratch commit ranges)
+
+A scratch git repository is built from this branch's tracked tree, with a base commit, then one commit that adds a file. Each command runs pre-commit on that range. None of the planted files is in this PR.
+
+| Command | Range adds | Result |
 |---|---|---|
-| `block-fastapi-in-engine` | `.pre-commit-config.yaml:73-82`, read at `:76` | `git diff --cached --name-only`, `pass_filenames: false` |
-| `check-cypher-interpolation` | `.pre-commit-config.yaml:87-99`, read at `:90` | `git diff --cached --name-only`; exits 0 on an empty list, and exits 0 when `rg` is not installed; `pass_filenames: false` |
-| `terminology-guard` | `.pre-commit-config.yaml:190-205`, read at `:196` | `git diff --cached --name-only`, `pass_filenames: false` |
-| `check-added-large-files` | `.pre-commit-config.yaml:228-229` (`--maxkb=1000`) | the file names it is given, intersected with `git diff --staged --name-only --diff-filter=A` (pre-commit-hooks v4.5.0) |
+| `pre-commit run block-fastapi-in-engine --from-ref 9272b306a18e --to-ref 1cabb8e7400f` | `engine/zz_api.py` with a FastAPI import | **Failed**: "ERROR: FastAPI imports found in engine/ (only handlers.py allowed)" |
+| `pre-commit run block-fastapi-in-engine --from-ref 9272b306a18e --to-ref 923b9343989f` | `engine/zz_api.py`, clean | Passed |
+| `pre-commit run check-cypher-interpolation --from-ref 0e442280747f --to-ref 2c59b8c7d64d` | `engine/zz_cypher.py` with `f"MATCH (n:{label}) ..."` and no `sanitize_label` | **Failed**: "ERROR: Cypher label interpolation without sanitize_label()" |
+| `pre-commit run check-cypher-interpolation --from-ref f993e8b6c91e --to-ref a9b3a78ead30` | `engine/zz_cypher.py`, clean | Passed |
+| `pre-commit run terminology-guard --from-ref f993e8b6c91e --to-ref 10f21adc30b1` | `engine/zz_terms.py` with an `Optional[` hint | **Failed**: "❌ Found forbidden term: \bOptional\[" |
+| `pre-commit run terminology-guard --from-ref 8ff910bdf9af --to-ref 776f2679090d` | `engine/zz_terms.py`, clean | Passed |
+| `pre-commit run check-added-large-files --from-ref HEAD~1 --to-ref HEAD` | `zz_big.bin`, 1,100,000 bytes | **Failed**: "zz_big.bin (1075 KB) exceeds 1000 KB." |
+| `pre-commit run check-added-large-files --from-ref HEAD~1 --to-ref HEAD` | `zz_small.txt` | Passed |
 
-The CI job is ci.yml `precommit` ("Pre-commit Hooks", `.github/workflows/ci.yml:232-287`). It runs `pre-commit run --all-files` (pre-commit/action v3.0.1) on a plain checkout, so the index equals `HEAD` and all four hooks read nothing.
+The CI-shaped run used `SKIP=gitleaks,pytest-unit,ruff,ruff-format,mypy,l9-contract-scan,l9-contract-files-exist,l9-meta-check pre-commit run --show-diff-on-failure --color=never --from-ref f6fa9c908413 --to-ref e47dbd761247`. That is the job's own `SKIP` list, over one range adding all four violations. It exited 1:
+- Failed: `Block FastAPI imports in engine/`, `Check Cypher label interpolation`, `Check Terminology Consistency`, `check for added large files`.
+- Passed: every other hook that ran.
+- Skipped: exactly the `SKIP` list.
 
-## Design
-
-The fix is in CI only. No hook entry changes, so local behaviour is byte-identical.
-
-A new step in the `precommit` job, before "Run Pre-commit Hooks", stages the change range in the index with `git reset --soft <base>`. The working tree and index stay at the checked-out tree; only `HEAD` moves to the base. `git diff --cached` (and `--staged --diff-filter=A`) then lists exactly the range's changes. All four hooks read that list unchanged: a hook's rule is applied to the PR's changed files, as it is to a contributor's staged files locally.
-
-Base by event:
-- `pull_request`: the first parent of the checked-out test merge commit, i.e. what the PR adds to its base. When the checkout is not a merge commit, the merge-base of `HEAD` and `github.event.pull_request.base.sha`.
-- `push`: `github.event.before`, when it is a commit in the clone.
-- Otherwise (`workflow_dispatch`, or a push whose `before` is all zeros or absent), there is no change range. The four hooks are added to `SKIP`, so they report `Skipped`, never a vacuous `Passed`. The step prints a `::warning` naming them.
-
-A pull request or push whose base cannot be resolved fails the step (fail closed).
-
-The step also installs `ripgrep` when it is missing (the Ubuntu 24.04 runner image ships none) and fails if `rg` is still absent. Otherwise `check-cypher-interpolation` would exit 0 on every staged diff.
-
-Rejected alternative (#644 Finding, items 2 and 3): rewriting the three bash hooks as `pass_filenames: true`, and giving `check-added-large-files` `--enforce-all`. Both change local behaviour, and `--enforce-all` also checks modified files, not only added ones. The assignment requires local behaviour unchanged.
-
-## Proof
-
-`tests/unit/test_precommit_ci_change_range.py` reads the staging step's `run:` script from ci.yml and the four hook entries from `.pre-commit-config.yaml`, and executes them, unmodified, in a temporary git repository:
-- For each of `block-fastapi-in-engine`, `check-cypher-interpolation` and `terminology-guard`, a PR that adds a deliberately bad file:
-  - the hook exits 0 on the plain checkout (the vacuous pass, reproduced);
-  - it exits non-zero after the CI staging step;
-  - a clean PR exits 0 after the staging step.
-- `check-added-large-files`: after the staging step, its added-file selection (`git diff --staged --name-only --diff-filter=A`) lists the PR's added file; on the plain checkout it is empty. The hook's arguments stay `--maxkb=1000`.
-- Both the merge-commit (`pull_request`) and the `push` base are exercised. An unresolvable pull-request base fails the step. Without a range, the four hooks are skipped, not passed.
-- The job installs or verifies `rg` before the hooks run. Every hook keeps its entry and arguments byte for byte, and the job keeps `--all-files`.
-
-The `check-cypher-interpolation` execution test needs `rg` on the test host: where `rg` is absent it is skipped, with that reason. The CI job never runs without `rg`; the step fails instead.
+Before this change, on a plain checkout running `--all-files`, the first three hooks and `check-added-large-files` all reported Passed on such a PR (job 143057618794; reproduced locally).
 
 ## Scope
 
-Write paths:
+Changed:
+- `.pre-commit-config.yaml`: the four hooks only;
 - `.github/workflows/ci.yml`: the `precommit` job only;
 - `tests/unit/test_precommit_ci_change_range.py`;
 - this spec.
 
-Not touched: `.pre-commit-config.yaml`, any other job or workflow, l9-ci-core, any shared contract.
+Not touched: gitleaks' hook, any other hook, job or workflow, l9-ci-core, any shared contract.
