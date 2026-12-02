@@ -24,23 +24,31 @@ from typing import Any
 import pytest
 
 from engine.config.settings import settings
+from engine.sync.writer_context import writer_node
 
 pytestmark = pytest.mark.integration
 
 PLASTICOS = "plasticos"
+# D37 (M-P22): the PlasticOS Facility declares ``line_provenance`` (#612), so precedence
+# runs only under the two-writer contract; every row here is the observed writer's.
+WRITER_NODE = "odoo-plasticos-sync"
 
 
 @pytest.fixture
 def precedence_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
+    monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", True)
+    monkeypatch.setattr(settings, "sync_writer_node_provenance", {WRITER_NODE: "observed"})
 
 
 def _facility(version: int | None, tier: str, direction: str, line: str = "g-1") -> dict[str, Any]:
     row: dict[str, Any] = {
         "facility_id": "g-fac",
         "name": "guarded",
+        "name_provenance": "observed",
         "tier": tier,
         "tier_provenance": "observed",
+        "line_provenance": "observed",
         "processed_polymers": [
             {"code": "HDPE", "line_id": line, "direction": direction, "form": "PELLET", "provenance": "observed"}
         ],
@@ -53,7 +61,8 @@ def _facility(version: int | None, tier: str, direction: str, line: str = "g-1")
 async def _sync(*rows: dict[str, Any]) -> dict[str, Any]:
     from engine.handlers import handle_sync
 
-    result = await handle_sync(PLASTICOS, {"entity_type": "facilities", "batch": list(rows)})
+    with writer_node(WRITER_NODE):
+        result = await handle_sync(PLASTICOS, {"entity_type": "facilities", "batch": list(rows)})
     assert result.get("status") in ("ok", "success"), result
     return result
 
@@ -63,7 +72,7 @@ async def _state(graph_driver: Any) -> tuple[Any, Any, list[tuple[Any, Any]]]:
         "MATCH (f:Facility {facility_id: 'g-fac'}) "
         "OPTIONAL MATCH (f)-[r:PROCESSES]->(:PolymerFamily) "
         "WITH f, r ORDER BY r.line_id "
-        "RETURN f.tier AS tier, f.sync_version AS version, collect([r.line_id, r.direction]) AS lines",
+        "RETURN f.tier AS tier, f.sync_version_observed AS version, collect([r.line_id, r.direction]) AS lines",
         database=PLASTICOS,
     )
     return rows[0]["tier"], rows[0]["version"], [tuple(line) for line in rows[0]["lines"]]
@@ -120,13 +129,19 @@ async def test_one_stale_row_does_not_block_the_rest_of_the_batch(
     design_pack_deps, graph_driver, precedence_on
 ) -> None:
     await _sync(_facility(4, "premium", "in"))
-    other = {"facility_id": "g-other", "name": "other", "sync_version": 1}
+    other = {
+        "facility_id": "g-other",
+        "name": "other",
+        "sync_version": 1,
+        "line_provenance": "observed",
+        "name_provenance": "observed",
+    }
     result = await _sync(_facility(3, "economy", "out"), other)
     assert result["stale_count"] == 1
     assert result["synced_count"] == 1
     assert await _state(graph_driver) == ("premium", 4, [("g-1", "in")])
     rows = await graph_driver.execute_query(
-        "MATCH (f:Facility {facility_id: 'g-other'}) RETURN f.sync_version AS version", database=PLASTICOS
+        "MATCH (f:Facility {facility_id: 'g-other'}) RETURN f.sync_version_observed AS version", database=PLASTICOS
     )
     assert rows[0]["version"] == 1
 
