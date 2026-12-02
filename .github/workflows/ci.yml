@@ -215,9 +215,10 @@ jobs:
 # PHASE 2: LINT & TYPE CHECK — not here
 # ────────────────────────────────────────────────────────────────────────
 # ruff check, ruff format --check and mypy engine/ have one local owner,
-# l9-lint-test.yml (org-distributed, pull_request + push to main), and run
-# again in the required Analyze (central Core) job (`make check`) on every
-# pull request. This workflow does not run a third copy.
+# l9-lint-test.yml (org-distributed), which runs on push and on pull requests
+# into a base other than the default branch. On a pull request into the
+# default branch the required Analyze (central Core) job (`make check`) runs
+# them and l9-lint-test.yml skips (CI-DEDUP-CEG). This workflow runs no copy.
 
 # ────────────────────────────────────────────────────────────────────────
 # PHASE 2.5: PRE-COMMIT HOOKS
@@ -422,6 +423,11 @@ jobs:
 # ────────────────────────────────────────────────────────────────────────
   scorecard:
     name: OpenSSF Scorecard
+    # CI-DEDUP-CEG: on a pull request into the default branch,
+    # supply-chain.yml's OpenSSF Scorecard runs the same action and uploads its
+    # SARIF; this copy is skipped there. ci-gate does not require it. It still
+    # runs on push and on pull requests into develop. docs/ci/CI-DEDUP-CEG.md.
+    if: github.event_name != 'pull_request' || github.event.pull_request.base.ref != github.event.repository.default_branch
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

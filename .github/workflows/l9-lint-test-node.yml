@@ -49,6 +49,11 @@ jobs:
   # scan-path and the rollout flag are set literally here.
   biome:
     name: Biome (format + lint) — SDK-owned
+    # CI-DEDUP-CEG: on a pull request into the default branch, Core's required
+    # Analyze (central Core) runs its own Biome job; this job is skipped there. It still
+    # runs on push, dispatch, and pull requests into any other base (stacked
+    # lanes), where Core does not run. docs/ci/CI-DEDUP-CEG.md.
+    if: github.event_name != 'pull_request' || github.event.pull_request.base.ref != github.event.repository.default_branch
     permissions:
       contents: read
     uses: Quantum-L9/l9-ci-sdk/.github/workflows/l9-biome-scan.yml@f546f122d33601ea5a4b2592e3482c5c39eddd82

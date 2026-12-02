@@ -22,6 +22,11 @@ on:
 jobs:
   action-refs:
     name: Validate Action References
+    # CI-DEDUP-CEG: on a pull request into the default branch, Core's required
+    # Analyze (central Core) runs `make validate`, which runs tools/check_action_refs.py; this job is skipped there. It still
+    # runs on push, dispatch, and pull requests into any other base (stacked
+    # lanes), where Core does not run. docs/ci/CI-DEDUP-CEG.md.
+    if: github.event_name != 'pull_request' || github.event.pull_request.base.ref != github.event.repository.default_branch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -32,6 +37,11 @@ jobs:
 
   contract-files:
     name: Verify Contract Files Exist
+    # CI-DEDUP-CEG: on a pull request into the default branch, Core's required
+    # Analyze (central Core) runs `make validate`, which runs tools/verify_contracts.py; this job is skipped there. It still
+    # runs on push, dispatch, and pull requests into any other base (stacked
+    # lanes), where Core does not run. docs/ci/CI-DEDUP-CEG.md.
+    if: github.event_name != 'pull_request' || github.event.pull_request.base.ref != github.event.repository.default_branch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -43,6 +53,11 @@ jobs:
 
   contract-scan:
     name: Scan for Contract Violations
+    # CI-DEDUP-CEG: on a pull request into the default branch, Core's required
+    # Analyze (central Core) runs `make validate`, which runs tools/contract_scanner.py; this job is skipped there. It still
+    # runs on push, dispatch, and pull requests into any other base (stacked
+    # lanes), where Core does not run. docs/ci/CI-DEDUP-CEG.md.
+    if: github.event_name != 'pull_request' || github.event.pull_request.base.ref != github.event.repository.default_branch
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -54,6 +69,11 @@ jobs:
 
   meta-headers:
     name: Verify L9_META Headers
+    # CI-DEDUP-CEG: on a pull request into the default branch, Core's required
+    # Analyze (central Core) runs `make validate`, which runs tools/l9_meta_injector.py check; this job is skipped there. It still
+    # runs on push, dispatch, and pull requests into any other base (stacked
+    # lanes), where Core does not run. docs/ci/CI-DEDUP-CEG.md.
+    if: github.event_name != 'pull_request' || github.event.pull_request.base.ref != github.event.repository.default_branch
     runs-on: ubuntu-latest
     steps:
       # fetch-depth is irrelevant here, but the checkout must be a real git repo:
