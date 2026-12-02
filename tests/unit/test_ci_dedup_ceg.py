@@ -151,19 +151,31 @@ def test_codeql_runs_on_push_and_schedule_but_not_on_pull_requests() -> None:
 def test_the_conditional_checks_stay_because_ci_pre_commit_does_not_check_them() -> None:
     """Master rule: a hook is not a CI gate unless a CI job runs it on the same head.
 
-    block-fastapi-in-engine and terminology-guard read `git diff --cached`; under
-    ci.yml's `pre-commit run --all-files` nothing is staged, so both pass having
-    read no file. check-yaml is a parse check that excludes `.github/*.yml`;
-    YAML Validation is yamllint with its own rules. None of the three local
-    checks is therefore removed.
+    When #644 landed, block-fastapi-in-engine and terminology-guard read
+    `git diff --cached`; under ci.yml's `pre-commit run --all-files` nothing
+    was staged, so both passed having read no file. CEG-PRECOMMIT-CI (#645)
+    made them take their file names and gave ci.yml's pre-commit job the pull
+    request's base...head range, so they now check the PR's changed files.
+    check-yaml is a parse check that excludes `.github/*.yml`; YAML Validation
+    is yamllint with its own rules. None of the three local checks is removed:
+    compliance.yml and terminology-guard.yml also run on push and on every
+    base, and removing them is no part of either lane.
     """
     hooks = {
         hook["id"]: hook
         for repo in yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))["repos"]
         for hook in repo["hooks"]
     }
+    # CEG-PRECOMMIT-CI (#645): the hooks take their file names, and ci.yml's
+    # pre-commit job hands them the pull request's base...head range.
     for hook in ("block-fastapi-in-engine", "terminology-guard"):
-        assert "git diff --cached" in hooks[hook]["entry"], hook
+        assert "git diff --cached" not in hooks[hook]["entry"], hook
+        assert hooks[hook]["pass_filenames"] is True, hook
+        assert '"$@"' in hooks[hook]["entry"], hook
+    precommit_run = next(
+        step for step in _workflow("ci.yml")["jobs"]["precommit"]["steps"] if step.get("name") == "Run Pre-commit Hooks"
+    )
+    assert "--from-ref" in precommit_run["with"]["extra_args"]
     assert r"\.github/.*\.yml" in hooks["check-yaml"]["exclude"]
 
     compliance = _workflow("compliance.yml")["jobs"]["compliance"]
@@ -185,10 +197,47 @@ def _hooks() -> dict[str, dict]:
     return {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
 
 
+#: The hooks CEG-PRECOMMIT-CI (#645) took off the staging area, with what the
+#: Finding's fixed-state table must cite for each.
+FIXED_BY_PRECOMMIT_CI = {
+    "block-fastapi-in-engine": "pass_filenames: true",
+    "check-cypher-interpolation": "pass_filenames: true",
+    "terminology-guard": "pass_filenames: true",
+    "check-added-large-files": "--enforce-all",
+}
+
+
+def _hook_lines(hook_id: str) -> str:
+    """`.pre-commit-config.yaml:<first>-<last>`: the hook's definition as the file holds it now.
+
+    It runs from the hook's `- id:` line to the line before the next blank
+    line, comment, hook or repo.
+    """
+    lines = (ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8").splitlines()
+    first = next(n for n, line in enumerate(lines, 1) if line.strip() == f"- id: {hook_id}")
+    last = first
+    for line in lines[first:]:
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", "- id:", "- repo:")):
+            break
+        last += 1
+    return f".pre-commit-config.yaml:{first}-{last}"
+
+
+def _ci_line(text: str) -> str:
+    """`.github/workflows/ci.yml:<n>`: the first line of ci.yml holding ``text``."""
+    lines = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8").splitlines()
+    return f".github/workflows/ci.yml:{next(n for n, line in enumerate(lines, 1) if text in line)}"
+
+
 def test_the_finding_lists_every_hook_that_reads_only_the_staging_area() -> None:
     """These hooks pass in ci.yml's pre-commit job without reading a file (spec "Finding").
 
     A hook that lands on this list, or leaves it, must update the Finding table.
+    CEG-PRECOMMIT-CI (#645) took four of the five off it; only gitleaks, which
+    the job SKIPs, still reads the staging area. The Finding's fixed-state table
+    must cite each of the four at its current `.pre-commit-config.yaml` lines,
+    with what fixed it, and the ci.yml line that hands pull requests their range.
     """
     staged_only = set()
     for hook_id, hook in _hooks().items():
@@ -199,17 +248,18 @@ def test_the_finding_lists_every_hook_that_reads_only_the_staging_area() -> None
     # pre-commit-hooks package unless --enforce-all is given.
     if "--enforce-all" not in _hooks()["check-added-large-files"].get("args", []):
         staged_only.add("check-added-large-files")
-    assert staged_only == {
-        "block-fastapi-in-engine",
-        "check-cypher-interpolation",
-        "terminology-guard",
-        "check-added-large-files",
-        "gitleaks",
-    }
+    assert staged_only == {"gitleaks"}
     spec = SPEC.read_text(encoding="utf-8")
     for hook_id in staged_only:
         assert f"`{hook_id}`" in spec, hook_id
     assert "CEG-PRECOMMIT-CI" in spec
+    # Each fixed hook: one Finding table row names it, its current lines and its fix.
+    rows = [line for line in spec.splitlines() if line.startswith("|")]
+    for hook_id, fix in FIXED_BY_PRECOMMIT_CI.items():
+        cited = [row for row in rows if f"`{hook_id}`" in row and f"`{_hook_lines(hook_id)}`" in row and fix in row]
+        assert cited, (hook_id, _hook_lines(hook_id), fix)
+    assert f"`{_ci_line('extra_args:')}`" in spec
+    assert "--from-ref" in spec
 
 
 def test_the_spec_cites_both_proving_jobs_for_every_removal() -> None:
