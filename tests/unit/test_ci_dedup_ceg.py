@@ -180,6 +180,38 @@ def test_the_conditional_checks_stay_because_ci_pre_commit_does_not_check_them()
     assert "if" not in terminology["jobs"]["check-terminology"]
 
 
+def _hooks() -> dict[str, dict]:
+    config = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+    return {hook["id"]: hook for repo in config["repos"] for hook in repo["hooks"]}
+
+
+def test_the_finding_lists_every_hook_that_reads_only_the_staging_area() -> None:
+    """These hooks pass in ci.yml's pre-commit job without reading a file (spec "Finding").
+
+    A hook that lands on this list, or leaves it, must update the Finding table.
+    """
+    staged_only = set()
+    for hook_id, hook in _hooks().items():
+        entry = " ".join([str(hook.get("entry", "")), *map(str, hook.get("args", []))])
+        if "git diff --cached" in entry or "--staged" in entry:
+            staged_only.add(hook_id)
+    # check-added-large-files filters to `git diff --staged` inside the
+    # pre-commit-hooks package unless --enforce-all is given.
+    if "--enforce-all" not in _hooks()["check-added-large-files"].get("args", []):
+        staged_only.add("check-added-large-files")
+    assert staged_only == {
+        "block-fastapi-in-engine",
+        "check-cypher-interpolation",
+        "terminology-guard",
+        "check-added-large-files",
+        "gitleaks",
+    }
+    spec = SPEC.read_text(encoding="utf-8")
+    for hook_id in staged_only:
+        assert f"`{hook_id}`" in spec, hook_id
+    assert "CEG-PRECOMMIT-CI" in spec
+
+
 def test_the_spec_cites_both_proving_jobs_for_every_removal() -> None:
     spec = SPEC.read_text(encoding="utf-8")
     for core, local in [*REMOVED.values(), CODEQL_PROOF]:

@@ -101,6 +101,84 @@ on #639. Its `SKIP` list is
 `tests/unit/test_ci_dedup_ceg.py` pins the reason: both diff-based hooks read
 `git diff --cached`, and `check-yaml` excludes `.github/*.yml`.
 
+## Finding: CI pre-commit hooks that check nothing
+
+This section was added at the CTO's directive (master ruling) on #644.
+
+ci.yml's `Pre-commit Hooks` job
+[143057618794](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/actions/runs/46763280795/job/143057618794)
+(#639, head `ac897bc8`) runs
+`pre-commit run --show-diff-on-failure --color=always --all-files` (log line
+865) on a plain checkout. Nothing is staged there. A hook that takes its file
+list from the staging area therefore reads no file and reports `Passed`. Its
+green tick gives false assurance: it is not a CI gate for what it claims to
+check.
+
+### Hooks that read only the staging area
+
+| Hook | `.pre-commit-config.yaml` | What it reads | Result in job 143057618794 | Checks anything in CI? |
+|---|---|---|---|---|
+| `block-fastapi-in-engine` | `.pre-commit-config.yaml:73-82` (read at `:76`) | `git diff --cached --name-only`, `pass_filenames: false` | log line 884 "Block FastAPI imports in engine/ … Passed" | **No** |
+| `check-cypher-interpolation` | `.pre-commit-config.yaml:87-99` (read at `:90`) | `git diff --cached --name-only`; it exits 0 on an empty list (`[ -z "$files" ] && exit 0`); `pass_filenames: false` | log line 885 "Check Cypher label interpolation … Passed" | **No** |
+| `terminology-guard` | `.pre-commit-config.yaml:190-205` (read at `:196`) | `git diff --cached --name-only`, `pass_filenames: false` | log line 893 "Check Terminology Consistency … Passed" | **No** |
+| `check-added-large-files` | `.pre-commit-config.yaml:228-229` (`args: [--maxkb=1000]`) | the file names it is given, **intersected with** `git diff --staged --name-only --diff-filter=A` unless `--enforce-all` is set (pre-commit-hooks v4.5.0, `check_added_large_files.py:45-46`, `util.py:11-13`) | log line 897 "check for added large files … Passed" | **No** (`--enforce-all` is not set) |
+| `gitleaks` | `.pre-commit-config.yaml:38-39` | `gitleaks protect --staged` | log line 881 "Detect hardcoded secrets … Skipped" (`SKIP`) | Not run. It would check nothing in CI if it were. The `security` job's gitleaks scans the commit range instead. |
+
+### Every other hook in the job
+
+| Hook | `.pre-commit-config.yaml` | What it reads | Result in job 143057618794 | Checks anything in CI? |
+|---|---|---|---|---|
+| `ruff`, `ruff-format` | `:21-31` | file names passed (`types_or: [python, pyi]`) | lines 879-880 Skipped (`SKIP`) | Not run here. Core `make check` and l9-lint-test own it. |
+| `mypy` | `:44-51` | file names passed | line 882 Skipped (`SKIP`) | Not run here. Core `make check` owns it. |
+| `pytest-unit` | `:62-68` | file names passed | line 883 Skipped (`SKIP`) | Not run here. Core `make test-fast` owns it. |
+| `cypher-lint` | `:100-105` | `tools/cypher_lint.py` with no arguments: `scan_tree(Path.cwd())`, the whole tree | line 886 Passed | **Yes** |
+| `l9-contract-scan` | `:110-115` | file names passed | line 887 Skipped (`SKIP`) | Not run here. Core `make validate` and contracts.yml own it. |
+| `l9-contract-files-exist` | `:116-121` | `tools/verify_contracts.py`: the contract registry and files | line 888 Skipped (`SKIP`) | Not run here. Owned as above. |
+| `l9-meta-check` | `:129-136` | `git ls-files` (every tracked file, plus untracked files that are not ignored) | line 889 Skipped (`SKIP`) | Not run here. Owned as above. |
+| `l9-audit-harness` | `:141-147` | `stages: [pre-push]` | not listed: `pre-commit run` runs the pre-commit stage | Not run here. `audit.yml` runs the harness. |
+| `fix-deprecated-imports`, `check-deprecated-imports` | `:156-168` | file names passed (`types: [python]`) | lines 890-891 Passed | **Yes** |
+| `packet-envelope-prohibited` | `:180-185` | `tools/packet_envelope_gate.py`: the full repository against the ledger, `always_run` | line 892 Passed | **Yes** |
+| `check-yaml` | `:211-223` | file names passed, minus its `exclude` list (which includes `\.github/.*\.yml`) | line 894 Passed | **Yes**, on the files it does not exclude |
+| `end-of-file-fixer`, `trailing-whitespace` | `:224-227` | file names passed | lines 895-896 Passed | **Yes** |
+
+So 4 hooks that run in CI check nothing there:
+- `block-fastapi-in-engine`
+- `check-cypher-interpolation`
+- `terminology-guard`
+- `check-added-large-files`
+
+A fifth, `gitleaks`, would check nothing if it were not skipped. Two of the
+four have a real CI owner, which this PR keeps:
+- `compliance.yml`'s FastAPI grep;
+- `terminology-guard.yml`.
+
+The other two have none:
+- **`check-cypher-interpolation`.** C-009 in CI is `cypher-lint` (whole tree,
+  and Core `make check`), so the risk is covered, though not by this hook.
+- **`check-added-large-files`.** It has no CI owner at all.
+
+### Proposed follow-up lane (not built here): CEG-PRECOMMIT-CI
+
+Make the CI pre-commit job check what it reports:
+1. **Run against the PR's changed files.** On pull requests, run
+   `pre-commit run --from-ref "$BASE_SHA" --to-ref "$HEAD_SHA"` instead of
+   `--all-files`, so each hook gets the changed files as its file names.
+   `--all-files` stays on push.
+2. **Stop reading the staging area.** `--from-ref` does not fix a hook that
+   ignores its file names. With `pass_filenames: false`, the
+   `git diff --cached` hooks still read an empty index in CI. The lane must
+   make each of them take its file names (`pass_filenames: true`, with a
+   `files:` or `types:` filter in place of the `grep`), so the same hook works
+   locally and in CI.
+3. **Give `check-added-large-files` the `--enforce-all` argument**, or accept
+   that it is local-only and say so. In CI, `added_files()` is empty under
+   both `--all-files` and `--from-ref`.
+4. **Pin it with a test.** No hook entry may read `git diff --cached` or
+   `--staged`, and the job must not report a hook as passed that read nothing.
+
+The lane touches `.pre-commit-config.yaml` and `ci.yml` only, and may surface
+real findings that are hidden today. It needs a CTO ASSIGN.
+
 ## Kept as is
 
 Nothing here changes:
