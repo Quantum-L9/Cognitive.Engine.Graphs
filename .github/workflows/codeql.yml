@@ -19,11 +19,12 @@
 
 name: "CodeQL Analysis"
 
+# CI-DEDUP-CEG: no pull_request trigger. On pull requests Core's required
+# org-ci CodeQL job analyses Python with security-extended, a superset of this
+# default suite, and blocks. Push to main and the weekly schedule keep this
+# analysis. docs/ci/CI-DEDUP-CEG.md.
 on:
   push:
-    branches:
-      - main
-  pull_request:
     branches:
       - main
   schedule:
