@@ -65,7 +65,8 @@ def test_target_and_context_cannot_carry_a_ref_namespace_in_this_pack(tmp_path: 
         (root / DOMAIN_ID / "spec.yaml").write_text(
             yaml.safe_dump(pack_variant(DOMAIN_ID, mutate), sort_keys=False), encoding="utf-8"
         )
+        loader = DomainPackLoader(config_path=str(root))
         with pytest.raises(
             DomainSpecError, match=f"node '{label}' has a refnamespace .* not by childsync or taxonomyedges"
         ):
-            DomainPackLoader(config_path=str(root)).load_domain(DOMAIN_ID)
+            loader.load_domain(DOMAIN_ID)

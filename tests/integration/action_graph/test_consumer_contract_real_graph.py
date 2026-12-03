@@ -444,12 +444,9 @@ async def test_a20_contract_request_lowers_to_facts_direction_and_top_n_only(wor
         assert absent not in first
 
     # The draft contract envelope and candidate model are not what is emitted.
+    contract = DomainContract.from_spec(DomainPackLoader(config_path=str(world.root)).load_domain(DOMAIN_ID))
     with pytest.raises(ContractRefused, match="contract_version"):
-        admit_payload(
-            MatchResponse,
-            first,
-            DomainContract.from_spec(DomainPackLoader(config_path=str(world.root)).load_domain(DOMAIN_ID)),
-        )
+        admit_payload(MatchResponse, first, contract)
     with pytest.raises(ContractRefused, match="entity_ref"):
         MatchCandidate.model_validate(first["candidates"][0])
 
@@ -475,4 +472,4 @@ async def test_a20_contract_admission_refuses_before_any_graph_read(world: Any, 
     before = len(world.recorder.calls)
     with pytest.raises(ValidationError, match=reason):
         await handle_match(DOMAIN_ID, request)
-    assert not [c for c in world.recorder.calls[before:] if "MATCH (candidate:" in c["cypher"]]
+    assert world.recorder.calls[before:] == []  # no graph read of any kind reached the driver

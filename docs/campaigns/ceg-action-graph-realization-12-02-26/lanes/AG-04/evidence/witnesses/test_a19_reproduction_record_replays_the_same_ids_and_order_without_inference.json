@@ -19,13 +19,14 @@
     ],
     "neo4j_driver": "5.28.8",
     "python": "3.12.13",
-    "spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
+    "fixture_spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
     "tenants": ["action-proof", "action-proof-b"]
   },
   "matches": [
     {
       "label": "A19 recorded evaluation",
       "tenant": "action-proof",
+      "served_spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
       "request": {
         "query": {
           "context_id": "ctx-1",
@@ -116,7 +117,7 @@
           },
           "request": {}
         },
-        "evaluated_at": "2026-12-03T15:20:05.082467+00:00",
+        "evaluated_at": "2026-12-03T15:36:05.067487+00:00",
         "source_references": {
           "engine/handlers.py": "54edba78b1491a7c33881a415a2c5724d7199da73ac4b421088aa90e06beec43",
           "engine/gates/compiler.py": "75a30d70ac21e53c1b036c7e9bccee4ec1c1b48c5b68f123b7ab8cc304de9833",

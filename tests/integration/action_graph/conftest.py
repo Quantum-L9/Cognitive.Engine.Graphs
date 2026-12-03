@@ -151,6 +151,8 @@ class ActionWorld:
             {
                 "label": label,
                 "tenant": tenant,
+                # The bytes actually served for this tenant at this match (a variant when ``serve(mutate_a=...)``).
+                "served_spec_sha256": hashlib.sha256((self.root / tenant / "spec.yaml").read_bytes()).hexdigest(),
                 "request": payload,
                 "database": executed[0]["database"],
                 "cypher": executed[0]["cypher"],
@@ -245,7 +247,7 @@ async def _environment(graph_driver: Any) -> dict[str, Any]:
         "neo4j": [{"name": r["name"], "versions": list(r["versions"]), "edition": r["edition"]} for r in rows],
         "neo4j_driver": neo4j.__version__,
         "python": platform.python_version(),
-        "spec_sha256": hashlib.sha256(SPEC_PATH.read_bytes()).hexdigest(),
+        "fixture_spec_sha256": hashlib.sha256(SPEC_PATH.read_bytes()).hexdigest(),
         "tenants": list(TENANTS),
     }
 
