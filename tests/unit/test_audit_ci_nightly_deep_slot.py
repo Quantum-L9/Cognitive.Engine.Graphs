@@ -47,6 +47,9 @@ def _completed_apply(run_id: int, conclusion: str) -> dict[str, Any]:
     return {
         "id": run_id,
         "display_title": f"deep apply {SLOT} ceg-deep/v1 key-{run_id}",
+        # A genuine Core-scheduled slot run: dispatched on the default branch.
+        "event": "workflow_dispatch",
+        "head_branch": "main",
         "status": "completed",
         "conclusion": conclusion,
         "head_sha": f"{run_id:040x}",
