@@ -276,6 +276,9 @@ jobs:
               sha = run.get("head_sha") or ""
               if info.get("deep_status") != "completed":
                   return False, "DEEP_RUNNING", [*lines, f"Run {run['id']} at {sha}: the admitted deep plan has not finished."]
+              if info.get("deep") == "success" and run.get("status") != "completed":
+                  # Deep plan passed; a sibling job (Release measure) is still running.
+                  return False, "DEEP_RUNNING", [*lines, f"Run {run['id']} at {sha}: deep plan passed; the run has not finished."]
               if info.get("deep") != "success" or run.get("conclusion") != "success":
                   return False, "DEEP_FAILED", [
                       *lines,
@@ -283,8 +286,8 @@ jobs:
                       f"(run {run.get('conclusion')!r}). This is a failed deep plan, not a refusal.",
                   ]
               if not is_ancestor(sha):
-                  return False, "NOT_ANCESTOR", [*lines, f"Run {run['id']}: expected_sha {sha} is not an ancestor of this main."]
-              return True, "OK", [*lines, f"Run {run['id']} at {sha}: admitted deep plan succeeded and is an ancestor of main."]
+                  return False, "NOT_ANCESTOR", [*lines, f"Run {run['id']}: expected_sha {sha} is not an ancestor of the checked-out ref."]
+              return True, "OK", [*lines, f"Run {run['id']} at {sha}: admitted deep plan succeeded and is an ancestor of the checked-out ref."]
 
 
           def gh_json(path):

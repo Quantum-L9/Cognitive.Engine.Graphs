@@ -281,3 +281,19 @@ def test_n3_an_apply_not_dispatched_on_the_default_branch_is_not_the_slot(decide
     ok, code, lines = decide(SLOT, runs, jobs, _always)
     assert (ok, code) == (False, "NO_APPLY")
     assert sum("ignored" in line for line in lines) == 2
+
+
+def test_n3_deep_plan_passed_but_run_unfinished_is_running_not_failed(decide: Any) -> None:
+    # Release measure runs beside Deep plan; the run can still be in progress after Deep plan succeeds.
+    runs = [{**_run(1, conclusion=None), "status": "in_progress"}]
+    ok, code, _lines = decide(SLOT, runs, {1: _jobs("success", "success")}, _always)
+    assert (ok, code) == (False, "DEEP_RUNNING")
+
+
+@pytest.mark.parametrize("conclusion", ["cancelled", "startup_failure"])
+def test_n4_apply_that_ended_before_admission_is_not_admitted(decide: Any, conclusion: str) -> None:
+    runs = [_run(7, conclusion=conclusion)]
+    jobs = {7: {"admit": None, "admit_status": None, "deep": None, "deep_status": None, "refusal": None}}
+    ok, code, lines = decide(SLOT, runs, jobs, _always)
+    assert (ok, code) == (False, "NOT_ADMITTED")
+    assert any(f"ended {conclusion!r} before admission ran" in line for line in lines)
