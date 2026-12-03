@@ -120,26 +120,36 @@ class ActionWorld:
         self, context_id: str, account_id: str, *, tenant: str = TENANT_A, top_n: int = 20, label: str = ""
     ) -> list[dict[str, Any]]:
         """Rows in returned order. The executed match Cypher is recorded as evidence."""
+        payload = {
+            "query": {"context_id": context_id, "account_id": account_id},
+            "match_direction": DIRECTION,
+            "top_n": top_n,
+        }
+        result = await self.match_payload(payload, tenant=tenant, label=label)
+        return list(result["candidates"])
+
+    async def match_payload(
+        self, payload: dict[str, Any], *, tenant: str = TENANT_A, label: str = ""
+    ) -> dict[str, Any]:
+        """The whole ``handle_match`` response for ``payload`` (legacy or contract-versioned).
+
+        The executed match Cypher, its parameters and the observed rows are kept as
+        evidence; ``last_match`` and ``last_response`` hold the latest call.
+        """
         from engine.handlers import handle_match
 
         before = len(self.recorder.calls)
-        result = await handle_match(
-            tenant,
-            {
-                "query": {"context_id": context_id, "account_id": account_id},
-                "match_direction": DIRECTION,
-                "top_n": top_n,
-            },
-        )
+        result = await handle_match(tenant, copy.deepcopy(payload))
         executed = [c for c in self.recorder.calls[before:] if "MATCH (candidate:" in c["cypher"]]
         assert len(executed) == 1, executed
         self.last_match = executed[0]
+        self.last_response = result
         rows = list(result["candidates"])
         self.evidence.append(
             {
                 "label": label,
                 "tenant": tenant,
-                "request": {"context_id": context_id, "account_id": account_id, "top_n": top_n},
+                "request": payload,
                 "database": executed[0]["database"],
                 "cypher": executed[0]["cypher"],
                 "parameters": executed[0]["parameters"],
@@ -154,7 +164,7 @@ class ActionWorld:
                 ],
             }
         )
-        return rows
+        return result
 
     async def read(self, cypher: str, params: dict[str, Any] | None = None, tenant: str = TENANT_A) -> list[Any]:
         """Observation query (never a write)."""
