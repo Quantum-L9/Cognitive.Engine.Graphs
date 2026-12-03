@@ -27,7 +27,7 @@ admission or the combined-revision proof (A22), which the CTO owns.
 | Runtime | Python 3.12.13, `neo4j` driver 5.28.8, pytest 9.1.1 (Core pin), `uv.lock` environment |
 | Flags | repository defaults; no flag set or changed. Read by the witnessed path: `relationship_sync_enabled` not used (node sync only), `sync_declared_projection_enabled=True`, `match_arbitration_in_cypher_enabled=True`, `arbitration_unknown_fails_constraint_enabled=True`, `dimension_knownness_projection_enabled=True`, `match_collapse_traversal_rows` and `match_candidate_tiebreak_enabled` at default (observed effect: one row per candidate, `candidate.action_id ASC` tie-break) |
 | Effective weights | `w_utility = 1.0` (declared default, no request weights) |
-| Result | `27 passed` — `tests/unit/action_graph` (8) and `tests/integration/action_graph` (19), targeted run |
+| Result | `28 passed` — `tests/unit/action_graph` (8) and `tests/integration/action_graph` (20: 19 acceptance witnesses + the harness's database-ownership guard), targeted run |
 | Compiled Cypher | every `handle_match` call's executed Cypher, bound parameters, database and returned rows: [`evidence/`](evidence/) (one JSON per test, written by the harness with `AG_EVIDENCE_DIR`) |
 
 Reproduce: `AG_EVIDENCE_DIR=<dir> PYTHONPATH=. python -m pytest tests/unit/action_graph tests/integration/action_graph -p no:cacheprovider` (Docker available; never set `NEO4J_TEST_URI` at a business database), then `biome format --write <dir>` (Biome owns JSON formatting; content unchanged).

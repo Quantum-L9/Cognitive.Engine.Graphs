@@ -14,7 +14,9 @@ Real-Neo4j harness for the AG-SLICE-1 Action Graph witnesses.
 Disposable graph only: the session's testcontainers Neo4j (``tests/conftest.py``
 ``neo4j_container``), in two per-tenant databases this harness creates,
 ``action-proof`` and ``action-proof-b``. Every test ends with ``DETACH DELETE``
-of both. Never set ``NEO4J_TEST_URI`` to a database holding business data.
+of both. Never set ``NEO4J_TEST_URI`` to a database holding business data;
+``claim_database`` refuses (and deletes nothing) when either database already exists
+and holds any node.
 
 The pack for ``action-proof`` is served from a temporary root holding the
 *exact bytes* of ``tests/fixtures/action_graph/action-proof/spec.yaml``. Variants
@@ -161,7 +163,31 @@ class ActionWorld:
         await self.driver.execute_write(cypher=cypher, parameters=params or {}, database=tenant)
 
 
-async def _create_database(graph_driver: Any, name: str) -> None:
+class ForeignDatabaseError(RuntimeError):
+    """A database this harness would wipe already exists and holds data it did not write."""
+
+
+async def claim_database(graph_driver: Any, name: str) -> None:
+    """Create ``name`` for this run, or refuse when it already exists with any node in it.
+
+    The harness wipes its databases before and after every test. ``CREATE DATABASE
+    IF NOT EXISTS`` alone cannot tell a database made for this run from one that
+    already holds data (an external ``NEO4J_TEST_URI``, another run), so a
+    pre-existing database must be empty before it is claimed; otherwise the run
+    fails and nothing is deleted.
+    """
+    existing = await graph_driver.execute_query(
+        cypher="SHOW DATABASES YIELD name WHERE name = $name RETURN name", parameters={"name": name}, database="system"
+    )
+    if existing:
+        rows = await graph_driver.execute_query(cypher="MATCH (n) RETURN count(n) AS n", parameters={}, database=name)
+        if rows and rows[0]["n"]:
+            msg = (
+                f"refusing to claim pre-existing database {name!r}: it holds {rows[0]['n']} node(s) this run did not "
+                "write; point the action-graph witnesses at a disposable Neo4j"
+            )
+            raise ForeignDatabaseError(msg)
+        return
     await graph_driver.execute_query(
         cypher=f"CREATE DATABASE `{name}` IF NOT EXISTS WAIT", parameters={}, database="system"
     )
@@ -170,7 +196,7 @@ async def _create_database(graph_driver: Any, name: str) -> None:
 @pytest_asyncio.fixture(scope="session")
 async def action_databases(graph_driver: Any) -> AsyncGenerator[tuple[str, ...], None]:
     for name in TENANTS:
-        await _create_database(graph_driver, name)
+        await claim_database(graph_driver, name)
     yield TENANTS
 
 
