@@ -145,4 +145,3 @@ Found by the auditor. Recorded at the CTO's direction (`CTO REMEDIATE 651`).
   engine is decided with the other gaps (AG-04R). This lane changes no
   behaviour.
 - **Affected row.** A18.
-
