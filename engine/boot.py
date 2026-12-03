@@ -171,6 +171,12 @@ class GraphLifecycle(LifecycleHook):
         if settings.gds_enabled and self._registered_schedulers():
             self._register_gds_health_probe()
 
+        # M2-L7 (D4 = A): obligation recovery runs as a background task; it never blocks startup.
+        if settings.graph_inference_obligation_recovery_enabled:
+            from engine.feedback.obligation_recovery import start_recovery
+
+            start_recovery(self._graph_driver, self._domain_loader)
+
         logger.info("GraphLifecycle.startup complete")
 
     def _check_line_provenance_configuration(self) -> None:
@@ -361,6 +367,12 @@ class GraphLifecycle(LifecycleHook):
 
     async def shutdown(self) -> None:
         logger.info("GraphLifecycle.shutdown → stopping schedulers and closing Neo4j pool")
+
+        # M2-L7: cancel obligation recovery; durable obligation state carries what it had not finished.
+        if get_state().inference_recovery_task is not None:
+            from engine.feedback.obligation_recovery import stop_recovery
+
+            await stop_recovery()
 
         if self._gate_reregistration_task is not None:
             self._gate_reregistration_task.cancel()

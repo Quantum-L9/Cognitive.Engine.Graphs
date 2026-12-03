@@ -150,7 +150,9 @@ async def lose_the_evaluation(monkeypatch: pytest.MonkeyPatch, graph_driver: Any
         patch.setattr(trigger, "record_evaluations", fail)
         await sync(_row(station_id))
     rows = await graph_driver.execute_query(
-        cypher="MATCH (s:Station {station_id: $id}) RETURN count(s) AS c", parameters={"id": station_id}, database=TENANT
+        cypher="MATCH (s:Station {station_id: $id}) RETURN count(s) AS c",
+        parameters={"id": station_id},
+        database=TENANT,
     )
     assert rows[0]["c"] == 1  # the source write committed
     assert await obligations(graph_driver) == []  # the evaluation was lost

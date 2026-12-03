@@ -1,0 +1,213 @@
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [feedback]
+tags: [inference, feedback, obligation, recovery, boot]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+engine/feedback/obligation_recovery.py — M2-L7 (census row M2-P06, operator decision D4 = A):
+recovery of graph-inference obligations after an idle restart. Active only with
+``graph_inference_obligation_recovery_enabled``; with it off nothing here runs.
+
+One background task per process, started by ``GraphLifecycle.startup`` after the driver connects
+and cancelled by ``GraphLifecycle.shutdown``. It runs a pass at once and then every
+``graph_inference_recovery_interval_seconds``. For each served domain whose graph-read trigger is
+active (tenant = domain id), a pass:
+
+1. **obligation sweep** — re-delivers at most ``graph_inference_recovery_batch_size`` of the tenant's
+   ``pending`` / ``blocked`` / ``unconfirmed`` obligations, oldest evaluation first, each through
+   ``retry_pending``: the stored key, the zero-intake rotation unchanged, and the delivery claim of
+   ``graph_inference_delivery_ordering_enabled``. Recovery never mints a key and never sends around
+   the claim; a refused claim is left for the holder and the next pass.
+2. **reconciler** — re-evaluates at most as many committed entities through
+   ``evaluate_and_record``, paging each sync endpoint's ids in id order (an ordered index scan of the
+   endpoint's uniqueness constraint, ``read_entity_ids_page``). An entity with no obligation, or with
+   stored revisions that differ from its current ones, is decided and recorded exactly as a sync would
+   do it; an entity already evaluated decides ``unchanged`` and writes nothing. What it emits is
+   delivered through ``deliver``. The cursor lives in the task and wraps at the end of the ids.
+
+A failed pass is logged and retried at the next pass. Nothing here awaits the Gate round trip at
+startup, and nothing changes ``drain_inflight``. In-flight sends are left to the durable obligation
+state: a send cancelled at shutdown stays not-accepted and the next process recovers it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+from engine.config.settings import settings
+from engine.feedback import graph_inference_trigger as trigger
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class RecoveryPass:
+    """What one pass did for one tenant."""
+
+    tenant: str
+    retried: int = 0
+    evaluated: int = 0
+    emitted: int = 0
+    dispositions: dict[str, int] = field(default_factory=dict)
+
+    def count(self, result: dict[str, Any] | None) -> None:
+        status = str((result or {}).get("delivery_status") or "none")
+        self.dispositions[status] = self.dispositions.get(status, 0) + 1
+
+
+def recovery_enabled() -> bool:
+    return bool(settings.graph_inference_obligation_recovery_enabled)
+
+
+def _endpoints(domain_spec: Any) -> list[tuple[str, str]]:
+    """The (label, id property) of every node sync endpoint: the entities the trigger evaluates."""
+    sync = getattr(domain_spec, "sync", None)
+    if sync is None:
+        return []
+    return [(str(e.targetnode), str(e.idproperty)) for e in sync.endpoints if e.targetnode and e.idproperty]
+
+
+async def sweep_obligations(driver: Any, domain_spec: Any, *, tenant: str, limit: int, report: RecoveryPass) -> None:
+    """Re-deliver the tenant's oldest not-accepted obligations through ``retry_pending``."""
+    for label, entity_id in await trigger.read_recoverable_obligations(driver, domain_spec, tenant=tenant, limit=limit):
+        result = await trigger.retry_pending(
+            driver, domain_spec, tenant=tenant, label=label, entity_id=entity_id, watch_deferred=False
+        )
+        report.retried += 1
+        report.count(result)
+
+
+async def reconcile_evaluations(
+    driver: Any,
+    domain_spec: Any,
+    *,
+    tenant: str,
+    limit: int,
+    cursors: dict[tuple[str, str, str], Any],
+    report: RecoveryPass,
+) -> None:
+    """Re-evaluate the next ``limit`` entities across the domain's sync endpoints; deliver what emits."""
+    budget = limit
+    for label, id_property in _endpoints(domain_spec):
+        if budget <= 0:
+            return
+        cursor_key = (tenant, label, id_property)
+        ids = await trigger.read_entity_ids_page(
+            driver,
+            domain_spec,
+            tenant=tenant,
+            label=label,
+            id_property=id_property,
+            after=cursors.get(cursor_key),
+            limit=budget,
+        )
+        # Wrap to the start once the end of the ids is reached.
+        cursors[cursor_key] = ids[-1] if len(ids) == budget else None
+        if not ids:
+            continue
+        budget -= len(ids)
+        evaluation = await trigger.evaluate_and_record(
+            driver, domain_spec, tenant=tenant, label=label, id_property=id_property, ids=[str(i) for i in ids]
+        )
+        report.evaluated += evaluation.evaluated
+        for pending in evaluation.pending:
+            result = await trigger.deliver(
+                driver, domain_spec, tenant=tenant, label=label, pending=pending, watch_deferred=False
+            )
+            report.emitted += 1
+            report.count(result)
+
+
+async def run_pass(
+    driver: Any, domain_loader: Any, *, cursors: dict[tuple[str, str, str], Any] | None = None
+) -> list[RecoveryPass]:
+    """One recovery pass over every served domain whose graph-read trigger is active."""
+    from engine.state import get_state
+
+    limit = int(settings.graph_inference_recovery_batch_size)
+    allowlist = get_state().tenant_allowlist
+    cursors = {} if cursors is None else cursors
+    reports: list[RecoveryPass] = []
+    for domain_id in domain_loader.list_domains():
+        tenant = str(domain_id)
+        if allowlist is not None and tenant not in allowlist:
+            continue
+        try:
+            domain_spec = domain_loader.load_domain(domain_id)
+            if not trigger.trigger_active(settings, domain_spec):
+                continue
+            report = RecoveryPass(tenant=tenant)
+            await sweep_obligations(driver, domain_spec, tenant=tenant, limit=limit, report=report)
+            await reconcile_evaluations(driver, domain_spec, tenant=tenant, limit=limit, cursors=cursors, report=report)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning(
+                "graph inference recovery: pass failed for tenant=%s; next pass retries", tenant, exc_info=True
+            )
+            continue
+        if report.retried or report.emitted:
+            logger.info(
+                "graph inference recovery tenant=%s retried=%d evaluated=%d emitted=%d dispositions=%s",
+                tenant,
+                report.retried,
+                report.evaluated,
+                report.emitted,
+                report.dispositions,
+            )
+        reports.append(report)
+    return reports
+
+
+async def recovery_loop(driver: Any, domain_loader: Any) -> None:
+    """A pass now, then one every ``graph_inference_recovery_interval_seconds``, until cancelled."""
+    cursors: dict[tuple[str, str, str], Any] = {}
+    while True:
+        try:
+            await run_pass(driver, domain_loader, cursors=cursors)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("graph inference recovery: pass failed; next pass retries", exc_info=True)
+        await asyncio.sleep(int(settings.graph_inference_recovery_interval_seconds))
+
+
+def start_recovery(driver: Any, domain_loader: Any) -> asyncio.Task[None] | None:
+    """Start the recovery task when the flag is on (else nothing at all); held in ``EngineState``."""
+    if not recovery_enabled() or driver is None or domain_loader is None:
+        return None
+    from engine.state import get_state
+
+    state = get_state()
+    state.cancel_inference_recovery_task()
+    task = asyncio.get_running_loop().create_task(recovery_loop(driver, domain_loader))
+    state.set_inference_recovery_task(task)
+    logger.info(
+        "graph inference recovery started (interval=%ds, batch=%d)",
+        settings.graph_inference_recovery_interval_seconds,
+        settings.graph_inference_recovery_batch_size,
+    )
+    return task
+
+
+async def stop_recovery() -> None:
+    """Cancel the recovery task, if any, and wait for it to end."""
+    from engine.state import get_state
+
+    task = get_state().cancel_inference_recovery_task()
+    if task is None:
+        return
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    except Exception:
+        logger.warning("graph inference recovery: task ended with an error", exc_info=True)
