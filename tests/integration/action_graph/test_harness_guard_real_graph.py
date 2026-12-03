@@ -13,11 +13,13 @@ The action-graph harness never wipes a database it did not create empty.
 
 ``claim_database`` is what stands between the harness's ``DETACH DELETE`` and a
 database that already holds data (an external ``NEO4J_TEST_URI``, another run).
-The probe database is created and dropped by this test alone.
+The probe database has a per-run name, is created (never reused) by this test and
+dropped by it alone.
 """
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import pytest
@@ -26,13 +28,13 @@ from tests.integration.action_graph.conftest import ForeignDatabaseError, claim_
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
-_PROBE = "action-proof-guard-probe"
+# Unique per run, and created without IF NOT EXISTS: a name collision fails before the
+# try block, so this test never writes to, wipes or drops a database it did not create.
+_PROBE = f"action-proof-guard-{uuid.uuid4().hex[:12]}"
 
 
 async def test_claim_refuses_a_pre_existing_database_that_holds_data(graph_driver: Any) -> None:
-    await graph_driver.execute_query(
-        cypher=f"CREATE DATABASE `{_PROBE}` IF NOT EXISTS WAIT", parameters={}, database="system"
-    )
+    await graph_driver.execute_query(cypher=f"CREATE DATABASE `{_PROBE}` WAIT", parameters={}, database="system")
     try:
         await graph_driver.execute_write(cypher="CREATE (:Foreign {id: 'kept'})", parameters={}, database=_PROBE)
         with pytest.raises(ForeignDatabaseError, match="refusing to claim pre-existing database"):

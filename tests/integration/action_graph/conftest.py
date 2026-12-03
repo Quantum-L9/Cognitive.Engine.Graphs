@@ -16,7 +16,9 @@ Disposable graph only: the session's testcontainers Neo4j (``tests/conftest.py``
 ``action-proof`` and ``action-proof-b``. Every test ends with ``DETACH DELETE``
 of both. Never set ``NEO4J_TEST_URI`` to a database holding business data;
 ``claim_database`` refuses (and deletes nothing) when either database already exists
-and holds any node.
+and holds any node. The claim is a guard against data left in a database, not a
+lease: two concurrent runs against one shared Neo4j are out of contract (each run
+needs its own disposable instance, as the default testcontainer gives it).
 
 The pack for ``action-proof`` is served from a temporary root holding the
 *exact bytes* of ``tests/fixtures/action_graph/action-proof/spec.yaml``. Variants
