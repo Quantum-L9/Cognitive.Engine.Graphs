@@ -44,7 +44,7 @@ FG = `docs/FEATURE_GATES.md`.
 | M2-P03 | partially realized | CEG's own emissions are idempotent and echo-suppressed by value. CEG's ingress cannot see EIE's sync key. EIE's derived-from-graph values arrive labelled `enriched`. |
 | M2-P04 | partially realized | Known-zero vs unknown is distinguishable via `dimension_known` / `absent_sources`, but only with the knownness flag on (default off) is it faithful in `missing_evidence`. The match path has no conflict or negative-evidence state. |
 | M2-P05 | partially realized | Graph application and obligation states are observable. Intake acknowledgement is the only downstream state: no consumption, no result persistence, no metrics. |
-| M2-P06 | partially realized (a); absent (b), (c) | Before obligation recording, recovery needs the next *changed* sync of the same entity. CEG has no notion of consumption or result persistence. Nothing resumes pending obligations after a restart. |
+| M2-P06 | partially realized (a); absent (b), (c) | An evaluation lost before recording is recovered by any later sync of the same entity (an identical replay is enough), never without one. A recorded but undelivered obligation needs a *changed* sync or an admin retry. CEG has no notion of consumption or result persistence. Nothing resumes pending obligations after a restart. |
 | M2-P07 | blocked (EIE-owned) | Acquisition budget and stopping are EIE's. CEG retired its controller and dispatches nothing. The CEG-side duty is not to report a stop as convergence, and today CEG emits no convergence claim. |
 | M2-P08 | partially realized | Tenant-negative refusal is witnessed across match, sync, trigger, health, score and admin. Reproducibility works only through a caller-side record (A19); CEG emits no spec digest, flags or effective weights (GAP-4). No calibrated or learned improvement is claimed. |
 
@@ -392,10 +392,14 @@ explicitly rather than inferring it.
 - *(a) Source commit before the obligation is recorded.*
   - The obligation write is a separate statement after commit. The docstring says "an
     unrecorded evaluation is recovered by the next sync of the same entity" (H:2429-2435).
-  - That holds only because the stored revision is stale, so a *changed or later* sync
-    re-evaluates. Failures are logged and swallowed (H:2458-2459).
-  - There is no outbox, and no startup or timed scan. An entity never synced again is
-    never recovered.
+  - It holds for **any** later sync of that entity, an identical replay included:
+    `_schedule_graph_inference` runs after every committed node sync (H:2268), and `decide`
+    returns `unchanged` only when the stored `evidence_revision` and `rule_revision`
+    equal the current ones (T:335-342). After a failed recording, the stored revisions
+    are absent or stale, so the evaluation runs again. Failures are logged and swallowed
+    (H:2458-2459).
+  - Without any later sync there is no recovery: no outbox, and no startup or timed
+    scan. An entity never synced again is never re-evaluated.
   - No failure-injection test exists.
 - *Recorded `pending` but never delivered* (crash; the in-flight bound at T:1000-1002;
   the deferred watcher giving up after about 62 polls, T:495-497, T:971).
@@ -426,7 +430,10 @@ obligation pending and its key stable, which it does.
 
 **Gap.**
 - No boot-time or periodic reconciler for undelivered obligations.
-- No recovery of an unrecorded evaluation without a *changed* resync.
+- An unrecorded evaluation is recovered only by a later sync of the entity (an identical
+  one is enough), never without one. A recorded-but-undelivered obligation is not
+  recovered by an identical resync (`unchanged`, T:813-814). It needs a changed sync, an
+  admin retry, or the in-process watcher.
 - No graceful drain at shutdown.
 - No failure-injection test at any of the three points.
 - The required idle-recovery guarantee is an open owner decision (roadmap
@@ -436,9 +443,13 @@ obligation pending and its key stable, which it does.
 discriminating test, which fails today:
 `test_p06_pending_obligation_is_delivered_after_restart_without_a_resync`. Record a
 pending obligation, drop the process state (new `EngineState`), start the engine, and
-assert one delivery under the stored key with no further sync. Second:
-`test_p06_evaluation_lost_between_commit_and_record_is_recovered_without_a_changed_sync`
-(inject a failure after commit). The recovery promise itself (bounded delay, at-least-once
+assert one delivery under the stored key with no further sync. Second, a
+characterization that passes today and pins the existing path:
+`test_p06_evaluation_lost_between_commit_and_record_is_recovered_by_an_identical_resync`
+(inject a failure after commit, replay the identical row, assert one obligation and one
+emission). Third, the gap:
+`test_p06_evaluation_lost_between_commit_and_record_is_recovered_without_any_resync`,
+which fails today. The recovery promise itself (bounded delay, at-least-once
 with a stable key) is a CTO decision before the engine change.
 
 ---
