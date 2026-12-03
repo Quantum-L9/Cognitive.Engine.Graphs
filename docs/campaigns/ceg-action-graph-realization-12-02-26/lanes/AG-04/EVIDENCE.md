@@ -78,7 +78,7 @@ Test file abbreviations: **T** = `tests/integration/action_graph/test_consumer_c
   | `correct_target` only | **fail** | **fail** |
   | `target_property` only | **fail** | **fail** |
 
-### A18 — **partly demonstrated; blocked** for evidence refs and rejection reasons, and **blocked** for faithful missing-evidence (GAP-1, GAP-2, GAP-3)
+### A18 — **partly demonstrated; blocked** for evidence refs and rejection reasons, and **blocked** for faithful missing-evidence and weighted contribution (GAP-1, GAP-2, GAP-3, GAP-5)
 
 - **Demonstrated.** T `test_a18_score_scale_and_contribution_reflect_the_declared_utility`
   checks a single offer against the oracle, `(1000 + (0.25·400 − 30 − 20)) / 2000 = 0.525`:
@@ -94,6 +94,10 @@ Test file abbreviations: **T** = `tests/integration/action_graph/test_consumer_c
   catalog requires evidence.
 - **GAP-3.** T `test_gap_3_…`: no rejection reason exists for unavailable,
   unconfirmed-terms or other-target actions.
+- **GAP-5** (auditor): with a request weight of `0.5`, `contribution` stays the unweighted
+  dimension (`0.525`) while `score` is `0.2625`
+  (`test_audit_ag04_contribution.py::test_audit_contribution_is_the_unweighted_dimension_value`).
+  The witness above holds only at the declared weight `1.0`.
 - No empty list is asserted as proof of an item. Every `[]` assertion is a
   pinned counterexample. Owner and smallest change: `GAPS.md`.
 
@@ -183,7 +187,7 @@ Test file abbreviations: **T** = `tests/integration/action_graph/test_consumer_c
 - The AG-SLICE-1 witnesses still pass with the producer's namespace parameter
   at its default (unchanged ids) and the harness's whole-response
   `match_payload` (same recorded Cypher and rows).
-- Open gaps the CTO needs at close-out: GAP-1 to GAP-4 (`GAPS.md`).
+- Open gaps the CTO needs at close-out: GAP-1 to GAP-5 (`GAPS.md`).
 
 ## Supersedes
 

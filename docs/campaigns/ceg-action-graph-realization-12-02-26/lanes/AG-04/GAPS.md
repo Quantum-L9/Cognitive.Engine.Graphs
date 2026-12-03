@@ -116,3 +116,33 @@ lane base `48ca09b7`, which this lane leaves unchanged.
   - Leave the durable decision id to the consumer's decision record.
 - **Affected rows.** A19 (CEG emits none of these coordinates; a caller-side
   record works) and A20.
+
+## GAP-5 — `contribution` is the unweighted dimension value (A18)
+
+Found by the auditor. Recorded at the CTO's direction (`CTO REMEDIATE 651`).
+
+- **Counterexample.** Test
+  `tests/integration/action_graph/test_audit_ag04_contribution.py::test_audit_contribution_is_the_unweighted_dimension_value`
+  sends a request with weight override `w_utility: 0.5` against one offer:
+  - `dimension_scores.expected_utility` is `0.525`;
+  - `score` is `0.2625`, the weight applied;
+  - `feature_contributions[0].contribution` is `0.525`, the raw dimension, not
+    `weight × dimension`.
+
+  A consumer that reads `contribution` as the feature's share of `score`, as the
+  draft `FeatureContribution` (`engine/models/payloads.py`) suggests, is misled
+  whenever the effective weight is not 1.0. The lane's A18 witness ran only at
+  the declared weight `1.0`, where the two readings coincide.
+- **Cause.** `engine/handlers.py:913` copies the projected dimension value
+  (`dimension_scores[name]`) into `contribution`. No effective weight is
+  applied to it, and none is emitted beside it (GAP-4: `weights_used` echoes
+  request overrides only).
+- **Owner.** Engine (`engine/handlers.py` consumer fields) and contract (what
+  `FeatureContribution.contribution` means).
+- **Smallest justified change.** Either emit `contribution = effective weight ×
+  dimension value` with the effective weight beside it, or rename or document
+  the field as the unweighted dimension value. Whether to weight it in the
+  engine is decided with the other gaps (AG-04R). This lane changes no
+  behaviour.
+- **Affected row.** A18.
+
