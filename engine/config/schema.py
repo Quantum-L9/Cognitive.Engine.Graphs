@@ -1607,6 +1607,11 @@ class FeatureCatalogEntry(BaseModel):
     scoring_dimension: str | None = None
     evidence_required: bool = True
     description: str | None = None
+    # AG-04R GAP-2: the candidate property carrying this feature's evidence
+    # reference (a namespaced ref, ENTITY_REF_PATTERN). Optional: None admits
+    # every existing pack unchanged. Read by match consumer fields only when
+    # match_consumer_evidence_refs_enabled is on.
+    evidence_ref_property: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class RecommendedActionSpec(BaseModel):

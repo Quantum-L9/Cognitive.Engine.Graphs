@@ -574,6 +574,12 @@ class Settings(BaseSettings):
     # dimension adds to the score (effective weight x dimension value); the raw
     # value stays in dimension_scores. Off: the raw dimension value, as before.
     match_consumer_weighted_contribution_enabled: bool = False
+    # AG-04R GAP-2: feature_contributions[].evidence_refs carry the candidate's
+    # evidence reference from the property the feature catalog names
+    # (evidence_ref_property), validated against ENTITY_REF_PATTERN; an invalid or
+    # missing reference is never emitted, and a required feature without one is
+    # listed in missing_evidence. Off, or no property declared: evidence_refs stay [].
+    match_consumer_evidence_refs_enabled: bool = False
     # Sync ingress validation: every node-endpoint row is checked against the
     # tenant spec's declared types (SyncRowContract) before compliance logs the
     # request or any Cypher runs; any defect refuses the whole batch, listing

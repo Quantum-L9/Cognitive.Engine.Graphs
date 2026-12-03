@@ -73,3 +73,21 @@ change there is a `CTO-QUESTION`.
 
 No change to handler signatures, `engine/config/schema.py`, the payload models or the
 response shape; any need for one is a `CTO-QUESTION`. GAP-4 is out of scope.
+
+## Addendum — GAP-2 (CTO, 2026-12-03, operator decision D9 = GAP2)
+
+GAP-2 joins this lane. Write paths add `engine/config/schema.py` (one new optional field
+on `FeatureCatalogEntry` only) and `tests/fixtures/action_graph/**` (fixture declares the
+new field). Acceptance:
+
+- R8 (GAP-2): `FeatureCatalogEntry` gains one optional field naming the candidate property
+  that carries a feature's evidence reference (default `None`, so every existing pack
+  admits unchanged). With a new default-off flag on and the field declared, emitted
+  `feature_contributions[].evidence_refs` (and `FailedGate.evidence_refs` where GAP-3
+  reports a gate on that feature) carry the candidate's reference, validated against
+  `ENTITY_REF_PATTERN` (`engine/models/payloads.py`); an invalid or missing reference is
+  never emitted as valid evidence (empty list plus the feature in `missing_evidence` when
+  `evidence_required`). Flag off or field absent: output unchanged. Real-Neo4j tests for
+  valid, invalid and missing references, plus a loader test that existing packs still
+  admit unchanged.
+- No other schema change; `engine/models/**` stays read-only.

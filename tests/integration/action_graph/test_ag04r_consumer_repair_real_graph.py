@@ -208,3 +208,77 @@ async def test_r4_flags_on_together_known_contributions_still_sum_to_the_score(
         if row["dimension_known"]["expected_utility"] is False:
             assert row["missing_evidence"] == ["expected_utility"]
             assert row["feature_contributions"] == []
+
+
+# ── R8: GAP-2, evidence references from the declared candidate property ───────
+
+EVIDENCE_FLAG = "match_consumer_evidence_refs_enabled"
+
+
+def _evidence_property_declared(raw: dict[str, Any]) -> None:
+    """Variant: Action carries ``evidence_ref`` and the catalog names it (in-memory; the committed fixture is unchanged)."""
+    action = next(node for node in raw["ontology"]["nodes"] if node["label"] == "Action")
+    action["properties"].append({"name": "evidence_ref", "type": "string"})
+    raw["feature_catalog"][0]["evidence_ref_property"] = "evidence_ref"
+
+
+def _with_evidence(row: dict[str, Any], ref: str | None) -> dict[str, Any]:
+    return row if ref is None else {**row, "evidence_ref": ref}
+
+
+async def test_r8_flag_on_valid_invalid_and_missing_references(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, EVIDENCE_FLAG, True)
+    world.serve(mutate_a=_evidence_property_declared)
+    await world.sync("accounts", [{"account_id": "acc-1"}])
+    await world.sync("commercial-contexts", [{"context_id": "ctx-1", "value_at_stake": 100.0}])
+    valid = offer("acc-1", "ctx-1", dp=0.9, cost=0.0)
+    invalid = offer("acc-1", "ctx-1", dp=0.6, cost=0.0)
+    missing = offer("acc-1", "ctx-1", dp=0.3, cost=0.0)
+    await world.sync(
+        "actions",
+        [
+            _with_evidence(valid, "evidence:uplift-model-7"),
+            _with_evidence(invalid, "uplift model 7"),
+            _with_evidence(missing, None),
+        ],
+    )
+    stored = await world.read("MATCH (a:Action) RETURN a.action_id AS id, a.evidence_ref AS ref")
+    assert {r["id"]: r["ref"] for r in stored} == {
+        valid["action_id"]: "evidence:uplift-model-7",
+        invalid["action_id"]: "uplift model 7",
+        missing["action_id"]: None,
+    }
+
+    rows = await world.match("ctx-1", "acc-1", label="R8 GAP-2 flag on")
+    assert _ids(rows) == [valid["action_id"], invalid["action_id"], missing["action_id"]]  # ranking untouched
+    by_id = {row["candidate"]["action_id"]: row for row in rows}
+    assert by_id[valid["action_id"]]["feature_contributions"][0]["evidence_refs"] == ["evidence:uplift-model-7"]
+    assert by_id[valid["action_id"]]["missing_evidence"] == []
+    for unsupported in (invalid, missing):
+        row = by_id[unsupported["action_id"]]
+        assert row["feature_contributions"][0]["evidence_refs"] == []  # never emitted as valid evidence
+        assert row["missing_evidence"] == ["expected_utility"]  # the catalog requires evidence
+
+
+async def test_r8_flag_off_or_property_absent_keeps_empty_references(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.sync("accounts", [{"account_id": "acc-1"}])
+    await world.sync("commercial-contexts", [{"context_id": "ctx-1", "value_at_stake": 100.0}])
+    action = offer("acc-1", "ctx-1", dp=0.9, cost=0.0)
+
+    # Flag on, but the committed fixture declares no evidence property.
+    monkeypatch.setattr(settings, EVIDENCE_FLAG, True)
+    await world.sync("actions", [action])
+    (row,) = await world.match("ctx-1", "acc-1", label="R8 property absent")
+    assert row["feature_contributions"][0]["evidence_refs"] == []
+    assert row["missing_evidence"] == []
+
+    # Property declared and stored, flag off.
+    monkeypatch.setattr(settings, EVIDENCE_FLAG, False)
+    world.serve(mutate_a=_evidence_property_declared)
+    await world.sync("actions", [_with_evidence(action, "evidence:uplift-model-7")])
+    (row,) = await world.match("ctx-1", "acc-1", label="R8 flag off")
+    assert row["candidate"]["evidence_ref"] == "evidence:uplift-model-7"
+    assert row["feature_contributions"][0]["evidence_refs"] == []
+    assert row["missing_evidence"] == []

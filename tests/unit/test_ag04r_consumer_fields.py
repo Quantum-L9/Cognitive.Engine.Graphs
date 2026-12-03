@@ -26,7 +26,12 @@ from engine.config.settings import Settings, settings
 
 pytestmark = pytest.mark.unit
 
-FLAGS = ("match_consumer_knownness_missing_evidence_enabled", "match_consumer_weighted_contribution_enabled")
+FLAGS = (
+    "match_consumer_knownness_missing_evidence_enabled",
+    "match_consumer_weighted_contribution_enabled",
+    "match_consumer_evidence_refs_enabled",
+)
+REPO = Path(__file__).resolve().parents[2]
 FEATURE_GATES = Path(__file__).resolve().parents[2] / "docs" / "FEATURE_GATES.md"
 
 
@@ -125,3 +130,116 @@ def test_gap_5_a_dimension_without_an_effective_weight_contributes_nothing(monke
     monkeypatch.setattr(settings, FLAGS[1], True)
     (known, _unknown) = _attach(_rows(), {"utility": 0.5})
     assert _contributions(known) == [("utility", pytest.approx(0.3)), ("fit", 0.0)]
+
+
+# ── GAP-2: the catalog field is optional and existing packs admit unchanged ────
+
+PACKS = sorted(REPO.glob("tests/fixtures/**/spec.yaml"))  # every committed domain pack
+
+
+def test_r8_feature_catalog_evidence_ref_property_defaults_to_none() -> None:
+    from engine.config.schema import FeatureCatalogEntry
+
+    entry = FeatureCatalogEntry(feature_id="f", owner="ceg")
+    assert entry.evidence_ref_property is None
+    assert FeatureCatalogEntry(
+        feature_id="f", owner="ceg", evidence_ref_property="evidence_ref"
+    ).evidence_ref_property == ("evidence_ref")
+    with pytest.raises(ValueError, match="evidence_ref_property"):
+        FeatureCatalogEntry(feature_id="f", owner="ceg", evidence_ref_property="not a property")
+
+
+@pytest.mark.parametrize("path", PACKS, ids=lambda p: str(p.relative_to(REPO)))
+def test_r8_existing_packs_admit_unchanged(path: Path) -> None:
+    """Every shipped pack that parsed before still parses, with no evidence property declared."""
+    import yaml
+
+    from engine.config.schema import DomainSpec
+
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict) or "domain" not in raw:
+        pytest.fail(f"{path} is not a domain pack")  # the glob names packs only
+    spec = DomainSpec(**raw)
+    assert [entry.evidence_ref_property for entry in spec.feature_catalog or []] == [None] * len(
+        spec.feature_catalog or []
+    )
+
+
+def _catalog_spec(evidence_required: bool = True) -> Any:
+    from engine.config.schema import FeatureCatalogEntry
+
+    entry = FeatureCatalogEntry(
+        feature_id="utility",
+        owner="ceg",
+        scoring_dimension="utility",
+        evidence_required=evidence_required,
+        evidence_ref_property="evidence_ref",
+    )
+    return type(
+        "Spec",
+        (),
+        {
+            "ontology": type("O", (), {"nodes": []})(),
+            "queryschema": type("Q", (), {"fields": []})(),
+            "feature_catalog": [entry],
+        },
+    )()
+
+
+def _attach_with(spec: Any, refs: Any) -> dict[str, Any]:
+    from engine.handlers import _attach_match_consumer_fields
+
+    row: dict[str, Any] = {
+        "candidate": {"action_id": "a", "evidence_ref": refs},
+        "score": 0.4,
+        "dimension_scores": {"utility": 0.4},
+        "dimension_known": {"utility": True},
+        "absent_sources": [],
+    }
+    _attach_match_consumer_fields(
+        [row],
+        id_property="action_id",
+        active_dimensions=["utility"],
+        normalized=False,
+        domain_spec=spec,
+        query={},
+        candidate_label="Action",
+        effective_weights={"utility": 1.0},
+    )
+    return row
+
+
+@pytest.mark.parametrize(
+    ("refs", "emitted", "missing"),
+    [
+        ("evidence:ev-1", ["evidence:ev-1"], []),
+        (["evidence:ev-1", "evidence:ev-2", "evidence:ev-1"], ["evidence:ev-1", "evidence:ev-2"], []),
+        ("ev-1", [], ["utility"]),
+        (["evidence:ev-1", "bare"], [], ["utility"]),
+        (None, [], ["utility"]),
+        ([], [], ["utility"]),
+        (7, [], ["utility"]),
+    ],
+    ids=["one", "list-dedup", "bare", "one-invalid-in-list", "missing", "empty-list", "non-string"],
+)
+def test_gap_2_flag_emits_only_valid_references(
+    monkeypatch: pytest.MonkeyPatch, refs: Any, emitted: list[str], missing: list[str]
+) -> None:
+    monkeypatch.setattr(settings, "match_consumer_evidence_refs_enabled", True)
+    row = _attach_with(_catalog_spec(), refs)
+    assert row["feature_contributions"][0]["evidence_refs"] == emitted
+    assert row["missing_evidence"] == missing
+
+
+def test_gap_2_an_optional_feature_without_a_reference_is_not_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "match_consumer_evidence_refs_enabled", True)
+    row = _attach_with(_catalog_spec(evidence_required=False), None)
+    assert row["feature_contributions"][0]["evidence_refs"] == []
+    assert row["missing_evidence"] == []
+
+
+def test_gap_2_flag_off_keeps_empty_references(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "match_consumer_evidence_refs_enabled", False)
+    row = _attach_with(_catalog_spec(), "evidence:ev-1")
+    assert row["feature_contributions"][0]["evidence_refs"] == []
+    assert row["missing_evidence"] == []

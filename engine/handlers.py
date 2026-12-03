@@ -850,6 +850,27 @@ def _capacity_evidence(
     return {"capacity_tons_month": capacity, "volume_tons": volume, "shortfall_tons": shortfall}
 
 
+def _feature_evidence_sources(domain_spec: DomainSpec) -> dict[str, tuple[str, bool]]:
+    """AG-04R GAP-2: ``{scoring dimension: (evidence property, evidence_required)}`` from the catalog."""
+    sources: dict[str, tuple[str, bool]] = {}
+    for entry in getattr(domain_spec, "feature_catalog", None) or []:
+        prop = getattr(entry, "evidence_ref_property", None)
+        dimension = getattr(entry, "scoring_dimension", None) or getattr(entry, "feature_id", None)
+        if prop and dimension:
+            sources[str(dimension)] = (str(prop), bool(getattr(entry, "evidence_required", True)))
+    return sources
+
+
+def _valid_evidence_refs(value: Any) -> list[str]:
+    """The namespaced references in ``value`` (one ref or a list); anything else is not evidence."""
+    from engine.models.payloads import ENTITY_REF_PATTERN
+
+    items = value if isinstance(value, list) else [value]
+    if not items or not all(isinstance(item, str) and re.fullmatch(ENTITY_REF_PATTERN, item) for item in items):
+        return []  # missing, or any invalid entry: the reference is not trustworthy evidence
+    return list(dict.fromkeys(items))
+
+
 def _attach_match_consumer_fields(
     candidates: list[Any],
     *,
@@ -873,13 +894,19 @@ def _attach_match_consumer_fields(
     ``match_consumer_knownness_missing_evidence_enabled`` also treats a dimension
     whose ``dimension_known`` is ``False`` as missing evidence (GAP-1);
     ``match_consumer_weighted_contribution_enabled`` reports each contribution as
-    ``effective weight x dimension value``, the amount that enters the score (GAP-5).
+    ``effective weight x dimension value``, the amount that enters the score (GAP-5);
+    ``match_consumer_evidence_refs_enabled`` fills ``evidence_refs`` from the candidate
+    property the feature catalog names, and lists a required feature without a valid
+    reference in ``missing_evidence`` (GAP-2).
     """
     from engine.config.settings import settings as _consumer_settings
 
     knownness_missing = _consumer_settings.match_consumer_knownness_missing_evidence_enabled
     weighted = _consumer_settings.match_consumer_weighted_contribution_enabled
     weights = effective_weights or {}
+    evidence_sources = (
+        _feature_evidence_sources(domain_spec) if _consumer_settings.match_consumer_evidence_refs_enabled else {}
+    )
     next_rank = 1
     for row in candidates:
         if not isinstance(row, dict):
@@ -928,7 +955,13 @@ def _attach_match_consumer_fields(
             present.add(str(name))
             if weighted:
                 number *= float(weights.get(str(name), 0.0))
-            contributions.append({"feature_id": str(name), "contribution": number, "evidence_refs": []})
+            refs: list[str] = []
+            source = evidence_sources.get(str(name))
+            if source is not None:
+                refs = _valid_evidence_refs(node.get(source[0]))
+                if not refs and source[1]:
+                    present.discard(str(name))  # a required feature without a valid reference
+            contributions.append({"feature_id": str(name), "contribution": number, "evidence_refs": refs})
         row["feature_contributions"] = contributions
         row["missing_evidence"] = [name for name in active_dimensions if name not in present]
         capacity = _capacity_evidence(domain_spec, candidate_label, node, query)
