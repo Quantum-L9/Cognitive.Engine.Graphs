@@ -203,7 +203,10 @@ candidate:
   record of the exact operands its null wrap covers, taken from the predicate's own operand list
   (RU-042) or from the gate's `candidateprop`.
 - A null **request** parameter is not listed; it is the caller's own input.
-- Composite subgates are not listed apart from their composite.
+- A subgate compiles only through its composite (RU-043), so a PASS subgate is listed under
+  its enclosing top-level composite, with the properties of all its PASS subgates. For an OR
+  composite the name means a covered property was null; the candidate may also have passed
+  through another subgate.
 - Traversal and other FAIL gates never pass on a null and are never listed.
 - Rows appended by the gate-exclusion diagnostic are not marked.
 

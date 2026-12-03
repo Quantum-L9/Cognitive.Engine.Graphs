@@ -1018,11 +1018,20 @@ class GateCompiler:
         )
 
     def _record_null_pass(self, gate: GateSpec, null_behavior: NullBehavior, refs: list[str]) -> None:
-        """M2-L5A: remember the candidate properties a PASS wrap lets through when NULL (top-level gate only)."""
-        if gate.name != self._recording_gate or null_behavior != NullBehavior.PASS:
+        """M2-L5A: remember the candidate properties a PASS wrap lets through when NULL.
+
+        Recorded under the top-level gate being compiled. A subgate compiles only through
+        its composite (RU-043), so a PASS subgate's properties are recorded under the
+        enclosing top-level composite, merged with those of its other PASS subgates.
+        """
+        recording = self._recording_gate
+        if recording is None or null_behavior != NullBehavior.PASS:
+            return
+        if gate.name != recording and not (self._composite_stack and self._composite_stack[0] == recording):
             return
         props = tuple(
             dict.fromkeys(m.group(1) for ref in refs if (m := _CANDIDATE_PROPERTY_REF.fullmatch(str(ref))) is not None)
         )
         if props:
-            self._null_pass_props[gate.name] = props
+            merged = self._null_pass_props.get(recording, ())
+            self._null_pass_props[recording] = tuple(dict.fromkeys((*merged, *props)))
