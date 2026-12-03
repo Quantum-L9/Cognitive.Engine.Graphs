@@ -118,3 +118,20 @@ wording above:
    asserts every emitted row validates as `MatchCandidate`, including
    `eligible_rank_rule`.
 
+## Addendum — GAP-2 schema contract and fixture (CTO answer, 2026-12-03)
+
+**Write paths, added:**
+- `engine/config/domain_spec_schema_version.py`: `DOMAIN_SPEC_SCHEMA_VERSION` 1.4.0 → 1.5.0.
+- `docs/contracts/data/models/domain-spec.schema.json`: pure `tools/export_domain_spec_schema.py` output, nothing hand-edited.
+
+**Reason.** The new optional `FeatureCatalogEntry.evidence_ref_property` changes the
+generated DomainSpec schema. The module's own bump rule makes a new optional field a
+**minor** bump, since every spec that validated still validates. The artifact must be
+regenerated in the same change for `tests/contracts/test_domain_spec_schema_export.py` to
+pass. Consumers pinned to 1.4.0 by version and sha256 (e.g. the semantic compiler) re-pin
+through a CTO hand-off at close-out. No other repository is edited.
+
+**Fixture.** Option (b): the committed `tests/fixtures/action_graph/action-proof/spec.yaml`
+stays byte-identical, since its digest is pinned by the merged A01 tests. R8 declares
+`evidence_ref_property` on an in-memory variant served by the test.
+
