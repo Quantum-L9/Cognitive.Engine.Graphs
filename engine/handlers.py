@@ -924,7 +924,8 @@ async def _gate_exclusion_rows(
     gate is compiled on its own by a fresh ``GateCompiler`` with the same parameters
     as the match; a gate counts as failed unless its predicate is true (null fails,
     as in the match WHERE). Bounded by ``limit``, ordered by candidate id. The rows
-    carry no score: none was computed for an excluded candidate.
+    carry no score (none was computed) and only the candidate's identity (its id and
+    entity_ref), never the other properties of a record the match filtered out.
     """
     gates = _excluded_gate_list(domain_spec, match_direction)
     if not gates:
@@ -945,18 +946,25 @@ async def _gate_exclusion_rows(
         + "WHERE all(f IN per_row WHERE size(f) > 0)\n"
         + "WITH candidate, reduce(best = head(per_row), f IN per_row | "
         + "CASE WHEN size(f) < size(best) THEN f ELSE best END) AS failed\n"
-        + f"RETURN candidate, failed ORDER BY {id_ref} ASC LIMIT $gate_exclusion_limit"
+        + "RETURN candidate, failed ORDER BY {id_ref} ASC LIMIT ${limit_param}"
     )
-    parameters = {**resolved_query, **compiler.last_query_params, "gate_exclusion_limit": limit}
+    parameters: dict[str, Any] = {**resolved_query, **compiler.last_query_params}
+    limit_param = _unbound_param_name("gate_exclusion_limit", set(parameters))
+    cypher = cypher.replace("{id_ref}", id_ref).replace("{limit_param}", limit_param)
+    parameters[limit_param] = limit
     records = await graph_driver.execute_query(cypher=cypher, parameters=parameters, database=domain_spec.domain.id)
     rows: list[dict[str, Any]] = []
     for record in records:
-        node = dict(record["candidate"]) if record["candidate"] is not None else {}
+        full = dict(record["candidate"]) if record["candidate"] is not None else {}
+        # A row the match filtered out carries its identity only, never its other properties.
+        node = {id_property: full.get(id_property)}
+        if "entity_ref" in full:
+            node["entity_ref"] = full["entity_ref"]
         failed_gates = [
             {
                 "gate_id": gates[index].name,
                 "reason": f"{gates[index].type.value} gate '{gates[index].name}' not satisfied",
-                "evidence_refs": _gate_evidence_refs(domain_spec, gates[index].name, node),
+                "evidence_refs": _gate_evidence_refs(domain_spec, gates[index].name, full),
             }
             for index in record["failed"]
         ]
@@ -977,22 +985,30 @@ async def _gate_exclusion_rows(
     return rows
 
 
-def _reconcile_weighted_contributions(contributions: list[dict[str, Any]], score: float | None) -> None:
+def _reconcile_weighted_contributions(
+    contributions: list[dict[str, Any]], score: float | None, weighted_total: float
+) -> None:
     """AG-04R GAP-5: make the weighted contributions add up to the returned score.
 
-    Each term is ``effective weight x dimension value``. When the score was then
-    changed as a whole (the composite clamp, a soft arbitration penalty, score
-    normalization), every term is scaled by the same factor, so each dimension keeps
-    its proportional share of the score the row actually carries. With no such
-    change the terms are left exactly as computed. A zero weighted sum has no
-    shares to scale and is left as is.
+    Each term is ``effective weight x dimension value``. ``weighted_total`` is that sum over
+    every projected dimension, unknown or absent ones included, i.e. the score before any
+    score-level adjustment. Only when the returned score differs from it (the composite
+    clamp, a soft arbitration penalty, score normalization) is every reported term scaled
+    by the same factor ``score / weighted_total``, so each dimension keeps its proportional
+    share; a dimension left out of the contributions (unknown, absent) keeps its own share
+    unattributed rather than moving it onto known features. With no adjustment the terms
+    stay exactly ``weight x value``. When the weighted total is zero but the score is not
+    (normalization promoting a lone zero score), there are no shares to scale and the score
+    is split equally across the reported terms.
     """
-    if score is None or not contributions:
+    if score is None or not contributions or _same_score(weighted_total, score):
         return
-    total = math.fsum(float(item["contribution"]) for item in contributions)
-    if math.isclose(total, 0.0, rel_tol=0.0, abs_tol=_SCORE_IDENTITY_ABS_TOL) or _same_score(total, score):
+    if math.isclose(weighted_total, 0.0, rel_tol=0.0, abs_tol=_SCORE_IDENTITY_ABS_TOL):
+        share = score / len(contributions)
+        for item in contributions:
+            item["contribution"] = share
         return
-    factor = score / total
+    factor = score / weighted_total
     for item in contributions:
         item["contribution"] = float(item["contribution"]) * factor
 
@@ -1072,7 +1088,12 @@ def _attach_match_consumer_fields(
                 absent |= {str(name) for name, known in raw_known.items() if known is False}
         contributions: list[dict[str, Any]] = []
         present: set[str] = set()
+        weighted_total = 0.0
         for name, raw in dims.items():
+            if weighted and name not in {"candidate", "score"}:
+                value = _finite_match_score(raw)
+                if value is not None:
+                    weighted_total += value * float(weights.get(str(name), 0.0))
             if name in {"candidate", "score"} or str(name) in absent:
                 continue
             number = _finite_match_score(raw)
@@ -1089,7 +1110,7 @@ def _attach_match_consumer_fields(
                     present.discard(str(name))  # a required feature without a valid reference
             contributions.append({"feature_id": str(name), "contribution": number, "evidence_refs": refs})
         if weighted:
-            _reconcile_weighted_contributions(contributions, score)
+            _reconcile_weighted_contributions(contributions, score, weighted_total)
         row["feature_contributions"] = contributions
         row["missing_evidence"] = [name for name in active_dimensions if name not in present]
         capacity = _capacity_evidence(domain_spec, candidate_label, node, query)
@@ -1813,8 +1834,19 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 tenant=tenant,
                 detail="Query execution error",
             ) from exc
-        # AG-04R GAP-3: after every ranked row; never ranked, never counted.
-        candidates_out = [*candidates_out, *excluded_rows]
+        # AG-04R GAP-3: after every ranked row; never ranked, never counted. The diagnostic is a
+        # second read, so a candidate a concurrent write moved between the reads is kept only
+        # as the ranked row it already is.
+        id_property = _candidate_id_property(domain_spec, candidate_labels[0])
+        ranked_ids = {
+            row["candidate"].get(id_property)
+            for row in candidates_out
+            if isinstance(row, dict) and isinstance(row.get("candidate"), dict)
+        }
+        candidates_out = [
+            *candidates_out,
+            *(row for row in excluded_rows if row["candidate"].get(id_property) not in ranked_ids),
+        ]
 
     response = {
         "status": "success",  # RU-014 / CEG-COR-075 (RETURN_VALUES.md)

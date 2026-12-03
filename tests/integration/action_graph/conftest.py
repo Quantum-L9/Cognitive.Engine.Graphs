@@ -173,6 +173,21 @@ class ActionWorld:
                 ],
             }
         )
+        if self.last_diagnostic is not None:
+            # AG-04R GAP-3: the gate-exclusion diagnostic, so the excluded rows replay on their own.
+            self.evidence[-1]["diagnostic"] = {
+                "database": self.last_diagnostic["database"],
+                "cypher": self.last_diagnostic["cypher"],
+                "parameters": self.last_diagnostic["parameters"],
+                "observed": [
+                    {
+                        "action_id": row["candidate"].get("action_id"),
+                        "failed_gates": [gate["gate_id"] for gate in row.get("failed_gates", [])],
+                    }
+                    for row in rows
+                    if row.get("eligible") is False and row.get("failed_gates")
+                ],
+            }
         return result
 
     async def read(self, cypher: str, params: dict[str, Any] | None = None, tenant: str = TENANT_A) -> list[Any]:

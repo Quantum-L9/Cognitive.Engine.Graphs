@@ -414,3 +414,52 @@ async def test_r3_every_emitted_row_validates_as_match_candidate(world: Any, mon
     assert [row["eligible"] for row in response["candidates"]] == [True, True, False, False, False]
     for row in response["candidates"]:
         MatchCandidate.model_validate({key: value for key, value in row.items() if key in contract_fields})
+
+
+async def test_r3_excluded_rows_carry_identity_only_and_never_repeat_a_ranked_candidate(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (CodeRabbit): no filtered-out property reaches the caller; a ranked id is never re-reported."""
+    from engine import handlers
+
+    actions = await _exclusion_scenario(world)
+    monkeypatch.setattr(settings, EXCLUSION_FLAG, True)
+    response = await world.match_payload(_request("ctx-1", "acc-1"), label="R3 identity only")
+    excluded = [row for row in response["candidates"] if row["eligible"] is False]
+    assert excluded
+    for row in excluded:
+        assert set(row["candidate"]) == {"action_id"}  # no account, context, parameters or status
+    other = next(r for r in excluded if r["candidate"]["action_id"] == actions["other-account"]["action_id"])
+    assert "account_id" not in other["candidate"]
+    assert world.evidence[-1]["diagnostic"]["observed"]  # the diagnostic is recorded for replay
+
+    # A concurrent write between the two reads: the diagnostic also reports a ranked candidate.
+    original = handlers._gate_exclusion_rows
+    ranked_id = actions["kept-high"]["action_id"]
+
+    async def racing(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        rows = await original(*args, **kwargs)
+        stale = {**rows[0], "candidate": {"action_id": ranked_id}}
+        return [stale, *rows]
+
+    monkeypatch.setattr(handlers, "_gate_exclusion_rows", racing)
+    response = await world.match_payload(_request("ctx-1", "acc-1"), label="R3 racing diagnostic")
+    ids = [row["candidate"]["action_id"] for row in response["candidates"]]
+    assert ids.count(ranked_id) == 1
+    assert response["candidates"][ids.index(ranked_id)]["eligible"] is True
+
+
+async def test_r3_the_diagnostic_limit_never_overwrites_a_request_parameter(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (CodeRabbit): the LIMIT binds a name no request or gate parameter uses."""
+    await _exclusion_scenario(world)
+    monkeypatch.setattr(settings, EXCLUSION_FLAG, True)
+    payload = _request("ctx-1", "acc-1")
+    payload["query"]["gate_exclusion_limit"] = "a request value"
+    await world.match_payload(payload, label="R3 parameter collision")
+    params = world.last_diagnostic["parameters"]
+    cypher = world.last_diagnostic["cypher"]
+    assert params["gate_exclusion_limit"] == "a request value"  # the request value is bound unchanged
+    assert cypher.endswith("LIMIT $gate_exclusion_limit_1")
+    assert params["gate_exclusion_limit_1"] == 20

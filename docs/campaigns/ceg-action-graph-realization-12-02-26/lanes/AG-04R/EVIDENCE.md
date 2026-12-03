@@ -46,12 +46,14 @@ status: active
     Each is reported after the ranked rows with exactly its failed gates and reasons. The ranked rows are JSON-identical to the flag-off response, and `total_candidates` is unchanged. A candidate removed only by the knownness arbitration is not reported as a gate failure.
   - T `test_r3_top_n_and_the_diagnostic_limit_bound_each_list_separately`: `top_n: 1` keeps one ranked row, and the limit of 2 caps the excluded rows, which are ordered by id.
   - T `test_r3_every_emitted_row_validates_as_match_candidate`: with namespaced ids and every flag on, the contract fields of every row (ranked and excluded) validate as `MatchCandidate`, `eligible_rank_rule` included.
+  - T `test_r3_excluded_rows_carry_identity_only_and_never_repeat_a_ranked_candidate` (review): an excluded row carries only the candidate's id, so no account, context, parameter or status of a filtered-out record reaches the caller. A ranked candidate that a racing diagnostic also reports appears once, as its ranked row. The diagnostic query is recorded in the witness evidence for replay.
+  - T `test_r3_the_diagnostic_limit_never_overwrites_a_request_parameter` (review): a request value named `gate_exclusion_limit` is bound unchanged, and the LIMIT uses `gate_exclusion_limit_1`.
   - Flag off: AG-04 `test_gap_3_excluded_candidates_carry_no_rejection_reason` still holds.
 - **R4 (GAP-5) — demonstrated.**
   - T `test_r4_flag_on_contribution_is_weighted_and_sums_to_the_score`: at weights 0.5, 0.8 and 1.0, contributions sum to `score`. The auditor's 0.5 case gives 0.2625, while `dimension_scores` keeps 0.525.
   - T `test_r4_flag_on_contributions_follow_a_soft_arbitration_penalty`: a soft penalty scales the contribution with the score (review finding).
   - T `test_r4_flags_on_together_known_contributions_still_sum_to_the_score`: GAP-1 and GAP-5 hold together.
-  - U `test_gap_5_contributions_reconcile_to_the_returned_score[*]`: the reconciliation logic.
+  - U `test_gap_5_contributions_reconcile_to_the_returned_score[*]` (incl. a lone zero score promoted by normalization) and `test_gap_5_an_unknown_dimension_share_is_never_moved_onto_known_features` (review): adjustment is measured against the weighted sum over every projected dimension, so an unknown dimension's substituted value is never attributed to known features.
   - Flag off: `test_audit_ag04_contribution.py` behaviour is unchanged.
 - **R5 — demonstrated.** U `test_r5_flag_is_a_bool_that_defaults_off[*]`, `test_r5_flag_is_documented_in_feature_gates[*]`, `test_r3_the_exclusion_diagnostic_is_bounded_by_a_small_default`; `tests/contracts/test_contracts.py::TestContract21FeatureFlagDiscipline`.
 - **R6 — demonstrated.** The AG-04 `GAPS.md`, `CONSUMER-MAP.md` and `EVIDENCE.md` carry `Status (AG-04R)` lines mapping each repaired gap to its flag and test id. GAP-4 is marked excluded.

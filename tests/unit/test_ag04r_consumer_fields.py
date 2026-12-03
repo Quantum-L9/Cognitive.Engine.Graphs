@@ -247,25 +247,41 @@ def test_gap_2_flag_off_keeps_empty_references(monkeypatch: pytest.MonkeyPatch) 
 
 
 @pytest.mark.parametrize(
-    ("terms", "score", "expected"),
+    ("terms", "total", "score", "expected"),
     [
-        ([0.3, 0.1], 0.4, [0.3, 0.1]),  # nothing changed the score: terms untouched
-        ([0.3, 0.1], 0.2, [0.15, 0.05]),  # a 0.5 penalty: same factor on every term
-        ([0.8, 0.6], 1.0, [0.8 / 1.4, 0.6 / 1.4]),  # the composite clamp at 1.0
-        ([0.0, 0.0], 0.0, [0.0, 0.0]),  # no shares to scale
+        ([0.3, 0.1], 0.4, 0.4, [0.3, 0.1]),  # nothing adjusted the score: terms untouched
+        ([0.3, 0.1], 0.4, 0.2, [0.15, 0.05]),  # a 0.5 penalty: same factor on every term
+        ([0.8, 0.6], 1.4, 1.0, [0.8 / 1.4, 0.6 / 1.4]),  # the composite clamp at 1.0
+        ([0.0, 0.0], 0.0, 0.0, [0.0, 0.0]),  # zero score, zero terms: already agree
+        ([0.0, 0.0], 0.0, 1.0, [0.5, 0.5]),  # normalization promoted a lone zero score
     ],
-    ids=["unchanged", "penalty", "clamp", "zero"],
+    ids=["unchanged", "penalty", "clamp", "zero", "zero-promoted"],
 )
 def test_gap_5_contributions_reconcile_to_the_returned_score(
-    terms: list[float], score: float, expected: list[float]
+    terms: list[float], total: float, score: float, expected: list[float]
 ) -> None:
     from engine.handlers import _reconcile_weighted_contributions
 
     contributions = [{"feature_id": f"d{i}", "contribution": t, "evidence_refs": []} for i, t in enumerate(terms)]
-    _reconcile_weighted_contributions(contributions, score)
+    _reconcile_weighted_contributions(contributions, score, total)
     assert [c["contribution"] for c in contributions] == [pytest.approx(e) for e in expected]
-    if any(terms):
-        assert sum(c["contribution"] for c in contributions) == pytest.approx(score)
+    assert sum(c["contribution"] for c in contributions) == pytest.approx(score)
+
+
+def test_gap_5_an_unknown_dimension_share_is_never_moved_onto_known_features(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review (CodeRabbit): an unknown dimension with a substituted value keeps its own share unattributed."""
+    monkeypatch.setattr(settings, FLAGS[0], True)
+    monkeypatch.setattr(settings, FLAGS[1], True)
+    row = {
+        "candidate": {"action_id": "a"},
+        "score": 0.5,  # 0.5 * 0.6 + 0.5 * 0.4, the unknown fit substituted at 0.4; no score-level adjustment
+        "dimension_scores": {"utility": 0.6, "fit": 0.4},
+        "dimension_known": {"utility": True, "fit": False},
+        "absent_sources": [],
+    }
+    (row,) = _attach([row], WEIGHTS)
+    assert _contributions(row) == [("utility", pytest.approx(0.3))]  # weight x value, not rescaled to 0.5
+    assert row["missing_evidence"] == ["fit"]
 
 
 def test_r3_the_exclusion_diagnostic_is_bounded_by_a_small_default() -> None:
