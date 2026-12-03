@@ -80,6 +80,8 @@ Test file abbreviations: **T** = `tests/integration/action_graph/test_consumer_c
 
 ### A18 — **partly demonstrated; blocked** for evidence refs and rejection reasons, and **blocked** for faithful missing-evidence and weighted contribution (GAP-1, GAP-2, GAP-3, GAP-5)
 
+**Status (AG-04R):** GAP-1, GAP-2, GAP-3 and GAP-5 repaired behind default-off flags; A18 restated with flag-on evidence in `lanes/AG-04R/EVIDENCE.md`.
+
 - **Demonstrated.** T `test_a18_score_scale_and_contribution_reflect_the_declared_utility`
   checks a single offer against the oracle, `(1000 + (0.25·400 − 30 − 20)) / 2000 = 0.525`:
   - `score` and `dimension_scores.expected_utility` both equal the oracle value;
