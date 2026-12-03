@@ -134,4 +134,3 @@ through a CTO hand-off at close-out. No other repository is edited.
 **Fixture.** Option (b): the committed `tests/fixtures/action_graph/action-proof/spec.yaml`
 stays byte-identical, since its digest is pinned by the merged A01 tests. R8 declares
 `evidence_ref_property` on an in-memory variant served by the test.
-
