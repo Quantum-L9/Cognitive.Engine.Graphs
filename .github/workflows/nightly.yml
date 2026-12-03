@@ -183,7 +183,7 @@ jobs:
 
           decide() is pure: tests/unit/test_ci_nightly_ceg.py runs it against
           a table of run histories. main() only gathers facts with read-only
-          `gh api` calls and `git merge-base`, then reports.
+          'gh api' calls and 'git merge-base', then reports.
           """
 
           import datetime
@@ -198,7 +198,7 @@ jobs:
 
 
           def apply_slot(title):
-              """(slot, contract) of a `deep apply <slot> <contract> <key>` run title, else None."""
+              """(slot, contract) of a "deep apply <slot> <contract> <key>" run title, else None."""
               parts = (title or "").split(" ")
               if len(parts) >= 5 and parts[0] == "deep" and parts[1] == "apply":
                   return parts[2], parts[3]
@@ -209,8 +209,8 @@ jobs:
               """The last REFUSED reason the admit step emitted, or None.
 
               The job log also echoes the step's own source, whose lines contain
-              `REFUSED: ` inside ANSI-coloured command text; only a line that is a
-              timestamp followed directly by `REFUSED: ` was emitted.
+              'REFUSED: ' inside ANSI-coloured command text; only a line that is a
+              timestamp followed directly by 'REFUSED: ' was emitted.
               """
               found = []
               for line in (log or "").splitlines():
