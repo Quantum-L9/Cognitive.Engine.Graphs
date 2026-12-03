@@ -16,7 +16,7 @@ through the ``health`` action, with ``graph_inference_stage_counters_enabled`` o
 Testcontainers Neo4j through the real sync, inference and delivery path on the
 TEST_ONLY PlasticOS pack, reusing the obligation harness of
 ``tests/integration/test_obligation_key_content.py`` by import (its pack binder
-``neo4j_pack``, rows, and the two rules ``infer_geography_from_postal_code`` and
+``_bind``, rows, and the two rules ``infer_geography_from_postal_code`` and
 ``test_obl_key_credit_band``). Gate is a recording double that can acknowledge
 every output, acknowledge one fewer (``partial``), or refuse (a send failure left
 ``pending``).
@@ -24,19 +24,22 @@ every output, acknowledge one fewer (``partial``), or refuse (a send failure lef
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from typing import Any
 
 import pytest
+import pytest_asyncio
 
 from engine.config.settings import settings
+from engine.feedback import graph_inference_trigger as trigger
 from tests.integration.test_obligation_key_content import (
     BAND,
     GEO,
     PLASTICOS,
     RecordingGate,
+    _bind,
     _row,
     _settled_sync,
-    neo4j_pack,  # noqa: F401 — pytest fixture, imported for use by name
 )
 
 pytestmark = pytest.mark.integration
@@ -80,6 +83,17 @@ def stage_gate(monkeypatch: pytest.MonkeyPatch) -> StageGate:
     return fake
 
 
+@pytest_asyncio.fixture
+async def plasticos_rules(graph_driver: Any, plasticos_database: str) -> AsyncGenerator[None, None]:
+    """The PlasticOS pack bound with both rules (``_bind``); deliveries drained and state reset afterwards."""
+    from engine.state import get_state
+
+    await _bind(graph_driver, [GEO, BAND])
+    yield
+    await trigger.drain_inflight()
+    get_state().reset()
+
+
 async def _stages(tenant: str) -> dict[str, Any]:
     from engine.handlers import handle_health
 
@@ -91,13 +105,8 @@ def _zero(keys: tuple[str, ...], **counts: int) -> dict[str, int]:
 
 
 @pytest.mark.asyncio
-async def test_p05_each_obligation_transition_is_counted_by_stage(
-    neo4j_pack: Any,  # noqa: F811 — the imported fixture
-    stage_gate: StageGate,
-) -> None:
+async def test_p05_each_obligation_transition_is_counted_by_stage(stage_gate: StageGate, plasticos_rules: None) -> None:
     """emit→accepted, emit→partial, a send failure left pending, no_findings and unchanged: each its own counter."""
-    await neo4j_pack([GEO, BAND])
-
     await _settled_sync(_row("s-acc", credit_score=700))  # two findings, both queued: accepted
     stage_gate.short = True
     await _settled_sync(_row("s-part", credit_score=700))  # two findings, one queued: partial

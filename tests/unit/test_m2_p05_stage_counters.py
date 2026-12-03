@@ -177,6 +177,17 @@ def test_an_allowlist_bounds_the_counted_tenants() -> None:
     assert store.inference_stage_overflow == 0
 
 
+def test_with_an_allowlist_the_fallback_cap_does_not_apply(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The allowlist is the bound when set: every allowlisted tenant is counted, beyond the fallback cap."""
+    monkeypatch.setattr(state_module, "MAX_STAGE_COUNTER_TENANTS", 2)
+    store = EngineState()
+    store._tenant_allowlist = {"t1", "t2", "t3", "t4"}
+    for tenant in ("t1", "t2", "t3", "t4"):
+        store.count_inference_stages(tenant, "decisions", {"emit": 1})
+    assert [store.inference_stage_snapshot(t)["tracked"] for t in ("t1", "t2", "t3", "t4")] == [True] * 4
+    assert store.inference_stage_overflow == 0
+
+
 def test_reset_clears_the_counters() -> None:
     store = EngineState()
     store.count_inference_stages("t1", "decisions", {"emit": 1})

@@ -264,9 +264,10 @@ class EngineState:
             return
         tenant_counts = self._inference_stage_counts.get(tenant)
         if tenant_counts is None:
-            if self._tenant_allowlist is not None and tenant not in self._tenant_allowlist:
-                return
-            if len(self._inference_stage_counts) >= MAX_STAGE_COUNTER_TENANTS:
+            if self._tenant_allowlist is not None:
+                if tenant not in self._tenant_allowlist:
+                    return
+            elif len(self._inference_stage_counts) >= MAX_STAGE_COUNTER_TENANTS:
                 self._inference_stage_overflow += 1
                 return
             tenant_counts = {name: dict.fromkeys(names, 0) for name, names in INFERENCE_STAGE_KEYS.items()}
