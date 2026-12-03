@@ -3,15 +3,8 @@
     "l9_schema": 1,
     "origin": "engine-specific",
     "engine": "graph",
-    "layer": [
-      "docs"
-    ],
-    "tags": [
-      "campaign",
-      "ceg-action-graph-realization",
-      "evidence",
-      "ag-slice-1"
-    ],
+    "layer": ["docs"],
+    "tags": ["campaign", "ceg-action-graph-realization", "evidence", "ag-slice-1"],
     "owner": "engine-team",
     "status": "active"
   },

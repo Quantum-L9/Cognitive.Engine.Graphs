@@ -30,7 +30,7 @@ admission or the combined-revision proof (A22), which the CTO owns.
 | Result | `27 passed` — `tests/unit/action_graph` (8) and `tests/integration/action_graph` (19), targeted run |
 | Compiled Cypher | every `handle_match` call's executed Cypher, bound parameters, database and returned rows: [`evidence/`](evidence/) (one JSON per test, written by the harness with `AG_EVIDENCE_DIR`) |
 
-Reproduce: `AG_EVIDENCE_DIR=<dir> PYTHONPATH=. python -m pytest tests/unit/action_graph tests/integration/action_graph -p no:cacheprovider` (Docker available; never set `NEO4J_TEST_URI` at a business database).
+Reproduce: `AG_EVIDENCE_DIR=<dir> PYTHONPATH=. python -m pytest tests/unit/action_graph tests/integration/action_graph -p no:cacheprovider` (Docker available; never set `NEO4J_TEST_URI` at a business database), then `biome format --write <dir>` (Biome owns JSON formatting; content unchanged).
 
 ## Fixture revision (CTO-PACK §8 limits closed)
 
