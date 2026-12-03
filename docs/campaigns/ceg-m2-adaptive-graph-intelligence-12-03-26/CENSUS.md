@@ -78,6 +78,10 @@ one authorized rule (T:92-98).
 ## M2-P01 — new evidence is admitted, transported, graph-applied and reevaluated
 
 **Status: partially realized.**
+**Status (M2-L1):** the CEG-local leg is demonstrated on a real Neo4j. An enriched,
+versioned score input reranks two fixed-scalar candidates in the oracle's direction
+([lanes/M2-L1/EVIDENCE.md](lanes/M2-L1/EVIDENCE.md), L1-1). Transport through Gate and
+EIE remains rail-only.
 
 **CEG evidence.**
 - *Graph application.* `handle_sync` (H:2005) commits the write, then calls
@@ -146,6 +150,11 @@ It needs a pack in which a provenance-governed, versioned field is a score input
 **Status: partially realized.** Contradiction is realizable on existing mechanisms.
 Withdrawal of a scalar enriched value is **blocked** on a cross-owner contract decision.
 Retraction of CEG's own inference findings is **absent**.
+**Status (M2-L1):** contradiction is demonstrated CEG-locally. Observed beats enriched;
+a higher enriched version supersedes; a lower one is refused as `stale_sync_version`.
+Observed truth and outcome history stay intact (L1-2, L1-4). The dependent-inference gap
+(F8/F9) is pinned by a characterization test awaiting operator decision D3 (L1-3).
+Evidence: [lanes/M2-L1/EVIDENCE.md](lanes/M2-L1/EVIDENCE.md).
 
 **What CEG does today.**
 
@@ -490,6 +499,9 @@ stop reason. That would be a consumer-contract decision.
 ## M2-P08 — exact inputs reproduce the result; tenant-negative cases refuse contamination; no unproven calibrated or learned claim
 
 **Status: partially realized.**
+**Status (M2-L1):** the M2-path tenant-negative step is demonstrated CEG-locally. An
+enriched row for another tenant changes nothing in this tenant's graph, obligations or
+ranking (L1-5, [lanes/M2-L1/EVIDENCE.md](lanes/M2-L1/EVIDENCE.md)). GAP-4 is unchanged.
 
 **CEG evidence.**
 - *Reproducibility.*
