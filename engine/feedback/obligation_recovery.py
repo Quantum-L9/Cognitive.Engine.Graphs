@@ -205,9 +205,7 @@ async def stop_recovery() -> None:
     task = get_state().cancel_inference_recovery_task()
     if task is None:
         return
-    try:
-        await task
-    except asyncio.CancelledError:
-        pass
-    except Exception:
-        logger.warning("graph inference recovery: task ended with an error", exc_info=True)
+    # gather absorbs the task's CancelledError (the expected end); any other error is reported.
+    [outcome] = await asyncio.gather(task, return_exceptions=True)
+    if isinstance(outcome, Exception):
+        logger.warning("graph inference recovery: task ended with an error: %r", outcome)

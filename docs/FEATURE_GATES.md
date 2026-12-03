@@ -1252,6 +1252,48 @@ inferred.
   write depends on the flag. Witness on Neo4j:
   `tests/integration/m2_stage_observation/test_stage_counters_real_graph.py`.
 
+### Graph inference obligation recovery (M2-L7, `GRAPH_INFERENCE_OBLIGATION_RECOVERY_ENABLED`, default off)
+
+`graph_inference_obligation_recovery_enabled` (`False`), with
+`graph_inference_recovery_interval_seconds` (`300`, 30–3600) and
+`graph_inference_recovery_batch_size` (`100`, 1–1000). Operator decision D4 = A.
+
+When on, `GraphLifecycle.startup` starts one background task per process after the driver
+connects (`engine/feedback/obligation_recovery.py`). The task runs a pass at once and then
+once per interval. Startup never waits for it. A pass covers every served domain whose
+graph-read trigger is active (tenant = domain id, within `TENANT_ALLOWLIST` when one is set):
+- **Obligation sweep.** Re-delivers at most `batch_size` of the tenant's `pending`, `blocked`
+  and `unconfirmed` obligations, oldest `evaluated_at` first, each through `retry_pending`.
+  - The stored key is used; recovery never mints one, and the zero-intake rotation is
+    unchanged.
+  - With `graph_inference_delivery_ordering_enabled` (the default) every send goes through
+    the delivery claim. Two processes sweeping at once send one emission once.
+  - A refused claim is left for its holder and the next pass.
+- **Reconciler.** Re-evaluates at most `batch_size` committed entities per pass through
+  `evaluate_and_record`, and delivers what it emits.
+  - The entities are paged in id order over each sync endpoint's id property. That is an
+    ordered index scan of the endpoint's uniqueness constraint, cut at the batch size
+    (`read_entity_ids_page`). The cursor lives in the task and wraps at the end.
+  - An entity whose evaluation was lost after its source commit has no obligation, or stale
+    stored revisions. It is decided and recorded exactly as a sync would do it.
+  - An entity already evaluated decides `unchanged` and writes nothing. With the M2-L6
+    stage counters on, those `unchanged` decisions are counted too.
+
+A failed pass is logged and retried at the next one; an unreachable Neo4j does not block
+startup. `GraphLifecycle.shutdown` cancels the task; a send it interrupted stays
+not-accepted in the graph and the next process recovers it (`drain_inflight` unchanged).
+
+- **Promised:** at-least-once re-delivery under the stored key, within one interval plus
+  the batches ahead of it, for every not-accepted obligation and every entity whose
+  evaluation was lost, with no further sync.
+- **Not promised:** EIE consumption or result persistence (EIE-owned), and nothing at all
+  with the flag off.
+- **Off.** No task is created. Boot, shutdown and every inference and obligation path are
+  unchanged.
+
+Witnesses: `tests/integration/m2_recovery/test_recovery_real_graph.py` (real Neo4j, a booted
+lifecycle, two processes for the concurrent sweep) and `tests/unit/test_m2_p06_recovery.py`.
+
 ---
 
 ## 14. Domain Database Provisioning (CEG-008)

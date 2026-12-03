@@ -230,3 +230,243 @@ async def test_p06_evaluation_lost_between_commit_and_record_is_recovered_withou
         assert only["status"] == "accepted", only
     finally:
         await second.shutdown()
+
+
+async def record_pending(
+    monkeypatch: pytest.MonkeyPatch, gate: RecordingGate, graph_driver: Any, *station_ids: str
+) -> dict[str, str]:
+    """One process (recovery off) syncs each station in turn while Gate refuses, then shuts down.
+
+    Returns each station's stored pending key; Gate's record is cleared and it accepts again.
+    """
+    lifecycle = await boot(monkeypatch, recovery=False)
+    try:
+        gate.refuse = True
+        for station_id in station_ids:
+            await sync(_row(station_id))
+    finally:
+        await lifecycle.shutdown()
+    gate.refuse = False
+    gate.sent.clear()
+    keys = {o["entity_id"]: o["pending_key"] for o in await obligations(graph_driver)}
+    assert set(keys) == set(station_ids), keys
+    return keys
+
+
+def loader() -> Any:
+    from engine.config.loader import DomainPackLoader
+
+    return DomainPackLoader(config_path=str(settings.domains_root))
+
+
+@pytest.mark.asyncio
+async def test_p06_flag_off_boot_creates_no_recovery_task_and_delivers_nothing(
+    boot_env: Any, gate: RecordingGate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L7-4: with the flag off, boot is main's: no task, and a pending obligation stays as it was."""
+    from engine.state import get_state
+
+    graph_driver = boot_env
+    await record_pending(monkeypatch, gate, graph_driver, "st-off")
+    [before] = await obligations(graph_driver)
+    lifecycle = await boot(monkeypatch, recovery=False)
+    try:
+        assert get_state().inference_recovery_task is None
+        await asyncio.sleep(QUIET_SECONDS * 3)
+        assert gate.sent == []
+        assert await obligations(graph_driver) == [before]
+    finally:
+        await lifecycle.shutdown()
+    assert get_state().inference_recovery_task is None
+
+
+@pytest.mark.asyncio
+async def test_p06_a_pass_retries_at_most_the_batch_size_oldest_first(
+    boot_env: Any, gate: RecordingGate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L7-6: the obligation sweep is bounded by ``graph_inference_recovery_batch_size``, oldest first."""
+    from engine.feedback.obligation_recovery import run_pass
+
+    graph_driver = boot_env
+    keys = await record_pending(monkeypatch, gate, graph_driver, "st-b1", "st-b2", "st-b3")
+    monkeypatch.setattr(settings, RECOVERY_FLAG, True)
+    monkeypatch.setattr(settings, "graph_inference_recovery_batch_size", 2)
+    cursors: dict[Any, Any] = {}
+    await run_pass(graph_driver, loader(), cursors=cursors)
+    assert gate.keys() == [keys["st-b1"], keys["st-b2"]]
+    await run_pass(graph_driver, loader(), cursors=cursors)
+    assert gate.keys() == [keys["st-b1"], keys["st-b2"], keys["st-b3"]]
+    assert {o["status"] for o in await obligations(graph_driver)} == {"accepted"}
+
+
+@pytest.mark.asyncio
+async def test_p06_the_reconciler_is_bounded_by_the_batch_size_and_pages_on(
+    boot_env: Any, gate: RecordingGate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L7-6: three lost evaluations, batch 2: the first pass recovers two, the next the third, then nothing."""
+    from engine.feedback.obligation_recovery import run_pass
+
+    graph_driver = boot_env
+    lifecycle = await boot(monkeypatch, recovery=False)
+    try:
+        for station_id in ("st-l1", "st-l2", "st-l3"):
+            await lose_the_evaluation(monkeypatch, graph_driver, station_id)
+    finally:
+        await lifecycle.shutdown()
+    monkeypatch.setattr(settings, RECOVERY_FLAG, True)
+    monkeypatch.setattr(settings, "graph_inference_recovery_batch_size", 2)
+    cursors: dict[Any, Any] = {}
+    [first] = await run_pass(graph_driver, loader(), cursors=cursors)
+    assert (first.evaluated, first.emitted) == (2, 2)
+    assert [o["entity_id"] for o in await obligations(graph_driver)] == ["st-l1", "st-l2"]
+    [second] = await run_pass(graph_driver, loader(), cursors=cursors)
+    assert (second.evaluated, second.emitted) == (1, 1)
+    [third] = await run_pass(graph_driver, loader(), cursors=cursors)  # wrapped: already evaluated
+    assert (third.evaluated, third.emitted) == (2, 0)
+    stored = await obligations(graph_driver)
+    assert [o["entity_id"] for o in stored] == ["st-l1", "st-l2", "st-l3"]
+    assert sorted(gate.keys()) == sorted(o["pending_key"] for o in stored)
+
+
+@pytest.mark.asyncio
+async def test_p06_a_sweep_never_reads_or_delivers_another_tenants_obligations(
+    boot_env: Any, gate: RecordingGate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L7-6: another tenant's obligation and entity in the same database are neither sent nor evaluated."""
+    from engine.feedback.obligation_recovery import run_pass
+
+    graph_driver = boot_env
+    keys = await record_pending(monkeypatch, gate, graph_driver, "st-own")
+    intruder = "another-tenant"
+    await graph_driver.execute_query(
+        cypher=(
+            "CREATE (:Station {station_id: 'st-foreign', title: 'Foreign', postal_code: '10001', _tenant: $t}) "
+            "CREATE (:CegInferenceObligation {tenant: $t, entity_type: 'Station', entity_id: 'st-foreign-2', "
+            "status: 'pending', pending_key: 'foreign-key', attempts: 0, "
+            "evaluated_at: datetime('2000-01-01T00:00:00Z'), pending_outputs_json: $outputs})"
+        ),
+        parameters={"t": intruder, "outputs": '[{"field": "region", "value": "x", "confidence": 0.9}]'},
+        database=TENANT,
+    )
+    monkeypatch.setattr(settings, RECOVERY_FLAG, True)
+    await run_pass(graph_driver, loader())
+    assert gate.keys() == [keys["st-own"]]
+    [foreign] = await obligations(graph_driver, tenant=intruder)
+    assert (foreign["entity_id"], foreign["status"], foreign["attempts"]) == ("st-foreign-2", "pending", 0)
+    assert [o["entity_id"] for o in await obligations(graph_driver)] == ["st-own"]
+
+
+@pytest.mark.asyncio
+async def test_p06_startup_is_not_blocked_when_neo4j_is_unreachable(
+    boot_env: Any, gate: RecordingGate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L7-6: startup returns with the task alive (its pass failed and is retried); shutdown cancels it."""
+    from engine.state import get_state
+
+    monkeypatch.setattr(settings, "neo4j_uri", "bolt://127.0.0.1:1")
+    started = time.monotonic()
+    lifecycle = await boot(monkeypatch, recovery=True)
+    try:
+        assert time.monotonic() - started < PASS_WAIT_SECONDS
+        task = get_state().inference_recovery_task
+        assert task is not None
+        await asyncio.sleep(QUIET_SECONDS)
+        assert not task.done()  # the failed pass was logged; the loop waits for the next one
+        assert gate.sent == []
+    finally:
+        await lifecycle.shutdown()
+    assert task.cancelled()
+    assert get_state().inference_recovery_task is None
+
+
+# --- L7-5: two processes sweep one database at once -------------------------------------------------
+
+HOLD_SECONDS = 2.0
+JOIN_TIMEOUT_SECONDS = 180.0
+
+
+async def _sweep_worker(role: str, neo4j: dict[str, str], root: str, workdir: str) -> None:
+    import os
+
+    import engine.gate_egress
+    from engine.config.loader import DomainPackLoader
+    from engine.feedback.obligation_recovery import run_pass
+    from engine.graph.driver import GraphDriver
+    from tests.integration.test_obligation_delivery_order_multiprocess import _append, _wait_for
+
+    sends_log = Path(workdir) / "sends.sends_log"
+    os.environ["GATE_URL"] = "http://gate.test"
+    settings.graph_inference_feedback_enabled = True
+    settings.graph_inference_trigger_enabled = True
+    settings.graph_inference_obligation_recovery_enabled = True
+
+    async def emit(*, tenant: str, entity_id: str, results: list[dict[str, Any]], **kwargs: Any) -> dict[str, Any]:
+        _append(sends_log, f"start {entity_id} {os.getpid()}")
+        await asyncio.sleep(HOLD_SECONDS)  # long enough for the other process's sweep to reach the claim
+        _append(sends_log, f"arrive {entity_id} {os.getpid()}")
+        n = len(results)
+        return {
+            "status": "ok",
+            "sent_outputs": n,
+            "payload": {"status": "accepted", "targets_queued": n},
+            "idempotency_key": kwargs.get("idempotency_key"),
+        }
+
+    engine.gate_egress.emit_graph_inference_result = emit  # type: ignore[assignment]
+    driver = GraphDriver(uri=neo4j["uri"], username=neo4j["user"], password=neo4j["password"])
+    await driver.connect()
+    try:
+        (Path(workdir) / f"ready-{role}").touch()
+        both = await _wait_for(lambda: all((Path(workdir) / f"ready-{r}").exists() for r in ("a", "b")), 60.0)
+        if not both:
+            msg = f"worker {role}: the other worker never became ready"
+            raise RuntimeError(msg)
+        await run_pass(driver, DomainPackLoader(config_path=root))
+    finally:
+        await driver.close()
+
+
+def _run_sweep_worker(role: str, neo4j: dict[str, str], root: str, workdir: str) -> None:
+    """Process entry point (spawned: a fresh interpreter, its own driver, ``EngineState`` and event loop)."""
+    asyncio.run(_sweep_worker(role, neo4j, root, workdir))
+
+
+@pytest.mark.asyncio
+async def test_p06_two_concurrent_sweeps_deliver_one_emission_once(
+    boot_env: Any,
+    gate: RecordingGate,
+    monkeypatch: pytest.MonkeyPatch,
+    neo4j_container: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    """L7-5: two processes sweep the same pending obligation; the delivery claim lets one send it, once."""
+    import multiprocessing
+
+    from tests.integration.test_obligation_delivery_order_multiprocess import _events
+
+    graph_driver = boot_env
+    keys = await record_pending(monkeypatch, gate, graph_driver, "st-mp")
+    assert settings.graph_inference_delivery_ordering_enabled  # the claim recovery goes through (default on)
+    context = multiprocessing.get_context("spawn")
+    neo4j = {key: neo4j_container[key] for key in ("uri", "user", "password")}
+    workdir = tmp_path / "sweeps"
+    workdir.mkdir()
+    workers = [
+        context.Process(
+            target=_run_sweep_worker,
+            args=(role, neo4j, str(settings.domains_root), str(workdir)),
+            name=f"sweep-{role}",
+        )
+        for role in ("a", "b")
+    ]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        await asyncio.to_thread(worker.join, JOIN_TIMEOUT_SECONDS)
+    assert [w.exitcode for w in workers] == [0, 0], [(w.name, w.exitcode) for w in workers]
+
+    events = _events(workdir / "sends.sends_log")
+    assert [(event, entity) for event, entity, _ in events] == [("start", "st-mp"), ("arrive", "st-mp")], events
+    [after] = await obligations(graph_driver)
+    assert after["status"] == "accepted", after
+    assert after["pending_key"] == keys["st-mp"]
