@@ -19,13 +19,14 @@
     ],
     "neo4j_driver": "5.28.8",
     "python": "3.12.13",
-    "spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
+    "fixture_spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
     "tenants": ["action-proof", "action-proof-b"]
   },
   "matches": [
     {
       "label": "A12 known zeros",
       "tenant": "action-proof",
+      "served_spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
       "request": {
         "query": {
           "context_id": "ctx-zero",
@@ -71,6 +72,7 @@
     {
       "label": "A12 missing operand, hard knownness",
       "tenant": "action-proof",
+      "served_spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
       "request": {
         "query": {
           "context_id": "ctx-missing",
@@ -95,6 +97,7 @@
     {
       "label": "A12 missing operand, arbitration off",
       "tenant": "action-proof",
+      "served_spec_sha256": "a0a97db10380bdbd1295f81460e6b722dae51b1624bf1a561b9d5ccb258e69ac",
       "request": {
         "query": {
           "context_id": "ctx-missing",

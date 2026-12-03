@@ -21,7 +21,7 @@ status: active
 | Tenants / databases | `action-proof`, `action-proof-b` (one database each, wiped before and after every test; `claim_database` refuses a database holding foreign data) |
 | Flags | defaults of `engine/config/settings.py`, recorded per run in the A19 record (`match_request_contract_admission`, `match_consumer_contract_enabled`, `match_collapse_traversal_rows`, `absent_sources_compiler_resolution_enabled`, `null_score_ineligible_enabled`, `confidence_check_enabled`, `spec_declared_candidate_id` true; `score_normalize` false) |
 | Weights | declared `w_utility` default 1.0, compiled as `(1.0 * expected_utility)`; no request overrides |
-| Per-witness record | `evidence/witnesses/<test>.json`: `environment` (server, driver, interpreter, spec digest, tenants) and per match the request, database, executed Cypher, bound parameters and observed rows. Written by `tests/integration/action_graph/conftest.py` with `AG_EVIDENCE_DIR` set |
+| Per-witness record | `evidence/witnesses/<test>.json`: `environment` (server, driver, interpreter, committed fixture digest `fixture_spec_sha256`, tenants) and per match `served_spec_sha256` (the bytes actually served at that match, so a mutated variant has its own digest), the request, database, executed Cypher, bound parameters and observed rows. Written by `tests/integration/action_graph/conftest.py` with `AG_EVIDENCE_DIR` set |
 | Expected results | from the producer (`tests/fixtures/action_graph/producer.py`: ids, `utility`, `expected_score`) or stated literally in the test before the engine runs |
 
 Test file abbreviations: **T** = `tests/integration/action_graph/test_consumer_contract_real_graph.py`,

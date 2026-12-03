@@ -19,13 +19,14 @@
     ],
     "neo4j_driver": "5.28.8",
     "python": "3.12.13",
-    "spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
+    "fixture_spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
     "tenants": ["action-proof", "action-proof-b"]
   },
   "matches": [
     {
       "label": "A09 optional step, gates on",
       "tenant": "action-proof",
+      "served_spec_sha256": "267050ea312c3db8b92259d4c17467422b12f164f8a325eb05d0945b34f90b6f",
       "request": {
         "query": {
           "context_id": "ctx-1",
@@ -61,6 +62,7 @@
     {
       "label": "A09 optional step, EXISTS gate removed, hard knownness on",
       "tenant": "action-proof",
+      "served_spec_sha256": "91e9d434e84548956703cf5a8290a465232d370d0f8b5d74e6f443dab2e0b44c",
       "request": {
         "query": {
           "context_id": "ctx-1",
@@ -96,6 +98,7 @@
     {
       "label": "A09 optional step, no gate, no arbitration",
       "tenant": "action-proof",
+      "served_spec_sha256": "03f7e816bdd4e3ea85a8925c7f94c2455aad6b59b839180078b2102d19d75df4",
       "request": {
         "query": {
           "context_id": "ctx-1",

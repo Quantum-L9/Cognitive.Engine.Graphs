@@ -19,13 +19,14 @@
     ],
     "neo4j_driver": "5.28.8",
     "python": "3.12.13",
-    "spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
+    "fixture_spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
     "tenants": ["action-proof", "action-proof-b"]
   },
   "matches": [
     {
       "label": "A08 revised binding",
       "tenant": "action-proof",
+      "served_spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
       "request": {
         "query": {
           "context_id": "ctx-1",
@@ -61,6 +62,7 @@
     {
       "label": "A08 original binding counter-witness",
       "tenant": "action-proof",
+      "served_spec_sha256": "631412b26907f626b5255999a7fb1c9d16842b2698601834f0399ca1446bc906",
       "request": {
         "query": {
           "context_id": "ctx-1",

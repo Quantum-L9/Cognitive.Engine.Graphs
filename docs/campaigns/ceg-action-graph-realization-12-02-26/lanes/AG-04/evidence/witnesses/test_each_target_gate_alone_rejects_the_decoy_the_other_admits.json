@@ -19,13 +19,14 @@
     ],
     "neo4j_driver": "5.28.8",
     "python": "3.12.13",
-    "spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
+    "fixture_spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
     "tenants": ["action-proof", "action-proof-b"]
   },
   "matches": [
     {
       "label": "both target gates",
       "tenant": "action-proof",
+      "served_spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
       "request": {
         "query": {
           "context_id": "ctx-1",
@@ -61,6 +62,7 @@
     {
       "label": "traversal gate only",
       "tenant": "action-proof",
+      "served_spec_sha256": "8d16ab57c570027b2ec61cfc7adde73051cd7323359a3feda11d9972424db638",
       "request": {
         "query": {
           "context_id": "ctx-1",
@@ -106,6 +108,7 @@
     {
       "label": "property gate only",
       "tenant": "action-proof",
+      "served_spec_sha256": "a50743d8e16f3b7c26d92e90271fe1e1e06f877d04cf04c51805b180f0bbe31c",
       "request": {
         "query": {
           "context_id": "ctx-1",

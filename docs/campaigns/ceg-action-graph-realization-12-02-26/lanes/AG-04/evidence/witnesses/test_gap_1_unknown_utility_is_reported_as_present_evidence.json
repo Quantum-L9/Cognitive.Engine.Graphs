@@ -19,13 +19,14 @@
     ],
     "neo4j_driver": "5.28.8",
     "python": "3.12.13",
-    "spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
+    "fixture_spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
     "tenants": ["action-proof", "action-proof-b"]
   },
   "matches": [
     {
       "label": "GAP-1 unknown utility",
       "tenant": "action-proof",
+      "served_spec_sha256": "03f7e816bdd4e3ea85a8925c7f94c2455aad6b59b839180078b2102d19d75df4",
       "request": {
         "query": {
           "context_id": "ctx-1",
