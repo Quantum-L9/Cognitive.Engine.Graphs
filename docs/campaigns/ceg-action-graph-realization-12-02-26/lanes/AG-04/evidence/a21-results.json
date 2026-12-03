@@ -1,0 +1,1519 @@
+{
+  "_l9_meta": {
+    "l9_schema": 1,
+    "origin": "engine-specific",
+    "engine": "graph",
+    "layer": ["docs"],
+    "tags": ["campaign", "ceg-action-graph-realization", "evidence", "ag-04", "a21"],
+    "owner": "engine-team",
+    "status": "active"
+  },
+  "source_head": "lane head (the commit that adds this file); tests at 41988b90 plus the evidence-coordinate harness edit committed with it",
+  "runs": [
+    {
+      "label": "AG-SLICE-1 + AG-04 lane suites (real Neo4j)",
+      "timestamp": "2026-12-03T15:19:21.030099+00:00",
+      "tests": 53,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "results": [
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_a17_each_row_resolves_to_its_exact_action_target_and_context",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_a17_namespaced_action_ids_are_emitted_as_the_contract_entity_ref",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_a17_namespaced_endpoint_refuses_an_id_outside_its_namespace",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_target_gates_exclude_an_action_bound_to_another_account",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_each_target_gate_alone_rejects_the_decoy_the_other_admits",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_a18_score_scale_and_contribution_reflect_the_declared_utility",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_gap_1_unknown_utility_is_reported_as_present_evidence",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_gap_1_shipped_fixture_keeps_unknown_utility_out_of_the_response",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_gap_2_evidence_refs_are_never_emitted_although_the_catalog_requires_evidence",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_gap_3_excluded_candidates_carry_no_rejection_reason",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_a19_reproduction_record_replays_the_same_ids_and_order_without_inference",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_a20_contract_request_lowers_to_facts_direction_and_top_n_only",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_a20_contract_admission_refuses_before_any_graph_read[transport-field]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_a20_contract_admission_refuses_before_any_graph_read[foreign-domain]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_a20_contract_admission_refuses_before_any_graph_read[undeclared-direction]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_a20_contract_admission_refuses_before_any_graph_read[contract-version]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_a20_contract_admission_refuses_before_any_graph_read[extra-field]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_a20_contract_admission_refuses_before_any_graph_read[bare-ref]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a05_another_tenants_context_and_actions_cannot_satisfy_the_request",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a06_terms_gate_excludes_unconfirmed_or_missing_terms",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a07_hard_failing_candidate_cannot_regain_rank_through_score_or_top_n",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a08_high_value_decoy_context_cannot_raise_a_requested_context_candidate",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a09_optional_relationship_keeps_unknowns_and_cannot_bypass_material_gates",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a10_duplicate_paths_give_one_row_from_the_requested_context",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a11_one_related_fact_reverses_ranking_with_scalars_fixed",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a12_observed_zero_is_known_missing_operand_is_unknown",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a13_invalid_numeric_inputs_never_acquire_a_valid_score",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a13_non_finite_inputs_are_refused_at_sync[nan]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a13_non_finite_inputs_are_refused_at_sync[inf]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a13_non_finite_inputs_are_refused_at_sync[-inf]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a14_abstention_beats_negative_utility_and_zero_ties_follow_identity",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a15_score_order_equals_utility_order_across_the_declared_range",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_evaluation_real_graph.py::test_a16_frozen_inputs_give_identical_distinct_order_regardless_of_insertion",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_harness_guard_real_graph.py::test_claim_refuses_a_pre_existing_database_that_holds_data",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_materialization_real_graph.py::test_a02_a03_a04_sync_materializes_identified_bound_actions",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_materialization_real_graph.py::test_a03_material_change_is_a_new_instance_status_change_is_not",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_materialization_real_graph.py::test_a04_a09_missing_endpoint_links_nothing_until_resynced",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/action_graph/test_materialization_real_graph.py::test_a04_a08_identity_violating_update_leaves_stale_edge_that_cannot_lend_context",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_action_proof_admission.py::test_a01_exact_bytes_pass_complete_native_admission_with_guards_on",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_action_proof_admission.py::test_a01_runtime_loader_serves_the_same_pack",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_action_proof_admission.py::test_a01_publication_stage_is_refused_for_the_proposed_pack",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_action_proof_admission.py::test_a05_pack_identity_must_equal_the_tenant_lookup_key",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_action_proof_admission.py::test_a03_candidate_identity_is_the_single_sync_idproperty",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_action_proof_admission.py::test_a03_sync_producer_writes_both_relationships_from_the_node_row",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_action_proof_admission.py::test_a03_identity_covers_target_context_and_material_parameters",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_action_proof_admission.py::test_a08_compiled_gates_bind_the_requested_context_twice",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_ag04_identity_contract.py::test_namespace_prefixes_the_unchanged_local_id",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_ag04_identity_contract.py::test_namespace_outside_the_ref_grammar_is_refused[]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_ag04_identity_contract.py::test_namespace_outside_the_ref_grammar_is_refused[Action]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_ag04_identity_contract.py::test_namespace_outside_the_ref_grammar_is_refused[act ion]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_ag04_identity_contract.py::test_namespace_outside_the_ref_grammar_is_refused[a:b]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_ag04_identity_contract.py::test_namespace_outside_the_ref_grammar_is_refused[xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/action_graph/test_ag04_identity_contract.py::test_target_and_context_cannot_carry_a_ref_namespace_in_this_pack",
+          "outcome": "passed"
+        }
+      ]
+    },
+    {
+      "label": "existing targeted suites (real Neo4j + unit)",
+      "timestamp": "2026-12-03T15:15:10.648927+00:00",
+      "tests": 318,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "results": [
+        {
+          "id": "tests/integration/test_match_handler.py::test_match_returns_candidates",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_match_respects_top_n",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_match_unknown_direction_raises",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_match_returns_multi_path_candidate_once",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_food_grade_requirement_is_an_implication[False-expected0]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_food_grade_requirement_is_an_implication[None-expected1]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_food_grade_requirement_is_an_implication[True-expected2]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_match_returns_only_compatible_facilities_once[PET-expected0]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_match_returns_only_compatible_facilities_once[HDPE-expected1]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_active_supply_requirement_is_an_implication_with_a_true_default[None-expected0]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_active_supply_requirement_is_an_implication_with_a_true_default[True-expected1]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_active_supply_requirement_is_an_implication_with_a_true_default[False-expected2]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_va_eligibility_fragment_orders_booleans_false_before_true[None-True-True]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_va_eligibility_fragment_orders_booleans_false_before_true[False-False-True]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_va_eligibility_fragment_orders_booleans_false_before_true[False-True-True]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_va_eligibility_fragment_orders_booleans_false_before_true[True-True-True]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_va_eligibility_fragment_orders_booleans_false_before_true[True-False-False]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_va_eligibility_fragment_orders_booleans_false_before_true[True-None-True]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_freight_carrier_available_before_pickup_qualifies",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_freight_equipment_match_is_scalar_equality[van-expected0]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_freight_equipment_match_is_scalar_equality[reefer-expected1]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_scalar_membership_and_equality_forms_on_neo4j",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_plasticos_buyer_scores_match_independent_dimensions[declared-default]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_plasticos_buyer_scores_match_independent_dimensions[legacy-rollback]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_declared_recency_feature_on_is_pure_decay",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_supply_match_quantity_is_the_opportunity_payload",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_handler.py::test_plasticos_source_identity_is_selectable_only_for_a_partner",
+          "outcome": "failed",
+          "detail": "Failed: G01 consumer proof is NOT_RUN: the sibling Odoo mapper is absent, so this test does not pass"
+        },
+        {
+          "id": "tests/integration/test_multi_tenant.py::test_each_tenant_matches_only_its_own_synced_candidates",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_multi_tenant.py::test_a_sync_into_one_tenant_never_reaches_the_other",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_multi_tenant.py::test_a_legacy_payload_naming_the_other_tenant_cannot_redirect_the_query[tenant]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_multi_tenant.py::test_a_legacy_payload_naming_the_other_tenant_cannot_redirect_the_query[domain]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_multi_tenant.py::test_a_legacy_payload_naming_the_other_tenant_cannot_redirect_the_query[domain_id]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_multi_tenant.py::test_a_legacy_payload_naming_the_other_tenant_cannot_redirect_the_query[database]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_multi_tenant.py::test_a_contract_request_naming_the_other_domain_is_refused",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_sync_handler.py::test_sync_merges_depots",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_sync_handler.py::test_sync_idempotent_on_second_call",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_sync_handler.py::test_sync_unknown_entity_type_raises",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_sync_handler.py::test_synced_facility_matches_on_its_processed_polymer",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_sync_handler.py::test_changing_a_capability_line_polymer_drops_the_old_match",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_sync_handler.py::test_keyed_lines_create_update_replace_and_incoming_reassignment",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_typed_sync_contract.py::test_plasticos_list_of_maps_childsync_writes_children_and_never_overwrites_static_nodes",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_typed_sync_contract.py::test_plasticos_json_string_and_list_of_strings_are_refused_and_nothing_is_written",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_typed_sync_contract.py::test_plasticos_scalar_taxonomy_field_links_one_node",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_typed_sync_contract.py::test_plasticos_declared_float_sent_as_text_is_refused",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_typed_sync_contract.py::test_plasticos_undeclared_key_is_dropped_or_refused",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_typed_sync_contract.py::test_orbital_typed_row_writes_list_property_children_and_one_edge_per_taxonomy_element",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_typed_sync_contract.py::test_orbital_json_string_and_list_of_strings_are_refused_and_nothing_is_written",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_typed_sync_contract.py::test_orbital_declared_float_sent_as_text_is_refused",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_typed_sync_contract.py::test_orbital_undeclared_key_is_dropped_or_refused",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_tenant_mapping_identity.py::test_one_identity_from_node_sync_through_relationship_sync_to_scoring",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_tenant_mapping_identity.py::test_a_node_id_outside_the_namespace_is_refused_and_writes_nothing[101]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_tenant_mapping_identity.py::test_a_node_id_outside_the_namespace_is_refused_and_writes_nothing[creamery.affineur:101]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_tenant_mapping_identity.py::test_a_node_id_outside_the_namespace_is_refused_and_writes_nothing[creamery.cave:]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_tenant_mapping_identity.py::test_a_relationship_with_endpoints_outside_their_namespaces_is_refused",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_dimension_knownness_real_graph.py::test_alias_sourced_dimension_knownness_follows_the_traversal_alias",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_dimension_knownness_real_graph.py::test_knownness_leaves_scores_unchanged",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_gate_row_scope.py::test_gate_failing_candidate_excluded_with_optional_last_step",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_unlive_contract_refusal.py::test_observed_and_unmarked_rows_are_written_as_today[odoo-observed]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_unlive_contract_refusal.py::test_observed_and_unmarked_rows_are_written_as_today[legacy-unmarked]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_unlive_contract_refusal.py::test_an_enriched_batch_is_refused_and_changes_nothing[line_provenance]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_unlive_contract_refusal.py::test_an_enriched_batch_is_refused_and_changes_nothing[field]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_unlive_contract_refusal.py::test_an_enriched_batch_is_refused_and_changes_nothing[keyed_line]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_unlive_contract_refusal.py::test_an_enriched_batch_is_refused_and_changes_nothing[unkeyed_line]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_unlive_contract_refusal.py::test_synthneutral_accepts_observed_and_refuses_enriched",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_unlive_contract_refusal.py::test_an_enriched_batch_racing_an_observed_one_never_lands",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_null_semantics.py::TestNullSemanticsPassBehavior::test_null_candidate_property_passes_range_gate",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_null_semantics.py::TestNullSemanticsPassBehavior::test_null_query_param_passes_threshold_gate",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_null_semantics.py::TestNullSemanticsPassBehavior::test_null_boolean_property_fails_boolean_gate",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_null_semantics.py::TestNullSemanticsUnit::test_pass_wraps_with_or_is_null",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_null_semantics.py::TestNullSemanticsUnit::test_fail_wraps_with_and_is_not_null",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_null_semantics.py::TestNullSemanticsUnit::test_default_behaviors_match_spec",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_null_semantics.py::TestNullOperandsFromPredicate::test_range_fail_rejects_a_null_min_bound",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_null_semantics.py::TestNullOperandsFromPredicate::test_temporalrange_pass_admits_a_null_window",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_score_contract.py::test_neo4j_match_payload_against_draft_schema_and_odoo_mapper",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_arbitration_order.py::test_rank_is_monotone_in_returned_score_under_soft_penalty",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_arbitration_order.py::test_top_one_is_admissible_when_the_best_score_is_hard_rejected",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_arbitration_order.py::test_tied_scores_give_prefix_stable_top_k",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_arbitration_order.py::test_soft_penalty_never_raises_a_negative_score",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_arbitration_order.py::test_unknown_source_fails_a_zero_threshold_in_every_flag_state[projection_on-clamp_on]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_arbitration_order.py::test_unknown_source_fails_a_zero_threshold_in_every_flag_state[projection_on-clamp_off]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_arbitration_order.py::test_unknown_source_fails_a_zero_threshold_in_every_flag_state[projection_off-clamp_on]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/integration/test_match_arbitration_order.py::test_unknown_source_fails_a_zero_threshold_in_every_flag_state[projection_off-clamp_off]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_payload_schema_files_exist",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_schemas_do_not_inherit_alternate_packet",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_schemas_pin_no_domain_and_no_domain_vocabulary",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_positive_example",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_response_positive_example",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_improvement_proposal_positive_example",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_rejects_transport_field",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_response_rejects_ineligible_ranked",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_improvement_rejects_direct_mutation",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[authority]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[causation_id]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[correlation_id]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[destination_node]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[generation]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[hop_trace]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[packet_type]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[packet_uuid]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[parent_packet_uuids]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[payload_fingerprint]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[root_packet_uuid]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[signature]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[source_context]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[source_node]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[target_context]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[tenant_id]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[tenant_uuid]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[trace]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[trace_id]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_forbids_each_transport_field[transport_hash]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_improvement_schema_locks_direct_mutation_const",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_sync_projection_example",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_canonical_projection_example",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_outcome_feedback_example",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_validation_without_a_domain_contract_fails_closed[MatchRequest-match-request.json]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_validation_without_a_domain_contract_fails_closed[MatchResponse-match-response.json]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_validation_without_a_domain_contract_fails_closed[ImprovementProposal-improvement-proposal.json]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_validation_without_a_domain_contract_fails_closed[SyncProjection-sync-projection.json]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_validation_without_a_domain_contract_fails_closed[SyncProjection-sync-projection-tombstone.json]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_validation_without_a_domain_contract_fails_closed[CanonicalProjection-canonical-projection.json]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_validation_without_a_domain_contract_fails_closed[OutcomeFeedback-outcome-feedback.json]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_unknown_but_authorized_domain_is_accepted[MatchRequest-match-request.json-cheese-aging]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_unknown_but_authorized_domain_is_accepted[MatchRequest-match-request.json-orbital-logistics]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_unknown_but_authorized_domain_is_accepted[MatchResponse-match-response.json-cheese-aging]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_unknown_but_authorized_domain_is_accepted[MatchResponse-match-response.json-orbital-logistics]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_unknown_but_authorized_domain_is_accepted[ImprovementProposal-improvement-proposal.json-cheese-aging]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_unknown_but_authorized_domain_is_accepted[ImprovementProposal-improvement-proposal.json-orbital-logistics]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_unknown_but_authorized_domain_is_accepted[SyncProjection-sync-projection.json-cheese-aging]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_unknown_but_authorized_domain_is_accepted[SyncProjection-sync-projection.json-orbital-logistics]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_unknown_but_authorized_domain_is_accepted[SyncProjection-sync-projection-tombstone.json-cheese-aging]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_unknown_but_authorized_domain_is_accepted[SyncProjection-sync-projection-tombstone.json-orbital-logistics]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_unknown_but_authorized_domain_is_accepted[CanonicalProjection-canonical-projection.json-cheese-aging]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_unknown_but_authorized_domain_is_accepted[CanonicalProjection-canonical-projection.json-orbital-logistics]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_unknown_but_authorized_domain_is_accepted[OutcomeFeedback-outcome-feedback.json-cheese-aging]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_unknown_but_authorized_domain_is_accepted[OutcomeFeedback-outcome-feedback.json-orbital-logistics]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_wrong_domain_is_rejected",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_undeclared_match_direction_is_rejected",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_undeclared_entity_type_is_rejected",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_undeclared_outcome_type_is_rejected",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_undeclared_source_system_is_rejected",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_core_source_systems_are_always_admitted",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_contract_from_spec_matches_declared_vocabulary",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_declared_vocabulary_with_hyphens_or_dots_is_admitted",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_example_is_admitted_and_mapped",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_missing_required_fact_is_named",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_admission_failures_are_validation_errors[undeclared-direction]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_admission_failures_are_validation_errors[other-domain]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_admission_failures_are_validation_errors[transport-field]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_admission_failures_are_validation_errors[extra-field]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_legacy_match_payload_is_unaffected",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_detached_payload_contracts.py::test_match_request_admission_off_restores_the_rejection",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_full_match_admission_default_off.py::test_withholding_check_defaults_off[admission_checks_full_match]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_full_match_admission_default_off.py::test_withholding_check_defaults_off[exclusion_endpoint_validation]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_full_match_admission_default_off.py::test_mortgage_is_served_under_the_shipped_defaults",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_full_match_admission_default_off.py::test_pre_repair_mortgage_is_served_under_the_shipped_defaults",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_full_match_admission_default_off.py::test_enabling_full_match_withholds_the_unassemblable_lender_step",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_full_match_admission_default_off.py::test_exclusion_validation_off_compiles_the_legacy_fragment_and_on_refuses_it",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_first_match_direction.py::test_executable_spec_declares_first_direction",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_first_match_direction.py::test_domain_pack_loader_exposes_first_direction",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_first_match_direction.py::test_traversal_assembler_accepts_first_direction",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_first_match_direction.py::test_legacy_direction_not_in_executable_contract",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_second_match_direction.py::test_bidirectional_directions_declared",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_second_match_direction.py::test_second_direction_uses_supply_opportunity_not_facility_capability",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_second_match_direction.py::test_active_supply_gates_do_not_use_facility_capacity_property",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_second_match_direction.py::test_loader_and_traversal_for_second_direction",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_dimension_projection.py::TestDimensionProjection::test_return_projects_every_active_dimension_alias",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_dimension_projection.py::TestDimensionProjection::test_pareto_front_excludes_dominated_rows",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_dimension_projection.py::TestDimensionProjection::test_hard_arbitration_constraint_removes_violator",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_dimension_projection.py::TestDimensionProjection::test_hard_arbitration_constraint_filters_the_projected_dimension_in_cypher",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_dimension_projection.py::TestDimensionProjection::test_single_dominant_dimension_gets_monoculture_flag",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_dimension_projection.py::TestDimensionProjection::test_candidates_carry_the_map_and_no_bare_dimension_keys",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_dimension_projection.py::TestDimensionProjection::test_projection_survives_the_per_candidate_collapse",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_dimension_projection.py::TestDimensionProjection::test_zero_active_dimensions_emit_an_empty_map",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_dimension_projection.py::TestDimensionProjection::test_flag_off_restores_the_previous_return_line",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestShippedDefaults::test_flags_ship_on",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestHardConstraintIsAWhereBeforeTheCut::test_hard_constraint_filters_the_scoring_rows",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestHardConstraintIsAWhereBeforeTheCut::test_hard_where_precedes_every_order_by_and_the_limit",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestHardConstraintIsAWhereBeforeTheCut::test_threshold_is_a_parameter_not_an_interpolated_value",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestSoftPenaltyIsInTheScoreBeforeTheCut::test_soft_penalty_rescales_score",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestSoftPenaltyIsInTheScoreBeforeTheCut::test_hard_and_soft_compose_in_declared_order",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestSoftPenaltyIsInTheScoreBeforeTheCut::test_several_soft_penalties_multiply",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestConstraintScope::test_disabled_arbitration_compiles_no_constraint",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestConstraintScope::test_constraint_on_a_dimension_inactive_for_the_direction_is_not_compiled",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestNoPythonPostCutRearbitration::test_rows_are_neither_dropped_nor_repenalised_in_python",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestTieBreak::test_final_order_breaks_ties_on_declared_identity",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestTieBreak::test_path_collapse_is_ordered_by_dimensions_after_score",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestTieBreak::test_tiebreak_uses_the_sync_idproperty_of_the_candidate_label",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestRollback::test_flags_off_restore_the_legacy_composition",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestRollback::test_flag_off_keeps_the_python_post_cut_constraints",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestDeclaredIdentityResolution::test_one_declared_idproperty_is_the_identity",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestDeclaredIdentityResolution::test_no_sync_idproperty_resolves_to_none",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestDeclaredIdentityResolution::test_conflicting_idproperties_resolve_to_none",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestDeclaredIdentityResolution::test_unresolved_identity_orders_by_score_alone_and_warns_once[none]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestDeclaredIdentityResolution::test_unresolved_identity_orders_by_score_alone_and_warns_once[conflicting]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestParameterNamespace::test_arbitration_params_never_overwrite_a_declared_query_field",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestUnknownValueFailsTheConstraint::test_flag_ships_on",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestUnknownValueFailsTheConstraint::test_null_and_nan_are_tested_explicitly",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestUnknownValueFailsTheConstraint::test_cypher_path_reports_the_unknown_count_as_unobserved",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestUnknownValueFailsTheConstraint::test_flag_off_restores_the_null_passes_form",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestRawSourceIsUnknown::test_raw_source_test_is_in_the_hard_predicate[clamp_on-projection_on]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestRawSourceIsUnknown::test_raw_source_test_is_in_the_hard_predicate[clamp_on-projection_off]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestRawSourceIsUnknown::test_raw_source_test_is_in_the_hard_predicate[clamp_off-projection_on]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestRawSourceIsUnknown::test_raw_source_test_is_in_the_hard_predicate[clamp_off-projection_off]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestRawSourceIsUnknown::test_raw_source_test_is_in_the_soft_factor",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_match_ordering_constraints.py::TestRawSourceIsUnknown::test_flag_off_has_no_raw_source_test",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestDomainPackLoaderInit::test_init_with_explicit_path",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestDomainPackLoaderInit::test_init_from_env_var",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestDomainPackLoaderInit::test_init_default_path",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestResolveSpecPath::test_blocks_empty_domain_id",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestResolveSpecPath::test_blocks_whitespace_domain_id",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestResolveSpecPath::test_blocks_null_bytes",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestResolveSpecPath::test_blocks_path_traversal",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestResolveSpecPath::test_blocks_symlinks",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestResolveSpecPath::test_blocks_ids_outside_the_tenant_grammar_before_touching_disk[Acme-uppercase]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestResolveSpecPath::test_blocks_ids_outside_the_tenant_grammar_before_touching_disk[acme_tenant-underscore]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestResolveSpecPath::test_blocks_ids_outside_the_tenant_grammar_before_touching_disk[systemdb-reserved prefix]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestResolveSpecPath::test_blocks_ids_outside_the_tenant_grammar_before_touching_disk[ab-too short]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestResolveSpecPath::test_blocks_ids_outside_the_tenant_grammar_before_touching_disk[1acme-leading digit]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestResolveSpecPath::test_missing_spec_file_raises",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestLoadAndValidate::test_oversized_file_raises",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestLoadAndValidate::test_invalid_yaml_raises",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestLoadAndValidate::test_non_dict_yaml_raises",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestLoadAndValidate::test_invalid_schema_raises",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestLoadDomain::test_caches_on_first_load",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestLoadDomain::test_returns_cached_when_mtime_unchanged",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestLoadDomain::test_reloads_when_mtime_changes",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestListDomains::test_discovers_domain_dirs",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestListDomains::test_unadmitted_packs_are_not_listed",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestListDomains::test_returns_empty_for_nonexistent_path",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestInvalidate::test_invalidate_single_domain",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestInvalidate::test_invalidate_all",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_community_bridge_without_query_field_names_the_parameter",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_community_bridge_with_its_query_field_is_admitted",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_preference_attention_defect_quotes_the_compiler",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_population_mean_names_its_unbound_parameter",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_options_without_a_producer_are_defects[inherit_prior]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_options_without_a_producer_are_defects[structural_similarity]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_population_mean_with_a_declared_parameter_is_admitted[queryschema-null_strategy]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_population_mean_with_a_declared_parameter_is_admitted[queryschema-cold_start_fallback]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_population_mean_with_a_declared_parameter_is_admitted[derived-null_strategy]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_population_mean_with_a_declared_parameter_is_admitted[derived-cold_start_fallback]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_admitted_population_mean_pack_binds_every_match_parameter",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_population_mean_without_its_parameter_is_one_unbound_defect",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_options_whose_candidate_property_the_pack_declares_are_admitted[inherit_prior]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_options_whose_candidate_property_the_pack_declares_are_admitted[structural_similarity]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_one_defect_per_offending_dimension",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_freight_matching_is_withheld_for_its_unbound_scoring_parameters",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_flag_off_restores_gate_only_admission",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_served_packs_have_no_scoring_defect[plasticos]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_served_packs_have_no_scoring_defect[mortgage-brokerage]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_served_packs_have_no_scoring_defect[freight-matching]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestScoringAdmission::test_unvalidated_override_still_serves",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestCacheBoundsFromSettings::test_contract_variable_bounds_the_cache",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestCacheBoundsFromSettings::test_defaults_come_from_settings",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestCacheBoundsFromSettings::test_legacy_spelling_is_honoured_only_when_the_contract_variable_is_unset",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_domain_pack_loader.py::TestCacheBoundsFromSettings::test_cache_eviction_honours_the_bound",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_declared_node_identity.py::TestDeclaredNodeIdentity::test_outcomes_link_by_declared_id_scoped_to_direction[freight-matching]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_declared_node_identity.py::TestDeclaredNodeIdentity::test_outcomes_link_by_declared_id_scoped_to_direction[plasticos]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_declared_node_identity.py::TestDeclaredNodeIdentity::test_outcomes_without_direction_cover_every_candidate_label",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_declared_node_identity.py::TestDeclaredNodeIdentity::test_sync_outcome_links_by_declared_id",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_declared_node_identity.py::TestDeclaredNodeIdentity::test_legacy_resolve_matches_declared_id[freight-matching]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_declared_node_identity.py::TestDeclaredNodeIdentity::test_legacy_resolve_matches_declared_id[plasticos]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_declared_node_identity.py::TestDeclaredNodeIdentity::test_enrich_by_ids_filters_declared_id[freight-matching]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_declared_node_identity.py::TestDeclaredNodeIdentity::test_enrich_by_ids_filters_declared_id[plasticos]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_declared_node_identity.py::TestDeclaredNodeIdentity::test_evaluate_reads_declared_candidate_id[freight-matching]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_declared_node_identity.py::TestDeclaredNodeIdentity::test_evaluate_reads_declared_candidate_id[plasticos]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_declared_node_identity.py::TestDeclaredNodeIdentity::test_flag_off_restores_entity_id_everywhere",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync.py::TestSyncGenerator::test_unwind_merge_generates_merge",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync.py::TestSyncGenerator::test_unwind_match_set_generates_match_set",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync.py::TestSyncGenerator::test_taxonomy_linking",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync.py::TestSyncGenerator::test_child_entity_sync",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync.py::TestSyncGenerator::test_child_entity_sync_childtoparent_direction",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync.py::TestSyncGenerator::test_child_entity_sync_unknown_direction_is_refused",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync.py::TestSyncGenerator::test_child_entity_sync_legacy_path_behind_flag",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync.py::TestSyncGenerator::test_parent_without_childsync_keeps_plain_set",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync.py::TestSyncGenerator::test_unwind_match_set_updates_all_when_no_fields_specified",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync.py::TestSyncGenerator::test_missing_target_node_raises",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync.py::TestSyncGenerator::test_missing_id_property_raises",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync_generator.py::test_sync_generator_produces_merge_cypher",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync_generator.py::test_sync_generator_includes_batch_param",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync_generator.py::test_unknown_strategy_raises",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync_generator.py::test_unwind_match_set_returns_matched_count[True-row.node]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync_generator.py::test_unwind_match_set_returns_matched_count[False-row]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync_generator.py::test_unwind_merge_unchanged_and_flag_off_restores_match_set[True-row.node]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync_generator.py::test_unwind_merge_unchanged_and_flag_off_restores_match_set[False-row]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync_generator.py::test_plasticos_supply_opportunities_sync_links_fulfilled_polymer[True-row.node]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync_generator.py::test_plasticos_supply_opportunities_sync_links_fulfilled_polymer[False-row]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync_generator.py::test_plasticos_facilities_sync_links_processed_polymers",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_sync_generator.py::test_plasticos_facilities_sync_legacy_contract_behind_flag",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_capability_tenant_binding.py::TestOwnershipPredicate::test_own_capability_is_owned",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_capability_tenant_binding.py::TestOwnershipPredicate::test_other_tenants_capability_is_not_owned",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_capability_tenant_binding.py::TestOwnershipPredicate::test_delegator_owns_the_child_it_granted",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_capability_tenant_binding.py::TestOwnershipPredicate::test_wildcard_capability_is_owned_by_no_tenant",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_capability_tenant_binding.py::TestOwnershipPredicate::test_unknown_id_is_owned_by_no_tenant",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_capability_tenant_binding.py::TestRevokeIsTenantBound::test_cross_tenant_revoke_is_refused_and_changes_nothing",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_capability_tenant_binding.py::TestRevokeIsTenantBound::test_unowned_and_unknown_ids_get_the_same_refusal",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_capability_tenant_binding.py::TestRevokeIsTenantBound::test_wildcard_capability_cannot_be_revoked",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_capability_tenant_binding.py::TestRevokeIsTenantBound::test_owner_revokes_its_capability",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_capability_tenant_binding.py::TestRevokeIsTenantBound::test_delegator_revokes_the_child_it_granted",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_capability_tenant_binding.py::TestRevokeIsTenantBound::test_revoke_response_audit_counts_only_the_callers_capabilities",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_capability_tenant_binding.py::TestAuditIsTenantScoped::test_audit_counts_only_owned_capabilities_and_their_derivations",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_capability_tenant_binding.py::TestFlagOffRestoresLegacy::test_cross_tenant_revoke_and_registry_wide_audit",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_compiler_report_passes_for_repository_example",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_compiler_passes_for_arbitrary_domain_without_plasticos_directory[orbital-logistics]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_compiler_passes_for_arbitrary_domain_without_plasticos_directory[cheese-aging]",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_compiler_report_is_deterministic",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_missing_domain_pack_is_a_hard_failure",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_dormant_domain_pack_is_not_an_authority",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_fixtures_naming_two_domains_are_rejected",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_missing_fixture_set_is_a_hard_failure",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_compiler_cli_exit_zero",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_compiler_cli_accepts_domain_roots",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_compiler_cli_rejects_escape_path",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_payload_schemas_exist",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_make_gates_run_the_compiler_on_the_neutral_fixtures",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_neutral_fixtures_pass_without_any_product_pack",
+          "outcome": "passed"
+        },
+        {
+          "id": "tests/unit/test_payload_contract_compiler.py::test_fixture_header_key_is_not_part_of_the_payload",
+          "outcome": "passed"
+        }
+      ]
+    }
+  ]
+}

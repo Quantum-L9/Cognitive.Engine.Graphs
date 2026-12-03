@@ -34,8 +34,10 @@ compiled match it actually ran.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
+import platform
 import re
 from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
@@ -120,26 +122,38 @@ class ActionWorld:
         self, context_id: str, account_id: str, *, tenant: str = TENANT_A, top_n: int = 20, label: str = ""
     ) -> list[dict[str, Any]]:
         """Rows in returned order. The executed match Cypher is recorded as evidence."""
+        payload = {
+            "query": {"context_id": context_id, "account_id": account_id},
+            "match_direction": DIRECTION,
+            "top_n": top_n,
+        }
+        result = await self.match_payload(payload, tenant=tenant, label=label)
+        return list(result["candidates"])
+
+    async def match_payload(
+        self, payload: dict[str, Any], *, tenant: str = TENANT_A, label: str = ""
+    ) -> dict[str, Any]:
+        """The whole ``handle_match`` response for ``payload`` (legacy or contract-versioned).
+
+        The executed match Cypher, its parameters and the observed rows are kept as
+        evidence; ``last_match`` and ``last_response`` hold the latest call.
+        """
         from engine.handlers import handle_match
 
         before = len(self.recorder.calls)
-        result = await handle_match(
-            tenant,
-            {
-                "query": {"context_id": context_id, "account_id": account_id},
-                "match_direction": DIRECTION,
-                "top_n": top_n,
-            },
-        )
+        result = await handle_match(tenant, copy.deepcopy(payload))
         executed = [c for c in self.recorder.calls[before:] if "MATCH (candidate:" in c["cypher"]]
         assert len(executed) == 1, executed
         self.last_match = executed[0]
+        self.last_response = result
         rows = list(result["candidates"])
         self.evidence.append(
             {
                 "label": label,
                 "tenant": tenant,
-                "request": {"context_id": context_id, "account_id": account_id, "top_n": top_n},
+                # The bytes actually served for this tenant at this match (a variant when ``serve(mutate_a=...)``).
+                "served_spec_sha256": hashlib.sha256((self.root / tenant / "spec.yaml").read_bytes()).hexdigest(),
+                "request": payload,
                 "database": executed[0]["database"],
                 "cypher": executed[0]["cypher"],
                 "parameters": executed[0]["parameters"],
@@ -154,7 +168,7 @@ class ActionWorld:
                 ],
             }
         )
-        return rows
+        return result
 
     async def read(self, cypher: str, params: dict[str, Any] | None = None, tenant: str = TENANT_A) -> list[Any]:
         """Observation query (never a write)."""
@@ -216,7 +230,26 @@ async def world(
     get_state().reset()
     for name in action_databases:
         await graph_driver.execute_write(cypher="MATCH (n) DETACH DELETE n", parameters={}, database=name)
-    _write_evidence(request.node.nodeid, current.evidence)
+    if os.getenv("AG_EVIDENCE_DIR") and current.evidence:
+        _write_evidence(request.node.nodeid, current.evidence, await _environment(graph_driver))
+
+
+async def _environment(graph_driver: Any) -> dict[str, Any]:
+    """Run coordinates of a witness: server, driver, interpreter and the served fixture bytes."""
+    import neo4j
+
+    rows = await graph_driver.execute_query(
+        cypher="CALL dbms.components() YIELD name, versions, edition RETURN name, versions, edition",
+        parameters={},
+        database="system",
+    )
+    return {
+        "neo4j": [{"name": r["name"], "versions": list(r["versions"]), "edition": r["edition"]} for r in rows],
+        "neo4j_driver": neo4j.__version__,
+        "python": platform.python_version(),
+        "fixture_spec_sha256": hashlib.sha256(SPEC_PATH.read_bytes()).hexdigest(),
+        "tenants": list(TENANTS),
+    }
 
 
 _EVIDENCE_META = {
@@ -224,13 +257,13 @@ _EVIDENCE_META = {
     "origin": "engine-specific",
     "engine": "graph",
     "layer": ["docs"],
-    "tags": ["campaign", "ceg-action-graph-realization", "evidence", "ag-slice-1"],
+    "tags": ["campaign", "ceg-action-graph-realization", "evidence", "action-graph"],
     "owner": "engine-team",
     "status": "active",
 }
 
 
-def _write_evidence(nodeid: str, evidence: list[dict[str, Any]]) -> None:
+def _write_evidence(nodeid: str, evidence: list[dict[str, Any]], environment: dict[str, Any]) -> None:
     """With ``AG_EVIDENCE_DIR`` set, keep each test's executed match Cypher, parameters and rows."""
     out = os.getenv("AG_EVIDENCE_DIR")
     if not out or not evidence:
@@ -238,5 +271,5 @@ def _write_evidence(nodeid: str, evidence: list[dict[str, Any]]) -> None:
     target = Path(out)
     target.mkdir(parents=True, exist_ok=True)
     name = re.sub(r"[^A-Za-z0-9_.-]+", "_", nodeid.rsplit("::", 1)[-1]).strip("_")
-    document = {"_l9_meta": _EVIDENCE_META, "test": nodeid, "matches": evidence}
+    document = {"_l9_meta": _EVIDENCE_META, "test": nodeid, "environment": environment, "matches": evidence}
     (target / f"{name}.json").write_text(json.dumps(document, indent=2, default=str) + "\n", encoding="utf-8")
