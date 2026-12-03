@@ -285,8 +285,9 @@ async def test_p03_unversioned_replay_is_refused_while_the_stale_write_guard_is_
     before, current = await station(graph_driver, LIGHT), await light_obligation(graph_driver)
     assert current["evidence_revision"] != accepted["evidence_revision"]
 
+    unversioned = observed(LIGHT, None, title="Light", max_load=300.0, postal_code="94105")
     with pytest.raises(ValidationError, match="sync_version"):
-        await sync(observed(LIGHT, None, title="Light", max_load=300.0, postal_code="94105"))
+        await sync(unversioned)
     assert await station(graph_driver, LIGHT) == before
     assert await light_obligation(graph_driver) == current
     assert len(flags.sent) == 2
