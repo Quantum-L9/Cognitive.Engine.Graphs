@@ -16,7 +16,7 @@ Spec: [SPEC.md](SPEC.md). Census row: [CENSUS.md, M2-P05](../../CENSUS.md).
 
 | Coordinate | Value |
 |---|---|
-| Base | `origin/main` @ `1ebf94675b0d` (contains M2-L1, #655) |
+| Base | `origin/main` @ `1ebf9467d6e2` (contains M2-L1, #655) |
 | Neo4j / driver | `neo4j:5.18-enterprise` (testcontainers, disposable); `neo4j` driver 5.28.8; Python 3.12.13 |
 | Tests | **I** = `tests/integration/m2_stage_observation/test_stage_counters_real_graph.py`; **U** = `tests/unit/test_m2_p05_stage_counters.py` |
 
