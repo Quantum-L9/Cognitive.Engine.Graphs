@@ -143,8 +143,13 @@ class ActionWorld:
         before = len(self.recorder.calls)
         result = await handle_match(tenant, copy.deepcopy(payload))
         executed = [c for c in self.recorder.calls[before:] if "MATCH (candidate:" in c["cypher"]]
-        assert len(executed) == 1, executed
-        self.last_match = executed[0]
+        # AG-04R GAP-3: with its flag on, one gate-exclusion diagnostic follows the match.
+        diagnostics = [c for c in executed if "AS per_row" in c["cypher"]]
+        matches = [c for c in executed if c not in diagnostics]
+        assert len(matches) == 1, executed
+        assert len(diagnostics) <= 1, diagnostics
+        self.last_match = matches[0]
+        self.last_diagnostic = diagnostics[0] if diagnostics else None
         self.last_response = result
         rows = list(result["candidates"])
         self.evidence.append(
@@ -154,9 +159,9 @@ class ActionWorld:
                 # The bytes actually served for this tenant at this match (a variant when ``serve(mutate_a=...)``).
                 "served_spec_sha256": hashlib.sha256((self.root / tenant / "spec.yaml").read_bytes()).hexdigest(),
                 "request": payload,
-                "database": executed[0]["database"],
-                "cypher": executed[0]["cypher"],
-                "parameters": executed[0]["parameters"],
+                "database": matches[0]["database"],
+                "cypher": matches[0]["cypher"],
+                "parameters": matches[0]["parameters"],
                 "observed": [
                     {
                         "action_id": row["candidate"].get("action_id"),
@@ -168,6 +173,21 @@ class ActionWorld:
                 ],
             }
         )
+        if self.last_diagnostic is not None:
+            # AG-04R GAP-3: the gate-exclusion diagnostic, so the excluded rows replay on their own.
+            self.evidence[-1]["diagnostic"] = {
+                "database": self.last_diagnostic["database"],
+                "cypher": self.last_diagnostic["cypher"],
+                "parameters": self.last_diagnostic["parameters"],
+                "observed": [
+                    {
+                        "action_id": row["candidate"].get("action_id"),
+                        "failed_gates": [gate["gate_id"] for gate in row.get("failed_gates", [])],
+                    }
+                    for row in rows
+                    if row.get("eligible") is False and row.get("failed_gates")
+                ],
+            }
         return result
 
     async def read(self, cypher: str, params: dict[str, Any] | None = None, tenant: str = TENANT_A) -> list[Any]:

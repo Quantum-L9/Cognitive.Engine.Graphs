@@ -21,6 +21,8 @@ lane base `48ca09b7`, which this lane leaves unchanged.
 
 ## GAP-1 — an unknown dimension is reported as present evidence (A18)
 
+**Status (AG-04R):** repaired behind flag `match_consumer_knownness_missing_evidence_enabled` (default off): `tests/integration/action_graph/test_ag04r_consumer_repair_real_graph.py::test_r2_flag_on_an_unknown_dimension_is_missing_evidence_not_a_contribution`.
+
 - **Counterexample.** Test `test_gap_1_unknown_utility_is_reported_as_present_evidence`.
   The pack is served with the A09 variant: the context step is optional, there is
   no `correct_context` gate and arbitration is off. Two offers are sent. The one
@@ -52,6 +54,8 @@ lane base `48ca09b7`, which this lane leaves unchanged.
 
 ## GAP-2 — evidence references are never emitted (A18)
 
+**Status (AG-04R):** repaired behind flag `match_consumer_evidence_refs_enabled` (default off): `tests/integration/action_graph/test_ag04r_consumer_repair_real_graph.py::test_r8_flag_on_valid_invalid_and_missing_references`.
+
 - **Counterexample.** Test `test_gap_2_evidence_refs_are_never_emitted_although_the_catalog_requires_evidence`.
   The pack's `feature_catalog` declares `expected_utility` with
   `evidence_required: true`, yet the emitted `feature_contributions[0].evidence_refs`
@@ -65,6 +69,8 @@ lane base `48ca09b7`, which this lane leaves unchanged.
 - **Affected row.** A18. The row is blocked for evidence refs.
 
 ## GAP-3 — rejection reasons are never emitted (A18)
+
+**Status (AG-04R):** repaired behind flag `match_gate_exclusion_diagnostics_enabled` (default off): `tests/integration/action_graph/test_ag04r_consumer_repair_real_graph.py::test_r3_flag_on_reports_gate_excluded_decoys_after_unchanged_ranked_rows`.
 
 - **Counterexample.** Test `test_gap_3_excluded_candidates_carry_no_rejection_reason`.
   Four actions are sent in `ctx-1`: one eligible, one unavailable, one with
@@ -82,6 +88,8 @@ lane base `48ca09b7`, which this lane leaves unchanged.
 - **Affected row.** A18. The row is blocked for rejection reasons.
 
 ## GAP-4 — no request correlation, durable decision identity or evaluation coordinates (A19, A20)
+
+**Status (AG-04R):** not repaired; excluded from AG-04R (recommended disposition: a consumer follow-up at the response-contract owner).
 
 - **Counterexample.** Test `test_a20_contract_request_lowers_to_facts_direction_and_top_n_only`.
   - The admitted `MatchRequest`'s `query_id`, `query_entity_ref`,
@@ -118,6 +126,8 @@ lane base `48ca09b7`, which this lane leaves unchanged.
   record works) and A20.
 
 ## GAP-5 — `contribution` is the unweighted dimension value (A18)
+
+**Status (AG-04R):** repaired behind flag `match_consumer_weighted_contribution_enabled` (default off): `tests/integration/action_graph/test_ag04r_consumer_repair_real_graph.py::test_r4_flag_on_contribution_is_weighted_and_sums_to_the_score`.
 
 Found by the auditor. Recorded at the CTO's direction (`CTO REMEDIATE 651`).
 
