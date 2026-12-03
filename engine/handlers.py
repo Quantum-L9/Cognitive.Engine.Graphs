@@ -871,6 +871,112 @@ def _valid_evidence_refs(value: Any) -> list[str]:
     return list(dict.fromkeys(items))
 
 
+def _excluded_gate_list(domain_spec: DomainSpec, match_direction: str) -> list[Any]:
+    """AG-04R GAP-3: the top-level gates the match WHERE applies, in compile order.
+
+    Mirrors ``GateCompiler.compile_all_gates`` for a match (no role exemption):
+    the direction filter, and a subgate counts only through its composite (RU-043).
+    """
+    from engine.config.schema import GateType
+    from engine.config.settings import settings as _gate_settings
+
+    gates = list(domain_spec.gates or [])
+    applicable = [g for g in gates if not g.matchdirections or match_direction in g.matchdirections]
+    composed: set[str] = set()
+    if _gate_settings.composite_subgate_scoping:
+        for gate in applicable:
+            if gate.type == GateType.COMPOSITE and gate.subgates:
+                composed.update(gate.subgates)
+    return [g for g in applicable if g.name not in composed]
+
+
+def _gate_evidence_refs(domain_spec: DomainSpec, gate_name: str, node: dict[str, Any]) -> list[str]:
+    """GAP-2 on a GAP-3 row: the candidate's reference for a catalog feature named like the gate."""
+    from engine.config.settings import settings as _evidence_settings
+
+    if not _evidence_settings.match_consumer_evidence_refs_enabled:
+        return []
+    for entry in getattr(domain_spec, "feature_catalog", None) or []:
+        prop = getattr(entry, "evidence_ref_property", None)
+        if prop and getattr(entry, "feature_id", None) == gate_name:
+            return _valid_evidence_refs(node.get(prop))
+    return []
+
+
+async def _gate_exclusion_rows(
+    graph_driver: GraphDriver,
+    domain_spec: DomainSpec,
+    *,
+    match_direction: str,
+    candidate_label: str,
+    traversal_clauses: list[str],
+    gate_row_boundary: str,
+    resolved_query: dict[str, Any],
+    id_property: str,
+    active_dimensions: list[str],
+    normalized: bool,
+    limit: int,
+) -> list[dict[str, Any]]:
+    """AG-04R GAP-3: candidates the gates excluded, as ineligible MatchCandidate-shaped rows.
+
+    A candidate is excluded when every traversal row of it fails at least one gate;
+    it is reported with the failures of its closest row (fewest failed gates). Each
+    gate is compiled on its own by a fresh ``GateCompiler`` with the same parameters
+    as the match; a gate counts as failed unless its predicate is true (null fails,
+    as in the match WHERE). Bounded by ``limit``, ordered by candidate id. The rows
+    carry no score: none was computed for an excluded candidate.
+    """
+    gates = _excluded_gate_list(domain_spec, match_direction)
+    if not gates:
+        return []
+    compiler = GateCompiler(domain_spec)
+    checks = [
+        f"CASE WHEN coalesce(({compiler.compile(gate)}), false) THEN null ELSE {index} END"
+        for index, gate in enumerate(gates)
+    ]
+    id_ref = f"candidate.{sanitize_label(id_property)}"
+    cypher = (
+        f"MATCH (candidate:{sanitize_label(candidate_label)})\n"
+        + "\n".join(traversal_clauses)
+        + "\n"
+        + gate_row_boundary
+        + f"WITH candidate, [x IN [{', '.join(checks)}] WHERE x IS NOT NULL] AS failed\n"
+        + "WITH candidate, collect(failed) AS per_row\n"
+        + "WHERE all(f IN per_row WHERE size(f) > 0)\n"
+        + "WITH candidate, reduce(best = head(per_row), f IN per_row | "
+        + "CASE WHEN size(f) < size(best) THEN f ELSE best END) AS failed\n"
+        + f"RETURN candidate, failed ORDER BY {id_ref} ASC LIMIT $gate_exclusion_limit"
+    )
+    parameters = {**resolved_query, **compiler.last_query_params, "gate_exclusion_limit": limit}
+    records = await graph_driver.execute_query(cypher=cypher, parameters=parameters, database=domain_spec.domain.id)
+    rows: list[dict[str, Any]] = []
+    for record in records:
+        node = dict(record["candidate"]) if record["candidate"] is not None else {}
+        failed_gates = [
+            {
+                "gate_id": gates[index].name,
+                "reason": f"{gates[index].type.value} gate '{gates[index].name}' not satisfied",
+                "evidence_refs": _gate_evidence_refs(domain_spec, gates[index].name, node),
+            }
+            for index in record["failed"]
+        ]
+        row: dict[str, Any] = {
+            "candidate": node,
+            "score": None,
+            "eligible": False,
+            "rank": None,
+            "score_scale": _match_score_scale(None, normalized=normalized),
+            "failed_gates": failed_gates,
+            "feature_contributions": [],
+            "missing_evidence": list(active_dimensions),
+        }
+        entity_ref = _namespaced_entity_ref(node.get("entity_ref")) or _namespaced_entity_ref(node.get(id_property))
+        if entity_ref is not None:
+            row["entity_ref"] = entity_ref
+        rows.append(row)
+    return rows
+
+
 def _reconcile_weighted_contributions(contributions: list[dict[str, Any]], score: float | None) -> None:
     """AG-04R GAP-5: make the weighted contributions add up to the returned score.
 
@@ -1683,6 +1789,33 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             effective_weights=scoring_assembler.last_effective_weights,
         )
 
+    ranked_count = len(candidates_out)
+    if _w2_settings.match_gate_exclusion_diagnostics_enabled:
+        try:
+            excluded_rows = await _gate_exclusion_rows(
+                graph_driver,
+                domain_spec,
+                match_direction=match_direction,
+                candidate_label=candidate_labels[0],
+                traversal_clauses=traversal_clauses,
+                gate_row_boundary=gate_row_boundary,
+                resolved_query=resolved_query,
+                id_property=_candidate_id_property(domain_spec, candidate_labels[0]),
+                active_dimensions=list(scoring_assembler.last_active_dimension_names),
+                normalized=bool(scoring_meta["normalization_applied"]),
+                limit=int(_w2_settings.match_gate_exclusion_diagnostics_limit),
+            )
+        except Exception as exc:
+            logger.exception("Gate exclusion diagnostics failed for tenant=%s", tenant)
+            raise ExecutionError(
+                "Gate exclusion diagnostics failed",
+                action="match",
+                tenant=tenant,
+                detail="Query execution error",
+            ) from exc
+        # AG-04R GAP-3: after every ranked row; never ranked, never counted.
+        candidates_out = [*candidates_out, *excluded_rows]
+
     response = {
         "status": "success",  # RU-014 / CEG-COR-075 (RETURN_VALUES.md)
         "candidates": candidates_out,
@@ -1691,7 +1824,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         # Consumers read `direction`. The runtime contract keeps
         # `match_direction`. This is not the unpublished MatchResponse envelope.
         "direction": match_direction,
-        "total_candidates": len(candidates_out),
+        "total_candidates": ranked_count,
         "execution_time_ms": round(execution_time_ms, 2),
         "scoring_meta": scoring_meta,
     }

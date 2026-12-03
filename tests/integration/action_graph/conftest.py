@@ -143,8 +143,13 @@ class ActionWorld:
         before = len(self.recorder.calls)
         result = await handle_match(tenant, copy.deepcopy(payload))
         executed = [c for c in self.recorder.calls[before:] if "MATCH (candidate:" in c["cypher"]]
-        assert len(executed) == 1, executed
-        self.last_match = executed[0]
+        # AG-04R GAP-3: with its flag on, one gate-exclusion diagnostic follows the match.
+        diagnostics = [c for c in executed if "AS per_row" in c["cypher"]]
+        matches = [c for c in executed if c not in diagnostics]
+        assert len(matches) == 1, executed
+        assert len(diagnostics) <= 1, diagnostics
+        self.last_match = matches[0]
+        self.last_diagnostic = diagnostics[0] if diagnostics else None
         self.last_response = result
         rows = list(result["candidates"])
         self.evidence.append(
@@ -154,9 +159,9 @@ class ActionWorld:
                 # The bytes actually served for this tenant at this match (a variant when ``serve(mutate_a=...)``).
                 "served_spec_sha256": hashlib.sha256((self.root / tenant / "spec.yaml").read_bytes()).hexdigest(),
                 "request": payload,
-                "database": executed[0]["database"],
-                "cypher": executed[0]["cypher"],
-                "parameters": executed[0]["parameters"],
+                "database": matches[0]["database"],
+                "cypher": matches[0]["cypher"],
+                "parameters": matches[0]["parameters"],
                 "observed": [
                     {
                         "action_id": row["candidate"].get("action_id"),

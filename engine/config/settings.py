@@ -580,6 +580,14 @@ class Settings(BaseSettings):
     # missing reference is never emitted, and a required feature without one is
     # listed in missing_evidence. Off, or no property declared: evidence_refs stay [].
     match_consumer_evidence_refs_enabled: bool = False
+    # AG-04R GAP-3: candidates excluded by gates are appended to `candidates` after
+    # every ranked row, as ineligible rows (eligible false, rank and score null)
+    # carrying their failed gates as FailedGate entries. Ranked rows, their order,
+    # rank, score, top_n and total_candidates are unchanged. Off: no diagnostic
+    # query runs and `candidates` is the ranked list only.
+    match_gate_exclusion_diagnostics_enabled: bool = False
+    # Most excluded candidates one match reports (bounded; ordered by candidate id).
+    match_gate_exclusion_diagnostics_limit: int = Field(default=20, ge=1, le=1000)
     # Sync ingress validation: every node-endpoint row is checked against the
     # tenant spec's declared types (SyncRowContract) before compliance logs the
     # request or any Cypher runs; any defect refuses the whole batch, listing

@@ -91,3 +91,30 @@ new field). Acceptance:
   valid, invalid and missing references, plus a loader test that existing packs still
   admit unchanged.
 - No other schema change; `engine/models/**` stays read-only.
+
+## Addendum — GAP-3 response shape (CTO answer, 2026-12-03)
+
+Option (a) of the builder's question. The payload contract already models it:
+`MatchCandidate` has `eligible: bool`, `rank: int | None` and
+`failed_gates: list[FailedGate]`, and `eligible_rank_rule` forbids a rank on an
+ineligible candidate (`engine/models/payloads.py`). No new response key (option (b) was
+refused). These constraints supersede the "never enter the ordered candidate list"
+wording above:
+
+1. With the GAP-3 flag on, gate-excluded candidates are appended to `candidates` after
+   every eligible row, with `eligible=false`, `rank=null` and `failed_gates` populated
+   (`gate_id`, `reason`; `evidence_refs` per GAP-2 when that flag is on). `score` is set
+   only as the contract permits: null unless a score was genuinely computed, never
+   fabricated.
+2. Eligible rows are unchanged: same membership, order, rank, score and `top_n` cut.
+   `top_n` applies to eligible rows only; excluded rows are not counted against it.
+   `total_candidates` keeps its current meaning (if it must change, that is a
+   `CTO-QUESTION`).
+3. The diagnostic is bounded: the number of excluded rows is capped by a declared
+   constant or flag-paired setting with a small default, and the cap is documented. It
+   is never unbounded.
+4. Flag off: the candidates list is byte-identical to today (R1).
+5. A real-Neo4j test with a high-scoring gate-failing decoy proves 1–4, and a test
+   asserts every emitted row validates as `MatchCandidate`, including
+   `eligible_rank_rule`.
+

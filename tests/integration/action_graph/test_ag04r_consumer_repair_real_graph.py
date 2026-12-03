@@ -312,3 +312,105 @@ async def test_r4_flag_on_contributions_follow_a_soft_arbitration_penalty(
     assert penalised["score"] == pytest.approx(0.8 * 0.525 * 0.5)
     for row in (unpenalised, penalised):
         assert sum(c["contribution"] for c in row["feature_contributions"]) == pytest.approx(row["score"])
+
+
+# ── R3: GAP-3, gate-excluded candidates reported as ineligible rows ───────────
+
+EXCLUSION_FLAG = "match_gate_exclusion_diagnostics_enabled"
+EXCLUSION_LIMIT = "match_gate_exclusion_diagnostics_limit"
+
+
+async def _exclusion_scenario(world: Any, namespace: str | None = None) -> dict[str, dict[str, Any]]:
+    await world.sync("accounts", [{"account_id": "acc-1"}, {"account_id": "acc-2"}])
+    await world.sync("commercial-contexts", [{"context_id": "ctx-1", "value_at_stake": 1000.0}])
+    actions = {
+        "kept-high": offer("acc-1", "ctx-1", dp=0.3, cost=0.0, namespace=namespace),
+        "kept-low": offer("acc-1", "ctx-1", dp=0.1, cost=0.0, namespace=namespace),
+        # Decoys: each would outrank every kept action if a gate did not exclude it.
+        "unavailable": offer("acc-1", "ctx-1", dp=1.0, cost=0.0, available=False, namespace=namespace),
+        "other-account": offer("acc-2", "ctx-1", dp=0.95, cost=0.0, namespace=namespace),
+        "unconfirmed-terms": offer(
+            "acc-1", "ctx-1", dp=0.9, cost=0.0, requires_terms=True, terms_confirmed=False, namespace=namespace
+        ),
+        # Passes every gate; removed by the hard knownness arbitration, not by a gate.
+        "unknown-utility": offer("acc-1", "ctx-1", dp=0.8, cost=None, namespace=namespace),
+    }
+    await world.sync("actions", list(actions.values()))
+    return actions
+
+
+EXPECTED_FAILURES = {
+    "unavailable": [("available", "boolean gate 'available' not satisfied")],
+    "other-account": [
+        ("correct_target", "traversal gate 'correct_target' not satisfied"),
+        ("target_property", "boolean gate 'target_property' not satisfied"),
+    ],
+    "unconfirmed-terms": [("terms_eligibility", "composite gate 'terms_eligibility' not satisfied")],
+}
+
+
+async def test_r3_flag_on_reports_gate_excluded_decoys_after_unchanged_ranked_rows(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actions = await _exclusion_scenario(world)
+    monkeypatch.setattr(settings, EXCLUSION_FLAG, False)
+    off = await world.match_payload(_request("ctx-1", "acc-1"), label="R3 flag off")
+    monkeypatch.setattr(settings, EXCLUSION_FLAG, True)
+    on = await world.match_payload(_request("ctx-1", "acc-1"), label="R3 flag on")
+
+    ranked = [row for row in on["candidates"] if row["eligible"]]
+    excluded = on["candidates"][len(ranked) :]
+    # Ranked rows: same membership, order, rank and score as with the flag off; first in the list.
+    assert json.dumps(ranked, sort_keys=True) == json.dumps(off["candidates"], sort_keys=True)
+    assert _ids(ranked) == [actions["kept-high"]["action_id"], actions["kept-low"]["action_id"]]
+    assert [row["rank"] for row in ranked] == [1, 2]
+    assert on["total_candidates"] == off["total_candidates"] == 2
+    # Excluded rows: after every ranked row, ineligible, unranked, unscored, with their failed gates.
+    assert all(row["eligible"] is False and row["rank"] is None and row["score"] is None for row in excluded)
+    by_id = {row["candidate"]["action_id"]: row for row in excluded}
+    expected_ids = {actions[name]["action_id"]: name for name in EXPECTED_FAILURES}
+    assert set(by_id) == set(expected_ids)
+    assert actions["unknown-utility"]["action_id"] not in {r["candidate"]["action_id"] for r in on["candidates"]}
+    for action_id, name in expected_ids.items():
+        row = by_id[action_id]
+        assert [(g["gate_id"], g["reason"]) for g in row["failed_gates"]] == EXPECTED_FAILURES[name]
+        assert all(g["evidence_refs"] == [] for g in row["failed_gates"])
+        assert row["feature_contributions"] == []
+        assert row["missing_evidence"] == ["expected_utility"]
+    assert _ids(excluded) == sorted(expected_ids)  # bounded diagnostic, ordered by candidate id
+
+
+async def test_r3_top_n_and_the_diagnostic_limit_bound_each_list_separately(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actions = await _exclusion_scenario(world)
+    monkeypatch.setattr(settings, EXCLUSION_FLAG, True)
+    monkeypatch.setattr(settings, EXCLUSION_LIMIT, 2)
+    response = await world.match_payload(_request("ctx-1", "acc-1", top_n=1), label="R3 top_n=1 limit=2")
+    rows = response["candidates"]
+    assert _ids(rows[:1]) == [actions["kept-high"]["action_id"]]  # top_n counts ranked rows only
+    assert rows[0]["rank"] == 1
+    assert len(rows) == 3  # one ranked row and the two first excluded rows by id
+    decoys = sorted(actions[name]["action_id"] for name in EXPECTED_FAILURES)
+    assert _ids(rows[1:]) == decoys[:2]
+    assert response["total_candidates"] == 1
+
+
+async def test_r3_every_emitted_row_validates_as_match_candidate(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With namespaced ids every row's contract fields admit as MatchCandidate (eligible_rank_rule included)."""
+    from engine.models.payloads import MatchCandidate
+
+    def namespaced(raw: dict[str, Any]) -> None:
+        for endpoint in raw["sync"]["endpoints"]:
+            if endpoint["targetnode"] == "Action":
+                endpoint["refnamespace"] = "action"
+
+    world.serve(mutate_a=namespaced)
+    for name in (EXCLUSION_FLAG, KNOWNNESS_FLAG, WEIGHTED_FLAG, "match_consumer_evidence_refs_enabled"):
+        monkeypatch.setattr(settings, name, True)
+    await _exclusion_scenario(world, namespace="action")
+    response = await world.match_payload(_request("ctx-1", "acc-1"), label="R3 MatchCandidate")
+    contract_fields = set(MatchCandidate.model_fields)
+    assert [row["eligible"] for row in response["candidates"]] == [True, True, False, False, False]
+    for row in response["candidates"]:
+        MatchCandidate.model_validate({key: value for key, value in row.items() if key in contract_fields})

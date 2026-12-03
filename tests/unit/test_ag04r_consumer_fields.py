@@ -30,6 +30,7 @@ FLAGS = (
     "match_consumer_knownness_missing_evidence_enabled",
     "match_consumer_weighted_contribution_enabled",
     "match_consumer_evidence_refs_enabled",
+    "match_gate_exclusion_diagnostics_enabled",
 )
 REPO = Path(__file__).resolve().parents[2]
 FEATURE_GATES = Path(__file__).resolve().parents[2] / "docs" / "FEATURE_GATES.md"
@@ -265,3 +266,38 @@ def test_gap_5_contributions_reconcile_to_the_returned_score(
     assert [c["contribution"] for c in contributions] == [pytest.approx(e) for e in expected]
     if any(terms):
         assert sum(c["contribution"] for c in contributions) == pytest.approx(score)
+
+
+def test_r3_the_exclusion_diagnostic_is_bounded_by_a_small_default() -> None:
+    field = Settings.model_fields["match_gate_exclusion_diagnostics_limit"]
+    assert field.default == 20
+    with pytest.raises(ValueError, match="match_gate_exclusion_diagnostics_limit"):
+        Settings(match_gate_exclusion_diagnostics_limit=0)
+    with pytest.raises(ValueError, match="match_gate_exclusion_diagnostics_limit"):
+        Settings(match_gate_exclusion_diagnostics_limit=1001)
+    text = FEATURE_GATES.read_text(encoding="utf-8")
+    assert "`MATCH_GATE_EXCLUSION_DIAGNOSTICS_LIMIT`" in text
+
+
+def test_gap_3_failed_gate_evidence_comes_from_a_catalog_feature_named_like_the_gate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from engine.config.schema import FeatureCatalogEntry
+    from engine.handlers import _gate_evidence_refs
+
+    spec: Any = type(
+        "Spec",
+        (),
+        {
+            "feature_catalog": [
+                FeatureCatalogEntry(feature_id="available", owner="ceg", evidence_ref_property="availability_ref")
+            ]
+        },
+    )()
+    node = {"availability_ref": "evidence:stock-feed-1"}
+    monkeypatch.setattr(settings, "match_consumer_evidence_refs_enabled", False)
+    assert _gate_evidence_refs(spec, "available", node) == []
+    monkeypatch.setattr(settings, "match_consumer_evidence_refs_enabled", True)
+    assert _gate_evidence_refs(spec, "available", node) == ["evidence:stock-feed-1"]
+    assert _gate_evidence_refs(spec, "correct_target", node) == []
+    assert _gate_evidence_refs(spec, "available", {"availability_ref": "stock feed"}) == []
