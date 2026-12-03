@@ -931,8 +931,10 @@ async def _gate_exclusion_rows(
     if not gates:
         return []
     compiler = GateCompiler(domain_spec)
+    # The same direction-scoped compile ``compile_all_gates`` uses for ranking, so a
+    # direction-sensitive gate (e.g. a freshness cutoff's date/datetime choice) is identical.
     checks = [
-        f"CASE WHEN coalesce(({compiler.compile(gate)}), false) THEN null ELSE {index} END"
+        f"CASE WHEN coalesce(({compiler._compile_for(gate, match_direction)}), false) THEN null ELSE {index} END"
         for index, gate in enumerate(gates)
     ]
     id_ref = f"candidate.{sanitize_label(id_property)}"
@@ -1036,7 +1038,9 @@ def _attach_match_consumer_fields(
     ``match_consumer_knownness_missing_evidence_enabled`` also treats a dimension
     whose ``dimension_known`` is ``False`` as missing evidence (GAP-1);
     ``match_consumer_weighted_contribution_enabled`` reports each contribution as
-    ``effective weight x dimension value``, the amount that enters the score (GAP-5);
+    ``effective weight x dimension value``, the amount that enters the score, scaled by one
+    common factor when the score was adjusted as a whole so the reported terms reconcile to
+    it (``_reconcile_weighted_contributions``) (GAP-5);
     ``match_consumer_evidence_refs_enabled`` fills ``evidence_refs`` from the candidate
     property the feature catalog names, and lists a required feature without a valid
     reference in ``missing_evidence`` (GAP-2).
@@ -3586,7 +3590,13 @@ async def _handle_evaluate(
             per_case_results.append({"case_index": case_idx, "error": str(exc)})
             continue
 
-        candidates = match_result.get("candidates", [])
+        # AG-04R GAP-3: gate-exclusion diagnostic rows (ineligible, with failed gates) are never
+        # retrieved results; only the rows match ranked are scored.
+        candidates = [
+            c
+            for c in match_result.get("candidates", [])
+            if not (isinstance(c, dict) and c.get("eligible") is False and c.get("failed_gates"))
+        ]
         returned_ids = []
         for c in candidates[:k]:
             if isinstance(c, dict):

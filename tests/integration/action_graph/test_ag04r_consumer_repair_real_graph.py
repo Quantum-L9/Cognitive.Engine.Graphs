@@ -28,7 +28,9 @@ from typing import Any
 import pytest
 
 from engine.config.settings import settings
-from tests.fixtures.action_graph.producer import DIRECTION, abstain, expected_score, offer, utility
+from tests.fixtures.action_graph.producer import DIRECTION, DOMAIN_ID, abstain, expected_score, offer, utility
+
+DOMAIN_TENANT = DOMAIN_ID
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -463,3 +465,38 @@ async def test_r3_the_diagnostic_limit_never_overwrites_a_request_parameter(
     assert params["gate_exclusion_limit"] == "a request value"  # the request value is bound unchanged
     assert cypher.endswith("LIMIT $gate_exclusion_limit_1")
     assert params["gate_exclusion_limit_1"] == 20
+
+
+async def test_r3_admin_evaluation_never_scores_a_gate_excluded_row_as_retrieved(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (CodeRabbit): appended diagnostic rows never fill Precision/Recall/NDCG@K slots."""
+    from engine.handlers import handle_admin
+
+    actions = await _exclusion_scenario(world)
+    decoy = actions["unavailable"]["action_id"]
+
+    async def evaluate() -> dict[str, Any]:
+        return await handle_admin(
+            DOMAIN_TENANT,
+            {
+                "subaction": "evaluate",
+                "domain_id": DOMAIN_TENANT,
+                "k": 5,
+                "test_set": [
+                    {
+                        "query": {"context_id": "ctx-1", "account_id": "acc-1"},
+                        "match_direction": DIRECTION,
+                        "expected_ids": [decoy],
+                    }
+                ],
+            },
+        )
+
+    monkeypatch.setattr(settings, EXCLUSION_FLAG, False)
+    off = await evaluate()
+    monkeypatch.setattr(settings, EXCLUSION_FLAG, True)
+    on = await evaluate()
+    assert on["per_case"][0].get("error") is None, on["per_case"][0]
+    assert on["aggregate"] == off["aggregate"]  # the diagnostic changes no metric
+    assert on["aggregate"]["recall_at_k"] == 0.0  # the excluded decoy was never retrieved
