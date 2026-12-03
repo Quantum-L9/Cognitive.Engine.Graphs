@@ -12,6 +12,8 @@ status: active
 
 [Evolution index](README.md) · [M4 RevOps enablement](M4-REVOPS-ENABLEMENT.md)
 
+**Campaign:** [CEG-M2-ADAPTIVE-GRAPH-INTELLIGENCE](../campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/) (launched 2026-12-03). Its [census](../campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/CENSUS.md) states where each M2-P0x stands against current `main`, and its [first proof](../campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/FIRST-PROOF.md) maps the changed-then-withdrawn evidence trace under "Next useful proof" onto current mechanisms. The campaign does not change the exit-evidence definitions on this page.
+
 ## Purpose and form
 
 CEG and EIE form a bounded evidence-to-evaluation loop: acquire qualified knowledge, derive consequences, expose consequential gaps, and revise conclusions when evidence changes. EIE owns acquisition and attribute-evidence revision; CEG owns graph computation and evaluation. The consumer defines its objective and acceptable uncertainty.
