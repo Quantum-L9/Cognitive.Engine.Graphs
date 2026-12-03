@@ -52,7 +52,7 @@
       },
       "observed": [
         {
-          "action_id": "offer|acc-1|ctx-late|778dbc7e4fc9489a",
+          "action_id": "offer|acc-1|ctx-late|45c075ada2200b58",
           "score": 0.525,
           "dimension_scores": {
             "expected_utility": 0.525

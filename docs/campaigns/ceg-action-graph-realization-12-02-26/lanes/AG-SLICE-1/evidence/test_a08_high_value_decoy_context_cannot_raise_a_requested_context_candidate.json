@@ -31,7 +31,7 @@
       },
       "observed": [
         {
-          "action_id": "offer|acc-1|ctx-1|778dbc7e4fc9489a",
+          "action_id": "offer|acc-1|ctx-1|45c075ada2200b58",
           "score": 0.5025,
           "dimension_scores": {
             "expected_utility": 0.5025
@@ -63,7 +63,7 @@
       },
       "observed": [
         {
-          "action_id": "offer|acc-1|ctx-1|778dbc7e4fc9489a",
+          "action_id": "offer|acc-1|ctx-1|45c075ada2200b58",
           "score": 0.5025,
           "dimension_scores": {
             "expected_utility": 0.5025
@@ -73,7 +73,7 @@
           }
         },
         {
-          "action_id": "offer|acc-1|ctx-9|778dbc7e4fc9489a",
+          "action_id": "offer|acc-1|ctx-9|45c075ada2200b58",
           "score": 0.5025,
           "dimension_scores": {
             "expected_utility": 0.5025

@@ -31,7 +31,7 @@
       },
       "observed": [
         {
-          "action_id": "offer|acc-1|ctx-1|da83232e194d1588",
+          "action_id": "offer|acc-1|ctx-1|a1a4e730be7bf365",
           "score": 0.625,
           "dimension_scores": {
             "expected_utility": 0.625
@@ -41,7 +41,7 @@
           }
         },
         {
-          "action_id": "call|acc-1|ctx-1|ef92350197006ac2",
+          "action_id": "call|acc-1|ctx-1|8f63b6a309a9525c",
           "score": 0.545,
           "dimension_scores": {
             "expected_utility": 0.545
@@ -73,7 +73,7 @@
       },
       "observed": [
         {
-          "action_id": "offer|acc-2|ctx-3|da83232e194d1588",
+          "action_id": "offer|acc-2|ctx-3|a1a4e730be7bf365",
           "score": 0.505,
           "dimension_scores": {
             "expected_utility": 0.505

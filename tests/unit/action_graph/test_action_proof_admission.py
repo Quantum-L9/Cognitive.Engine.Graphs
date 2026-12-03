@@ -121,6 +121,13 @@ def test_a03_identity_covers_target_context_and_material_parameters() -> None:
     assert action_id("offer", "acc-1", "ctx-1", {**base, "cost": 50}) == reference
     assert offer("acc-1", "ctx-1", dp=0.3, cost=50)["action_id"] == reference
     assert action_id("offer", "acc-1", "ctx-1", {**base, "requires_terms": 0}) != reference
+    big = 2**53
+    assert action_id("offer", "acc-1", "ctx-1", {**base, "cost": big}) != action_id(
+        "offer", "acc-1", "ctx-1", {**base, "cost": big + 1}
+    )
+    assert action_id("offer", "acc-1", "ctx-1", {**base, "cost": -0.0}) == action_id(
+        "offer", "acc-1", "ctx-1", {**base, "cost": 0}
+    )
     with pytest.raises(ValueError, match="must not contain"):
         action_id("offer", "acc|1", "ctx-1", base)
 

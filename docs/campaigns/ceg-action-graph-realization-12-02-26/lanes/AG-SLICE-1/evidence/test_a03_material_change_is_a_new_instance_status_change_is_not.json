@@ -31,7 +31,7 @@
       },
       "observed": [
         {
-          "action_id": "offer|acc-1|ctx-1|a743ca3d7b86170f",
+          "action_id": "offer|acc-1|ctx-1|860ae6c1c4cfdd42",
           "score": 0.64,
           "dimension_scores": {
             "expected_utility": 0.64

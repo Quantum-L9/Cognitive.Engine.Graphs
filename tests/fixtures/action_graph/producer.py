@@ -42,9 +42,14 @@ STATUS_FIELDS: tuple[str, ...] = ("available", "terms_confirmed")
 
 
 def _canonical_number(value: Any) -> Any:
-    """One spelling per number: ``50`` and ``50.0`` are the same proposal; booleans stay booleans."""
-    if isinstance(value, int | float) and not isinstance(value, bool):
-        return float(value)
+    """One spelling per number: ``50`` and ``50.0`` are the same proposal.
+
+    Only an integral float is rewritten (to the exact int); ints are left exact, so
+    integers beyond 2**53 stay distinct. ``-0.0`` and ``0.0`` both become ``0``: the
+    same proposal. Booleans are ints in Python and are never rewritten.
+    """
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
     return value
 
 
