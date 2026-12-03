@@ -94,3 +94,19 @@ def test_health_counts_a_known_zero_as_populated_like_any_value() -> None:
     fields = analyze_entity_fields({"station_id": "z", "title": "Z", "max_load": 0.0}, spec, "Station")
     [zero] = [f for f in fields if f.field_name == "max_load"]
     assert not any("zero" in name or "conflict" in name for name in type(zero).model_fields), type(zero).model_fields
+
+
+@pytest.mark.parametrize("logic", ["AND", "OR"])
+def test_a_pass_subgate_is_attributed_to_its_enclosing_composite(monkeypatch: pytest.MonkeyPatch, logic: str) -> None:
+    """Review finding on #658: a PASS subgate inside a composite compiles only through the
+    composite (RU-043), so its null-pass is recorded under the composite's name."""
+    from engine.config.schema import GateSpec
+
+    monkeypatch.setattr(settings, "gate_null_operands_from_predicate", True)
+    spec = _spec()
+    composite = GateSpec(name="load_composite", type="composite", logic=logic, subgates=["load_threshold"])
+    spec = spec.model_copy(update={"gates": [*spec.gates, composite]})
+    compiler = GateCompiler(spec)
+    where = compiler.compile_all_gates(DIRECTION)
+    assert "candidate.max_load IS NULL" in where
+    assert compiler.last_null_pass_candidate_props == {"load_composite": ("max_load",)}
