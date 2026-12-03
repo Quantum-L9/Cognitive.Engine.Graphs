@@ -1196,6 +1196,36 @@ off, B is sent while A is in flight and A lands after it.
   (`tests/unit/test_obligation_delivery_order.py`). Rollback: set it to `false`
   on every process.
 
+### Graph inference stage counters (M2-L6, `GRAPH_INFERENCE_STAGE_COUNTERS_ENABLED`, default off)
+
+`graph_inference_stage_counters_enabled` (`False`). When on, each process counts, per tenant,
+the two stages of the graph-read trigger that CEG owns:
+- each obligation **decision** `evaluate_and_record` makes: `unchanged`, `no_findings`,
+  `same_findings`, `emit`, `entity_not_found_for_tenant`,
+  `superseded_by_concurrent_evaluation`, `obligation_constraint_missing`;
+- each delivery **disposition** `classify_intake_ack` returns: `accepted`, `partial`,
+  `unconfirmed`, `blocked`, `skipped`, and `pending` (a send failure or a zero intake, left
+  pending).
+
+The `health` action reports the requesting tenant's counts under `graph_inference_stages`.
+The response also carries `boundary`: `accepted` is EIE's intake acknowledgement only, and
+consumption, retention and result persistence are `not_observed_by_ceg`. They are never
+inferred.
+
+- **Bounded.** The store keeps a fixed key set per tenant (`engine/state.py`
+  `INFERENCE_STAGE_KEYS`) and only tenants in `TENANT_ALLOWLIST` when one is set. Without an
+  allowlist it keeps at most `MAX_STAGE_COUNTER_TENANTS` (256); later tenants are not counted
+  (`EngineState.inference_stage_overflow`, process-wide, never reported per tenant).
+  `EngineState.reset()` clears it.
+- **In process.** The counts cover this process since its start or last reset. They are not
+  persisted, not aggregated across processes, and carry no Prometheus or dependency.
+- **Exposure.** `health` is the unauthenticated probe. With the flag on, it reports activity
+  counts for whichever tenant id it is called with. Turn it on only where that is acceptable.
+- **Off.** Nothing is counted, and the `health` response is exactly `status` and `checks`, as
+  before (`tests/unit/test_m2_p05_stage_counters.py`). No decision, key, emission or graph
+  write depends on the flag. Witness on Neo4j:
+  `tests/integration/m2_stage_observation/test_stage_counters_real_graph.py`.
+
 ---
 
 ## 14. Domain Database Provisioning (CEG-008)

@@ -4912,7 +4912,15 @@ async def handle_health(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     neo4j_ok = checks["neo4j"] == _HEALTH_OK
     domain_ok = checks["domain_spec"] == _HEALTH_OK
     overall = "healthy" if (neo4j_ok and domain_ok) else "degraded"
-    return {"status": overall, "checks": checks}
+    response: dict[str, Any] = {"status": overall, "checks": checks}
+    from engine.config.settings import settings as _stage_settings
+
+    # M2-L6: this tenant's graph-read inference stage counters; absent while the flag is off.
+    if _stage_settings.graph_inference_stage_counters_enabled:
+        from engine.state import get_state
+
+        response["graph_inference_stages"] = get_state().inference_stage_snapshot(tenant)
+    return response
 
 
 async def handle_healthcheck(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
