@@ -859,6 +859,7 @@ def _attach_match_consumer_fields(
     domain_spec: DomainSpec,
     query: dict[str, Any],
     candidate_label: str,
+    effective_weights: dict[str, float] | None = None,
 ) -> None:
     """Lift the fields a match consumer reads onto each returned row.
 
@@ -867,7 +868,18 @@ def _attach_match_consumer_fields(
     score is not eligible and receives no rank. A finite dimension projection is
     evidence only when its source was stored; a clamped zero from an absent
     source stays missing evidence. The draft MatchResponse model is not emitted.
+
+    AG-04R, each behind its own flag (default off, byte-identical output when off):
+    ``match_consumer_knownness_missing_evidence_enabled`` also treats a dimension
+    whose ``dimension_known`` is ``False`` as missing evidence (GAP-1);
+    ``match_consumer_weighted_contribution_enabled`` reports each contribution as
+    ``effective weight x dimension value``, the amount that enters the score (GAP-5).
     """
+    from engine.config.settings import settings as _consumer_settings
+
+    knownness_missing = _consumer_settings.match_consumer_knownness_missing_evidence_enabled
+    weighted = _consumer_settings.match_consumer_weighted_contribution_enabled
+    weights = effective_weights or {}
     next_rank = 1
     for row in candidates:
         if not isinstance(row, dict):
@@ -901,6 +913,10 @@ def _attach_match_consumer_fields(
         dims = raw_dims if isinstance(raw_dims, dict) else {}
         raw_absent = row.get("absent_sources")
         absent = {str(name) for name in raw_absent} if isinstance(raw_absent, list) else set()
+        if knownness_missing:
+            raw_known = row.get("dimension_known")
+            if isinstance(raw_known, dict):
+                absent |= {str(name) for name, known in raw_known.items() if known is False}
         contributions: list[dict[str, Any]] = []
         present: set[str] = set()
         for name, raw in dims.items():
@@ -910,6 +926,8 @@ def _attach_match_consumer_fields(
             if number is None:
                 continue
             present.add(str(name))
+            if weighted:
+                number *= float(weights.get(str(name), 0.0))
             contributions.append({"feature_id": str(name), "contribution": number, "evidence_refs": []})
         row["feature_contributions"] = contributions
         row["missing_evidence"] = [name for name in active_dimensions if name not in present]
@@ -1607,6 +1625,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             domain_spec=domain_spec,
             query=resolved_query,
             candidate_label=candidate_labels[0],
+            effective_weights=scoring_assembler.last_effective_weights,
         )
 
     response = {
