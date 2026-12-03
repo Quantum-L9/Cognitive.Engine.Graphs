@@ -111,7 +111,11 @@ PLASTICOS_EXEMPT = {
 def test_synthneutral_declares_a_companion_for_every_synced_field() -> None:
     raw = yaml.safe_load(SYNTHNEUTRAL.read_text())
     station = next(node for node in raw["ontology"]["nodes"] if node["label"] == "Station")
-    names, governed = _companions(station["properties"])
+    # The two-writer row marker names the writer; it is no companion of a field (SYNTH-LP, r7).
+    (marker,) = [prop for prop in station["properties"] if prop["name"] == LINE_PROVENANCE]
+    assert marker["type"] == "enum"
+    assert set(marker["values"]) == PROVENANCE_VALUES
+    names, governed = _companions([prop for prop in station["properties"] if prop["name"] != LINE_PROVENANCE])
     synced = {name for name in names if not name.endswith("_provenance")} - SYNTHNEUTRAL_EXEMPT
     assert governed == synced
     items = next(prop for prop in station["properties"] if prop["name"] == "handled_kinds")["items"]["properties"]

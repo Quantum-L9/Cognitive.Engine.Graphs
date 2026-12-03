@@ -43,6 +43,7 @@ from engine.config.settings import settings
 from engine.sync.generator import SyncGenerator
 from engine.sync.row_contract import (
     ITEM_PROVENANCE,
+    LINE_PROVENANCE,
     endpoint_shape_defects,
     item_provenance_declared,
     item_provenance_defects,
@@ -77,8 +78,12 @@ def _declared_raw() -> dict[str, Any]:
     """The synthneutral pack with provenance declared inline (idempotent over a pack that declares it)."""
     raw = yaml.safe_load(SYNTHNEUTRAL.read_text())
     station = next(node for node in raw["ontology"]["nodes"] if node["label"] == "Station")
-    # Precedence alone: the stale-write guard has its own suite (test_sync_version_guard.py).
-    station["properties"] = [prop for prop in station["properties"] if prop["name"] != "sync_version"]
+    # Precedence alone: the stale-write guard has its own suite (test_sync_version_guard.py), and the
+    # two-writer row marker its own (test_pack_provenance.py, test_unlive_contract_refusal.py): a pack
+    # declaring the marker runs only with the paired two-writer flags (SYNTH-LP, r7).
+    station["properties"] = [
+        prop for prop in station["properties"] if prop["name"] not in {"sync_version", LINE_PROVENANCE}
+    ]
 
     def declare(properties: list[dict[str, Any]], name: str) -> None:
         if name not in {prop["name"] for prop in properties}:
