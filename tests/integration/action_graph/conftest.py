@@ -34,13 +34,15 @@ import json
 import os
 from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pytest
 import pytest_asyncio
 import yaml
 
 from tests.fixtures.action_graph.producer import DIRECTION, DOMAIN_ID, SPEC_PATH
+
+if TYPE_CHECKING:
+    import pytest
 
 TENANT_A = DOMAIN_ID
 TENANT_B = "action-proof-b"
@@ -185,11 +187,17 @@ async def world(
     get_state().reset()
     for name in action_databases:
         await graph_driver.execute_write(cypher="MATCH (n) DETACH DELETE n", parameters={}, database=name)
+    _write_evidence(request.node.nodeid, current.evidence)
+
+
+def _write_evidence(nodeid: str, evidence: list[dict[str, Any]]) -> None:
+    """With ``AG_EVIDENCE_DIR`` set, keep each test's executed match Cypher, parameters and rows."""
     out = os.getenv("AG_EVIDENCE_DIR")
-    if out and current.evidence:
-        target = Path(out)
-        target.mkdir(parents=True, exist_ok=True)
-        name = request.node.nodeid.rsplit("::", 1)[-1]
-        (target / f"{name}.json").write_text(
-            json.dumps({"test": request.node.nodeid, "matches": current.evidence}, indent=2, default=str) + "\n"
-        )
+    if not out or not evidence:
+        return
+    target = Path(out)
+    target.mkdir(parents=True, exist_ok=True)
+    name = nodeid.rsplit("::", 1)[-1]
+    (target / f"{name}.json").write_text(
+        json.dumps({"test": nodeid, "matches": evidence}, indent=2, default=str) + "\n", encoding="utf-8"
+    )
