@@ -107,9 +107,7 @@ def enriched(station: str, version: int, **values: Any) -> dict[str, Any]:
 
 
 def base_rows(version: int = 1) -> list[dict[str, Any]]:
-    return [
-        observed(station, version, title=f"Station {station}", max_load=load) for station, load in LOADS.items()
-    ]
+    return [observed(station, version, title=f"Station {station}", max_load=load) for station, load in LOADS.items()]
 
 
 # ── harness ─────────────────────────────────────────────────────────────────────
@@ -442,9 +440,7 @@ async def test_p02_accepted_finding_losing_support_emits_nothing_and_keeps_the_w
 
 
 @pytest.mark.asyncio
-async def test_p08_an_enriched_row_for_another_tenant_changes_nothing_here(
-    world: World, gate: RecordingGate
-) -> None:
+async def test_p08_an_enriched_row_for_another_tenant_changes_nothing_here(world: World, gate: RecordingGate) -> None:
     """The same evidence row sent to tenant B leaves tenant A's graph, ranking and obligations as they were."""
     await world.sync(*base_rows())
     await world.sync(observed(LIGHT, 2, title=f"Station {LIGHT}", max_load=LOADS[LIGHT], postal_code="10001"))
