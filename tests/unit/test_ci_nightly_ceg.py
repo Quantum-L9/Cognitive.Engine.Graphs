@@ -173,18 +173,18 @@ def refusal_from_log(deep_slot: dict[str, Any]) -> Any:
 
 def test_n4_refusal_reason_is_the_emitted_line_not_the_echoed_source(refusal_from_log: Any) -> None:
     # Line shapes from the real admit log of Deep plan run 46876221127 (2026-12-02 re-dispatch).
-    log = "\n".join(
+    admit_log = "\n".join(
         [
             '2026-12-02T11:57:01.4102760Z \x1b[36;1mrefuse() { echo "REFUSED: $*" >&2; exit 1; }\x1b[0m',
-            '2026-12-02T11:57:01.4126514Z \x1b[36;1m    print("REFUSED: no token to read prior deep runs")\x1b[0m',
+            "2026-12-02T11:57:01.4211307Z \x1b[36;1m              f\"REFUSED: duplicate apply run {run.get('id')} name={title}\",\x1b[0m",
             (
                 "2026-12-02T11:57:03.0880793Z REFUSED: duplicate apply run 46833534842 name=deep apply 2026-12-02 "
                 "ceg-deep/v1 nd1-4ccab10732fd97ef884ff180246e6322c28c0695"
             ),
         ]
     )
-    assert refusal_from_log(log).startswith("duplicate apply run 46833534842 ")
-    assert refusal_from_log(log.rsplit("\n", 1)[0]) is None
+    assert refusal_from_log(admit_log).startswith("duplicate apply run 46833534842 ")
+    assert refusal_from_log(admit_log.rsplit("\n", 1)[0]) is None
     assert refusal_from_log("") is None
 
 
@@ -192,6 +192,8 @@ def _run(run_id: int, mode: str = "apply", slot: str = SLOT, conclusion: str | N
     return {
         "id": run_id,
         "display_title": f"deep {mode} {slot} ceg-deep/v1 key-{run_id}",
+        "event": "workflow_dispatch",
+        "head_branch": "main",
         "status": "completed",
         "conclusion": conclusion,
         "head_sha": f"{run_id:040x}",
@@ -271,3 +273,11 @@ def test_n4_a_refused_duplicate_beside_a_good_apply_still_passes(decide: Any) ->
     ok, code, lines = decide(SLOT, runs, jobs, _always)
     assert (ok, code) == (True, "OK")
     assert any("REFUSED (duplicate apply)" in line for line in lines)
+
+
+def test_n3_an_apply_not_dispatched_on_the_default_branch_is_not_the_slot(decide: Any) -> None:
+    runs = [{**_run(1), "head_branch": "feature"}, {**_run(2), "event": "push"}]
+    jobs = {1: _jobs("success", "success"), 2: _jobs("success", "success")}
+    ok, code, lines = decide(SLOT, runs, jobs, _always)
+    assert (ok, code) == (False, "NO_APPLY")
+    assert sum("ignored" in line for line in lines) == 2

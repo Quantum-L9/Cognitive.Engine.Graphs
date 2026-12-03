@@ -183,7 +183,7 @@ jobs:
 
           decide() is pure: tests/unit/test_ci_nightly_ceg.py runs it against
           a table of run histories. main() only gathers facts with read-only
-          `gh api` calls and `git merge-base`, then reports.
+          'gh api' calls and 'git merge-base', then reports.
           """
 
           import datetime
@@ -198,7 +198,7 @@ jobs:
 
 
           def apply_slot(title):
-              """(slot, contract) of a `deep apply <slot> <contract> <key>` run title, else None."""
+              """(slot, contract) of a "deep apply <slot> <contract> <key>" run title, else None."""
               parts = (title or "").split(" ")
               if len(parts) >= 5 and parts[0] == "deep" and parts[1] == "apply":
                   return parts[2], parts[3]
@@ -209,8 +209,8 @@ jobs:
               """The last REFUSED reason the admit step emitted, or None.
 
               The job log also echoes the step's own source, whose lines contain
-              `REFUSED: ` inside ANSI-coloured command text; only a line that is a
-              timestamp followed directly by `REFUSED: ` was emitted.
+              'REFUSED: ' inside ANSI-coloured command text; only a line that is a
+              timestamp followed directly by 'REFUSED: ' was emitted.
               """
               found = []
               for line in (log or "").splitlines():
@@ -220,19 +220,30 @@ jobs:
               return found[-1] if found else None
 
 
-          def decide(slot, runs, jobs, is_ancestor):
+          def decide(slot, runs, jobs, is_ancestor, default_branch="main"):
               """Return (ok, code, lines) for one UTC slot.
 
-              runs: Deep plan runs, each {id, display_title, status, conclusion, head_sha}.
+              runs: Deep plan runs, each {id, display_title, event, head_branch, status,
+                    conclusion, head_sha}. Only a workflow_dispatch on the default branch
+                    is the Core-scheduled slot; any other run is listed and ignored.
               jobs: run id -> {"admit": conclusion|None, "deep": conclusion|None,
                     "admit_status": status, "deep_status": status, "refusal": text|None}.
               is_ancestor: sha -> bool (sha is an ancestor of the checked-out main).
               """
               lines = []
-              applies = [r for r in runs if apply_slot(r.get("display_title")) == (slot, CONTRACT)]
+              titled = [r for r in runs if apply_slot(r.get("display_title")) == (slot, CONTRACT)]
+              applies = []
+              for run in titled:
+                  if run.get("event") == "workflow_dispatch" and run.get("head_branch") == default_branch:
+                      applies.append(run)
+                  else:
+                      lines.append(
+                          f"Run {run['id']}: ignored (event {run.get('event')!r} on {run.get('head_branch')!r}, "
+                          f"not a workflow_dispatch on {default_branch})."
+                      )
               applies.sort(key=lambda r: int(r["id"]))
               if not applies:
-                  return False, "NO_APPLY", [f"No `deep apply {slot} {CONTRACT}` run exists for today's slot."]
+                  return False, "NO_APPLY", [*lines, f"No `deep apply {slot} {CONTRACT}` run on {default_branch} exists for today's slot."]
               admitted, refused, pending = [], [], []
               for run in applies:
                   info = jobs.get(run["id"], {})
@@ -278,6 +289,7 @@ jobs:
 
           def main():
               repo = os.environ["REPOSITORY"]
+              default_branch = gh_json(f"repos/{repo}").get("default_branch") or "main"
               slot = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
               runs, page = [], 1
               while True:
@@ -310,9 +322,9 @@ jobs:
                       return False
                   return subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"]).returncode == 0
 
-              ok, code, lines = decide(slot, runs, jobs, is_ancestor)
+              ok, code, lines = decide(slot, runs, jobs, is_ancestor, default_branch)
               head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-              summary = [f"### Deep slot {slot} ({CONTRACT}): {'PASS' if ok else 'FAIL'} - {code}", "", f"- nightly main: `{head}`"]
+              summary = [f"### Deep slot {slot} ({CONTRACT}): {'PASS' if ok else 'FAIL'} - {code}", "", f"- checked-out ref: `{os.environ.get('GITHUB_REF', '?')}` at `{head}` (default branch: `{default_branch}`)"]
               summary += [f"- {line}" for line in lines]
               with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
                   handle.write("\n".join(summary) + "\n")
