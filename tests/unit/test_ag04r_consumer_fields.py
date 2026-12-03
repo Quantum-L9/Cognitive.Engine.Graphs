@@ -124,7 +124,7 @@ def test_gap_5_flag_weights_each_contribution(monkeypatch: pytest.MonkeyPatch) -
     known, unknown = _attach(rows, WEIGHTS)
     assert _contributions(known) == [("utility", pytest.approx(0.3)), ("fit", 0.0)]
     assert sum(c for _, c in _contributions(known)) == pytest.approx(known["score"])
-    assert [known["dimension_scores"], unknown["dimension_scores"]] == raw  # raw values untouched
+    assert raw == [known["dimension_scores"], unknown["dimension_scores"]]  # raw values untouched
 
 
 def test_gap_5_a_dimension_without_an_effective_weight_contributes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:

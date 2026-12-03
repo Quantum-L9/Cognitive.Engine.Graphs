@@ -990,7 +990,7 @@ def _reconcile_weighted_contributions(contributions: list[dict[str, Any]], score
     if score is None or not contributions:
         return
     total = math.fsum(float(item["contribution"]) for item in contributions)
-    if total == 0.0 or _same_score(total, score):
+    if math.isclose(total, 0.0, rel_tol=0.0, abs_tol=_SCORE_IDENTITY_ABS_TOL) or _same_score(total, score):
         return
     factor = score / total
     for item in contributions:
