@@ -41,9 +41,16 @@ MATERIAL_PARAMETERS: tuple[str, ...] = ("delta_probability", "cost", "expected_d
 STATUS_FIELDS: tuple[str, ...] = ("available", "terms_confirmed")
 
 
+def _canonical_number(value: Any) -> Any:
+    """One spelling per number: ``50`` and ``50.0`` are the same proposal; booleans stay booleans."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return float(value)
+    return value
+
+
 def material_digest(params: dict[str, Any]) -> str:
     """Canonical digest of the material parameters (missing keys are part of the identity)."""
-    material = {name: params.get(name) for name in MATERIAL_PARAMETERS}
+    material = {name: _canonical_number(params.get(name)) for name in MATERIAL_PARAMETERS}
     canonical = json.dumps(material, sort_keys=True, separators=(",", ":"), allow_nan=True)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
 

@@ -243,20 +243,27 @@ async def test_a12_observed_zero_is_known_missing_operand_is_unknown(world: Any)
 
 
 async def test_a13_invalid_numeric_inputs_never_acquire_a_valid_score(world: Any) -> None:
-    await _base(world, {"ctx-1": 1000.0, "ctx-big": 5000.0, "ctx-neg": -10.0})
+    await _base(world, {"ctx-1": 1000.0, "ctx-big": 5000.0, "ctx-neg": -10.0, "ctx-huge": 1e20})
     out_of_domain_dp = offer("acc-1", "ctx-1", dp=1.5, cost=0.0)
     negative_cost = offer("acc-1", "ctx-1", dp=0.5, cost=-5.0)
     null_dp = offer("acc-1", "ctx-1", dp=None, cost=0.0)
     ceiling = offer("acc-1", "ctx-1", dp=1.0, cost=0.0)  # U = 1000 exactly: valid, score 1.0
     over_range = offer("acc-1", "ctx-big", dp=0.5, cost=0.0)  # U = 2500 > 1000: must not clamp to 1.0
     negative_value = offer("acc-1", "ctx-neg", dp=0.5, cost=0.0)
-    await world.sync("actions", [out_of_domain_dp, negative_cost, null_dp, ceiling, over_range, negative_value])
+    # Large operands that cancel to an in-range U = 0: the score is 0.5, the +1000 offset is not rounded away.
+    cancelling = offer("acc-1", "ctx-huge", dp=1.0, cost=1e20)
+    await world.sync(
+        "actions", [out_of_domain_dp, negative_cost, null_dp, ceiling, over_range, negative_value, cancelling]
+    )
 
     rows = await world.match("ctx-1", "acc-1", label="A13 invalid operands")
     assert _ids(rows) == [ceiling["action_id"]]
     assert rows[0]["score"] == pytest.approx(1.0)
     assert await world.match("ctx-big", "acc-1", label="A13 utility above declared range") == []
     assert await world.match("ctx-neg", "acc-1", label="A13 negative value_at_stake") == []
+    rows = await world.match("ctx-huge", "acc-1", label="A13 large cancelling operands")
+    assert _ids(rows) == [cancelling["action_id"]]
+    assert rows[0]["score"] == pytest.approx(expected_score(utility(1.0, 1e20, 1e20, 0.0)))
 
 
 @pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])

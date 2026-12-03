@@ -1,6 +1,6 @@
 --- ceg-action-proof-spec.yaml (CTO pack v2, sha256 2d28b032…b3ec)
-+++ tests/fixtures/action_graph/action-proof/spec.yaml (sha256 703bc48b…9604)
-@@ -1,14 +1,35 @@
++++ tests/fixtures/action_graph/action-proof/spec.yaml (sha256 f81e7b35…31dd)
+@@ -1,14 +1,37 @@
 -# Architectural proof candidate, not an admitted production domain.
 -# CEG main: 1e2df8830a0d557f3dcf914e1103acbfefdf1a52
 +# --- L9_META ---
@@ -32,6 +32,8 @@
 +#  * Context binding: the denormalised Action.context_id must equal both the request's
 +#    context and the traversed ctx node, so a stale or foreign FOR_CONTEXT edge cannot
 +#    lend its context to a candidate (gate context_property + scoring guard).
++#  * Score map: U is computed before the +1000 offset, so large cancelling operands
++#    (U in range) cannot round the offset away.
  domain:
    id: action-proof
    name: Contextual action ranking proof
@@ -42,7 +44,7 @@
  ontology:
    nodes:
      - label: Action
-@@ -17,6 +38,8 @@
+@@ -17,6 +40,8 @@
        properties:
          - {name: action_id, type: string, required: true, nullable: false}
          - {name: action_kind, type: string, required: true}
@@ -51,7 +53,7 @@
          - {name: available, type: bool}
          - {name: requires_terms, type: bool}
          - {name: terms_confirmed, type: bool}
-@@ -29,8 +52,13 @@
+@@ -29,8 +54,13 @@
        properties:
          - {name: context_id, type: string, required: true, nullable: false}
          - {name: value_at_stake, type: float}
@@ -65,7 +67,7 @@
  matchentities:
    candidate:
      - {label: Action, matchdirection: prioritize_action}
-@@ -40,6 +68,7 @@
+@@ -40,6 +70,7 @@
    matchdirections: [prioritize_action]
    fields:
      - {name: context_id, type: string, required: true}
@@ -73,7 +75,7 @@
  traversal:
    steps:
      - name: action_context
-@@ -55,6 +84,26 @@
+@@ -55,6 +86,26 @@
      queryparam: context_id
      nullbehavior: fail
      matchdirections: [prioritize_action]
@@ -100,7 +102,7 @@
    - name: available
      type: boolean
      candidateprop: available
-@@ -84,11 +133,12 @@
+@@ -84,18 +135,19 @@
      - name: expected_utility
        source: computed
        computation: customcypher
@@ -117,7 +119,15 @@
            CASE WHEN candidate.action_kind = 'abstain' THEN 0.5
              WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0
                AND ctx.value_at_stake >= 0.0
-@@ -107,8 +157,15 @@
+               AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0
+               AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0
+               AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0
+-            THEN (1000.0 + candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) / 2000.0
++            THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0
+             ELSE null END
+           ELSE null END
+       weightkey: w_utility
+@@ -107,8 +159,15 @@
      - {dimension: expected_utility, threshold: 0.0, hard: true}
  sync:
    endpoints:

@@ -42,7 +42,7 @@ from tests.fixtures.action_graph.producer import (
 pytestmark = pytest.mark.unit
 
 # Recorded in docs/campaigns/ceg-action-graph-realization-12-02-26/lanes/AG-SLICE-1/EVIDENCE.md.
-FIXTURE_SHA256 = "703bc48bf94af742e558fc7a7574588804be8fbc53312886aa5b0f90e5bc9604"
+FIXTURE_SHA256 = "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd"
 
 REQUIRED_GUARDS = (
     "domain_strict_validation",
@@ -117,6 +117,10 @@ def test_a03_identity_covers_target_context_and_material_parameters() -> None:
     # Status is not identity: availability and confirmation update the same instance.
     status_only = offer("acc-1", "ctx-1", dp=0.3, cost=50.0, available=False, terms_confirmed=True)
     assert status_only["action_id"] == reference
+    # One number, one spelling: 50 and 50.0 are the same proposal; requires_terms stays a boolean.
+    assert action_id("offer", "acc-1", "ctx-1", {**base, "cost": 50}) == reference
+    assert offer("acc-1", "ctx-1", dp=0.3, cost=50)["action_id"] == reference
+    assert action_id("offer", "acc-1", "ctx-1", {**base, "requires_terms": 0}) != reference
     with pytest.raises(ValueError, match="must not contain"):
         action_id("offer", "acc|1", "ctx-1", base)
 

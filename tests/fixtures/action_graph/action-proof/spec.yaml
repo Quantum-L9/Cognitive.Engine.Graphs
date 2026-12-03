@@ -25,6 +25,8 @@
 #  * Context binding: the denormalised Action.context_id must equal both the request's
 #    context and the traversed ctx node, so a stale or foreign FOR_CONTEXT edge cannot
 #    lend its context to a candidate (gate context_property + scoring guard).
+#  * Score map: U is computed before the +1000 offset, so large cancelling operands
+#    (U in range) cannot round the offset away.
 domain:
   id: action-proof
   name: Contextual action ranking proof
@@ -145,7 +147,7 @@ scoring:
               AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0
               AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0
               AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0
-            THEN (1000.0 + candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) / 2000.0
+            THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0
             ELSE null END
           ELSE null END
       weightkey: w_utility
