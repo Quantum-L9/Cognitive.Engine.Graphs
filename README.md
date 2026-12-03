@@ -10,6 +10,8 @@ status: active
 
 # L9 Graph Cognitive Engine
 
+**Evolution roadmap:** [Milestone forms and final RevOps destination](docs/evolution/README.md) — current evidence, EIE collaboration, cross-domain reasoning and multi-tenant acceptance. Capability summaries below do not substitute for milestone or deployed-runtime evidence.
+
 **Domain-agnostic, graph-native matching engine.** Define rules in YAML. Get a deployed, multi-tenant matching API with zero custom code.
 
 [![Tests](https://img.shields.io/badge/tests-200%2B-green)]()

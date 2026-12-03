@@ -10,7 +10,15 @@ status: active
 
 # L9 Graph Cognitive Engine — Roadmap
 
-## Current Status: MVP Complete
+## Current evolution roadmap
+
+The [CEG evolution folder](docs/evolution/README.md) is the current repository-local capability roadmap, prepared on 2 December 2026. It documents six milestone forms from native graph evaluation through adaptive EIE collaboration, contextual action intelligence, full RevOps enablement, cross-domain reasoning and multi-tenant operation. Each form distinguishes current evidence from target behavior and defines completion proofs.
+
+The earlier MVP plan below is preserved as historical planning. Its old handler/protocol descriptions, phase ordering and activation assumptions do not establish current capabilities or authorize parked work. Follow the evolution source index and current owning contracts for present-state decisions. This routing update does not activate features or change an implementation campaign.
+
+## Historical MVP status and plan — March 2026
+
+### Previously recorded status: MVP Complete
 
 The Graph Cognitive Engine is feature-complete for MVP with:
 - 8 action handlers (match, sync, admin, outcomes, resolve, health, healthcheck, enrich)
