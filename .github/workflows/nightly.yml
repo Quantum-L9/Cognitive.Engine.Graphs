@@ -205,6 +205,21 @@ jobs:
               return None
 
 
+          def refusal_from_log(log):
+              """The last REFUSED reason the admit step emitted, or None.
+
+              The job log also echoes the step's own source, whose lines contain
+              `REFUSED: ` inside ANSI-coloured command text; only a line that is a
+              timestamp followed directly by `REFUSED: ` was emitted.
+              """
+              found = []
+              for line in (log or "").splitlines():
+                  stamp, _, rest = line.partition(" ")
+                  if stamp.endswith("Z") and rest.startswith("REFUSED: "):
+                      found.append(rest[len("REFUSED: "):].strip())
+              return found[-1] if found else None
+
+
           def decide(slot, runs, jobs, is_ancestor):
               """Return (ok, code, lines) for one UTC slot.
 
@@ -281,9 +296,7 @@ jobs:
                   admit, deep = by_name.get(ADMIT_JOB, {}), by_name.get(DEEP_JOB, {})
                   refusal = None
                   if admit.get("status") == "completed" and admit.get("conclusion") != "success" and admit.get("id"):
-                      log = gh_text(f"repos/{repo}/actions/jobs/{admit['id']}/logs")
-                      found = [line.split("REFUSED: ", 1)[1].strip() for line in log.splitlines() if "REFUSED: " in line]
-                      refusal = found[-1] if found else None
+                      refusal = refusal_from_log(gh_text(f"repos/{repo}/actions/jobs/{admit['id']}/logs"))
                   jobs[run["id"]] = {
                       "admit": admit.get("conclusion"),
                       "admit_status": admit.get("status"),

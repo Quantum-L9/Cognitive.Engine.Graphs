@@ -151,12 +151,40 @@ def test_n5_l9_meta_header_present() -> None:
 
 
 @pytest.fixture(scope="module")
-def decide(workflow: dict[str, Any]) -> Any:
+def deep_slot(workflow: dict[str, Any]) -> dict[str, Any]:
+    """The Deep slot step's Python, executed without running its main()."""
     steps = workflow["jobs"]["deep-slot"]["steps"]
     script = next(step for step in steps if step.get("shell") == "python")["run"]
     namespace: dict[str, Any] = {"__name__": "nightly_deep_slot_under_test"}
     exec(compile(script, "nightly.yml:deep-slot", "exec"), namespace)  # noqa: S102 - the workflow's own step
-    return namespace["decide"]
+    return namespace
+
+
+@pytest.fixture(scope="module")
+def decide(deep_slot: dict[str, Any]) -> Any:
+    return deep_slot["decide"]
+
+
+@pytest.fixture(scope="module")
+def refusal_from_log(deep_slot: dict[str, Any]) -> Any:
+    return deep_slot["refusal_from_log"]
+
+
+def test_n4_refusal_reason_is_the_emitted_line_not_the_echoed_source(refusal_from_log: Any) -> None:
+    # Line shapes from the real admit log of Deep plan run 46876221127 (2026-12-02 re-dispatch).
+    log = "\n".join(
+        [
+            '2026-12-02T11:57:01.4102760Z \x1b[36;1mrefuse() { echo "REFUSED: $*" >&2; exit 1; }\x1b[0m',
+            '2026-12-02T11:57:01.4126514Z \x1b[36;1m    print("REFUSED: no token to read prior deep runs")\x1b[0m',
+            (
+                "2026-12-02T11:57:03.0880793Z REFUSED: duplicate apply run 46833534842 name=deep apply 2026-12-02 "
+                "ceg-deep/v1 nd1-4ccab10732fd97ef884ff180246e6322c28c0695"
+            ),
+        ]
+    )
+    assert refusal_from_log(log).startswith("duplicate apply run 46833534842 ")
+    assert refusal_from_log(log.rsplit("\n", 1)[0]) is None
+    assert refusal_from_log("") is None
 
 
 def _run(run_id: int, mode: str = "apply", slot: str = SLOT, conclusion: str | None = "success") -> dict[str, Any]:
