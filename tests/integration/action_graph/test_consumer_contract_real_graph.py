@@ -472,4 +472,4 @@ async def test_a20_contract_admission_refuses_before_any_graph_read(world: Any, 
     before = len(world.recorder.calls)
     with pytest.raises(ValidationError, match=reason):
         await handle_match(DOMAIN_ID, request)
-    assert not [c for c in world.recorder.calls[before:] if "MATCH (candidate:" in c["cypher"]]
+    assert world.recorder.calls[before:] == []  # no graph read of any kind reached the driver
