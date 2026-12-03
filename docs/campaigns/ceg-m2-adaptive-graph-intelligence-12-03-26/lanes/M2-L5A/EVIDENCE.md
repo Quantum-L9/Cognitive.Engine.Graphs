@@ -19,7 +19,7 @@ Spec: [SPEC.md](SPEC.md). Census row: [CENSUS.md, M2-P04](../../CENSUS.md).
 | Base | `origin/main` @ `13eb75c` (contains M2-L6, #657) |
 | Pack | `tests/fixtures/test_only_packs/synthneutral/spec.yaml` as committed (r9), unchanged |
 | Neo4j / driver | `neo4j:5.18-enterprise` (testcontainers, disposable); `neo4j` driver 5.28.8; Python 3.12.13 |
-| Tests | **I** = `tests/integration/m2_knownness/test_knownness_real_graph.py` (3); **U** = `tests/unit/test_m2_p04_knownness.py` (8) |
+| Tests | **I** = `tests/integration/m2_knownness/test_knownness_real_graph.py` (3); **U** = `tests/unit/test_m2_p04_knownness.py` (9) |
 | Tests first | I and U committed at `d6188cd` before the engine change. The marker and compiler tests failed there (the flag and `last_null_pass_candidate_props` did not exist); the two characterizations passed, as they pin today. |
 
 ## Change (flag `match_null_pass_gate_marker_enabled`, default **False**)
@@ -41,7 +41,7 @@ existing dict the consumer fields are written into.
 |---|---|---|
 | 1 — known zero vs unknown | I `test_p04_conflicting_and_known_zero_inputs_are_distinguishable_in_the_match_row` | **Distinguishable** with `match_consumer_knownness_missing_evidence_enabled` on. `st-zero` (observed 0): `dimension_known` true, contribution `load_headroom 0.0`, `missing_evidence []`. `st-absent`: `dimension_known` false, no contribution, `missing_evidence ["load_headroom"]`. Both score 0.0. |
 | 2 — conflicting evidence | same test (characterization of P04-(2), post-fix assertion in its docstring) | **Not distinguishable today.** `st-conflict` (observed 300, contradicted by an enriched 800 that precedence refuses) is equal, field by field apart from identity and rank, to its uncontested twin `st-plain` (observed 300). No row key mentions a conflict. |
-| 3 — null-pass gate | I `test_p04_a_null_passed_gate_is_named_in_the_row_with_the_marker_on`, I `test_p04_the_marker_changes_no_candidate_score_or_order`; U `test_the_compiler_records_the_candidate_properties_a_pass_gate_lets_through_when_null[operands,legacy]`, U `test_recording_does_not_change_the_compiled_where_clause`, U `test_a_new_compilation_resets_the_record`, U `test_the_marker_flag_is_a_bool_that_defaults_off_and_is_documented`, U `test_a_pass_subgate_is_attributed_to_its_enclosing_composite[AND,OR]` | See "Null-pass gate marker" below. |
+| 3 — null-pass gate | I `test_p04_a_null_passed_gate_is_named_in_the_row_with_the_marker_on`, I `test_p04_the_marker_changes_no_candidate_score_or_order`; U `test_the_compiler_records_the_candidate_properties_a_pass_gate_lets_through_when_null[operands,legacy]`, U `test_recording_does_not_change_the_compiled_where_clause[operands,legacy]` (pins the clause `main` 13eb75c compiles, byte for byte; audit finding on #658, auditor test `tests/unit/test_audit_m2_l5a_knownness.py`), U `test_a_new_compilation_resets_the_record`, U `test_the_marker_flag_is_a_bool_that_defaults_off_and_is_documented`, U `test_a_pass_subgate_is_attributed_to_its_enclosing_composite[AND,OR]` | See "Null-pass gate marker" below. |
 | 4 — health known zero | U `test_health_counts_a_known_zero_as_populated_like_any_value` (characterization) | `is_populated` is true for 0 and for 300 and false only when absent (`engine/health/field_analyzer.py:49`). `FieldHealth` has no known-zero or conflict field. Health is unchanged. |
 
 **Null-pass gate marker (gap 3).**

@@ -59,16 +59,22 @@ def test_the_compiler_records_the_candidate_properties_a_pass_gate_lets_through_
     assert compiler.last_null_pass_candidate_props == {"load_threshold": ("max_load",)}
 
 
-def test_recording_does_not_change_the_compiled_where_clause(monkeypatch: pytest.MonkeyPatch) -> None:
-    from engine.gates.null_semantics import NullHandler
+@pytest.mark.parametrize("operands_from_predicate", [True, False], ids=["operands", "legacy"])
+def test_recording_does_not_change_the_compiled_where_clause(
+    monkeypatch: pytest.MonkeyPatch, operands_from_predicate: bool
+) -> None:
+    """The clause is byte-identical to the one ``main`` (13eb75c) compiles for this pack and direction.
 
-    monkeypatch.setattr(settings, "gate_null_operands_from_predicate", True)
-    first = GateCompiler(_spec())
-    where = first.compile_all_gates(DIRECTION)
-    second = GateCompiler(_spec())
-    assert second.compile_all_gates(DIRECTION) == where
-    assert "candidate.max_load IS NULL" in where  # the PASS wrap the marker mirrors
-    assert NullHandler.DEFAULT_BEHAVIORS  # the defaults the compiler consults stay in place
+    The expected text below was produced by the ``main`` compiler under both settings of
+    ``gate_null_operands_from_predicate`` (audit finding on #658: the witness must pin a main baseline).
+    """
+    monkeypatch.setattr(settings, "gate_null_operands_from_predicate", operands_from_predicate)
+    where = GateCompiler(_spec()).compile_all_gates(DIRECTION)
+    assert where == (
+        "((candidate.max_load IS NULL OR $load IS NULL OR (candidate.max_load >= $load))) AND "
+        "(($kind_code IS NOT NULL AND (EXISTS { MATCH (candidate)-[rel:HANDLES]->(t:Kind) "
+        "WHERE t.code = $kind_code AND rel.direction = $gate_kind_capability_gate_edge0 })))"
+    )
 
 
 def test_a_new_compilation_resets_the_record(monkeypatch: pytest.MonkeyPatch) -> None:
