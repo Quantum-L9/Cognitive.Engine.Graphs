@@ -78,6 +78,8 @@ No chassis, boot, dependency, Prometheus or logging change.
   - U `test_the_tenant_cap_is_enforced_and_overflow_is_not_attributed`: with a cap of 2, tenants
     3 and 4 are not tracked, the overflow is 2, and tracked tenants keep counting.
   - U `test_an_allowlist_bounds_the_counted_tenants`.
+  - U `test_with_an_allowlist_the_fallback_cap_does_not_apply`: with an allowlist, every
+    allowlisted tenant is counted beyond the fallback cap (review finding, fixed at `50fb48b`).
   - U `test_reset_clears_the_counters`.
   - On Neo4j, I also asserts that another tenant (`synthneutral`) reads all zeros after
     `plasticos` activity.
