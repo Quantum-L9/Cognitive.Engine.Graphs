@@ -1,0 +1,313 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [ci]
+# tags: [ci, nightly, deep-plan]
+# owner: platform
+# status: active
+# --- /L9_META ---
+# Nightly CI on the default branch (CI-NIGHTLY-CEG, docs/ci/CI-NIGHTLY-CEG.md).
+#
+# The scheduled counterpart of Enrichment.Inference.Engine's nightly ci.yml run:
+# the make-v2 phases Core runs (setup, validate, check, test) and the Semgrep
+# policy scan, at the default-branch tip, each as its own job. It adds a
+# `Deep slot` job that turns a missed, refused or failed Core-scheduled deep plan
+# (deep-plan.yml, ceg-deep/v1, one apply per UTC day slot) into a red nightly.
+#
+# Never on pull_request or push: every check here already runs once per pull
+# request head elsewhere (CI-DEDUP-CEG), so the nightly adds no duplicate.
+# It never dispatches deep-plan.yml: the Core scheduler owns that dispatch, and
+# a second apply for a slot is refused as a duplicate.
+
+name: Nightly
+
+on:
+  schedule:
+    # 09:41 UTC: after the Core deep window (apply dispatched about 07:30 UTC,
+    # 90-minute job timeout). A non-zero minute avoids the top-of-hour queue.
+    - cron: "41 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  setup:
+    name: Setup (make setup)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout default-branch tip
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: make setup
+        run: make setup
+
+  validate:
+    name: Validate (make validate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout default-branch tip
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: make setup
+        run: make setup
+      - name: make validate
+        run: make validate
+
+  check:
+    name: Check (make check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout default-branch tip
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: make setup
+        run: make setup
+      - name: make check
+        run: make check
+
+  test:
+    name: Test (make test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout default-branch tip
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: make setup
+        run: make setup
+      - name: make test
+        run: make test
+
+  semgrep:
+    name: Semgrep Policy Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout default-branch tip
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      # Semgrep is Core-owned: its version is l9-ci-core's toolchain lock,
+      # installed hash-locked by Core's installer. @v2 is the one non-SHA
+      # reference tools/check_action_refs.py admits (Core forbids consumers
+      # choosing a Core revision).
+      - name: Install Core toolchain (Semgrep included)
+        id: core
+        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@v2
+      - name: Run Semgrep
+        env:
+          SEMGREP: ${{ steps.core.outputs.semgrep-executable }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${SEMGREP}" ]]; then
+            echo "::error::install-consumer-ci@v2 did not install Semgrep"
+            exit 1
+          fi
+          "${SEMGREP}" scan --config .semgrep/ --error --metrics=off --disable-version-check
+      - name: Semgrep rule fixtures (semgrep --test)
+        env:
+          SEMGREP: ${{ steps.core.outputs.semgrep-executable }}
+        run: |
+          "${SEMGREP}" --test --metrics=off --disable-version-check \
+            --config .semgrep/ceg-consumer-rules.yaml .semgrep/fixtures/ceg-consumer-rules.py
+
+  deep-slot:
+    name: Deep slot
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # actions: read lists the Deep plan runs, their jobs and the admit job's log
+    # (to name a refusal). Read only: this job never dispatches or reruns.
+    # contents: read checks out history for the ancestor test.
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout default-branch history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Judge the current UTC deep slot
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          """Judge today's Core-scheduled deep slot (CI-NIGHTLY-CEG N3/N4).
+
+          decide() is pure: tests/unit/test_ci_nightly_ceg.py runs it against
+          a table of run histories. main() only gathers facts with read-only
+          `gh api` calls and `git merge-base`, then reports.
+          """
+
+          import datetime
+          import json
+          import os
+          import subprocess
+          import sys
+
+          CONTRACT = "ceg-deep/v1"
+          ADMIT_JOB = "Admit deep dispatch"
+          DEEP_JOB = "Deep plan"
+
+
+          def apply_slot(title):
+              """(slot, contract) of a `deep apply <slot> <contract> <key>` run title, else None."""
+              parts = (title or "").split(" ")
+              if len(parts) >= 5 and parts[0] == "deep" and parts[1] == "apply":
+                  return parts[2], parts[3]
+              return None
+
+
+          def decide(slot, runs, jobs, is_ancestor):
+              """Return (ok, code, lines) for one UTC slot.
+
+              runs: Deep plan runs, each {id, display_title, status, conclusion, head_sha}.
+              jobs: run id -> {"admit": conclusion|None, "deep": conclusion|None,
+                    "admit_status": status, "deep_status": status, "refusal": text|None}.
+              is_ancestor: sha -> bool (sha is an ancestor of the checked-out main).
+              """
+              lines = []
+              applies = [r for r in runs if apply_slot(r.get("display_title")) == (slot, CONTRACT)]
+              applies.sort(key=lambda r: int(r["id"]))
+              if not applies:
+                  return False, "NO_APPLY", [f"No `deep apply {slot} {CONTRACT}` run exists for today's slot."]
+              admitted, refused, pending = [], [], []
+              for run in applies:
+                  info = jobs.get(run["id"], {})
+                  if info.get("admit") == "success":
+                      admitted.append(run)
+                  elif info.get("admit_status") != "completed":
+                      pending.append(run)
+                  else:
+                      refused.append(run)
+              for run in refused:
+                  reason = jobs.get(run["id"], {}).get("refusal") or "admission failed (reason not found in log)"
+                  kind = "duplicate apply" if "duplicate apply" in reason else "admission"
+                  lines.append(f"Run {run['id']}: REFUSED ({kind}) - {reason}. A refusal is not a test failure.")
+              if not admitted:
+                  if pending:
+                      return False, "ADMISSION_PENDING", [*lines, f"Run {pending[-1]['id']}: admission has not finished."]
+                  return False, "REFUSED_ADMISSION", [*lines, "No apply run for this slot was admitted; no deep plan ran."]
+              run = admitted[-1]
+              info = jobs.get(run["id"], {})
+              sha = run.get("head_sha") or ""
+              if info.get("deep_status") != "completed":
+                  return False, "DEEP_RUNNING", [*lines, f"Run {run['id']} at {sha}: the admitted deep plan has not finished."]
+              if info.get("deep") != "success" or run.get("conclusion") != "success":
+                  return False, "DEEP_FAILED", [
+                      *lines,
+                      f"Run {run['id']} at {sha}: admitted deep plan concluded {info.get('deep')!r} "
+                      f"(run {run.get('conclusion')!r}). This is a failed deep plan, not a refusal.",
+                  ]
+              if not is_ancestor(sha):
+                  return False, "NOT_ANCESTOR", [*lines, f"Run {run['id']}: expected_sha {sha} is not an ancestor of this main."]
+              return True, "OK", [*lines, f"Run {run['id']} at {sha}: admitted deep plan succeeded and is an ancestor of main."]
+
+
+          def gh_json(path):
+              out = subprocess.run(["gh", "api", path], check=True, capture_output=True, text=True).stdout
+              return json.loads(out)
+
+
+          def gh_text(path):
+              done = subprocess.run(["gh", "api", path], capture_output=True, text=True)
+              return done.stdout if done.returncode == 0 else ""
+
+
+          def main():
+              repo = os.environ["REPOSITORY"]
+              slot = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+              runs, page = [], 1
+              while True:
+                  data = gh_json(f"repos/{repo}/actions/workflows/deep-plan.yml/runs?created={slot}&per_page=100&page={page}")
+                  batch = data.get("workflow_runs") or []
+                  runs.extend(batch)
+                  if len(batch) < 100:
+                      break
+                  page += 1
+              jobs = {}
+              for run in runs:
+                  if apply_slot(run.get("display_title")) != (slot, CONTRACT):
+                      continue
+                  listed = gh_json(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100").get("jobs") or []
+                  by_name = {job.get("name"): job for job in listed}
+                  admit, deep = by_name.get(ADMIT_JOB, {}), by_name.get(DEEP_JOB, {})
+                  refusal = None
+                  if admit.get("status") == "completed" and admit.get("conclusion") != "success" and admit.get("id"):
+                      log = gh_text(f"repos/{repo}/actions/jobs/{admit['id']}/logs")
+                      found = [line.split("REFUSED: ", 1)[1].strip() for line in log.splitlines() if "REFUSED: " in line]
+                      refusal = found[-1] if found else None
+                  jobs[run["id"]] = {
+                      "admit": admit.get("conclusion"),
+                      "admit_status": admit.get("status"),
+                      "deep": deep.get("conclusion"),
+                      "deep_status": deep.get("status"),
+                      "refusal": refusal,
+                  }
+
+              def is_ancestor(sha):
+                  if not sha:
+                      return False
+                  return subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"]).returncode == 0
+
+              ok, code, lines = decide(slot, runs, jobs, is_ancestor)
+              head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+              summary = [f"### Deep slot {slot} ({CONTRACT}): {'PASS' if ok else 'FAIL'} - {code}", "", f"- nightly main: `{head}`"]
+              summary += [f"- {line}" for line in lines]
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+                  handle.write("\n".join(summary) + "\n")
+              print("\n".join(summary))
+              if not ok:
+                  print(f"::error title=Deep slot {code}::{lines[-1]}")
+                  sys.exit(1)
+
+
+          if __name__ == "__main__":
+              main()
