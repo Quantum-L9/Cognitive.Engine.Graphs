@@ -1,0 +1,178 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [test]
+# tags: [test, fixtures, action-graph, synthetic, ceg-action-graph-realization]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# AG-SLICE-1 revision of the CTO pack's ceg-action-proof-spec.yaml
+# (original SHA-256 2d28b032442873672e6ea54fa3a5372f783b37ca8de5b9c53c92b21a6479b3ec).
+# Architectural proof candidate, not an admitted production domain; the
+# "-proposed" stage is deliberate and must not be relabelled reviewed/production.
+# Isolated synthetic tenant only. No production graph, policy or data changes.
+# Commercial utility range [-1000,1000] is synthetic, in one currency and horizon.
+#
+# Revisions against the original (recorded in lanes/AG-SLICE-1/EVIDENCE.md):
+#  * Target entity: Account node, Action.account_id, TARGETS edge, correct_target gate.
+#  * Relationship producer: FOR_CONTEXT and TARGETS are written by the Action sync
+#    endpoint's taxonomyedges (supported node sync path), from Action.context_id
+#    and Action.account_id. Endpoints must be synced first; a missing endpoint links nothing.
+#  * Identity: action_id is the single sync idproperty and the producer derives it from
+#    kind, target, context and the material parameters (tests/fixtures/action_graph/producer.py).
+#  * Context binding: the denormalised Action.context_id must equal both the request's
+#    context and the traversed ctx node, so a stale or foreign FOR_CONTEXT edge cannot
+#    lend its context to a candidate (gate context_property + scoring guard).
+#  * Score map: U is computed before the +1000 offset, so large cancelling operands
+#    (U in range) cannot round the offset away.
+domain:
+  id: action-proof
+  name: Contextual action ranking proof
+  version: 0.2.0-proposed
+  description: Synthetic configuration-first Action Graph experiment (AG-SLICE-1).
+ontology:
+  nodes:
+    - label: Action
+      managedby: sync
+      candidate: true
+      properties:
+        - {name: action_id, type: string, required: true, nullable: false}
+        - {name: action_kind, type: string, required: true}
+        - {name: account_id, type: string, required: true}
+        - {name: context_id, type: string, required: true}
+        - {name: available, type: bool}
+        - {name: requires_terms, type: bool}
+        - {name: terms_confirmed, type: bool}
+        - {name: delta_probability, type: float}
+        - {name: cost, type: float}
+        - {name: expected_downside, type: float}
+    - label: CommercialContext
+      managedby: sync
+      queryentity: true
+      properties:
+        - {name: context_id, type: string, required: true, nullable: false}
+        - {name: value_at_stake, type: float}
+    - label: Account
+      managedby: sync
+      properties:
+        - {name: account_id, type: string, required: true, nullable: false}
+  edges:
+    - {type: FOR_CONTEXT, from: Action, to: CommercialContext, direction: DIRECTED, category: context, managedby: sync}
+    - {type: TARGETS, from: Action, to: Account, direction: DIRECTED, category: context, managedby: sync}
+matchentities:
+  candidate:
+    - {label: Action, matchdirection: prioritize_action}
+  queryentity:
+    - {label: CommercialContext, matchdirection: prioritize_action}
+queryschema:
+  matchdirections: [prioritize_action]
+  fields:
+    - {name: context_id, type: string, required: true}
+    - {name: account_id, type: string, required: true}
+traversal:
+  steps:
+    - name: action_context
+      pattern: '(candidate:Action)-[:FOR_CONTEXT]->(ctx:CommercialContext)'
+      required: true
+      matchdirections: [prioritize_action]
+gates:
+  - name: correct_context
+    type: traversal
+    edgetype: FOR_CONTEXT
+    tonode: CommercialContext
+    candidateprop: context_id
+    queryparam: context_id
+    nullbehavior: fail
+    matchdirections: [prioritize_action]
+  - name: context_property
+    type: boolean
+    candidateprop: context_id
+    queryparam: context_id
+    nullbehavior: fail
+    matchdirections: [prioritize_action]
+  - name: correct_target
+    type: traversal
+    edgetype: TARGETS
+    tonode: Account
+    candidateprop: account_id
+    queryparam: account_id
+    nullbehavior: fail
+    matchdirections: [prioritize_action]
+  - name: target_property
+    type: boolean
+    candidateprop: account_id
+    queryparam: account_id
+    nullbehavior: fail
+    matchdirections: [prioritize_action]
+  - name: available
+    type: boolean
+    candidateprop: available
+    queryparam: true
+    nullbehavior: fail
+    matchdirections: [prioritize_action]
+  - name: no_terms_required
+    type: boolean
+    candidateprop: requires_terms
+    queryparam: false
+    nullbehavior: fail
+    matchdirections: [prioritize_action]
+  - name: terms_confirmed
+    type: boolean
+    candidateprop: terms_confirmed
+    queryparam: true
+    nullbehavior: fail
+    matchdirections: [prioritize_action]
+  - name: terms_eligibility
+    type: composite
+    logic: OR
+    subgates: [no_terms_required, terms_confirmed]
+    nullbehavior: fail
+    matchdirections: [prioritize_action]
+scoring:
+  dimensions:
+    - name: expected_utility
+      source: computed
+      computation: customcypher
+      # Null is intentional for a foreign context path, missing or out-of-range
+      # inputs. The hard arbitration constraint rejects unknowns rather than
+      # ranking them as zero. Abstention is the explicit zero-incremental-value
+      # baseline and needs no value_at_stake.
+      expression: >-
+        CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN
+          CASE WHEN candidate.action_kind = 'abstain' THEN 0.5
+            WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0
+              AND ctx.value_at_stake >= 0.0
+              AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0
+              AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0
+              AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0
+            THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0
+            ELSE null END
+          ELSE null END
+      weightkey: w_utility
+      defaultweight: 1.0
+      matchdirections: [prioritize_action]
+decision_arbitration:
+  enabled: true
+  constraints:
+    - {dimension: expected_utility, threshold: 0.0, hard: true}
+sync:
+  endpoints:
+    - path: /v1/sync/actions
+      targetnode: Action
+      idproperty: action_id
+      batchstrategy: UNWINDMERGE
+      taxonomyedges:
+        - {field: context_id, edgetype: FOR_CONTEXT, targetlabel: CommercialContext, targetid: context_id}
+        - {field: account_id, edgetype: TARGETS, targetlabel: Account, targetid: account_id}
+    - {path: /v1/sync/commercial-contexts, targetnode: CommercialContext, idproperty: context_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/accounts, targetnode: Account, idproperty: account_id, batchstrategy: UNWINDMERGE}
+capabilities:
+  - {name: action_proof_match, actions: ['match:read'], allowed_subjects: [action-proof]}
+  - {name: action_proof_sync, actions: ['sync:write'], allowed_subjects: [action-proof]}
+feature_catalog:
+  - {feature_id: expected_utility, owner: ceg, scoring_dimension: expected_utility, evidence_required: true}
+feedbackloop: {enabled: false}
+causal: {enabled: false}
+counterfactual: {enabled: false}
