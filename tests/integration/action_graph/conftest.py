@@ -32,6 +32,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -190,6 +191,17 @@ async def world(
     _write_evidence(request.node.nodeid, current.evidence)
 
 
+_EVIDENCE_META = {
+    "l9_schema": 1,
+    "origin": "engine-specific",
+    "engine": "graph",
+    "layer": ["docs"],
+    "tags": ["campaign", "ceg-action-graph-realization", "evidence", "ag-slice-1"],
+    "owner": "engine-team",
+    "status": "active",
+}
+
+
 def _write_evidence(nodeid: str, evidence: list[dict[str, Any]]) -> None:
     """With ``AG_EVIDENCE_DIR`` set, keep each test's executed match Cypher, parameters and rows."""
     out = os.getenv("AG_EVIDENCE_DIR")
@@ -197,7 +209,6 @@ def _write_evidence(nodeid: str, evidence: list[dict[str, Any]]) -> None:
         return
     target = Path(out)
     target.mkdir(parents=True, exist_ok=True)
-    name = nodeid.rsplit("::", 1)[-1]
-    (target / f"{name}.json").write_text(
-        json.dumps({"test": nodeid, "matches": evidence}, indent=2, default=str) + "\n", encoding="utf-8"
-    )
+    name = re.sub(r"[^A-Za-z0-9_.-]+", "_", nodeid.rsplit("::", 1)[-1]).strip("_")
+    document = {"_l9_meta": _EVIDENCE_META, "test": nodeid, "matches": evidence}
+    (target / f"{name}.json").write_text(json.dumps(document, indent=2, default=str) + "\n", encoding="utf-8")
