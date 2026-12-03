@@ -192,6 +192,8 @@ def _run(run_id: int, mode: str = "apply", slot: str = SLOT, conclusion: str | N
     return {
         "id": run_id,
         "display_title": f"deep {mode} {slot} ceg-deep/v1 key-{run_id}",
+        "event": "workflow_dispatch",
+        "head_branch": "main",
         "status": "completed",
         "conclusion": conclusion,
         "head_sha": f"{run_id:040x}",
@@ -271,3 +273,11 @@ def test_n4_a_refused_duplicate_beside_a_good_apply_still_passes(decide: Any) ->
     ok, code, lines = decide(SLOT, runs, jobs, _always)
     assert (ok, code) == (True, "OK")
     assert any("REFUSED (duplicate apply)" in line for line in lines)
+
+
+def test_n3_an_apply_not_dispatched_on_the_default_branch_is_not_the_slot(decide: Any) -> None:
+    runs = [{**_run(1), "head_branch": "feature"}, {**_run(2), "event": "push"}]
+    jobs = {1: _jobs("success", "success"), 2: _jobs("success", "success")}
+    ok, code, lines = decide(SLOT, runs, jobs, _always)
+    assert (ok, code) == (False, "NO_APPLY")
+    assert sum("ignored" in line for line in lines) == 2
