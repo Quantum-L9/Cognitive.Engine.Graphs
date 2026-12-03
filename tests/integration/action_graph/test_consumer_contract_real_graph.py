@@ -444,12 +444,9 @@ async def test_a20_contract_request_lowers_to_facts_direction_and_top_n_only(wor
         assert absent not in first
 
     # The draft contract envelope and candidate model are not what is emitted.
+    contract = DomainContract.from_spec(DomainPackLoader(config_path=str(world.root)).load_domain(DOMAIN_ID))
     with pytest.raises(ContractRefused, match="contract_version"):
-        admit_payload(
-            MatchResponse,
-            first,
-            DomainContract.from_spec(DomainPackLoader(config_path=str(world.root)).load_domain(DOMAIN_ID)),
-        )
+        admit_payload(MatchResponse, first, contract)
     with pytest.raises(ContractRefused, match="entity_ref"):
         MatchCandidate.model_validate(first["candidates"][0])
 
