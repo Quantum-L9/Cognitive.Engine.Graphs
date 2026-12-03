@@ -17,8 +17,9 @@ no `engine/**`, `chassis/**` or pack file and no flag default.
 
 | Coordinate | Value |
 |---|---|
-| Base | `origin/main` @ `a56d54280cec8476aba4a20bed72ef1cc47f16db` (contains M2-L0) |
-| Pack | `tests/fixtures/test_only_packs/synthneutral/spec.yaml` as on `main` (r8, sha256 `d351203f…406f`), served from the committed bytes |
+| Base | `origin/main` @ `a56d54280cec8476aba4a20bed72ef1cc47f16db` (contains M2-L0); `main` @ `1ebf946` (M2-L1, #655) merged in before publication |
+| Pack | `tests/fixtures/test_only_packs/synthneutral/spec.yaml` as on `main`, served from the committed bytes: r9 since #655 (sha256 `095e7c6b…4db6`). The tests send no `w_region`, so r9's `region_fit` is excluded and their ranking is the r8 ranking; all 5 pass on r8 (lane base) and on r9 (merged head) |
+| Shared harness | row helper `enriched`, the writer-node names and the station ids are imported from `tests/integration/m2_first_proof/test_first_proof_real_graph.py` (M2-L1) |
 | Neo4j / driver | `neo4j:5.18-enterprise` (testcontainers, disposable); `neo4j` driver 5.28.8; Python 3.12.13 |
 | Test file | **E** = `tests/integration/m2_echo/test_echo_real_graph.py` (5 tests, 5 passed) |
 | Gate | recording double `RecordingGate`, imported from `tests/integration/test_obligation_key_content.py`; it acknowledges intake (`accepted`) |

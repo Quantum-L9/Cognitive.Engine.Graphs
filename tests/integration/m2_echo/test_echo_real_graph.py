@@ -34,20 +34,23 @@ import pytest_asyncio
 
 from engine.config.settings import settings
 from engine.feedback import graph_inference_trigger as trigger
+from tests.integration.m2_first_proof.test_first_proof_real_graph import (
+    DIRECTION,
+    EIE_NODE,
+    ENRICHED,
+    GEO,
+    HEAVY,
+    LIGHT,
+    OBSERVED,
+    ODOO_NODE,
+    TENANT,
+    enriched,
+)
 from tests.integration.test_obligation_key_content import RecordingGate
 
 pytestmark = pytest.mark.integration
 
 PACKS = Path(__file__).resolve().parents[2] / "fixtures" / "test_only_packs"
-TENANT = "synthneutral"
-DIRECTION = "request_to_station"
-OBSERVED = "observed"
-ENRICHED = "enriched"
-# The deployment's writer map (empty in code); the node names of tests/integration/test_two_writer_lines.py.
-ODOO_NODE = "odoo-plasticos-sync"
-EIE_NODE = "enrichment-engine"
-HEAVY, LIGHT = "st-heavy", "st-light"
-GEO = "infer_geography_from_postal_code"
 LINES = [{"code": "K1", "slot_id": "s1", "direction": "in", "provenance": OBSERVED}]
 
 
@@ -59,14 +62,6 @@ def observed(station: str, version: int | None, **values: Any) -> dict[str, Any]
     for name, value in values.items():
         row[name] = value
         row[f"{name}_provenance"] = OBSERVED
-    return row
-
-
-def enriched(station: str, version: int, **values: Any) -> dict[str, Any]:
-    row: dict[str, Any] = {"station_id": station, "sync_version": version, "line_provenance": ENRICHED}
-    for name, value in values.items():
-        row[name] = value
-        row[f"{name}_provenance"] = ENRICHED
     return row
 
 
