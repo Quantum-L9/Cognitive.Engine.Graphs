@@ -329,6 +329,52 @@ async def test_p06_the_reconciler_is_bounded_by_the_batch_size_and_pages_on(
 
 
 @pytest.mark.asyncio
+async def test_p06_obligations_that_keep_failing_do_not_starve_newer_ones(
+    boot_env: Any, gate: RecordingGate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review on #659: a delivery attempt does not move ``evaluated_at``, so the sweep pages on past a failing batch."""
+    from engine.feedback.obligation_recovery import run_pass
+
+    graph_driver = boot_env
+    keys = await record_pending(monkeypatch, gate, graph_driver, "st-s1", "st-s2", "st-s3")
+    monkeypatch.setattr(settings, RECOVERY_FLAG, True)
+    monkeypatch.setattr(settings, "graph_inference_recovery_batch_size", 2)
+    cursors: dict[Any, Any] = {}
+    gate.refuse = True  # the two oldest fail again
+    await run_pass(graph_driver, loader(), cursors=cursors)
+    assert gate.keys() == [keys["st-s1"], keys["st-s2"]]
+    gate.refuse = False
+    gate.sent.clear()
+    await run_pass(graph_driver, loader(), cursors=cursors)
+    assert gate.keys()[0] == keys["st-s3"]  # the newer one is reached, not the failing pair again
+    await run_pass(graph_driver, loader(), cursors=cursors)  # wrapped: the failing pair is retried
+    assert sorted(gate.keys()) == sorted(keys.values())
+    assert {o["status"] for o in await obligations(graph_driver)} == {"accepted"}
+
+
+@pytest.mark.asyncio
+async def test_p06_a_reconciler_page_beyond_the_trigger_cap_is_evaluated_in_chunks(
+    boot_env: Any, gate: RecordingGate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review on #659: ``evaluate_and_record`` takes at most ``MAX_TRIGGER_ENTITIES`` ids; none of a page is lost."""
+    from engine.feedback.obligation_recovery import run_pass
+
+    graph_driver = boot_env
+    lifecycle = await boot(monkeypatch, recovery=False)
+    try:
+        for station_id in ("st-c1", "st-c2", "st-c3"):
+            await lose_the_evaluation(monkeypatch, graph_driver, station_id)
+    finally:
+        await lifecycle.shutdown()
+    monkeypatch.setattr(settings, RECOVERY_FLAG, True)
+    monkeypatch.setattr(settings, "graph_inference_recovery_batch_size", 3)
+    monkeypatch.setattr(trigger, "MAX_TRIGGER_ENTITIES", 2)  # the cap, made smaller than the batch
+    [only] = await run_pass(graph_driver, loader())
+    assert (only.evaluated, only.emitted) == (3, 3)
+    assert [o["entity_id"] for o in await obligations(graph_driver)] == ["st-c1", "st-c2", "st-c3"]
+
+
+@pytest.mark.asyncio
 async def test_p06_a_sweep_never_reads_or_delivers_another_tenants_obligations(
     boot_env: Any, gate: RecordingGate, monkeypatch: pytest.MonkeyPatch
 ) -> None:
