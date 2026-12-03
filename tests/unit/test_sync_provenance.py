@@ -43,6 +43,7 @@ from engine.config.settings import settings
 from engine.sync.generator import SyncGenerator
 from engine.sync.row_contract import (
     ITEM_PROVENANCE,
+    LINE_PROVENANCE,
     endpoint_shape_defects,
     item_provenance_declared,
     item_provenance_defects,
@@ -73,12 +74,30 @@ def precedence_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
 
 
-def _declared_raw() -> dict[str, Any]:
-    """The synthneutral pack with provenance declared inline (idempotent over a pack that declares it)."""
+def _single_writer_raw() -> dict[str, Any]:
+    """The shipped synthneutral pack as an unmarked tenant pack: no ``line_provenance``.
+
+    Single-writer precedence applies only to a pack that does not declare the two-writer
+    row marker; with the marker declared the generator compiles the two-writer statement
+    instead (``engine/sync/row_contract.py``). The shipped pack declares it since SYNTH-LP
+    (r7), so these single-writer pins run on this explicitly unmarked variant, a shape the
+    engine still supports for any tenant pack (precedent: ``tests/unit/test_pack_provenance.py``
+    single-writer precedence on the unmarked plasticos pack). Precedence alone: the
+    stale-write guard has its own suite (``test_sync_version_guard.py``), so ``sync_version``
+    is left out too.
+    """
     raw = yaml.safe_load(SYNTHNEUTRAL.read_text())
     station = next(node for node in raw["ontology"]["nodes"] if node["label"] == "Station")
-    # Precedence alone: the stale-write guard has its own suite (test_sync_version_guard.py).
-    station["properties"] = [prop for prop in station["properties"] if prop["name"] != "sync_version"]
+    station["properties"] = [
+        prop for prop in station["properties"] if prop["name"] not in {"sync_version", LINE_PROVENANCE}
+    ]
+    return raw
+
+
+def _declared_raw() -> dict[str, Any]:
+    """The unmarked synthneutral pack with provenance declared inline (idempotent over a pack that declares it)."""
+    raw = _single_writer_raw()
+    station = next(node for node in raw["ontology"]["nodes"] if node["label"] == "Station")
 
     def declare(properties: list[dict[str, Any]], name: str) -> None:
         if name not in {prop["name"] for prop in properties}:

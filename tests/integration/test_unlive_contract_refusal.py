@@ -234,6 +234,7 @@ async def test_synthneutral_accepts_observed_and_refuses_enriched(unlive: list[s
     observed = {
         "station_id": "st-1",
         "sync_version": 1,
+        "line_provenance": "observed",
         "title": "observed title",
         "title_provenance": "observed",
         "handled_kinds": [{"code": "K1", "slot_id": "S1", "direction": "in", "provenance": "observed"}],
@@ -246,8 +247,10 @@ async def test_synthneutral_accepts_observed_and_refuses_enriched(unlive: list[s
     )
     before = await graph_driver.execute_query(query, parameters={}, database=SYNTHNEUTRAL)
     assert before[0]["props"]["title"] == "observed title"
+    assert before[0]["props"]["line_provenance"] == "observed"
     assert [line["slot_id"] for line in before[0]["lines"]] == ["S1"]
     for marker, row in (
+        ("line_provenance", {**observed, "sync_version": 2, "title": "eie", "line_provenance": "enriched"}),
         ("title_provenance", {**observed, "sync_version": 2, "title": "eie", "title_provenance": "enriched"}),
         (
             "handled_kinds[0].provenance",
@@ -263,6 +266,62 @@ async def test_synthneutral_accepts_observed_and_refuses_enriched(unlive: list[s
         ):
             await sync(SYNTHNEUTRAL, "stations", row)
         assert await graph_driver.execute_query(query, parameters={}, database=SYNTHNEUTRAL) == before
+
+
+# ── Item 15b: with the two-writer flags on, synthneutral rows reach writer admission ──
+
+
+@pytest.mark.asyncio
+async def test_synthneutral_rows_reach_writer_admission_with_the_two_writer_flags_on(
+    unlive: list[str], graph_driver: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SYNTH-LP S3: ``Station`` declares ``line_provenance``, so the two-writer contract applies to it."""
+    from engine.handlers import handle_sync
+    from engine.sync.row_contract import SyncRowContract
+    from engine.sync.writer_context import writer_node
+
+    monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
+    monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", True)
+    monkeypatch.setattr(
+        settings, "sync_writer_node_provenance", {"odoo-plasticos-sync": "observed", "enrichment-engine": "enriched"}
+    )
+    from engine.handlers import _require_deps
+
+    _, loader = _require_deps()
+    spec = loader.load_domain(SYNTHNEUTRAL)
+    endpoint = next(e for e in spec.sync.endpoints if e.path == "/v1/sync/stations")
+    assert SyncRowContract.from_spec(spec, endpoint).writer_scoped
+
+    observed = {
+        "station_id": "st-2",
+        "sync_version": 1,
+        "line_provenance": "observed",
+        "title": "observed title",
+        "title_provenance": "observed",
+        "handled_kinds": [{"code": "K1", "slot_id": "S1", "direction": "in", "provenance": "observed"}],
+    }
+    with writer_node("odoo-plasticos-sync"):
+        result = await handle_sync(SYNTHNEUTRAL, {"entity_type": "stations", "batch": [observed]})
+    assert result["status"] == "success", result
+    query = (
+        "MATCH (s:Station {station_id: 'st-2'}) OPTIONAL MATCH (s)-[r:HANDLES]->(k:Kind) "
+        "RETURN properties(s) AS props, collect(properties(r)) AS lines"
+    )
+    before = await graph_driver.execute_query(query, parameters={}, database=SYNTHNEUTRAL)
+    props = before[0]["props"]
+    # Writer-scoped: the marker selects the writer and is not stored; the version is the writer's own.
+    assert "line_provenance" not in props
+    assert props["sync_version_observed"] == 1
+    assert (props["title"], props["title_provenance"]) == ("observed title", "observed")
+    assert [(line["slot_id"], line["provenance"]) for line in before[0]["lines"]] == [("S1", "observed")]
+
+    # The observed writer cannot claim the enriched marker: writer admission refuses the row whole.
+    claim = {**observed, "sync_version": 2, "title": "eie", "line_provenance": "enriched"}
+    with writer_node("odoo-plasticos-sync"):
+        refused = await handle_sync(SYNTHNEUTRAL, {"entity_type": "stations", "batch": [claim]})
+    assert refused["synced_count"] == 0, refused
+    assert [row["id"] for row in refused["rows"]] == ["st-2"], refused
+    assert await graph_driver.execute_query(query, parameters={}, database=SYNTHNEUTRAL) == before
 
 
 # ── Item 16: an enriched batch racing an observed one ──────────────────────────
