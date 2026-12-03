@@ -34,8 +34,10 @@ compiled match it actually ran.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
+import platform
 import re
 from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
@@ -226,7 +228,26 @@ async def world(
     get_state().reset()
     for name in action_databases:
         await graph_driver.execute_write(cypher="MATCH (n) DETACH DELETE n", parameters={}, database=name)
-    _write_evidence(request.node.nodeid, current.evidence)
+    if os.getenv("AG_EVIDENCE_DIR") and current.evidence:
+        _write_evidence(request.node.nodeid, current.evidence, await _environment(graph_driver))
+
+
+async def _environment(graph_driver: Any) -> dict[str, Any]:
+    """Run coordinates of a witness: server, driver, interpreter and the served fixture bytes."""
+    import neo4j
+
+    rows = await graph_driver.execute_query(
+        cypher="CALL dbms.components() YIELD name, versions, edition RETURN name, versions, edition",
+        parameters={},
+        database="system",
+    )
+    return {
+        "neo4j": [{"name": r["name"], "versions": list(r["versions"]), "edition": r["edition"]} for r in rows],
+        "neo4j_driver": neo4j.__version__,
+        "python": platform.python_version(),
+        "spec_sha256": hashlib.sha256(SPEC_PATH.read_bytes()).hexdigest(),
+        "tenants": list(TENANTS),
+    }
 
 
 _EVIDENCE_META = {
@@ -234,13 +255,13 @@ _EVIDENCE_META = {
     "origin": "engine-specific",
     "engine": "graph",
     "layer": ["docs"],
-    "tags": ["campaign", "ceg-action-graph-realization", "evidence", "ag-slice-1"],
+    "tags": ["campaign", "ceg-action-graph-realization", "evidence", "action-graph"],
     "owner": "engine-team",
     "status": "active",
 }
 
 
-def _write_evidence(nodeid: str, evidence: list[dict[str, Any]]) -> None:
+def _write_evidence(nodeid: str, evidence: list[dict[str, Any]], environment: dict[str, Any]) -> None:
     """With ``AG_EVIDENCE_DIR`` set, keep each test's executed match Cypher, parameters and rows."""
     out = os.getenv("AG_EVIDENCE_DIR")
     if not out or not evidence:
@@ -248,5 +269,5 @@ def _write_evidence(nodeid: str, evidence: list[dict[str, Any]]) -> None:
     target = Path(out)
     target.mkdir(parents=True, exist_ok=True)
     name = re.sub(r"[^A-Za-z0-9_.-]+", "_", nodeid.rsplit("::", 1)[-1]).strip("_")
-    document = {"_l9_meta": _EVIDENCE_META, "test": nodeid, "matches": evidence}
+    document = {"_l9_meta": _EVIDENCE_META, "test": nodeid, "environment": environment, "matches": evidence}
     (target / f"{name}.json").write_text(json.dumps(document, indent=2, default=str) + "\n", encoding="utf-8")

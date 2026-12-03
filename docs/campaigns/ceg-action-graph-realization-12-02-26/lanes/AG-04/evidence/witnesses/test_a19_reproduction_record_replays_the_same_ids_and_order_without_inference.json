@@ -1,0 +1,137 @@
+{
+  "_l9_meta": {
+    "l9_schema": 1,
+    "origin": "engine-specific",
+    "engine": "graph",
+    "layer": ["docs"],
+    "tags": ["campaign", "ceg-action-graph-realization", "evidence", "action-graph"],
+    "owner": "engine-team",
+    "status": "active"
+  },
+  "test": "tests/integration/action_graph/test_consumer_contract_real_graph.py::test_a19_reproduction_record_replays_the_same_ids_and_order_without_inference",
+  "environment": {
+    "neo4j": [
+      {
+        "name": "Neo4j Kernel",
+        "versions": ["5.18.1"],
+        "edition": "enterprise"
+      }
+    ],
+    "neo4j_driver": "5.28.8",
+    "python": "3.12.13",
+    "spec_sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
+    "tenants": ["action-proof", "action-proof-b"]
+  },
+  "matches": [
+    {
+      "label": "A19 recorded evaluation",
+      "tenant": "action-proof",
+      "request": {
+        "query": {
+          "context_id": "ctx-1",
+          "account_id": "acc-1"
+        },
+        "match_direction": "prioritize_action",
+        "top_n": 3
+      },
+      "database": "action-proof",
+      "cypher": "MATCH (candidate:Action)\nMATCH (candidate:Action)-[:FOR_CONTEXT]->(ctx:CommercialContext)\nWITH *\nWHERE (($context_id IS NOT NULL AND (EXISTS { MATCH (candidate)-[:FOR_CONTEXT]->(t:CommercialContext) WHERE t.context_id = $context_id }))) AND ((candidate.context_id IS NOT NULL AND $context_id IS NOT NULL AND (candidate.context_id = $context_id))) AND (($account_id IS NOT NULL AND (EXISTS { MATCH (candidate)-[:TARGETS]->(t:Account) WHERE t.account_id = $account_id }))) AND ((candidate.account_id IS NOT NULL AND $account_id IS NOT NULL AND (candidate.account_id = $account_id))) AND ((candidate.available IS NOT NULL AND (candidate.available = $gate_available_value))) AND (((candidate.requires_terms IS NOT NULL AND (candidate.requires_terms = $gate_no_terms_required_value))) OR ((candidate.terms_confirmed IS NOT NULL AND (candidate.terms_confirmed = $gate_terms_confirmed_value))))\nWITH candidate, CASE WHEN (CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN\n  CASE WHEN candidate.action_kind = 'abstain' THEN 0.5\n    WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0\n      AND ctx.value_at_stake >= 0.0\n      AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0\n    THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0\n    ELSE null END\n  ELSE null END) IS NULL THEN 0.0 WHEN isNaN((CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN\n  CASE WHEN candidate.action_kind = 'abstain' THEN 0.5\n    WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0\n      AND ctx.value_at_stake >= 0.0\n      AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0\n    THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0\n    ELSE null END\n  ELSE null END)) THEN 0.0 WHEN (CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN\n  CASE WHEN candidate.action_kind = 'abstain' THEN 0.5\n    WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0\n      AND ctx.value_at_stake >= 0.0\n      AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0\n    THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0\n    ELSE null END\n  ELSE null END) < 0.0 THEN 0.0 WHEN (CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN\n  CASE WHEN candidate.action_kind = 'abstain' THEN 0.5\n    WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0\n      AND ctx.value_at_stake >= 0.0\n      AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0\n    THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0\n    ELSE null END\n  ELSE null END) > 1.0 THEN 1.0 ELSE (CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN\n  CASE WHEN candidate.action_kind = 'abstain' THEN 0.5\n    WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0\n      AND ctx.value_at_stake >= 0.0\n      AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0\n    THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0\n    ELSE null END\n  ELSE null END) END AS expected_utility, ((CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN\n  CASE WHEN candidate.action_kind = 'abstain' THEN 0.5\n    WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0\n      AND ctx.value_at_stake >= 0.0\n      AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0\n    THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0\n    ELSE null END\n  ELSE null END) IS NOT NULL AND coalesce(NOT isNaN(toFloatOrNull((CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN\n  CASE WHEN candidate.action_kind = 'abstain' THEN 0.5\n    WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0\n      AND ctx.value_at_stake >= 0.0\n      AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0\n    THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0\n    ELSE null END\n  ELSE null END))), false)) AS expected_utility__known\nWITH candidate, expected_utility, expected_utility__known, CASE WHEN ((1.0 * expected_utility)) IS NULL THEN 0.0 WHEN isNaN(((1.0 * expected_utility))) THEN 0.0 WHEN ((1.0 * expected_utility)) < 0.0 THEN 0.0 WHEN ((1.0 * expected_utility)) > 1.0 THEN 1.0 ELSE ((1.0 * expected_utility)) END AS score\nWHERE NOT (expected_utility IS NULL OR isNaN(expected_utility) OR expected_utility < $arb_hard_threshold_0 OR NOT coalesce(expected_utility__known, false))\nWITH candidate, score, {expected_utility: expected_utility} AS dimension_scores, {expected_utility: expected_utility__known} AS dimension_known, [] AS absent_sources\nORDER BY score DESC, dimension_scores.expected_utility DESC\nWITH candidate, head(collect({score: score, dimension_scores: dimension_scores, absent_sources: absent_sources, dimension_known: dimension_known})) AS best\nRETURN candidate, best.score AS score, best.dimension_scores AS dimension_scores, best.absent_sources AS absent_sources, best.dimension_known AS dimension_known\nORDER BY score DESC, candidate.action_id ASC\nLIMIT $top_n",
+      "parameters": {
+        "context_id": "ctx-1",
+        "account_id": "acc-1",
+        "top_n": 3,
+        "gate_available_value": true,
+        "gate_no_terms_required_value": false,
+        "gate_terms_confirmed_value": true,
+        "arb_hard_threshold_0": 0.0
+      },
+      "observed": [
+        {
+          "action_id": "call|acc-1|ctx-1|59ca3a1ba5ab2bdf",
+          "score": 0.6,
+          "dimension_scores": {
+            "expected_utility": 0.6
+          },
+          "dimension_known": {
+            "expected_utility": true
+          }
+        },
+        {
+          "action_id": "offer|acc-1|ctx-1|59ca3a1ba5ab2bdf",
+          "score": 0.6,
+          "dimension_scores": {
+            "expected_utility": 0.6
+          },
+          "dimension_known": {
+            "expected_utility": true
+          }
+        },
+        {
+          "action_id": "offer|acc-1|ctx-1|51829ee695973b75",
+          "score": 0.5575,
+          "dimension_scores": {
+            "expected_utility": 0.5575
+          },
+          "dimension_known": {
+            "expected_utility": true
+          }
+        }
+      ]
+    },
+    {
+      "label": "A19 reproduction record",
+      "record": {
+        "spec": {
+          "sha256": "f81e7b35cb6eb313cb35946e21cbf423243035a1d5549b3484156ad9f8cb31dd",
+          "domain": "action-proof",
+          "version": "0.2.0-proposed"
+        },
+        "fixture": {
+          "graph_sha256": "ceb441581e635f649a823521b7a12129d2176800615d9d0f7572df4384910eaf"
+        },
+        "query": "MATCH (candidate:Action)\nMATCH (candidate:Action)-[:FOR_CONTEXT]->(ctx:CommercialContext)\nWITH *\nWHERE (($context_id IS NOT NULL AND (EXISTS { MATCH (candidate)-[:FOR_CONTEXT]->(t:CommercialContext) WHERE t.context_id = $context_id }))) AND ((candidate.context_id IS NOT NULL AND $context_id IS NOT NULL AND (candidate.context_id = $context_id))) AND (($account_id IS NOT NULL AND (EXISTS { MATCH (candidate)-[:TARGETS]->(t:Account) WHERE t.account_id = $account_id }))) AND ((candidate.account_id IS NOT NULL AND $account_id IS NOT NULL AND (candidate.account_id = $account_id))) AND ((candidate.available IS NOT NULL AND (candidate.available = $gate_available_value))) AND (((candidate.requires_terms IS NOT NULL AND (candidate.requires_terms = $gate_no_terms_required_value))) OR ((candidate.terms_confirmed IS NOT NULL AND (candidate.terms_confirmed = $gate_terms_confirmed_value))))\nWITH candidate, CASE WHEN (CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN\n  CASE WHEN candidate.action_kind = 'abstain' THEN 0.5\n    WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0\n      AND ctx.value_at_stake >= 0.0\n      AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0\n    THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0\n    ELSE null END\n  ELSE null END) IS NULL THEN 0.0 WHEN isNaN((CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN\n  CASE WHEN candidate.action_kind = 'abstain' THEN 0.5\n    WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0\n      AND ctx.value_at_stake >= 0.0\n      AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0\n    THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0\n    ELSE null END\n  ELSE null END)) THEN 0.0 WHEN (CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN\n  CASE WHEN candidate.action_kind = 'abstain' THEN 0.5\n    WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0\n      AND ctx.value_at_stake >= 0.0\n      AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0\n    THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0\n    ELSE null END\n  ELSE null END) < 0.0 THEN 0.0 WHEN (CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN\n  CASE WHEN candidate.action_kind = 'abstain' THEN 0.5\n    WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0\n      AND ctx.value_at_stake >= 0.0\n      AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0\n    THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0\n    ELSE null END\n  ELSE null END) > 1.0 THEN 1.0 ELSE (CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN\n  CASE WHEN candidate.action_kind = 'abstain' THEN 0.5\n    WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0\n      AND ctx.value_at_stake >= 0.0\n      AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0\n    THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0\n    ELSE null END\n  ELSE null END) END AS expected_utility, ((CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN\n  CASE WHEN candidate.action_kind = 'abstain' THEN 0.5\n    WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0\n      AND ctx.value_at_stake >= 0.0\n      AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0\n    THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0\n    ELSE null END\n  ELSE null END) IS NOT NULL AND coalesce(NOT isNaN(toFloatOrNull((CASE WHEN ctx.context_id = $context_id AND candidate.context_id = ctx.context_id THEN\n  CASE WHEN candidate.action_kind = 'abstain' THEN 0.5\n    WHEN candidate.delta_probability >= -1.0 AND candidate.delta_probability <= 1.0\n      AND ctx.value_at_stake >= 0.0\n      AND candidate.cost >= 0.0 AND candidate.expected_downside >= 0.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) >= -1000.0\n      AND (candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) <= 1000.0\n    THEN ((candidate.delta_probability * ctx.value_at_stake - candidate.cost - candidate.expected_downside) + 1000.0) / 2000.0\n    ELSE null END\n  ELSE null END))), false)) AS expected_utility__known\nWITH candidate, expected_utility, expected_utility__known, CASE WHEN ((1.0 * expected_utility)) IS NULL THEN 0.0 WHEN isNaN(((1.0 * expected_utility))) THEN 0.0 WHEN ((1.0 * expected_utility)) < 0.0 THEN 0.0 WHEN ((1.0 * expected_utility)) > 1.0 THEN 1.0 ELSE ((1.0 * expected_utility)) END AS score\nWHERE NOT (expected_utility IS NULL OR isNaN(expected_utility) OR expected_utility < $arb_hard_threshold_0 OR NOT coalesce(expected_utility__known, false))\nWITH candidate, score, {expected_utility: expected_utility} AS dimension_scores, {expected_utility: expected_utility__known} AS dimension_known, [] AS absent_sources\nORDER BY score DESC, dimension_scores.expected_utility DESC\nWITH candidate, head(collect({score: score, dimension_scores: dimension_scores, absent_sources: absent_sources, dimension_known: dimension_known})) AS best\nRETURN candidate, best.score AS score, best.dimension_scores AS dimension_scores, best.absent_sources AS absent_sources, best.dimension_known AS dimension_known\nORDER BY score DESC, candidate.action_id ASC\nLIMIT $top_n",
+        "parameters": {
+          "context_id": "ctx-1",
+          "account_id": "acc-1",
+          "top_n": 3,
+          "gate_available_value": true,
+          "gate_no_terms_required_value": false,
+          "gate_terms_confirmed_value": true,
+          "arb_hard_threshold_0": 0.0
+        },
+        "database": "action-proof",
+        "flags": {
+          "match_request_contract_admission": true,
+          "match_consumer_contract_enabled": true,
+          "match_collapse_traversal_rows": true,
+          "absent_sources_compiler_resolution_enabled": true,
+          "score_normalize": false,
+          "null_score_ineligible_enabled": true,
+          "confidence_check_enabled": true,
+          "spec_declared_candidate_id": true
+        },
+        "weights": {
+          "declared": {
+            "w_utility": 1.0
+          },
+          "request": {}
+        },
+        "evaluated_at": "2026-12-03T15:20:05.082467+00:00",
+        "source_references": {
+          "engine/handlers.py": "54edba78b1491a7c33881a415a2c5724d7199da73ac4b421088aa90e06beec43",
+          "engine/gates/compiler.py": "75a30d70ac21e53c1b036c7e9bccee4ec1c1b48c5b68f123b7ab8cc304de9833",
+          "engine/scoring/assembler.py": "cdbf8fff4ab421c26c95d2aeb6bfb4965ab2692f86e28e7719a45d585cf86bb6",
+          "engine/traversal/assembler.py": "bbd3009fa8408994ca6a0adda0b9e26a1de8392906ba105b99ae9945387e2919",
+          "engine/models/payloads.py": "973544a7f154d7a009809def7d29544c700fb5e873bf44d4abb43b4c234361ca"
+        },
+        "result": {
+          "action_ids": [
+            "call|acc-1|ctx-1|59ca3a1ba5ab2bdf",
+            "offer|acc-1|ctx-1|59ca3a1ba5ab2bdf",
+            "offer|acc-1|ctx-1|51829ee695973b75"
+          ]
+        }
+      }
+    }
+  ]
+}
