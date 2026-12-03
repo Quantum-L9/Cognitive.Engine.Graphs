@@ -3,15 +3,8 @@
     "l9_schema": 1,
     "origin": "engine-specific",
     "engine": "graph",
-    "layer": [
-      "test"
-    ],
-    "tags": [
-      "test",
-      "golden",
-      "action-graph",
-      "ag-04r"
-    ],
+    "layer": ["test"],
+    "tags": ["test", "golden", "action-graph", "ag-04r"],
     "owner": "engine-team",
     "status": "active"
   },
