@@ -13,7 +13,8 @@
 #          PlasticOS packs. It exercises the same spec constructs: a sync-managed candidate node with a
 #          list<map> childsync keyed by edgeidentity, a taxonomy node, a
 #          traversal hard gate with edge predicates (nullbehavior fail), a
-#          threshold gate with nullbehavior pass, and one scoring dimension.
+#          threshold gate with nullbehavior pass, and two scoring dimensions
+#          (the second, region_fit, weighted 0.0 by default; r9, M2-L1).
 # purpose: P05 domain-neutrality witness. See TEST_ONLY.json for sha256.
 # provenance: every synced non-identity row field F is declared beside
 #          F_provenance: enum[observed|enriched]; each childsync item declares
@@ -89,6 +90,8 @@ queryschema:
   fields:
   - {name: kind_code, type: string, required: true}
   - {name: load, type: float}
+  # M2-L1 (r9): the request's region, read only by region_fit below.
+  - {name: region, type: string}
 traversal:
   steps: []
 gates:
@@ -119,6 +122,22 @@ scoring:
     weightkey: w_load
     defaultweight: 0.5
     matchdirections: [request_to_station]
+  # M2-L1 (r9): the governed, versioned rule output `region` as a score input
+  # (1.0 same region, 0.2 different, 0.5 either unknown). Default weight 0.0:
+  # a request that sends no w_region compiles exactly as before
+  # (zero_weight_dimension_excluded_enabled); the M2 first proof sends it.
+  - name: region_fit
+    source: candidateproperty
+    computation: communitymatch
+    candidateprop: region
+    queryprop: region
+    bias: 1.0
+    weightkey: w_region
+    defaultweight: 0.0
+    matchdirections: [request_to_station]
+# M2-L1 (r9): outcomes are recorded under this label (history witness).
+feedbackloop:
+  outcome_node_label: StationOutcome
 plugins:
   # The one registered rule (engine/inference_rule_registry.py) whose output
   # field (region) this tenant declares on both sides.
