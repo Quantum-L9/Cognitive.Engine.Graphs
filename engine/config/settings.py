@@ -588,6 +588,11 @@ class Settings(BaseSettings):
     match_gate_exclusion_diagnostics_enabled: bool = False
     # Most excluded candidates one match reports (bounded; ordered by candidate id).
     match_gate_exclusion_diagnostics_limit: int = Field(default=20, ge=1, le=1000)
+    # M2-L5A (M2-P04 gap 3): each ranked match row lists, in `null_passed_gates`,
+    # the gates with null behaviour PASS that it passed because a candidate
+    # property the gate tests is null. Off: no such key; which candidates pass,
+    # their scores and order never depend on it. FEATURE_GATES "Null-pass gate marker".
+    match_null_pass_gate_marker_enabled: bool = False
     # Sync ingress validation: every node-endpoint row is checked against the
     # tenant spec's declared types (SyncRowContract) before compliance logs the
     # request or any Cypher runs; any defect refuses the whole batch, listing

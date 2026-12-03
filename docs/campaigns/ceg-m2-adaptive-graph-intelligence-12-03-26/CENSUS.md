@@ -222,6 +222,11 @@ an independent source observation", is satisfiable today for the observation hal
 ## M2-P03 — duplicate or echoed evidence creates no duplicate effect or false corroboration
 
 **Status: partially realized.**
+**Status (M2-L4, #656 merged):** today's behaviour is pinned on a real Neo4j: exact
+duplicates, value echo, derived echo (gap 2, a characterization: it re-triggers evaluation and
+moves ranking) and unversioned replay (gap 3).
+Evidence: [lanes/M2-L4/EVIDENCE.md](lanes/M2-L4/EVIDENCE.md). Proposed follow-up: a provenance
+origin label (cross-owner contract).
 
 **CEG evidence.**
 - *One obligation per entity.* Unique (tenant, entity_type, entity_id) (T:84-89), created
@@ -292,6 +297,14 @@ does, which is the gap.
 ## M2-P04 — unknown, conflicting, known-zero and negative evidence stay distinguishable
 
 **Status: partially realized.**
+**Status (M2-L5A):**
+- Known zero vs absent is distinguishable on a real Neo4j with the knownness flag on (gap 1).
+- A null-passed gate is named in `null_passed_gates` behind `match_null_pass_gate_marker_enabled`,
+  default off (gap 3).
+- Conflict (gap 2) and health known zero (gap 4) are pinned as characterizations. The conflict
+  carrier stays an open cross-owner contract.
+
+Evidence: [lanes/M2-L5A/EVIDENCE.md](lanes/M2-L5A/EVIDENCE.md).
 
 **CEG evidence.**
 - *Known zero vs unknown.*
@@ -357,6 +370,11 @@ decision for the CTO, not a lane edit.
 ## M2-P05 — intake, retention, consumption, result persistence, graph application and reevaluation are distinguishable
 
 **Status: partially realized.**
+**Status (M2-L6, #657 merged):** with `graph_inference_stage_counters_enabled` (default off),
+obligation decisions and delivery dispositions are counted per tenant and reported by `health`.
+Consumption, retention and result persistence are reported as `not_observed_by_ceg`.
+Graph-application counts (`synced` / `stale`) are not implemented; that is an open CTO question.
+Evidence: [lanes/M2-L6/EVIDENCE.md](lanes/M2-L6/EVIDENCE.md).
 
 **CEG evidence.**
 - *Graph application.* Sync `synced_count` and `stale_count` (H:2233-2265); ack line

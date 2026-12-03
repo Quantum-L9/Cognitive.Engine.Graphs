@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 
 # Cypher boolean conjunction used to join WHERE fragments.
 AND_JOINER = " AND "
+# M2-L5A: a null-checked operand that is a plain property of the candidate node.
+_CANDIDATE_PROPERTY_REF = re.compile(r"candidate\.([A-Za-z_][A-Za-z0-9_]*)")
 
 # C-009: tokens read from the domain spec that are interpolated verbatim pass
 # through a literal allow-list (a lookup raises on anything else) or through
@@ -187,6 +189,10 @@ class GateCompiler:
         # RU-043: the direction compile_all_gates / compile_relaxed is compiling
         # (None for a direct compile()), checked against composite subgates.
         self._direction: str | None = None
+        # M2-L5A: per top-level gate whose null behaviour is PASS, the candidate properties its
+        # null wrap lets through, recorded while compile_all_gates compiles that gate.
+        self._null_pass_props: dict[str, tuple[str, ...]] = {}
+        self._recording_gate: str | None = None
 
     # ── W1-03: Gate validation (seL4-inspired) ──────────────
 
@@ -287,6 +293,17 @@ class GateCompiler:
         """
         return dict(self._query_params)
 
+    @property
+    def last_null_pass_candidate_props(self) -> dict[str, tuple[str, ...]]:
+        """M2-L5A: for each top-level gate of the last ``compile_all_gates`` whose null behaviour is
+        PASS, the candidate properties a null value of which lets the candidate through (gate order).
+
+        Read from the operands the null wrap itself uses, so it names exactly the properties the
+        compiled ``x IS NULL OR …`` covers. A null request parameter is not a candidate property
+        and is never listed. Composite subgates are not listed apart from their composite.
+        """
+        return dict(self._null_pass_props)
+
     def compile(self, gate: GateSpec) -> str:
         """
         Compile a single GateSpec into a Cypher WHERE fragment.
@@ -319,6 +336,7 @@ class GateCompiler:
         """
         self._query_params = {}
         self._bound_by = {}
+        self._null_pass_props = {}
         fragments: list[str] = []
         composed = self._composed_subgates(match_direction)
 
@@ -335,7 +353,11 @@ class GateCompiler:
                 logger.debug(f"Gate {gate.name} exempted for role={role}")
                 continue
 
-            fragment = self._compile_for(gate, match_direction)
+            self._recording_gate = gate.name
+            try:
+                fragment = self._compile_for(gate, match_direction)
+            finally:
+                self._recording_gate = None
             if fragment:
                 fragments.append(f"({fragment})")
 
@@ -969,6 +991,8 @@ class GateCompiler:
 
         operands = getattr(predicate, "operands", None)
         if operands is not None and _operands_from_predicate():
+            # Guarded operands already pass on NULL inside the predicate; unguarded ones get the wrap.
+            self._record_null_pass(gate, null_behavior, [op.ref for op in operands])
             return NullHandler.wrap_operands(
                 null_behavior=null_behavior,
                 gate_cypher=str(predicate),
@@ -983,6 +1007,7 @@ class GateCompiler:
             candidate_prop = f"candidate.{sanitize_label(gate.candidateprop)}"
 
         named = self._named_param(gate)
+        self._record_null_pass(gate, null_behavior, [candidate_prop] if candidate_prop else [])
 
         return NullHandler.wrap_gate_with_null_logic(
             gate_type=gate.type,
@@ -991,3 +1016,22 @@ class GateCompiler:
             candidate_prop=candidate_prop,
             query_param=f"${_param_name(named)}" if named else None,
         )
+
+    def _record_null_pass(self, gate: GateSpec, null_behavior: NullBehavior, refs: list[str]) -> None:
+        """M2-L5A: remember the candidate properties a PASS wrap lets through when NULL.
+
+        Recorded under the top-level gate being compiled. A subgate compiles only through
+        its composite (RU-043), so a PASS subgate's properties are recorded under the
+        enclosing top-level composite, merged with those of its other PASS subgates.
+        """
+        recording = self._recording_gate
+        if recording is None or null_behavior != NullBehavior.PASS:
+            return
+        if gate.name != recording and not (self._composite_stack and self._composite_stack[0] == recording):
+            return
+        props = tuple(
+            dict.fromkeys(m.group(1) for ref in refs if (m := _CANDIDATE_PROPERTY_REF.fullmatch(str(ref))) is not None)
+        )
+        if props:
+            merged = self._null_pass_props.get(recording, ())
+            self._null_pass_props[recording] = tuple(dict.fromkeys((*merged, *props)))
