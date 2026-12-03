@@ -27,6 +27,7 @@ import logging
 import os
 import threading
 import time
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -36,6 +37,31 @@ if TYPE_CHECKING:
     from engine.graph.driver import GraphDriver
 
 logger = logging.getLogger(__name__)
+
+# M2-L6 (graph_inference_stage_counters_enabled): the fixed key set counted per tenant. Decisions are
+# graph_inference_trigger's DECISION_* values; dispositions are gate_egress.classify_intake_ack's statuses
+# ("pending" is a send failure or a zero intake, left pending). Nothing outside these keys is stored.
+INFERENCE_STAGE_KEYS: dict[str, tuple[str, ...]] = {
+    "decisions": (
+        "unchanged",
+        "no_findings",
+        "same_findings",
+        "emit",
+        "entity_not_found_for_tenant",
+        "superseded_by_concurrent_evaluation",
+        "obligation_constraint_missing",
+    ),
+    "dispositions": ("accepted", "partial", "unconfirmed", "blocked", "skipped", "pending"),
+}
+# Tenants counted when no allowlist bounds them; activity of further tenants is not counted (overflow).
+MAX_STAGE_COUNTER_TENANTS = 256
+# What the counters do not and cannot say: stages EIE observes, never inferred by CEG.
+INFERENCE_STAGE_BOUNDARY: dict[str, str] = {
+    "accepted": "eie_intake_acknowledgement_only",
+    "consumption": "not_observed_by_ceg",
+    "retention": "not_observed_by_ceg",
+    "result_persistence": "not_observed_by_ceg",
+}
 
 
 class EngineState:
@@ -62,6 +88,9 @@ class EngineState:
         # graph_inference_trigger: running deliveries (bounded); constraint-confirmed dbs.
         self._inference_deliveries: set[asyncio.Task[Any]] = set()
         self._inference_constraint_databases: set[str] = set()
+        # M2-L6: per-tenant stage counters (fixed keys, bounded tenants) and the uncounted overflow.
+        self._inference_stage_counts: dict[str, dict[str, dict[str, int]]] = {}
+        self._inference_stage_overflow: int = 0
 
     # ------------------------------------------------------------------
     # Properties (read-only after initialization)
@@ -215,7 +244,56 @@ class EngineState:
         self._db_pool = None
         self._inference_deliveries = set()
         self._inference_constraint_databases = set()
+        self._inference_stage_counts = {}
+        self._inference_stage_overflow = 0
         self._lock = asyncio.Lock()
+
+    # ------------------------------------------------------------------
+    # M2-L6: graph-read inference stage counters (graph_inference_stage_counters_enabled)
+    # ------------------------------------------------------------------
+
+    def count_inference_stages(self, tenant: str, group: str, counts: Mapping[str, int]) -> None:
+        """Add ``counts`` to ``tenant``'s ``group`` counters. Keys outside the fixed set are not stored.
+
+        A tenant outside the allowlist is not counted. Without an allowlist at most
+        ``MAX_STAGE_COUNTER_TENANTS`` tenants are; activity of further tenants only
+        increments the overflow count.
+        """
+        keys = INFERENCE_STAGE_KEYS.get(group)
+        if keys is None:
+            return
+        tenant_counts = self._inference_stage_counts.get(tenant)
+        if tenant_counts is None:
+            if self._tenant_allowlist is not None:
+                if tenant not in self._tenant_allowlist:
+                    return
+            elif len(self._inference_stage_counts) >= MAX_STAGE_COUNTER_TENANTS:
+                self._inference_stage_overflow += 1
+                return
+            tenant_counts = {name: dict.fromkeys(names, 0) for name, names in INFERENCE_STAGE_KEYS.items()}
+            self._inference_stage_counts[tenant] = tenant_counts
+        bucket = tenant_counts[group]
+        for key, value in counts.items():
+            if key in bucket and value > 0:
+                bucket[key] += value
+
+    def inference_stage_snapshot(self, tenant: str) -> dict[str, Any]:
+        """``tenant``'s counters (zeros when none were recorded) and what CEG cannot observe."""
+        counted = self._inference_stage_counts.get(tenant)
+        return {
+            "tenant": tenant,
+            "tracked": counted is not None,
+            **{
+                group: dict(counted[group]) if counted is not None else dict.fromkeys(names, 0)
+                for group, names in INFERENCE_STAGE_KEYS.items()
+            },
+            "boundary": dict(INFERENCE_STAGE_BOUNDARY),
+        }
+
+    @property
+    def inference_stage_overflow(self) -> int:
+        """Stage events not counted because the tenant cap was reached (process-wide, never per tenant)."""
+        return self._inference_stage_overflow
 
     def health_check(self) -> dict[str, Any]:
         """Return a health snapshot for monitoring."""

@@ -1323,6 +1323,13 @@ class Settings(BaseSettings):
     # (D33, D38); set it the same on every delivering process. Off: today's
     # statements byte for byte. FEATURE_GATES §13.
     graph_inference_delivery_ordering_enabled: bool = True
+    # M2-L6 (M2-P05): count, per tenant and in process, each obligation decision
+    # and each delivery disposition of the graph-read trigger, and report them
+    # under `graph_inference_stages` in the `health` action. Bounded (fixed keys;
+    # allowlisted tenants or MAX_STAGE_COUNTER_TENANTS). Off: nothing is counted
+    # and the health response is byte-identical. FEATURE_GATES "Graph inference
+    # stage counters".
+    graph_inference_stage_counters_enabled: bool = False
 
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> "Settings":

@@ -767,6 +767,15 @@ def _reconcile_written(report: TriggerReport, rows: list[dict[str, Any]], writte
     return report
 
 
+def _count_stages(tenant: str, group: str, counts: Mapping[str, int]) -> None:
+    """M2-L6: add to the tenant's in-process stage counters; nothing at all while the flag is off."""
+    if not settings.graph_inference_stage_counters_enabled:
+        return
+    from engine.state import get_state
+
+    get_state().count_inference_stages(tenant, group, counts)
+
+
 async def evaluate_and_record(
     driver: Any,
     domain_spec: Any,
@@ -789,6 +798,7 @@ async def evaluate_and_record(
     if not await obligation_constraint_present(driver, domain_spec):
         logger.warning("graph inference: obligation constraint missing; run admin init_schema")
         report.decisions[DECISION_NO_CONSTRAINT] = len(unique_ids)
+        _count_stages(tenant, "decisions", report.decisions)
         return report
 
     entities = await read_entities(
@@ -824,7 +834,9 @@ async def evaluate_and_record(
             report.pending.append(pending)
         rows.append(row)
     written = await record_evaluations(driver, domain_spec, tenant=tenant, label=label, rows=rows)
-    return _reconcile_written(report, rows, written)
+    reconciled = _reconcile_written(report, rows, written)
+    _count_stages(tenant, "decisions", reconciled.decisions)
+    return reconciled
 
 
 async def deliver(
@@ -892,6 +904,7 @@ async def deliver(
         idempotency_key=wire_key or pending.pending_key,
     )
     status, detail = classify_intake_ack(dispatch)
+    _count_stages(tenant, "dispositions", {status: 1})
     # D31: anything but "not configured" / "skipped" may have left CEG, so it is recorded as sent.
     sent = settings.graph_inference_content_key_enabled and status not in (STATUS_BLOCKED, "skipped")
     try:
