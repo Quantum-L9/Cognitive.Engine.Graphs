@@ -189,6 +189,29 @@ independently of the code default.
 | Legacy Chassis Auth | `LEGACY_CHASSIS_AUTH_ENABLED` (`legacy_chassis_auth_enabled`) | `True` | unset | active (hardening, dev/test-only legacy chassis); with `L9_API_KEY` set, `chassis_app.create_app` registers `BearerAuthMiddleware` (`/v1/health` public) and POST `/v1/execute` returns 403 for a tenant outside the token's `allowed_tenants` while `TENANT_AUTH_ENABLED`; the factory also refuses to build outside dev/local/test while `REQUIRE_SDK_CHASSIS_IN_PROD` (RU-082 / CEG-COR-039); off restores the unauthenticated factory — see §11 |
 | Legacy Chassis Status Mapping | `LEGACY_CHASSIS_STATUS_MAPPING_ENABLED` (`legacy_chassis_status_mapping_enabled`) | `True` | unset | active (correctness, dev/test-only legacy chassis); `chassis.actions.execute_action` attaches an HTTP status hint that POST `/v1/execute` honours: circuit open → 503 + `Retry-After`, `ChassisError` (e.g. `FeatureNotEnabled`) → its `status_code`, engine `ValidationError` → 422, other `EngineError` → 500 with its message, anything else → 500 `Internal server error` (the exception text stays in logs and the persisted response packet) (RU-083 / CEG-COR-087 / CEG-COR-088); off restores 200 for circuit open and the keyword mapping with the raw exception text — see §11 |
 
+### Null-pass gate marker (M2-L5A, `MATCH_NULL_PASS_GATE_MARKER_ENABLED`, default off)
+
+`match_null_pass_gate_marker_enabled` is `False` by default. A gate with null behaviour PASS lets a
+candidate through when a value it tests is null; the compiled clause is
+`(candidate.x IS NULL OR …)`. With the flag off, nothing tells the caller which gates passed
+that way.
+
+With the flag on, every ranked match row carries `null_passed_gates`. It lists, in gate order,
+each top-level PASS gate for which a candidate property the gate tests is absent or null on that
+candidate:
+- The properties come from `GateCompiler.last_null_pass_candidate_props`. That is the compiler's
+  record of the exact operands its null wrap covers, taken from the predicate's own operand list
+  (RU-042) or from the gate's `candidateprop`.
+- A null **request** parameter is not listed; it is the caller's own input.
+- Composite subgates are not listed apart from their composite.
+- Traversal and other FAIL gates never pass on a null and are never listed.
+- Rows appended by the gate-exclusion diagnostic are not marked.
+
+The flag only adds the key. Which candidates pass, their scores and their order are unchanged,
+and with the flag off the response has no such key. Witnesses:
+`tests/integration/m2_knownness/test_knownness_real_graph.py` and
+`tests/unit/test_m2_p04_knownness.py`.
+
 ---
 
 ## 1. KGE — CompoundE3D Embeddings

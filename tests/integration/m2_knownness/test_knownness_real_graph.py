@@ -13,12 +13,13 @@ M2-L5A (CEG-M2-ADAPTIVE-GRAPH-INTELLIGENCE, census row M2-P04): unknown, known-z
 conflicting and null-passed evidence as the consumer sees them in the match row.
 
 Testcontainers Neo4j; ``handle_sync`` / ``handle_match`` on the TEST_ONLY
-``synthneutral`` pack as committed. Three stations, each handling kind ``K1``:
+``synthneutral`` pack as committed. Four stations, each handling kind ``K1``:
 
 * ``st-zero``      observed ``max_load = 0`` (a known zero);
 * ``st-absent``    no ``max_load`` at all (unknown);
 * ``st-conflict``  observed ``max_load = 300``, then contradicted by an enriched 800
-  (precedence keeps the observed value).
+  (precedence keeps the observed value);
+* ``st-plain``     observed ``max_load = 300``, never contradicted (the uncontested twin).
 
 The request is ``kind_code K1``, ``load 0``. ``load_threshold`` (``max_load >= $load``,
 ``nullbehavior: pass``) therefore lets ``st-absent`` through only because its own
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
@@ -51,8 +53,10 @@ from tests.integration.m2_first_proof.test_first_proof_real_graph import (
 pytestmark = pytest.mark.integration
 
 PACKS = Path(__file__).resolve().parents[2] / "fixtures" / "test_only_packs"
-ZERO, ABSENT, CONFLICT = "st-zero", "st-absent", "st-conflict"
+ZERO, ABSENT, CONFLICT, PLAIN = "st-zero", "st-absent", "st-conflict", "st-plain"
 REQUEST = {"query": {"kind_code": "K1", "load": 0.0}, "match_direction": DIRECTION, "top_n": 10}
+# Independent oracle: w_load 0.5 (the pack default) * log(1 + 300) / log(1 + 1000).
+LOAD_300 = 0.5 * math.log(301) / math.log(1001)
 
 
 @pytest.fixture
@@ -73,7 +77,7 @@ def flags(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest_asyncio.fixture
 async def stations(graph_driver: Any, flags: None) -> AsyncGenerator[None, None]:
-    """The three stations, synced through the two writers; the database wiped before and after."""
+    """The four stations, synced through the two writers; the database wiped before and after."""
     from engine.config.loader import DomainPackLoader
     from engine.handlers import handle_sync, init_dependencies
     from engine.state import get_state
@@ -95,6 +99,7 @@ async def stations(graph_driver: Any, flags: None) -> AsyncGenerator[None, None]
         observed(ZERO, 1, title="Zero", max_load=0.0),
         observed(ABSENT, 1, title="Absent"),
         observed(CONFLICT, 1, title="Conflict", max_load=300.0),
+        observed(PLAIN, 1, title="Plain", max_load=300.0),
     )
     await sync(EIE_NODE, enriched(CONFLICT, 2, max_load=800.0))  # contradicts the observed 300
     yield
@@ -126,9 +131,9 @@ async def test_p04_conflicting_and_known_zero_inputs_are_distinguishable_in_the_
     nothing, and is listed in ``missing_evidence``.
 
     Conflicting (``st-conflict``), census gap P04-(2): there is no conflict carrier in sync or match
-    today. The row is indistinguishable from an uncontested known value: the observed 300 that
-    precedence kept is scored, nothing marks the contradicting enriched 800, and the row has
-    exactly the keys of the known-zero row. Under the fix (a cross-owner conflict carrier) the
+    today. The row is indistinguishable from its uncontested twin ``st-plain`` (observed 300,
+    never contradicted): the observed 300 that precedence kept is scored, nothing marks the
+    contradicting enriched 800, and every field except the candidate itself is equal. Under the fix (a cross-owner conflict carrier) the
     assertion would be: the row marks ``load_headroom`` as conflicting (for example in a
     ``conflicting_evidence`` list) and does not present its contribution as uncontested support.
     """
@@ -155,7 +160,12 @@ async def test_p04_conflicting_and_known_zero_inputs_are_distinguishable_in_the_
     assert conflict["dimension_known"]["load_headroom"] is True, conflict
     assert conflict["missing_evidence"] == [], conflict
     assert [c["feature_id"] for c in conflict["feature_contributions"]] == ["load_headroom"]
-    assert set(conflict) == set(zero), (sorted(conflict), sorted(zero))  # no conflict field exists
+    plain = rows[PLAIN]
+    # Identity and position aside (the twins tie; rank follows id order), every field is equal.
+    without_candidate = [{k: v for k, v in row.items() if k not in {"candidate", "rank"}} for row in (conflict, plain)]
+    assert json.dumps(without_candidate[0], sort_keys=True, default=str) == json.dumps(
+        without_candidate[1], sort_keys=True, default=str
+    )  # no field tells the contested value from the uncontested one
     assert not any("conflict" in key for key in conflict), sorted(conflict)
 
 
@@ -168,6 +178,7 @@ async def test_p04_a_null_passed_gate_is_named_in_the_row_with_the_marker_on(mon
     assert rows[ABSENT]["null_passed_gates"] == ["load_threshold"], rows[ABSENT]
     assert rows[ZERO]["null_passed_gates"] == [], rows[ZERO]  # 0 >= 0: passed on a known value
     assert rows[CONFLICT]["null_passed_gates"] == [], rows[CONFLICT]
+    assert rows[PLAIN]["null_passed_gates"] == [], rows[PLAIN]
 
 
 @pytest.mark.asyncio
@@ -182,7 +193,7 @@ async def test_p04_the_marker_changes_no_candidate_score_or_order(monkeypatch: p
     assert (
         _ranking(on)
         == _ranking(off)
-        == [(CONFLICT, pytest.approx(off["candidates"][0]["score"])), (ABSENT, 0.0), (ZERO, 0.0)]
+        == [(CONFLICT, pytest.approx(LOAD_300)), (PLAIN, pytest.approx(LOAD_300)), (ABSENT, 0.0), (ZERO, 0.0)]
     )
     stripped = [{k: v for k, v in row.items() if k != "null_passed_gates"} for row in on["candidates"]]
     assert json.dumps(stripped, sort_keys=True, default=str) == json.dumps(

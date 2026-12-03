@@ -1015,6 +1015,23 @@ def _reconcile_weighted_contributions(
         item["contribution"] = float(item["contribution"]) * factor
 
 
+def _attach_null_passed_gates(candidates: list[Any], props_by_gate: dict[str, tuple[str, ...]]) -> None:
+    """M2-L5A (``match_null_pass_gate_marker_enabled``): name, on each ranked row, the PASS gates it passed on a null.
+
+    ``props_by_gate`` is the compiler's record of the candidate properties each such gate's null wrap
+    lets through; a gate is listed (in gate order) when one of them is absent or null on the returned
+    candidate. Only adds the key: which rows pass, their scores and order are untouched.
+    """
+    for row in candidates:
+        if not isinstance(row, dict):
+            continue
+        node = row.get("candidate")
+        props = node if isinstance(node, dict) else {}
+        row["null_passed_gates"] = [
+            gate for gate, names in props_by_gate.items() if any(props.get(name) is None for name in names)
+        ]
+
+
 def _attach_match_consumer_fields(
     candidates: list[Any],
     *,
@@ -1813,6 +1830,8 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             candidate_label=candidate_labels[0],
             effective_weights=scoring_assembler.last_effective_weights,
         )
+    if candidates_out and _w2_settings.match_null_pass_gate_marker_enabled:
+        _attach_null_passed_gates(candidates_out, gate_compiler.last_null_pass_candidate_props)
 
     ranked_count = len(candidates_out)
     if _w2_settings.match_gate_exclusion_diagnostics_enabled:
