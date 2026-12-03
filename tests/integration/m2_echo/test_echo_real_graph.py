@@ -103,6 +103,16 @@ async def obligations(graph_driver: Any) -> list[dict[str, Any]]:
     return [dict(r["o"]) for r in rows]
 
 
+async def reevaluation(graph_driver: Any) -> Any:
+    """The trigger's own evaluation of the stored node (``evaluate_entity``, the function the sync ran)."""
+    from engine.config.loader import DomainPackLoader
+
+    spec = DomainPackLoader(config_path=str(PACKS)).load_domain(TENANT)
+    return trigger.evaluate_entity(
+        tenant=TENANT, domain_spec=spec, entity_id=LIGHT, props=await station(graph_driver, LIGHT), rules=[GEO]
+    )
+
+
 async def light_obligation(graph_driver: Any) -> dict[str, Any]:
     [only] = [o for o in await obligations(graph_driver) if o["entity_id"] == LIGHT]
     return only
@@ -220,6 +230,11 @@ async def test_p03_value_echo_of_a_ceg_finding_sends_nothing_more(
     after = await light_obligation(graph_driver)
     assert after["evidence_revision"] != accepted["evidence_revision"], after
     assert (after["decision"], after["status"]) == ("no_findings", "no_findings"), after
+    # The rule fired again on the echoed node; its finding was skipped because the graph already holds it.
+    evaluation = await reevaluation(graph_driver)
+    assert evaluation.evidence_revision == after["evidence_revision"], evaluation  # the evaluation the sync recorded
+    assert evaluation.findings == [], evaluation
+    assert evaluation.skipped == [{"rule": GEO, "reason": "already_in_graph"}], evaluation
     assert _accepted(after) == _accepted(accepted)
     assert after["last_sent_key"] == accepted["last_sent_key"], after
     assert len(await obligations(graph_driver)) == 2
@@ -263,6 +278,11 @@ async def test_p03_eie_writeback_derived_from_a_ceg_finding_does_not_retrigger_a
     after = await light_obligation(graph_driver)
     assert after["evidence_revision"] != accepted["evidence_revision"], after  # re-evaluated
     assert (after["decision"], after["status"]) == ("no_findings", "no_findings"), after
+    # The rule fired again on the echoed node; its finding was skipped because the graph already holds it.
+    evaluation = await reevaluation(graph_driver)
+    assert evaluation.evidence_revision == after["evidence_revision"], evaluation  # the evaluation the sync recorded
+    assert evaluation.findings == [], evaluation
+    assert evaluation.skipped == [{"rule": GEO, "reason": "already_in_graph"}], evaluation
     assert _accepted(after) == _accepted(accepted)
     assert len([o for o in await obligations(graph_driver) if o["entity_id"] == LIGHT]) == 1
     assert len(flags.sent) == 1
