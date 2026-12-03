@@ -243,23 +243,33 @@ jobs:
                       )
               applies.sort(key=lambda r: int(r["id"]))
               if not applies:
-                  return False, "NO_APPLY", [*lines, f"No `deep apply {slot} {CONTRACT}` run on {default_branch} exists for today's slot."]
-              admitted, refused, pending = [], [], []
+                  return False, "NO_APPLY", [*lines, f"No 'deep apply {slot} {CONTRACT}' run on {default_branch} exists for today's slot."]
+              admitted, refused, ended, pending = [], [], [], []
               for run in applies:
                   info = jobs.get(run["id"], {})
                   if info.get("admit") == "success":
                       admitted.append(run)
-                  elif info.get("admit_status") != "completed":
-                      pending.append(run)
-                  else:
+                  elif info.get("admit_status") == "completed":
                       refused.append(run)
+                  elif run.get("status") == "completed":
+                      # Over without an admit result: cancelled while queued, or a startup_failure.
+                      ended.append(run)
+                  else:
+                      pending.append(run)
               for run in refused:
                   reason = jobs.get(run["id"], {}).get("refusal") or "admission failed (reason not found in log)"
                   kind = "duplicate apply" if "duplicate apply" in reason else "admission"
                   lines.append(f"Run {run['id']}: REFUSED ({kind}) - {reason}. A refusal is not a test failure.")
+              for run in ended:
+                  lines.append(
+                      f"Run {run['id']}: ended {run.get('conclusion')!r} before admission ran (no admit result); "
+                      "no deep plan ran."
+                  )
               if not admitted:
                   if pending:
                       return False, "ADMISSION_PENDING", [*lines, f"Run {pending[-1]['id']}: admission has not finished."]
+                  if ended and not refused:
+                      return False, "NOT_ADMITTED", [*lines, "No apply run for this slot reached admission; no deep plan ran."]
                   return False, "REFUSED_ADMISSION", [*lines, "No apply run for this slot was admitted; no deep plan ran."]
               run = admitted[-1]
               info = jobs.get(run["id"], {})
