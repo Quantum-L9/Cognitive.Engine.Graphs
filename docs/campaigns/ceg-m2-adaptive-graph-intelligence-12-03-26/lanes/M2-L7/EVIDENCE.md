@@ -19,7 +19,7 @@ Spec: [SPEC.md](SPEC.md). Census row: [CENSUS.md, M2-P06](../../CENSUS.md).
 | Base | `origin/main` @ `e1504b9` (contains M2-L6 `13eb75c` and M2-L5A #658) |
 | Pack | `tests/fixtures/test_only_packs/synthneutral/spec.yaml` as committed, unchanged (rule `infer_geography_from_postal_code`) |
 | Neo4j / driver | `neo4j:5.18-enterprise` (testcontainers, disposable); `neo4j` driver 5.28.8; Python 3.12.13 |
-| Tests | **I** = `tests/integration/m2_recovery/test_recovery_real_graph.py` (9); **U** = `tests/unit/test_m2_p06_recovery.py` (6) |
+| Tests | **I** = `tests/integration/m2_recovery/test_recovery_real_graph.py` (11); **U** = `tests/unit/test_m2_p06_recovery.py` (6) |
 | Tests first | L7-1, L7-2 and L7-3, with this spec, were committed at `1066fbd`, before any engine change. Run on that tree, L7-1 failed ("no delivery after the restart") and so did L7-3 ("the lost evaluation was not recovered"). L7-2 passed: it characterizes main. |
 
 ## Recovery promise (the CTO's, implemented as stated)
@@ -47,7 +47,10 @@ With `graph_inference_obligation_recovery_enabled` on (default **off**):
     - An entity with no obligation, or with stored revisions that differ from the current
       ones, is recorded and emitted as a sync would.
     - An entity already evaluated decides `unchanged` and writes nothing.
-  - The page cursor lives in the task and wraps at the end of the ids.
+  - The page cursor lives in the task and wraps at the end of the ids. Each page is also
+    cut at `MAX_TRIGGER_ENTITIES`, the most one `evaluate_and_record` call takes.
+- **Rotation.** The obligation sweep pages on from the previous pass, by `(evaluated_at,
+  entity_type, entity_id)`, and wraps. Obligations that keep failing cannot starve newer ones.
 - **Shutdown.** `GraphLifecycle.shutdown()` cancels and awaits the task, and
   `EngineState.shutdown()`/`reset()` cancel it too. An interrupted send stays not-accepted in
   the graph. `drain_inflight` is unchanged.
@@ -80,6 +83,7 @@ With `graph_inference_obligation_recovery_enabled` on (default **off**):
 | flag off (L7-4) | I `test_p06_flag_off_boot_creates_no_recovery_task_and_delivers_nothing`; U `test_with_the_flag_off_no_recovery_task_is_created` | No task. A pending obligation is untouched and nothing is sent. |
 | concurrency (L7-5) | I `test_p06_two_concurrent_sweeps_deliver_one_emission_once` | Two spawned processes, each with its own driver and `EngineState`, sweep the same pending obligation at once. One send, one arrival, `accepted`. It reuses the multiprocess delivery-order harness by import (`_append`, `_wait_for`, `_events`). **Mutation check:** with ordering turned off in both workers, the same test records two sends, so it detects a sweep that goes around the claim. |
 | bounds (L7-6) | U `test_the_recovery_bounds_are_validated[interval]`, `[batch]`; I `test_p06_a_pass_retries_at_most_the_batch_size_oldest_first`; I `test_p06_the_reconciler_is_bounded_by_the_batch_size_and_pages_on` | Out-of-range values are refused. Batch 2 over three pending obligations sends the two oldest, then the third on the next pass. The reconciler does 2, then 1, then wraps with nothing to send. |
+| review on #659 | I `test_p06_obligations_that_keep_failing_do_not_starve_newer_ones`; I `test_p06_a_reconciler_page_beyond_the_trigger_cap_is_evaluated_in_chunks` | Both were written first (`571ec7e`) and failed on the then head. The sweep now pages on by `(evaluated_at ms, entity_type, entity_id)` and wraps, so a failing oldest batch no longer blocks newer obligations. A reconciler page is cut at `MAX_TRIGGER_ENTITIES`, so a batch above 500 skips no id. |
 | tenant isolation (L7-6) | I `test_p06_a_sweep_never_reads_or_delivers_another_tenants_obligations`; U `test_a_pass_skips_a_tenant_outside_the_allowlist_and_an_inactive_domain` | Another tenant's pending obligation (the oldest in the database) and its station are neither sent nor evaluated. Only the own tenant's key is sent. |
 | unreachable Neo4j (L7-6) | I `test_p06_startup_is_not_blocked_when_neo4j_is_unreachable` | Startup returns with the task alive, its failed pass logged. Shutdown cancels the task. |
 | shutdown / reset | U `test_reset_cancels_the_recovery_task` | `EngineState.reset()` cancels it. |

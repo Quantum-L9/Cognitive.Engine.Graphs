@@ -1269,11 +1269,15 @@ graph-read trigger is active (tenant = domain id, within `TENANT_ALLOWLIST` when
   - With `graph_inference_delivery_ordering_enabled` (the default) every send goes through
     the delivery claim. Two processes sweeping at once send one emission once.
   - A refused claim is left for its holder and the next pass.
+  - The sweep pages on from the previous pass and wraps at the end. A delivery attempt does
+    not move `evaluated_at`, so obligations that keep failing cannot starve newer ones.
 - **Reconciler.** Re-evaluates at most `batch_size` committed entities per pass through
   `evaluate_and_record`, and delivers what it emits.
   - The entities are paged in id order over each sync endpoint's id property. That is an
     ordered index scan of the endpoint's uniqueness constraint, cut at the batch size
     (`read_entity_ids_page`). The cursor lives in the task and wraps at the end.
+  - Each page is also cut at `MAX_TRIGGER_ENTITIES` (500), the most one
+    `evaluate_and_record` call takes, so no id the cursor passes is skipped.
   - An entity whose evaluation was lost after its source commit has no obligation, or stale
     stored revisions. It is decided and recorded exactly as a sync would do it.
   - An entity already evaluated decides `unchanged` and writes nothing. With the M2-L6

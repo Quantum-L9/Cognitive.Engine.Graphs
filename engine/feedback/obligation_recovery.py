@@ -47,6 +47,9 @@ from engine.feedback import graph_inference_trigger as trigger
 
 logger = logging.getLogger(__name__)
 
+# The obligation sweep's cursor key in the task's cursor map (beside one per (tenant, label, id property)).
+OBLIGATION_SWEEP_CURSOR = ":obligations"
+
 
 @dataclass
 class RecoveryPass:
@@ -75,9 +78,26 @@ def _endpoints(domain_spec: Any) -> list[tuple[str, str]]:
     return [(str(e.targetnode), str(e.idproperty)) for e in sync.endpoints if e.targetnode and e.idproperty]
 
 
-async def sweep_obligations(driver: Any, domain_spec: Any, *, tenant: str, limit: int, report: RecoveryPass) -> None:
-    """Re-deliver the tenant's oldest not-accepted obligations through ``retry_pending``."""
-    for label, entity_id in await trigger.read_recoverable_obligations(driver, domain_spec, tenant=tenant, limit=limit):
+async def sweep_obligations(
+    driver: Any,
+    domain_spec: Any,
+    *,
+    tenant: str,
+    limit: int,
+    cursors: dict[tuple[str, str, str], Any],
+    report: RecoveryPass,
+) -> None:
+    """Re-deliver the tenant's next ``limit`` not-accepted obligations, oldest first, through ``retry_pending``.
+
+    Pages on from the previous pass (a delivery attempt does not move ``evaluated_at``, so obligations that keep
+    failing would otherwise be reread first on every pass and starve newer ones); wraps at the end.
+    """
+    cursor_key = (tenant, OBLIGATION_SWEEP_CURSOR, "")
+    page = await trigger.read_recoverable_obligations(
+        driver, domain_spec, tenant=tenant, limit=limit, after=cursors.get(cursor_key)
+    )
+    cursors[cursor_key] = page[-1] if len(page) == limit else None
+    for _at, label, entity_id in page:
         result = await trigger.retry_pending(
             driver, domain_spec, tenant=tenant, label=label, entity_id=entity_id, watch_deferred=False
         )
@@ -94,36 +114,56 @@ async def reconcile_evaluations(
     cursors: dict[tuple[str, str, str], Any],
     report: RecoveryPass,
 ) -> None:
-    """Re-evaluate the next ``limit`` entities across the domain's sync endpoints; deliver what emits."""
+    """Re-evaluate the next ``limit`` entities across the domain's sync endpoints; deliver what emits.
+
+    Pages are cut at ``MAX_TRIGGER_ENTITIES`` too, the most ``evaluate_and_record`` takes in one call, so no
+    id the cursor passes is left unevaluated.
+    """
     budget = limit
     for label, id_property in _endpoints(domain_spec):
-        if budget <= 0:
-            return
         cursor_key = (tenant, label, id_property)
-        ids = await trigger.read_entity_ids_page(
-            driver,
-            domain_spec,
-            tenant=tenant,
-            label=label,
-            id_property=id_property,
-            after=cursors.get(cursor_key),
-            limit=budget,
-        )
-        # Wrap to the start once the end of the ids is reached.
-        cursors[cursor_key] = ids[-1] if len(ids) == budget else None
-        if not ids:
-            continue
-        budget -= len(ids)
-        evaluation = await trigger.evaluate_and_record(
-            driver, domain_spec, tenant=tenant, label=label, id_property=id_property, ids=[str(i) for i in ids]
-        )
-        report.evaluated += evaluation.evaluated
-        for pending in evaluation.pending:
-            result = await trigger.deliver(
-                driver, domain_spec, tenant=tenant, label=label, pending=pending, watch_deferred=False
+        while budget > 0:
+            size = min(budget, trigger.MAX_TRIGGER_ENTITIES)
+            ids = await trigger.read_entity_ids_page(
+                driver,
+                domain_spec,
+                tenant=tenant,
+                label=label,
+                id_property=id_property,
+                after=cursors.get(cursor_key),
+                limit=size,
             )
-            report.emitted += 1
-            report.count(result)
+            # Wrap to the start once the end of the ids is reached.
+            cursors[cursor_key] = ids[-1] if len(ids) == size else None
+            budget -= len(ids)
+            if ids:
+                await _evaluate_and_deliver(
+                    driver, domain_spec, tenant=tenant, label=label, id_property=id_property, ids=ids, report=report
+                )
+            if len(ids) < size:
+                break  # this endpoint's ids are exhausted for this pass
+
+
+async def _evaluate_and_deliver(
+    driver: Any,
+    domain_spec: Any,
+    *,
+    tenant: str,
+    label: str,
+    id_property: str,
+    ids: list[Any],
+    report: RecoveryPass,
+) -> None:
+    evaluation = await trigger.evaluate_and_record(
+        driver, domain_spec, tenant=tenant, label=label, id_property=id_property, ids=[str(i) for i in ids]
+    )
+    report.evaluated += evaluation.evaluated
+    for pending in evaluation.pending:
+        result = await trigger.deliver(
+            driver, domain_spec, tenant=tenant, label=label, pending=pending, watch_deferred=False
+        )
+        report.emitted += 1
+        report.count(result)
 
 
 async def run_pass(
@@ -145,7 +185,7 @@ async def run_pass(
             if not trigger.trigger_active(settings, domain_spec):
                 continue
             report = RecoveryPass(tenant=tenant)
-            await sweep_obligations(driver, domain_spec, tenant=tenant, limit=limit, report=report)
+            await sweep_obligations(driver, domain_spec, tenant=tenant, limit=limit, cursors=cursors, report=report)
             await reconcile_evaluations(driver, domain_spec, tenant=tenant, limit=limit, cursors=cursors, report=report)
         except asyncio.CancelledError:
             raise

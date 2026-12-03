@@ -397,30 +397,40 @@ async def read_obligations(
 
 
 async def read_recoverable_obligations(
-    driver: Any, domain_spec: Any, *, tenant: str, limit: int
-) -> list[tuple[str, str]]:
-    """M2-L7: the tenant's not-accepted obligations, oldest evaluation first, at most ``limit``.
+    driver: Any, domain_spec: Any, *, tenant: str, limit: int, after: tuple[int, str, str] | None = None
+) -> list[tuple[int, str, str]]:
+    """M2-L7: the tenant's not-accepted obligations, oldest evaluation first, at most ``limit``, after ``after``.
 
-    Returns ``(entity_type, entity_id)`` pairs; delivery itself stays with ``retry_pending``.
+    Returns ``(evaluated_at epoch ms, entity_type, entity_id)``; the last one is the next page's cursor. A
+    delivery attempt does not move ``evaluated_at``, so a caller pages on from the cursor rather than rereading
+    the oldest obligations, which may keep failing. Delivery itself stays with ``retry_pending``.
     """
     cypher = (
         "// ceg:inference:read_recoverable_obligations\n"
         "MATCH "
         + _pattern("o", OBLIGATION_LABEL)
         + " WHERE o.tenant = $tenant AND o.status IN $statuses\n"
-        + "RETURN o.entity_type AS entity_type, o.entity_id AS entity_id\n"
-        + "ORDER BY o.evaluated_at ASC, o.entity_type ASC, o.entity_id ASC LIMIT $limit"
+        + "WITH o, coalesce(o.evaluated_at.epochMillis, 0) AS at\n"
+        + "WHERE $after_at IS NULL OR at > $after_at\n"
+        + "   OR (at = $after_at AND (o.entity_type > $after_type\n"
+        + "       OR (o.entity_type = $after_type AND o.entity_id > $after_id)))\n"
+        + "RETURN at, o.entity_type AS entity_type, o.entity_id AS entity_id\n"
+        + "ORDER BY at ASC, entity_type ASC, entity_id ASC LIMIT $limit"
     )
+    after_at, after_type, after_id = after if after is not None else (None, None, None)
     rows = await driver.execute_query(
         cypher=cypher,
         parameters={
             "tenant": tenant,
             "statuses": [STATUS_PENDING, STATUS_BLOCKED, STATUS_UNCONFIRMED],
             "limit": int(limit),
+            "after_at": after_at,
+            "after_type": after_type,
+            "after_id": after_id,
         },
         database=_database(domain_spec),
     )
-    return [(str(r["entity_type"]), str(r["entity_id"])) for r in rows or [] if isinstance(r, Mapping)]
+    return [(int(r["at"]), str(r["entity_type"]), str(r["entity_id"])) for r in rows or [] if isinstance(r, Mapping)]
 
 
 async def read_entity_ids_page(
