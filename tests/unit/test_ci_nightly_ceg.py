@@ -22,6 +22,7 @@ distinction (N4) are witnessed, not just present as text.
 from __future__ import annotations
 
 import re
+import runpy
 from pathlib import Path
 from typing import Any
 
@@ -151,13 +152,13 @@ def test_n5_l9_meta_header_present() -> None:
 
 
 @pytest.fixture(scope="module")
-def deep_slot(workflow: dict[str, Any]) -> dict[str, Any]:
-    """The Deep slot step's Python, executed without running its main()."""
+def deep_slot(workflow: dict[str, Any], tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
+    """The Deep slot step's Python, loaded as a module without running its main()."""
     steps = workflow["jobs"]["deep-slot"]["steps"]
     script = next(step for step in steps if step.get("shell") == "python")["run"]
-    namespace: dict[str, Any] = {"__name__": "nightly_deep_slot_under_test"}
-    exec(compile(script, "nightly.yml:deep-slot", "exec"), namespace)  # noqa: S102 - the workflow's own step
-    return namespace
+    path = tmp_path_factory.mktemp("deep_slot") / "deep_slot.py"
+    path.write_text(script, encoding="utf-8")
+    return runpy.run_path(str(path), run_name="nightly_deep_slot_under_test")
 
 
 @pytest.fixture(scope="module")
