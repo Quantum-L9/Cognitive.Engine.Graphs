@@ -72,3 +72,34 @@ rail rerun).
 
 An engine change is out of scope: if S3 cannot hold without one, write a
 `CTO-QUESTION` with the failing test and the exact engine location.
+
+## Addendum (2026-12-03, CTO answers during the lane)
+
+**Write paths, added:** `tests/unit/test_sync_version_guard.py` (the CTO registered the claim;
+no other campaign holds it).
+
+**Reason.** Once synthneutral `Station` declares `line_provenance`, turning precedence on
+without the two-writer flag is a refused configuration for the pack
+(`tests/unit/test_pack_provenance.py::_pair_two_writer_flags`, l-l5-pack ruling
+2026-12-01). With the flags paired, the generator compiles the two-writer statement for a
+marked pack (`engine/sync/row_contract.py`). Under that statement the single-writer
+stale-write pins no longer hold:
+- the merge compiles a different statement;
+- an unversioned pack is refused;
+- a MATCH-SET endpoint is refused.
+
+The single-writer guard is still a supported engine path for any tenant pack without the
+marker, so its pins must survive (CTO option (b)).
+
+**Resolution.**
+
+- `tests/unit/test_sync_version_guard.py`:
+  - `precedence_on` sets the paired flags and writer map exactly as
+    `_pair_two_writer_flags` does.
+  - The five single-writer tests run on `_single_writer_raw()`, an explicitly named
+    unmarked variant of the shipped pack. Every lock, compare, write and `stale_count`
+    assertion is unchanged.
+  - The new test `test_the_shipped_pack_compiles_the_two_writer_statement_with_paired_flags`
+    pins the marked path on the unmodified shipped pack.
+- `tests/unit/test_sync_provenance.py`: the precedence-only inline fixture builds on the same
+  named helper `_single_writer_raw()`, with the same docstring. Its assertions are unchanged.

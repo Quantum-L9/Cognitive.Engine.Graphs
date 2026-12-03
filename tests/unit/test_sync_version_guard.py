@@ -30,7 +30,7 @@ import yaml
 from engine.config.schema import DomainSpec
 from engine.config.settings import settings
 from engine.sync.generator import SyncGenerator
-from engine.sync.row_contract import endpoint_shape_defects
+from engine.sync.row_contract import LINE_PROVENANCE, endpoint_shape_defects
 
 pytestmark = pytest.mark.unit
 
@@ -40,7 +40,20 @@ STALE = "WITH n, row, coalesce(row.node.sync_version < n.sync_version, false) AS
 
 @pytest.fixture
 def precedence_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Precedence on, with the two-writer flags paired as the deployment pairs them.
+
+    The shipped synthneutral ``Station`` declares the row marker ``line_provenance``
+    (SYNTH-LP, r7), and precedence on with the two-writer flag off is a refused
+    configuration for such a pack. The flags and writer map are exactly those of
+    ``tests/unit/test_pack_provenance.py::_pair_two_writer_flags``.
+    """
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
+    monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", True)
+    monkeypatch.setattr(
+        settings,
+        "sync_writer_node_provenance",
+        {"odoo-plasticos-sync": "observed", "enrichment-engine": "enriched"},
+    )
 
 
 def _raw(version_type: str | None = "int") -> dict[str, Any]:
@@ -52,6 +65,23 @@ def _raw(version_type: str | None = "int") -> dict[str, Any]:
     return raw
 
 
+def _single_writer_raw(version_type: str | None = "int") -> dict[str, Any]:
+    """The shipped synthneutral pack as an unmarked tenant pack: no ``line_provenance``.
+
+    The single-writer stale-write guard applies only to a pack that does not declare
+    the two-writer row marker; with the marker declared the generator compiles the
+    two-writer statement instead (``engine/sync/row_contract.py``). The shipped pack
+    declares it since SYNTH-LP (r7), so the single-writer pins run on this explicitly
+    unmarked variant, a shape the engine still supports for any tenant pack (precedent:
+    ``tests/unit/test_pack_provenance.py`` single-writer precedence on the unmarked
+    plasticos pack).
+    """
+    raw = _raw(version_type)
+    station = next(node for node in raw["ontology"]["nodes"] if node["label"] == "Station")
+    station["properties"] = [prop for prop in station["properties"] if prop["name"] != LINE_PROVENANCE]
+    return raw
+
+
 def _cypher(raw: dict[str, Any], path: str = "/v1/sync/stations") -> str:
     spec = DomainSpec(**raw)
     endpoint = next(endpoint for endpoint in spec.sync.endpoints if endpoint.path == path)
@@ -59,7 +89,7 @@ def _cypher(raw: dict[str, Any], path: str = "/v1/sync/stations") -> str:
 
 
 def test_a_versioned_merge_locks_compares_and_writes_in_one_statement(precedence_on: None) -> None:
-    lines = _cypher(_raw()).splitlines()
+    lines = _cypher(_single_writer_raw()).splitlines()
     assert lines[:10] == [
         "UNWIND $batch AS row",
         "MERGE (n:Station {station_id: row.node.station_id})",
@@ -88,9 +118,31 @@ def test_a_versioned_merge_locks_compares_and_writes_in_one_statement(precedence
 
 
 def test_an_unversioned_pack_keeps_todays_statement(precedence_on: None) -> None:
-    cypher = _cypher(_raw(version_type=None))
+    cypher = _cypher(_single_writer_raw(version_type=None))
     assert "stale_write" not in cypher
     assert "CALL {" not in cypher
+
+
+def test_the_shipped_pack_compiles_the_two_writer_statement_with_paired_flags(precedence_on: None) -> None:
+    """SYNTH-LP: the marked path is pinned too; the unmodified shipped pack takes the two-writer guard."""
+    raw = yaml.safe_load(SYNTHNEUTRAL.read_text())
+    assert any(prop["name"] == LINE_PROVENANCE for node in raw["ontology"]["nodes"] for prop in node["properties"])
+    lines = _cypher(raw).splitlines()
+    assert lines[0] == "UNWIND range(0, size($batch) - 1) AS row_index"
+    assert lines[3] == "MERGE (n:Station {station_id: row.node.station_id})"
+    # Each writer's version is compared against its own stored version, then the write is guarded.
+    assert (
+        "  WITH n, row, CASE row.line_provenance WHEN $provenance_observed THEN "
+        "coalesce(n.sync_version_observed, n.sync_version) ELSE n.sync_version_enriched END AS stored_version"
+    ) in lines
+    assert (
+        "  WITH n, row, stored_version, coalesce(row.node.sync_version < stored_version, false) AS stale_write" in lines
+    )
+    assert "    WITH n, row, stale_write WHERE NOT stale_write" in lines
+    assert f"  {STALE}" not in lines  # not the single-writer comparison
+    assert lines[-1].startswith(
+        "RETURN row.node.station_id AS id, row.node.sync_version AS incoming_version, stale_write"
+    )
 
 
 def test_the_guard_is_off_with_precedence_off() -> None:
@@ -108,7 +160,7 @@ def test_a_non_int_sync_version_is_refused_at_admission(precedence_on: None) -> 
 
 
 def test_a_versioned_match_set_counts_synced_and_stale(precedence_on: None) -> None:
-    raw = _raw()
+    raw = _single_writer_raw()
     raw["sync"]["endpoints"].append(
         {
             "path": "/v1/sync/station-bands",
@@ -130,7 +182,7 @@ def test_a_versioned_match_set_counts_synced_and_stale(precedence_on: None) -> N
 
 
 def test_a_listed_sync_version_is_still_kept_not_nulled(precedence_on: None) -> None:
-    raw = _raw()
+    raw = _single_writer_raw()
     raw["sync"]["endpoints"].append(
         {
             "path": "/v1/sync/station-bands",
@@ -146,7 +198,7 @@ def test_a_listed_sync_version_is_still_kept_not_nulled(precedence_on: None) -> 
 
 
 def test_a_versioned_patch_without_fieldsupdated_keeps_the_version(precedence_on: None) -> None:
-    raw = _raw()
+    raw = _single_writer_raw()
     raw["sync"]["endpoints"].append(
         {
             "path": "/v1/sync/station-patch",
