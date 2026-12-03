@@ -871,6 +871,26 @@ def _valid_evidence_refs(value: Any) -> list[str]:
     return list(dict.fromkeys(items))
 
 
+def _reconcile_weighted_contributions(contributions: list[dict[str, Any]], score: float | None) -> None:
+    """AG-04R GAP-5: make the weighted contributions add up to the returned score.
+
+    Each term is ``effective weight x dimension value``. When the score was then
+    changed as a whole (the composite clamp, a soft arbitration penalty, score
+    normalization), every term is scaled by the same factor, so each dimension keeps
+    its proportional share of the score the row actually carries. With no such
+    change the terms are left exactly as computed. A zero weighted sum has no
+    shares to scale and is left as is.
+    """
+    if score is None or not contributions:
+        return
+    total = math.fsum(float(item["contribution"]) for item in contributions)
+    if total == 0.0 or _same_score(total, score):
+        return
+    factor = score / total
+    for item in contributions:
+        item["contribution"] = float(item["contribution"]) * factor
+
+
 def _attach_match_consumer_fields(
     candidates: list[Any],
     *,
@@ -962,6 +982,8 @@ def _attach_match_consumer_fields(
                 if not refs and source[1]:
                     present.discard(str(name))  # a required feature without a valid reference
             contributions.append({"feature_id": str(name), "contribution": number, "evidence_refs": refs})
+        if weighted:
+            _reconcile_weighted_contributions(contributions, score)
         row["feature_contributions"] = contributions
         row["missing_evidence"] = [name for name in active_dimensions if name not in present]
         capacity = _capacity_evidence(domain_spec, candidate_label, node, query)

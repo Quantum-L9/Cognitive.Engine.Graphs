@@ -282,3 +282,33 @@ async def test_r8_flag_off_or_property_absent_keeps_empty_references(
     assert row["candidate"]["evidence_ref"] == "evidence:uplift-model-7"
     assert row["feature_contributions"][0]["evidence_refs"] == []
     assert row["missing_evidence"] == []
+
+
+def _soft_utility_constraint(raw: dict[str, Any]) -> None:
+    """Variant: a soft arbitration constraint halves any score whose utility is below 0.6."""
+    raw["decision_arbitration"] = {
+        "enabled": True,
+        "constraints": [{"dimension": "expected_utility", "threshold": 0.6, "hard": False, "penalty": 0.5}],
+    }
+
+
+async def test_r4_flag_on_contributions_follow_a_soft_arbitration_penalty(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review (CodeRabbit): a penalty changes score after the weighted sum; contributions follow it."""
+    monkeypatch.setattr(settings, WEIGHTED_FLAG, True)
+    world.serve(mutate_a=_soft_utility_constraint)
+    await world.sync("accounts", [{"account_id": "acc-1"}])
+    await world.sync("commercial-contexts", [{"context_id": "ctx-1", "value_at_stake": 400.0}])
+    above = offer("acc-1", "ctx-1", dp=0.6, cost=0.0)  # utility (1000 + 240) / 2000 = 0.62
+    below = offer("acc-1", "ctx-1", dp=0.25, cost=30.0, downside=20.0)  # utility 0.525, penalised
+    await world.sync("actions", [above, below])
+    response = await world.match_payload(_request("ctx-1", "acc-1", weights={"w_utility": 0.8}), label="R4 soft")
+    by_id = {row["candidate"]["action_id"]: row for row in response["candidates"]}
+    unpenalised, penalised = by_id[above["action_id"]], by_id[below["action_id"]]
+    assert unpenalised["score"] == pytest.approx(0.8 * 0.62)
+    assert unpenalised["feature_contributions"][0]["contribution"] == pytest.approx(0.8 * 0.62)
+    assert penalised["dimension_scores"] == {"expected_utility": pytest.approx(0.525)}
+    assert penalised["score"] == pytest.approx(0.8 * 0.525 * 0.5)
+    for row in (unpenalised, penalised):
+        assert sum(c["contribution"] for c in row["feature_contributions"]) == pytest.approx(row["score"])

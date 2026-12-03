@@ -243,3 +243,25 @@ def test_gap_2_flag_off_keeps_empty_references(monkeypatch: pytest.MonkeyPatch) 
     row = _attach_with(_catalog_spec(), "evidence:ev-1")
     assert row["feature_contributions"][0]["evidence_refs"] == []
     assert row["missing_evidence"] == []
+
+
+@pytest.mark.parametrize(
+    ("terms", "score", "expected"),
+    [
+        ([0.3, 0.1], 0.4, [0.3, 0.1]),  # nothing changed the score: terms untouched
+        ([0.3, 0.1], 0.2, [0.15, 0.05]),  # a 0.5 penalty: same factor on every term
+        ([0.8, 0.6], 1.0, [0.8 / 1.4, 0.6 / 1.4]),  # the composite clamp at 1.0
+        ([0.0, 0.0], 0.0, [0.0, 0.0]),  # no shares to scale
+    ],
+    ids=["unchanged", "penalty", "clamp", "zero"],
+)
+def test_gap_5_contributions_reconcile_to_the_returned_score(
+    terms: list[float], score: float, expected: list[float]
+) -> None:
+    from engine.handlers import _reconcile_weighted_contributions
+
+    contributions = [{"feature_id": f"d{i}", "contribution": t, "evidence_refs": []} for i, t in enumerate(terms)]
+    _reconcile_weighted_contributions(contributions, score)
+    assert [c["contribution"] for c in contributions] == [pytest.approx(e) for e in expected]
+    if any(terms):
+        assert sum(c["contribution"] for c in contributions) == pytest.approx(score)
