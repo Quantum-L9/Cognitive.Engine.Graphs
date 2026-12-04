@@ -249,11 +249,16 @@ and by the EIE operator, EIE D15 "Option A", 2026-12-03). Both flags are `False`
   `withdrawn_fields: [<field>, ...]`. It is a row-level wire key, not a pack declaration.
 - **The write.** Under the stale-write guard (a lower enriched `sync_version` is `stale`, with
   nothing written), each listed field's stored value is removed only where its stored provenance
-  is `enriched`. Its confidence companion is removed too when extension capture is on. A stored
-  `observed` value is left untouched.
+  is `enriched` and the row's `sync_version` is strictly above the enrichment writer's stored one
+  (no stored version counts as older). Its confidence companion is removed too when extension
+  capture is on. A stored `observed` value is left untouched.
+- **Equal version.** A row at the stored enriched version withdraws nothing. It is not refused, so
+  an exact replay stays idempotent.
 - **The ack.** It gains `withdrawals: {withdrawn: [{id, field}], not_applicable_observed: [{id, field}]}`.
-  Each not-applicable field also gets a row with outcome `not_applicable` and reason
-  `withdrawal_not_applicable_observed`.
+  - Each not-applicable field also gets a row with outcome `not_applicable` and reason
+    `withdrawal_not_applicable_observed`.
+  - Each field not withdrawn because the version is not newer gets a row with outcome `no_op` and
+    reason `withdrawal_not_newer`.
 - **Refusals.** A listed name that is not a provenance-governed field refuses the row
   `withdrawal_field_not_governed`. So does a malformed list. A withdrawal on a row that is not
   enriched refuses it `withdrawal_requires_enriched_row`.
