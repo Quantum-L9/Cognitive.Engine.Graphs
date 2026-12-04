@@ -17,16 +17,16 @@ Lane S2 of [SUCCESSOR-CAMPAIGN.md](../../SUCCESSOR-CAMPAIGN.md) §S2, covering t
 | | |
 |---|---|
 | Content read-back | **Equal to the manifest by content.** Nodes: label, id and the digest of every stored property. Edges: type, both endpoint ids, `evidence_ref` and the digest of every stored property. 65 nodes and 68 edges. The read-back covers the whole tenant database, not only the rows written. |
-| Manifest content digest | `sha256:622ace32ff4a9c4f35366260b13b720214960bab587e6c6cb8a55ab3c9f4bca3` (canonical JSON of `content` in [`manifest.jsonl`](../../../../../tests/fixtures/design_packs/l9-org/s2-snapshot/manifest.jsonl)) |
+| Manifest content digest | `sha256:d6945884de5e49ca2819bc7bb7733b0750c90ebbe95ae950e6f1cf7d5acb2470` (canonical JSON of `content` in [`manifest.jsonl`](../../../../../tests/fixtures/design_packs/l9-org/s2-snapshot/manifest.jsonl)) |
 | Replay | A second sync of every batch: `created_count` 0, `replayed_count` 64 (one per edge row), and an identical read-back with no duplicate node or edge. |
-| Determinism | `lower.py` run twice gives byte-identical batches. The committed `batches.jsonl` (`sha256:5014202c…9ef3`) and `manifest.jsonl` (`sha256:e8606d77…2730`) equal its output, which the unit test checks. |
+| Determinism | `lower.py` run twice gives byte-identical batches. The committed `batches.jsonl` (`sha256:56a0c53a…e243`) and `manifest.jsonl` (`sha256:0fdb0d5b…e96`) equal its output, which the unit test checks. |
 | Counts (secondary) | Repository 5, Capability 46, Contract 2, Finding 5, Decision 2, Intervention 4, Objective 1. PROVIDES 46, DECLARES 2, CONCERNS 6, OWNED_BY 4, ADVANCES 4, BLOCKS 2, RESOLVES 2, REQUIRES_DECISION 2. |
 
 ## Inputs
 
 - **S1 pack:** `tests/fixtures/design_packs/l9-org/spec.yaml`, as merged (unchanged).
 - **S2c extract:** [`extract/`](extract/), bound to Topology packet `sha256:b8162bac…e8d9`. The extract file hashes are carried in the manifest header.
-- **Curated facts:** [`curated.yaml`](../../../../../tests/fixtures/design_packs/l9-org/s2-snapshot/curated.yaml). These come only from campaign records, and each one cites its record. The set is pending CTO confirmation; see Open.
+- **Curated facts:** [`curated.yaml`](../../../../../tests/fixtures/design_packs/l9-org/s2-snapshot/curated.yaml). These come only from campaign records, and each one cites its record. The CTO confirmed the set on 2026-12-04, with one correction: S2C-F1 CONCERNS CEG, not Meta. Operator decisions D1–D6 are not lowered because they have no committed record and gate no candidate.
 
 ## Mapping (`lower.py`, lane-local decisions)
 
@@ -56,15 +56,10 @@ uv run pytest tests/integration/test_l9_org_s2_snapshot.py               # 1 pas
 - **L1: `admin init_schema` cannot initialize this pack.** Its best-effort heuristic (`engine/handlers.py:3931-3945`: required and the name contains `id`) creates UNIQUE on `Decision.decided` and on `Intervention.objective_id`. Sync then fails with `ConstraintValidationFailed` for the two undecided decisions; this was reproduced. The D8 boot path (declared `idproperty` only, default on) is correct, so S2 uses it. This is a generic-repair candidate, reported to the CTO, with no engine change here.
 - **L2: `ADVANCES` taxonomy edges carry no properties.** The interventions endpoint's `taxonomyedges` writes `ADVANCES` with no `evidence_ref`, `source_ref` or `_tenant`. Its provenance exists only on the Intervention node (`objective_id`, `record_ref`). The manifest models these edges as empty-property edges, and the read-back checks them.
 - **L3:** 84 of the 123 compiled edges have no label in the S1 ontology (see Mapping), so the graph holds only part of the packet's repository facts.
+- **L4: CEG's contract-declared dependencies cannot be expressed in the S1 ontology.** The pack has no Repository→Repository edge. Its `DEPENDS_ON` is Capability→Capability, and expressing a dependency through another type or an invented capability is not allowed. None is lowered, and each is recorded here:
+  - **CEG → Constellation.Gate.** Gate routes CEG's six actions and holds the caller policy: `engine/spec.yaml:51-57`, `docs/contracts/auth/rbac-policy.yaml:148`.
+  - **CEG → Enrichment.Inference.Engine.** The ENRICH feedback loops are EIE's, and Gate owns `enrich` for EIE: `docs/contracts/FEEDBACK_LOOPS.md:26`, `docs/contracts/HANDLER_PAYLOADS.md:404`.
+  - **CEG → Quantum-L9/Gate_SDK** (`constellation-node-sdk`, TransportPacket): `pyproject.toml:84`, `AGENTS.md:126`. This one is outside the campaign set, so it is a citation only, never a node.
+  - **Topology and Meta:** no CEG file outside the campaign folder declares either one as a dependency.
 
 Option A semantics apply: this snapshot claims no currentness, completeness or retirement. Curated facts are not compiled facts and are marked as curated.
-
-## Open
-
-The curated set in `curated.yaml` is the lane's proposal and awaits CTO confirmation. It covers:
-- the findings (S2c F1–F3, plus GAP-4 and M2-L9 from CENSUS §A);
-- the decisions: DQ-3 and DN-D1, both undecided; D1–D6 are not lowered;
-- the candidate relations;
-- the CENSUS §B capabilities.
-
-If the confirmation changes the set, only `curated.yaml` and the regenerated fixtures change.

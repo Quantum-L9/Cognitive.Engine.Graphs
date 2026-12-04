@@ -10,7 +10,8 @@
 #
 # CEG-DOMAIN-NEUTRAL-DOGFOOD S2: curated facts, taken from campaign records only (FIRST-PROOF §6).
 # Every node and edge cites its record. Unstated values are omitted (missing evidence), never
-# invented. Lowered by lower.py; see lanes/S2/LOWER-RECEIPT.md.
+# invented. Lowered by lower.py; see lanes/S2/LOWER-RECEIPT.md. CEG's contract-declared dependencies
+# (Gate, Gate_SDK, EIE) have no Repository-level edge in the S1 ontology: LOWER-RECEIPT finding L4.
 record_root: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26
 nodes:
   objectives:
@@ -48,7 +49,7 @@ edges:
   concerns:
     - {from: GAP-4, to: [Quantum-L9/Cognitive.Engine.Graphs], record: CENSUS.md#a-reconciliation-of-campaign-records-d1}
     - {from: M2-L9, to: [Quantum-L9/Cognitive.Engine.Graphs, Quantum-L9/Enrichment.Inference.Engine], record: CENSUS.md#a-reconciliation-of-campaign-records-d1}
-    - {from: S2C-F1, to: [Quantum-L9/l9-meta-injector], record: lanes/S2/COMPILE-RECEIPT.md#findings}
+    - {from: S2C-F1, to: [Quantum-L9/Cognitive.Engine.Graphs], record: lanes/S2/COMPILE-RECEIPT.md#findings}
     - {from: S2C-F2, to: [Quantum-L9/l9-meta-injector], record: lanes/S2/COMPILE-RECEIPT.md#findings}
     - {from: S2C-F3, to: [Quantum-L9/l9-constellation-topology], record: lanes/S2/COMPILE-RECEIPT.md#findings}
   owned-by:
