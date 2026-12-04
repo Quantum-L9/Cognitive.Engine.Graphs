@@ -50,6 +50,7 @@ INFERENCE_STAGE_KEYS: dict[str, tuple[str, ...]] = {
         "entity_not_found_for_tenant",
         "superseded_by_concurrent_evaluation",
         "obligation_constraint_missing",
+        "retract",  # M2-L3: graph_inference_retraction_enabled
     ),
     "dispositions": ("accepted", "partial", "unconfirmed", "blocked", "skipped", "pending"),
 }
