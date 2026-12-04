@@ -26,6 +26,7 @@ behaviour, byte for byte).
 
 from __future__ import annotations
 
+import asyncio
 import shutil
 from collections.abc import AsyncGenerator
 from pathlib import Path
@@ -354,3 +355,128 @@ async def test_review_identical_duplicate_rows_are_each_acknowledged(graph: Grap
         (2, WITHDRAWN, "withdrawn"),
     ]
     assert result["synced_count"] == 3
+
+
+# ── Auditor findings (independent audit of #666 @ 054b37f; failing by design until fixed) ──
+#
+# A-1 (ordering, SPEC "Apply": a change applies only when strictly greater): the
+#     apply statement's version guard is a plain read, so a concurrent request that
+#     read the edge before a newer change committed still writes. A stale
+#     withdrawal then regresses ``evidence_version`` below an acknowledged newer
+#     one, and a duplicate withdrawal re-stamps ``_withdrawn_at`` while both are
+#     acked ``withdrawn``. The interleaving is forced deterministically below; the
+#     same result occurs unforced (2 of 12 plain ``asyncio.gather`` races).
+# A-2 (hand-off contract, EVIDENCE.md: the ack keeps "today's ... created_count
+#     and replayed_count"): under the flag these count input indexes, not edges, so
+#     an identical repeated row reports two creations for one edge, where today's
+#     path (and the flag-off path) reports one.
+#
+# Product code is not changed by the auditor. Builder: do not edit, move or delete these tests.
+
+
+class _PausingTx:
+    """Wraps one write transaction; lets the test order the first request's two reads against the second's write."""
+
+    def __init__(self, tx: Any, plan: dict[str, Any]) -> None:
+        self._tx = tx
+        self._plan = plan
+        self._role: str | None = None
+
+    async def run(self, query: str, params: dict[str, Any] | None = None, **kwargs: Any) -> Any:
+        params = params or {}
+        if self._role is None and "batch" in params:
+            roles = self._plan["roles"]
+            if roles is None:
+                # Same version on both sides: the first request to read is the late one.
+                self._role = "late" if not self._plan["arrived"] else "early"
+                self._plan["arrived"].append(self._role)
+            else:
+                self._role = roles.get(params["batch"][0].get("evidence_version"))
+        if self._role == "late" and "changes" not in params:
+            result = await self._tx.run(query, params, **kwargs)
+            self._plan["late_prechecked"].set()
+            return result
+        if self._role == "late" and "changes" in params:
+            # Read the edge only once the early request holds its uncommitted write.
+            await self._plan["early_applied"].wait()
+            return await self._tx.run(query, params, **kwargs)
+        if self._role == "early" and "changes" not in params:
+            await self._plan["late_prechecked"].wait()
+            return await self._tx.run(query, params, **kwargs)
+        if self._role == "early" and "changes" in params:
+            result = await self._tx.run(query, params, **kwargs)
+            self._plan["early_applied"].set()
+            # Keep the write uncommitted while the late request's guard reads the edge.
+            await asyncio.sleep(1.5)
+            return result
+        return await self._tx.run(query, params, **kwargs)
+
+
+def _interleave(graph: Any, monkeypatch: pytest.MonkeyPatch, *, early: int, late: int) -> None:
+    plan: dict[str, Any] = {
+        "roles": {early: "early", late: "late"} if early != late else None,
+        "arrived": [],
+        "late_prechecked": asyncio.Event(),
+        "early_applied": asyncio.Event(),
+    }
+    original = graph.execute_write
+
+    async def execute_write(write: Any = None, *args: Any, **kwargs: Any) -> Any:
+        if callable(write):
+            return await original(lambda tx: write(_PausingTx(tx, plan)), *args, **kwargs)
+        return await original(write, *args, **kwargs)
+
+    monkeypatch.setattr(graph, "execute_write", execute_write)
+
+
+async def test_audit_a1_a_stale_withdrawal_racing_a_newer_one_never_regresses_the_version(
+    graph: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref = "evidence:odoo:race-regress"
+    assert _outcomes(await _sync(_assert_row(ref))) == [(ref, "created")]
+
+    _interleave(graph, monkeypatch, early=3, late=2)
+    newer, stale = await asyncio.gather(
+        _sync(_withdraw_row(ref, 3)), _sync(_withdraw_row(ref, 2)), return_exceptions=True
+    )
+
+    assert isinstance(newer, dict), newer
+    assert _outcomes(newer) == [(ref, "withdrawn")]
+    edge = (await _edges(graph))[ref]
+    violations = []
+    # v3 was acknowledged as applied: the stored version must never go back below it.
+    if edge["evidence_version"] != 3 or edge["_withdrawn_version"] != 3:
+        violations.append(f"stored version regressed: {edge['evidence_version']}/{edge['_withdrawn_version']}")
+    # v2 is lower than the acknowledged v3: it must not also be acknowledged as applied.
+    if isinstance(stale, dict) and _outcomes(stale) != [(ref, "stale_evidence_version")]:
+        violations.append(f"stale v2 acknowledged as {stale['relationship_rows']}")
+    assert not violations, violations
+
+
+async def test_audit_a1_a_concurrent_duplicate_withdrawal_is_idempotent(
+    graph: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref = "evidence:odoo:race-duplicate"
+    assert _outcomes(await _sync(_assert_row(ref))) == [(ref, "created")]
+
+    _interleave(graph, monkeypatch, early=2, late=2)
+    results = await asyncio.gather(_sync(_withdraw_row(ref, 2)), _sync(_withdraw_row(ref, 2)), return_exceptions=True)
+    stamps = [r for r in results if not isinstance(r, dict)]
+    assert not stamps, stamps
+    outcomes = sorted(o for r in results for _, o in _outcomes(r))
+    # Exactly one withdrawal happened; the duplicate is withdrawal_not_newer (contract v1).
+    assert outcomes == ["withdrawal_not_newer", "withdrawn"], results
+
+
+async def test_audit_a2_flag_on_ack_counts_edges_like_todays_path(graph: Any) -> None:
+    ref = "evidence:odoo:dup-ack"
+    result = await _sync(_assert_row(ref), _assert_row(ref))
+
+    assert len(await _edges(graph)) == 1
+    # Today's path (and this branch with the flag off) reports created_count 1 here.
+    assert result["created_count"] == 1, result
+    assert result["replayed_count"] == 0, result
+
+    again = await _sync(_assert_row(ref), _assert_row(ref), _assert_row("evidence:odoo:dup-ack-new"))
+    # Today's path: one edge replayed, one created.
+    assert (again["created_count"], again["replayed_count"]) == (1, 1), again
