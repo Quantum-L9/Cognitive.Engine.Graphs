@@ -69,7 +69,7 @@ and the pack now lives there.
 | Lane tests | `.venv/bin/python -m pytest tests/unit/test_l9_org_pack.py -q` | 13 passed |
 | Neighbouring groups | `pytest` over `test_observed_association_schema`, `test_wave1_invariants`, `test_native_strict_compatibility`, `test_declared_node_identity`, `test_domain_neutrality_acceptance`, `action_graph/test_action_proof_admission`, `test_spec_extract_scope` | all passed |
 | Design-pack shape | `pytest tests/unit/test_domain_pack_shape.py` | passed at `tests/fixtures/design_packs/l9-org/` |
-| Served design-pack inventories | `pytest tests/unit/test_graphonly_field.py tests/unit/test_domain_neutrality_acceptance.py` | **2 failed**, both pinned inventories of every served design pack: the `MAIN_GATE_SCORING_SHA256` digest (`test_graphonly_field.py:33`, `:99-105`) and the served list `["freight-matching", "mortgage-brokerage", "plasticos"]` (`test_domain_neutrality_acceptance.py:565`). Adding any admitted pack changes both by construction. The files are outside the lane's write paths, so this went to the CTO as a CTO-QUESTION. `structural_property_defects` on `l9-org` returns `[]`. |
+| Served design-pack inventories | `pytest tests/unit/test_graphonly_field.py tests/unit/test_domain_neutrality_acceptance.py` | passed after the two CTO-approved edits below |
 | `make validate` | | exit 0 |
 | `make check` | ruff, ruff format, mypy, cypher-lint | exit 0 |
 | Full suite | | **NOT RUN** (refused by the local execution gate; CI owns it) |
@@ -113,6 +113,18 @@ driver and asserts:
 
 Vocabulary disjointness (labels, edge types, scored properties) is asserted as supporting
 evidence only.
+
+## Edits outside the original write paths (CTO answer 2026-12-04)
+
+Both tests pin an inventory of every served design pack. Adding any admitted pack changes both
+by construction. The CTO extended the lane paths to exactly these two edits:
+
+| File | Edit | Rationale |
+|---|---|---|
+| `tests/unit/test_domain_neutrality_acceptance.py` | `"l9-org"` added to the expected served-pack list in `test_served_packs_declare_every_structural_property_they_use` | The pack is served. The loop now also checks its structural property declarations; `structural_property_defects` on `l9-org` is `[]`. |
+| `tests/unit/test_graphonly_field.py` | The main-identity digest is computed over the explicitly named set `MAIN_DIGEST_PACKS = (freight-matching, mortgage-brokerage, plasticos)`, which are the packs served on main. `MAIN_GATE_SCORING_SHA256` is **unchanged**. | The test keeps meaning "identical to main". `l9-org` is still covered by `test_setting_graphonly_changes_no_gate_or_scoring_cypher`. |
+
+The pack was not made dormant: it is proposed, not retired.
 
 ## Not done in this lane (by scope)
 
