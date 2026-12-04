@@ -110,24 +110,13 @@ All four default off (`engine/config/settings.py:572-590`). No production defaul
 
 ## 7. Flywheel measurement (S4): does consuming CEG beat direct investigation?
 
-Four arms. Each uses the same model, budget, question set Q and repository read access.
+Three arms. Each uses the same model, budget, question set Q and repository read access.
 
 | Arm | Tools |
 |---|---|
 | i. Direct investigation | Repository reads and search only |
-| ii. Direct + Meta/Topology | i, plus `l9-topology impact` / `claims` on the same compiled packet |
-| iii. Direct + CEG | i, plus the S3 `match` views over the snapshot |
-| iv. Direct + Meta/Topology + CEG | ii, plus the S3 `match` views over the snapshot |
-
-Two distinct questions are answered, and reported separately (operator direction 2026-12-04):
-
-| Comparison | Arms | Question |
-|---|---|---|
-| **Replacement** | iii vs ii | Does CEG, used instead of the existing Meta/Topology investigation tooling, do better? |
-| **Incremental** | iv vs ii | Does CEG, added to the existing Meta/Topology tooling, add value beyond it? |
-
-Both are measured whenever S4 runs. Neither result implies the other: CEG can fail to replace
-Meta/Topology and still add incremental value, or the reverse.
+| ii. Existing tooling | i, plus `l9-topology impact` / `claims` on the same compiled packet |
+| iii. CEG-informed | i, plus the S3 `match` views over the snapshot |
 
 **Metrics**, scored against the verifier's answer key:
 
@@ -139,21 +128,14 @@ Meta/Topology and still add incremental value, or the reverse.
 The one-off snapshot build cost (S1 + S2) is reported separately and amortized over the stated
 number of later uses. It is never hidden.
 
-**Claim rule.** "Arm X beats arm Y" means X is either:
+**Claim rule:** CEG has demonstrated leverage on Q only if arm iii beats both i and ii either:
 
-- more correct than Y at no greater cost; or
-- equally correct, with a cost reduction at or above the threshold the verifier
+- on correctness at no greater cost; or
+- at equal correctness, with a cost reduction at or above the threshold the verifier
   pre-registers in §4. This document sets no default threshold.
 
-| Claim | Holds only if |
-|---|---|
-| **Replacement leverage** | iii beats both i and ii |
-| **Incremental leverage** | iv beats ii |
-
-Each claim is recorded on its own as demonstrated or not demonstrated. **Demonstrated leverage**
-for the purposes of Track C, Track E and [DEPENDENCY-ORDER.md](DEPENDENCY-ORDER.md) means at
-least one of the two claims holds; the record names which. If neither holds, the result is
-**no demonstrated leverage**. That is a valid result, and it stops Track C and Track E for the L9 domain until a new hypothesis is admitted.
+Anything else is recorded as **no demonstrated leverage**. That is a valid result, and it stops
+Track C and Track E for the L9 domain until a new hypothesis is admitted.
 
 ## 8. Intervention and verification (S5)
 

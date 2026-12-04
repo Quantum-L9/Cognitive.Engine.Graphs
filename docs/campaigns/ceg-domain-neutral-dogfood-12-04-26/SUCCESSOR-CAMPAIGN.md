@@ -58,7 +58,7 @@ pulled only by evidence from Track A. See [DEPENDENCY-ORDER.md](DEPENDENCY-ORDER
 
 ## S4 — Agent consumption and flywheel measurement
 
-- Run FIRST-PROOF.md §7, arms i–iv. Report the replacement comparison (CEG instead of the existing Meta/Topology tooling) and the incremental comparison (CEG added to it) separately.
+- Run FIRST-PROOF.md §7, arms i–iii, and arm iv as pre-registered in [lanes/VERIFY/QUESTIONS.md](lanes/VERIFY/QUESTIONS.md) §1. Measure and report the replacement comparison (iii vs ii) and the incremental comparison (iv vs ii) separately, as that file defines them (operator direction 2026-12-04). They are reported alongside the §7 claim-rule verdict and do not change it.
 - **Exit:** the claim-rule verdict is recorded: leverage demonstrated, or not demonstrated.
 - Planner and GAR receive the S3 result only as qualified alternatives (graph-derived evaluation). Strategic Value assessment remains theirs.
 

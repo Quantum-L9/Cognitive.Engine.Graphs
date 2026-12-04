@@ -100,8 +100,8 @@ cannot be read as retirement.
    consumption of published Topology artifacts; see [SUCCESSOR-CAMPAIGN.md](SUCCESSOR-CAMPAIGN.md)
    S2). CEG claims no currentness or retirement from a snapshot.
 3. **Gate the realization ADR on CEG evidence.** The supersession takes effect only after:
-   - S4 records demonstrated leverage ([FIRST-PROOF.md](FIRST-PROOF.md) §7, replacement or
-     incremental). A successful S3 evaluation is necessary but not sufficient: continuous
+   - S4 records demonstrated leverage under the [FIRST-PROOF.md](FIRST-PROOF.md) §7 claim
+     rule. A successful S3 evaluation is necessary but not sufficient: continuous
      lifecycle implementation waits for demonstrated leverage at S4 (operator direction
      2026-12-04). Existing ADR authority (Topology ADR-0041, ADR-0021) is preserved until the
      successor ADR is admitted by its owner;
