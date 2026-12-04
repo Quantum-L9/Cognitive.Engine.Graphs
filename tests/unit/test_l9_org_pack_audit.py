@@ -312,3 +312,104 @@ def test_b3_lower_receipt_names_the_conflicting_dq3_record() -> None:
     )
     assert "DQ-3" in receipt, message
     assert "D19" in receipt, message
+
+
+# ── S3 evaluation (PR #672) ────────────────────────────────────────────────────
+#
+# G1. FIRST-PROOF §5 W1 requires that, once DQ-3 is decided, "C1 passes the executable_now gate,
+#     and its readiness dimension becomes known" (PREREG §2.2 W1(b)). On this snapshot C1's
+#     readiness stays unknown; RESULT.md E3 says so. The integration test then asserts that
+#     readiness stays unknown, which encodes the opposite of the pre-registered consequence. The S3
+#     exit ("Every witness meets its pre-registered consequence", SUCCESSOR-CAMPAIGN §S3) is
+#     therefore not met. The auditor does not prescribe the repair: whether readiness evidence for
+#     C1 exists in a campaign record is not the auditor's call, and inventing it is forbidden.
+# G2. The caller-side reproduction record must carry the effective weights (FIRST-PROOF §6 GAP-4)
+#     and the Neo4j image digest (VERIFY REPLAY.md:35). REPRODUCTION.json has neither. The image
+#     tag is there, and the digest appears only in RESULT.md prose.
+
+S3_LANE = CAMPAIGN / "lanes/S3"
+
+
+# D9 = A (operator, 2026-12-04 17:55 ET): merge with W1(b) recorded NOT MET. Only W1(b) is a strict
+# expected failure; every other witness and every other part of W1 still asserts.
+W1B_XFAIL_REASON = (
+    "condition: no committed campaign record states C1's readiness, so W1(b) is NOT MET on the S2 "
+    "snapshot; requirement preserved unchanged: FIRST-PROOF §5 W1(b) / PREREG §2.2 W1(b) (C1's "
+    "readiness becomes known once DQ-3 is decided); removal trigger: that record lands, this test "
+    "then XPASSes red under strict=True and this xfail must be removed (operator decision D9 = A)"
+)
+
+
+def _witness_rows() -> dict[str, str]:
+    result = (S3_LANE / "RESULT.md").read_text(encoding="utf-8")
+    rows = {m.group(1): line for line in result.splitlines() if (m := re.match(r"^\| (W[1-7]) ", line))}
+    assert sorted(rows) == [f"W{i}" for i in range(1, 8)], sorted(rows)
+    return rows
+
+
+def _w1_parts() -> dict[str, str]:
+    text = _witness_rows()["W1"].replace("*", "").lower()
+    return {m.group(1): m.group(2).strip() for m in re.finditer(r"\(([a-e])\) ([^.(]*)", text)}
+
+
+@pytest.mark.unit
+def test_g1_every_witness_except_w1b_meets_its_pre_registered_consequence() -> None:
+    rows = _witness_rows()
+    unmet = [w for w, row in rows.items() if w != "W1" and "not met" in row.lower()]
+    assert unmet == [], f"G1: S3 exit needs every witness met (SUCCESSOR §S3); not met: {unmet}"
+    parts = _w1_parts()
+    assert sorted(parts) == ["a", "b", "c", "d", "e"], parts
+    assert all(parts[p].startswith("holds") for p in "acde"), parts
+
+
+@pytest.mark.unit
+@pytest.mark.xfail(strict=True, reason=W1B_XFAIL_REASON)
+def test_g1_w1b_meets_its_pre_registered_consequence() -> None:
+    assert _w1_parts()["b"].startswith("holds"), f"G1: W1(b) NOT MET: {_w1_parts()['b']}"
+
+
+@pytest.mark.unit
+def test_g1_result_records_w1b_not_met_and_claims_no_complete_conformance() -> None:
+    text = " ".join((S3_LANE / "RESULT.md").read_text(encoding="utf-8").replace("*", "").split()).lower()
+    assert _w1_parts()["b"].startswith("not met"), "RESULT.md must state W1(b) NOT MET"
+    claims = ("complete s3 conformance", "s3 exit is met", "s3 exit met", "all witnesses hold", "every witness holds")
+    assert [c for c in claims if c in text] == [], "RESULT.md must not claim complete S3 conformance"
+    assert re.search(r"c0[^.]*only (intervention with )?known effort", text), (
+        "RESULT.md must say C0 leads because it alone has known effort"
+    )
+    assert re.search(r"not (because|evidence)[^.]*negative[^.]*utility", text), (
+        "RESULT.md must say C0 leading is not evidence that C1-C3 have negative utility"
+    )
+
+
+@pytest.mark.unit
+def test_g2_reproduction_record_carries_effective_weights_and_image_digest() -> None:
+    import json
+
+    record = json.loads((S3_LANE / "REPRODUCTION.json").read_text(encoding="utf-8"))
+    missing = [key for key in ("effective_weights", "image_digest") if key not in record]
+    assert missing == [], f"G2: REPRODUCTION.json lacks {missing} (FIRST-PROOF §6 GAP-4; VERIFY REPLAY.md:35)"
+    weights = record["effective_weights"]
+    assert set(weights) == {"w_reach", "w_readiness", "w_effort"}, weights
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", record["image_digest"]), record["image_digest"]
+
+
+from tests.integration.test_l9_org_s3_evaluation import _rows as _s3_rows  # noqa: E402
+from tests.integration.test_l9_org_s3_evaluation import _run as _s3_run  # noqa: E402
+from tests.integration.test_l9_org_s3_evaluation import engine  # noqa: E402,F401  (the S3 lane's fixture)
+
+
+@pytest.mark.integration
+async def test_g1_real_graph_w1_makes_c1_eligible(engine: Any) -> None:  # noqa: F811
+    """FIRST-PROOF §5 W1(a) on the real graph: with DQ-3 decided, C1 passes the executable_now gate."""
+    c1 = _s3_rows(await _s3_run("w1"), "executable_now")["C1"]
+    assert c1["eligible"] is True
+    assert c1["failed_gates"] == []
+
+
+@pytest.mark.integration
+@pytest.mark.xfail(strict=True, reason=W1B_XFAIL_REASON)
+async def test_g1_real_graph_w1_makes_c1_readiness_known(engine: Any) -> None:  # noqa: F811
+    """FIRST-PROOF §5 W1(b) on the real graph: with DQ-3 decided, C1's readiness dimension becomes known."""
+    c1 = _s3_rows(await _s3_run("w1"), "executable_now")["C1"]
+    assert c1["dimension_known"]["readiness"] is True, "G1: W1(b) NOT MET: C1's readiness stays unknown"
