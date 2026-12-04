@@ -37,12 +37,14 @@ from engine.sync.row_contract import (
     LINE_PROVENANCE,
     PROVENANCE_ENRICHED,
     PROVENANCE_OBSERVED,
+    PROVENANCE_SUFFIX,
     SYNC_ACK_LINE_STATS,
     SYNC_VERSION,
     SYNC_VERSION_BY_WRITER,
     ChildProjection,
     SyncRowContract,
     extension_promotion_enabled,
+    withdrawal_enabled,
 )
 from engine.utils.security import sanitize_label
 
@@ -316,6 +318,39 @@ def _entry_key(key: str) -> str:
                     continue
     msg = f"Invalid property key: {key!r}"
     raise ValueError(msg)
+
+
+def _withdrawal_clauses(stale_line: str, governed: frozenset[str], *, capture: bool) -> tuple[str, list[str], str]:
+    """M2-L3 (contract v1 Half B): the writer-scoped statement's withdrawal pieces.
+
+    Returns the stale-guard line followed by the classification of ``row.withdrawn`` against what is
+    stored (``withdrawn``: a non-null value whose companion is enriched; ``withdrawal_observed``: one
+    whose companion is observed), the guarded unit's opening lines with the removal of each withdrawn
+    governed value (and its confidence under capture) for a row that is not stale, and the two
+    columns the result rows add. The admission refused any listed name that is not governed, so each
+    one is a declared property name.
+    """
+    listed = "coalesce(row.withdrawn, [])"
+    companion = f"n[f + '{PROVENANCE_SUFFIX}']"
+    classify = (
+        "  WITH n, row, stored_version, stale_write, "
+        f"[f IN {listed} WHERE {companion} = $provenance_enriched AND n[f] IS NOT NULL] AS withdrawn, "
+        f"[f IN {listed} WHERE {companion} = $provenance_observed] AS withdrawal_observed"
+    )
+    removals: list[str] = []
+    for name in sorted(governed):
+        prop = sanitize_label(name)
+        removals.append(f"n.{prop} = CASE WHEN '{prop}' IN withdrawn THEN null ELSE n.{prop} END")
+        if capture:
+            confidence = _key(name, part="confidence")
+            removals.append(f"n.{confidence} = CASE WHEN '{prop}' IN withdrawn THEN null ELSE n.{confidence} END")
+    guarded = [
+        "    WITH n, row, stale_write, withdrawn",
+        "    WITH n, row, stale_write, withdrawn WHERE NOT stale_write",
+    ]
+    if removals:
+        guarded.append(f"    SET {', '.join(removals)}")
+    return f"{stale_line}\n{classify}", guarded, ", withdrawn, withdrawal_observed"
 
 
 def _projection(variable: str, entries: list[tuple[str, str]]) -> str:
@@ -650,6 +685,15 @@ class SyncGenerator:
         stored_version = (
             f"CASE row.{writer} WHEN $provenance_observed THEN {observed_watermark} ELSE n.{enriched_version} END"
         )
+        stale_line = (
+            f"  WITH n, row, stored_version, coalesce(row.node.{version} < stored_version, false) AS stale_write"
+        )
+        guarded = ["    WITH n, row, stale_write", "    WITH n, row, stale_write WHERE NOT stale_write"]
+        withdrawal_columns = ""
+        if withdrawal_enabled():
+            # M2-L3 (contract v1 Half B): classify each listed field before anything is written, then
+            # remove only a stored enriched value; a stored observed one is reported, never removed.
+            stale_line, guarded, withdrawal_columns = _withdrawal_clauses(stale_line, governed, capture=capture)
         # Rows apply in batch position: two rows for one node id resolve as two
         # sequential writes, the later one judged against what the earlier stored.
         return "\n".join(
@@ -666,17 +710,16 @@ class SyncGenerator:
                 "CALL {",
                 "  WITH n, row",
                 f"  WITH n, row, {stored_version} AS stored_version",
-                f"  WITH n, row, stored_version, coalesce(row.node.{version} < stored_version, false) AS stale_write",
+                stale_line,
                 "  CALL {",
-                "    WITH n, row, stale_write",
-                "    WITH n, row, stale_write WHERE NOT stale_write",
+                *guarded,
                 *(f"    {line}" for line in body),
                 "  }",
-                f"  RETURN stale_write, stored_version, {stats}",
+                f"  RETURN stale_write, stored_version, {stats}{withdrawal_columns}",
                 "}",
                 (
                     f"RETURN {'row_index, ' if capture else ''}row.node.{id_property} AS id, "
-                    f"row.node.{version} AS incoming_version, stale_write, stored_version, {stats}"
+                    f"row.node.{version} AS incoming_version, stale_write, stored_version, {stats}{withdrawal_columns}"
                 ),
             ]
         )
