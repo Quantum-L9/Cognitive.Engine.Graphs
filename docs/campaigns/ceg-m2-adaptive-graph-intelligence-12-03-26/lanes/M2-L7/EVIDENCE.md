@@ -125,3 +125,22 @@ pass at the lane head (PR body).
 - No graceful drain of in-flight sends at shutdown (the spec says no `drain_inflight` change).
 - The reconciler re-reads every entity once per full cycle of its cursor. Its cost is the
   rule evaluation of `batch_size` entities per tenant per interval.
+
+## Activation note
+
+Turning `graph_inference_obligation_recovery_enabled` on over an existing graph makes the
+reconciler evaluate entities that were never evaluated, so CEG emits findings for history.
+- The backlog is bounded: at most `graph_inference_recovery_batch_size` entities per tenant per
+  `graph_inference_recovery_interval_seconds`.
+- Operators should expect it, and may start with a small batch size.
+
+## Known limitation
+
+- **No index on the sweep's predicates.** The obligation sweep (`read_recoverable_obligations`)
+  filters on `status` and orders on `evaluated_at`. Neither has an index, so each pass scans the
+  tenant's obligations; only the rows returned are capped at the batch size.
+- **Follow-up.** An index created in `init_schema`, carried by M2-L3, which owns
+  `engine/handlers.py`. It is not added in this lane.
+- **Audit.** Raised by the auditor at `f93e2c6`, together with the sweep starvation and the
+  reconciler's skip above 500. Both of those are fixed at `ef6a4c3`, with tests written first at
+  `571ec7e`.

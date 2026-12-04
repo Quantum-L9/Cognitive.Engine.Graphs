@@ -1294,6 +1294,13 @@ not-accepted in the graph and the next process recovers it (`drain_inflight` unc
   with the flag off.
 - **Off.** No task is created. Boot, shutdown and every inference and obligation path are
   unchanged.
+- **Activation note.** On over an existing graph, the reconciler evaluates entities that were
+  never evaluated, so CEG emits findings for history.
+  - That backlog drains at most `batch_size` entities per tenant per interval.
+  - Expect it, and consider starting with a small `graph_inference_recovery_batch_size`.
+- **Known limitation.** No index covers the obligation sweep's `status` / `evaluated_at`
+  predicates, so each pass scans the tenant's obligations. Only the rows it returns are capped.
+  The index is a follow-up in `init_schema` (M2-L3).
 
 Witnesses: `tests/integration/m2_recovery/test_recovery_real_graph.py` (real Neo4j, a booted
 lifecycle, two processes for the concurrent sweep) and `tests/unit/test_m2_p06_recovery.py`.
