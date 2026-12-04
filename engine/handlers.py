@@ -5721,6 +5721,98 @@ def _versioned_ack_row(
     }
 
 
+_VERSIONED_CHANGE_OUTCOMES = ("withdrawn", "reinstated", "version_advanced")
+
+
+def _plan_versioned_rows(
+    rows: list[dict[str, Any]], checks: dict[str, dict[str, Any]], writer: str | None
+) -> tuple[list[str], dict[str, tuple[dict[str, Any], str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Classify each admitted M2-L9 row against its precheck: batch defects, decisions, creates, changes.
+
+    ``decided`` holds one (row, outcome, stored_version) per unique evidence row; changes are
+    settled under the write lock by :func:`_apply_versioned_changes`.
+    """
+    defects: list[str] = []
+    decided: dict[str, tuple[dict[str, Any], str, Any]] = {}
+    creates: list[dict[str, Any]] = []
+    changes: list[dict[str, Any]] = []
+    for row in rows:
+        check = checks[row["evidence_ref"]]
+        outcome, stored = classify_versioned_row(row, check["existing"], writer)
+        # The endpoint checks of today's path, for every assertion.
+        defect = _relationship_endpoint_defect(check) if row["op"] == "assert" else None
+        if defect is not None:
+            defects.append(f"{row['evidence_ref']}: {defect}")
+            continue
+        if outcome == "conflict":
+            defects.append(
+                f"{row['evidence_ref']}: evidence_ref is already recorded with different endpoints "
+                "or evidence; provenance is not overwritten"
+            )
+            continue
+        if outcome == "created":
+            creates.append(row)
+        elif outcome in _VERSIONED_CHANGE_OUTCOMES:
+            changes.append(
+                {
+                    "evidence_ref": row["evidence_ref"],
+                    "op": row["op"],
+                    "evidence_version": row["evidence_version"],
+                    "reason": row.get("reason"),
+                }
+            )
+        decided[row["evidence_ref"]] = (row, outcome, stored)
+    return defects, decided, creates, changes
+
+
+async def _write_versioned_creates(tx: Any, merge: str, params: dict[str, Any], creates: list[dict[str, Any]]) -> None:
+    """Create new evidence edges and read back exactly what was stored, or roll back."""
+    written = await (await tx.run(merge, {**params, "batch": creates, "schema": RELATIONSHIP_EVIDENCE_SCHEMA})).data()
+    by_ref = {row["evidence_ref"]: row for row in creates}
+    mismatched = sorted(
+        entry["evidence_ref"]
+        for entry in written
+        if stored_evidence(entry["stored"]) != by_ref[entry["evidence_ref"]]["props"]
+    )
+    if mismatched or len(written) != len(creates):
+        raise _RelationshipNotRecordedError(f"mismatched={mismatched} written={len(written)} expected={len(creates)}")
+
+
+async def _apply_versioned_changes(
+    tx: Any,
+    lock: str,
+    apply: str,
+    change_params: dict[str, Any],
+    decided: dict[str, tuple[dict[str, Any], str, Any]],
+) -> None:
+    """Lock, re-read and apply changes; record each change's final outcome in ``decided``.
+
+    Lock first (own statement), then re-read and apply under the lock: a precheck that a
+    concurrent newer change overtook settles as stale / not newer instead of writing (A-1).
+    """
+    changes = change_params["changes"]
+    await (await tx.run(lock, change_params)).consume()
+    applied = await (await tx.run(apply, change_params)).data()
+    if len(applied) != len(changes):
+        raise _RelationshipNotRecordedError(f"changed={len(applied)} expected={len(changes)}")
+    for entry in applied:
+        row, _, _ = decided[entry["evidence_ref"]]
+        outcome = locked_change_outcome(
+            row["op"],
+            row["evidence_version"],
+            applied=bool(entry["applied"]),
+            prior=entry["prior_version"],
+            was_withdrawn=bool(entry["was_withdrawn"]),
+        )
+        stored_now = entry["stored"]
+        if entry["applied"] and (
+            stored_now.get("evidence_version") != row["evidence_version"]
+            or (stored_now.get("_withdrawn") is True) != (row["op"] == "withdraw")
+        ):
+            raise _RelationshipNotRecordedError(f"wrong={entry['evidence_ref']}")
+        decided[entry["evidence_ref"]] = (row, outcome, entry["prior_version"])
+
+
 async def _sync_relationships_versioned(
     graph_driver: GraphDriver,
     domain_spec: DomainSpec,
@@ -5772,81 +5864,16 @@ async def _sync_relationships_versioned(
         async def _write(tx: Any) -> tuple[list[str], list[tuple[dict[str, Any], str, Any]]]:
             params = {"batch": rows, "tenant": tenant}
             checks = {check["evidence_ref"]: check for check in await (await tx.run(precheck, params)).data()}
-            defects: list[str] = []
-            # One (row, outcome, stored_version) per unique evidence row; changes are settled under lock below.
-            decided: dict[str, tuple[dict[str, Any], str, Any]] = {}
-            creates: list[dict[str, Any]] = []
-            changes: list[dict[str, Any]] = []
-            for row in rows:
-                check = checks[row["evidence_ref"]]
-                outcome, stored = classify_versioned_row(row, check["existing"], writer)
-                if row["op"] == "assert":
-                    # The endpoint checks of today's path, for every assertion.
-                    defect = _relationship_endpoint_defect(check)
-                    if defect is not None:
-                        defects.append(f"{row['evidence_ref']}: {defect}")
-                        continue
-                if outcome == "conflict":
-                    defects.append(
-                        f"{row['evidence_ref']}: evidence_ref is already recorded with different endpoints "
-                        "or evidence; provenance is not overwritten"
-                    )
-                    continue
-                if outcome == "created":
-                    creates.append(row)
-                elif outcome in ("withdrawn", "reinstated", "version_advanced"):
-                    changes.append(
-                        {
-                            "evidence_ref": row["evidence_ref"],
-                            "op": row["op"],
-                            "evidence_version": row["evidence_version"],
-                            "reason": row.get("reason"),
-                        }
-                    )
-                decided[row["evidence_ref"]] = (row, outcome, stored)
+            defects, decided, creates, changes = _plan_versioned_rows(rows, checks, writer)
             if defects:
                 # Nothing has been written; the empty transaction commits.
                 return sorted(defects), []
             if creates:
-                written = await (
-                    await tx.run(
-                        merge, {**params, "batch": creates, "schema": RELATIONSHIP_EVIDENCE_SCHEMA, "writer": writer}
-                    )
-                ).data()
-                by_ref = {row["evidence_ref"]: row for row in creates}
-                mismatched = sorted(
-                    entry["evidence_ref"]
-                    for entry in written
-                    if stored_evidence(entry["stored"]) != by_ref[entry["evidence_ref"]]["props"]
-                )
-                if mismatched or len(written) != len(creates):
-                    raise _RelationshipNotRecordedError(
-                        f"mismatched={mismatched} written={len(written)} expected={len(creates)}"
-                    )
+                await _write_versioned_creates(tx, merge, {**params, "writer": writer}, creates)
             if changes:
-                change_params = {"changes": changes, "tenant": tenant, "now": now}
-                # Lock first (own statement), then re-read and apply under the lock: a precheck that a
-                # concurrent newer change overtook settles as stale / not newer instead of writing (A-1).
-                await (await tx.run(lock, change_params)).consume()
-                applied = await (await tx.run(apply, change_params)).data()
-                if len(applied) != len(changes):
-                    raise _RelationshipNotRecordedError(f"changed={len(applied)} expected={len(changes)}")
-                for entry in applied:
-                    row, _, _ = decided[entry["evidence_ref"]]
-                    outcome = locked_change_outcome(
-                        row["op"],
-                        row["evidence_version"],
-                        applied=bool(entry["applied"]),
-                        prior=entry["prior_version"],
-                        was_withdrawn=bool(entry["was_withdrawn"]),
-                    )
-                    stored_now = entry["stored"]
-                    if entry["applied"] and (
-                        stored_now.get("evidence_version") != row["evidence_version"]
-                        or (stored_now.get("_withdrawn") is True) != (row["op"] == "withdraw")
-                    ):
-                        raise _RelationshipNotRecordedError(f"wrong={entry['evidence_ref']}")
-                    decided[entry["evidence_ref"]] = (row, outcome, entry["prior_version"])
+                await _apply_versioned_changes(
+                    tx, lock, apply, {"changes": changes, "tenant": tenant, "now": now}, decided
+                )
             return [], list(decided.values())
 
         defects, decisions = await _write_relationships_once_retried(graph_driver, _write, database, tenant)

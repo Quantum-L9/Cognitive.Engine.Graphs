@@ -1398,6 +1398,10 @@ def observed_association_defects(spec: SyncEndpointSpec, batch: list[Any], *, re
     return defects
 
 
+# The tenant filter every relationship-evidence statement applies to the matched edge.
+_EDGE_TENANT_FILTER = "WHERE r._tenant = $tenant"
+
+
 def relationship_precheck_query(declaration: RelationshipDeclaration) -> str:
     """Per row: how many tenant / any-tenant endpoints match, and edges already holding its evidence_ref."""
     edge_type = sanitize_label(declaration.edge_type)
@@ -1413,7 +1417,7 @@ def relationship_precheck_query(declaration: RelationshipDeclaration) -> str:
             f"OPTIONAL MATCH (b:{to_label} {{{to_id}: row.to_id}})",
             "WITH row, sources, collect(b) AS targets",
             f"OPTIONAL MATCH (x:{from_label})-[r:{edge_type} {{evidence_ref: row.evidence_ref}}]->(y:{to_label})",
-            "WHERE r._tenant = $tenant",
+            _EDGE_TENANT_FILTER,
             "WITH row, sources, targets, collect(",
             f"  CASE WHEN r IS NULL THEN null ELSE {{from_id: x.{from_id},",
             f"  to_id: y.{to_id}, props: properties(r)}} END) AS existing",
@@ -1529,6 +1533,15 @@ def _evidence_version(row: dict[str, Any], *, required: bool) -> int | None:
     return value
 
 
+def _is_node_id(value: Any) -> bool:
+    """A non-empty string or an integer (never a bool)."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    return isinstance(value, int)
+
+
 def _withdrawal_shape_defect(row: dict[str, Any], relationship_type: str) -> str | None:
     """Why the row's M2-L9 keys are malformed, else None (assertion fields are checked later)."""
     op = row.get(OP_KEY, OP_ASSERT)
@@ -1543,18 +1556,18 @@ def _withdrawal_shape_defect(row: dict[str, Any], relationship_type: str) -> str
         return str(exc)
     if op == OP_ASSERT:
         return "reason is accepted only on a withdrawal row" if "reason" in row else None
+    return _withdraw_row_defect(row)
+
+
+def _withdraw_row_defect(row: dict[str, Any]) -> str | None:
+    """Why a withdrawal row's own fields are malformed, else None."""
     keys = set(row)
     if keys != _WITHDRAW_ROW_KEYS:
         return f"a withdrawal row carries exactly {sorted(_WITHDRAW_ROW_KEYS)}; got {sorted(keys)}"
     if not isinstance(row["reason"], str) or row["reason"] not in WITHDRAWAL_REASONS:
         return f"reason must be one of {sorted(WITHDRAWAL_REASONS)}"
     for key in ("from_id", "to_id"):
-        value = row[key]
-        if (
-            isinstance(value, bool)
-            or not isinstance(value, str | int)
-            or (isinstance(value, str) and not value.strip())
-        ):
+        if not _is_node_id(row[key]):
             return f"{key} must be a non-empty string or an integer node id"
     ref = row["evidence_ref"]
     if not isinstance(ref, str) or not ref.strip() or len(ref) > MAX_EVIDENCE_REF_LENGTH:
@@ -1585,47 +1598,57 @@ def admit_versioned_relationship_rows(
             msg = f"relationship row {index}: must be an object"
             raise ValueError(msg)
         defect = _withdrawal_shape_defect(row, relationship_type)
-        op = row.get(OP_KEY, OP_ASSERT)
         if defect is not None:
-            ref = row.get("evidence_ref")
-            refusals.append(
-                RelationshipRowRefusal(
-                    index=index,
-                    evidence_ref=ref if isinstance(ref, str) else None,
-                    op=op if isinstance(op, str) and op in RELATIONSHIP_OPS else None,
-                    detail=defect,
-                )
-            )
+            refusals.append(_row_refusal(index, row, defect))
             continue
-        version = _evidence_version(row, required=False)
-        if op == OP_WITHDRAW:
-            normalized: dict[str, Any] = {
-                "op": OP_WITHDRAW,
-                "from_id": row["from_id"],
-                "to_id": row["to_id"],
-                "evidence_ref": row["evidence_ref"],
-                "evidence_version": version,
-                "reason": row["reason"],
-            }
-        else:
-            normalized = _normalize_relationship_row(
-                {key: value for key, value in row.items() if key not in _ASSERT_EXTRA_KEYS}, index
-            )
-            if version is not None:
-                normalized["props"][EVIDENCE_VERSION_KEY] = version
-            normalized["op"] = OP_ASSERT
-            normalized["evidence_version"] = version
-        evidence_ref = normalized["evidence_ref"]
-        seen = by_evidence.get(evidence_ref)
-        if seen is not None and {k: v for k, v in seen.items() if k not in {"index", "indexes"}} != normalized:
-            msg = f"relationship row {index}: evidence_ref {evidence_ref!r} repeated with different content"
-            raise ValueError(msg)
-        if seen is None:
-            by_evidence[evidence_ref] = {**normalized, "index": index, "indexes": [index]}
-        else:
-            # An identical repeat is written once but acknowledged at every input index.
-            seen["indexes"].append(index)
+        _record_versioned_row(by_evidence, _normalize_versioned_row(row, index), index)
     return list(by_evidence.values()), refusals
+
+
+def _row_refusal(index: int, row: dict[str, Any], defect: str) -> RelationshipRowRefusal:
+    op = row.get(OP_KEY, OP_ASSERT)
+    ref = row.get("evidence_ref")
+    return RelationshipRowRefusal(
+        index=index,
+        evidence_ref=ref if isinstance(ref, str) else None,
+        op=op if isinstance(op, str) and op in RELATIONSHIP_OPS else None,
+        detail=defect,
+    )
+
+
+def _normalize_versioned_row(row: dict[str, Any], index: int) -> dict[str, Any]:
+    """A well-shaped M2-L9 row in write shape; assertion fields validated as today."""
+    version = _evidence_version(row, required=False)
+    if row.get(OP_KEY, OP_ASSERT) == OP_WITHDRAW:
+        return {
+            "op": OP_WITHDRAW,
+            "from_id": row["from_id"],
+            "to_id": row["to_id"],
+            "evidence_ref": row["evidence_ref"],
+            "evidence_version": version,
+            "reason": row["reason"],
+        }
+    normalized = _normalize_relationship_row(
+        {key: value for key, value in row.items() if key not in _ASSERT_EXTRA_KEYS}, index
+    )
+    if version is not None:
+        normalized["props"][EVIDENCE_VERSION_KEY] = version
+    normalized["op"] = OP_ASSERT
+    normalized["evidence_version"] = version
+    return normalized
+
+
+def _record_versioned_row(by_evidence: dict[str, dict[str, Any]], normalized: dict[str, Any], index: int) -> None:
+    """Keep one row per evidence_ref; an identical repeat is acknowledged at every input index."""
+    evidence_ref = normalized["evidence_ref"]
+    seen = by_evidence.get(evidence_ref)
+    if seen is None:
+        by_evidence[evidence_ref] = {**normalized, "index": index, "indexes": [index]}
+        return
+    if {k: v for k, v in seen.items() if k not in {"index", "indexes"}} != normalized:
+        msg = f"relationship row {index}: evidence_ref {evidence_ref!r} repeated with different content"
+        raise ValueError(msg)
+    seen["indexes"].append(index)
 
 
 def _without_version(props: dict[str, Any]) -> dict[str, Any]:
@@ -1642,7 +1665,6 @@ def classify_versioned_row(
     stored edge beyond its version: that refuses the batch, exactly as today.
     """
     edge = existing[0] if existing else None
-    incoming = row["evidence_version"]
     if edge is None:
         return (OUTCOME_CREATED, None) if row["op"] == OP_ASSERT else (OUTCOME_EVIDENCE_NOT_FOUND, None)
     stored_props = edge["props"]
@@ -1652,22 +1674,41 @@ def classify_versioned_row(
     if row["op"] == OP_WITHDRAW and not same_endpoints:
         return OUTCOME_EVIDENCE_NOT_FOUND, stored
     if row["op"] == OP_ASSERT:
-        if not same_endpoints or _without_version(stored_props) != _without_version(row["props"]):
-            return "conflict", stored
-        if incoming is None or incoming == stored:
-            if incoming is None and stored is not None:
-                return "conflict", stored
-            return (OUTCOME_ASSERTION_NOT_NEWER if withdrawn else OUTCOME_REPLAYED), stored
+        settled = _assertion_settled_outcome(row, stored_props, same_endpoints=same_endpoints, withdrawn=withdrawn)
+        if settled is not None:
+            return settled, stored
+    return _change_outcome(row, stored_props, writer, withdrawn=withdrawn), stored
+
+
+def _assertion_settled_outcome(
+    row: dict[str, Any], stored_props: dict[str, Any], *, same_endpoints: bool, withdrawn: bool
+) -> str | None:
+    """Conflict, replay or not-newer for an assertion on an existing edge; None when it is a change."""
+    incoming = row["evidence_version"]
+    stored = stored_props.get(EVIDENCE_VERSION_KEY)
+    if not same_endpoints or _without_version(stored_props) != _without_version(row["props"]):
+        return "conflict"
+    if incoming is None and stored is not None:
+        return "conflict"
+    if incoming is None or incoming == stored:
+        return OUTCOME_ASSERTION_NOT_NEWER if withdrawn else OUTCOME_REPLAYED
+    return None
+
+
+def _change_outcome(row: dict[str, Any], stored_props: dict[str, Any], writer: str | None, *, withdrawn: bool) -> str:
+    """The outcome of a withdrawal, or of an assertion carrying a new version, against the stored edge."""
+    incoming = row["evidence_version"]
+    stored = stored_props.get(EVIDENCE_VERSION_KEY)
     owner = stored_props.get("_asserted_by")
     if owner is not None and owner != writer:
-        return OUTCOME_NOT_OWNER, stored
+        return OUTCOME_NOT_OWNER
     if stored is not None and incoming < stored:
-        return OUTCOME_STALE, stored
+        return OUTCOME_STALE
     if stored is not None and incoming == stored:
-        return OUTCOME_WITHDRAWAL_NOT_NEWER, stored
+        return OUTCOME_WITHDRAWAL_NOT_NEWER
     if row["op"] == OP_WITHDRAW:
-        return OUTCOME_WITHDRAWN, stored
-    return (OUTCOME_REINSTATED if withdrawn else OUTCOME_VERSION_ADVANCED), stored
+        return OUTCOME_WITHDRAWN
+    return OUTCOME_REINSTATED if withdrawn else OUTCOME_VERSION_ADVANCED
 
 
 def relationship_versioned_merge_query(declaration: RelationshipDeclaration) -> str:
@@ -1698,7 +1739,7 @@ def relationship_change_lock_query(declaration: RelationshipDeclaration) -> str:
         [
             "UNWIND $changes AS c",
             f"MATCH (:{from_label})-[r:{edge_type} {{evidence_ref: c.evidence_ref}}]->(:{to_label})",
-            "WHERE r._tenant = $tenant",
+            _EDGE_TENANT_FILTER,
             "SET r._ceg_change_lock = true",
             "REMOVE r._ceg_change_lock",
             "RETURN count(r) AS locked",
@@ -1722,7 +1763,7 @@ def relationship_withdrawal_apply_query(declaration: RelationshipDeclaration) ->
         [
             "UNWIND $changes AS c",
             f"MATCH (:{from_label})-[r:{edge_type} {{evidence_ref: c.evidence_ref}}]->(:{to_label})",
-            "WHERE r._tenant = $tenant",
+            _EDGE_TENANT_FILTER,
             "WITH c, r, r.evidence_version AS prior_version, coalesce(r._withdrawn, false) AS was_withdrawn,",
             "  (r.evidence_version IS NULL OR r.evidence_version < c.evidence_version) AS applied",
             "FOREACH (_ IN CASE WHEN applied AND c.op = 'withdraw' THEN [1] ELSE [] END |",

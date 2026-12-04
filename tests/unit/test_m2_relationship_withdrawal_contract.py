@@ -78,13 +78,14 @@ def test_flag_defaults_off() -> None:
 
 
 def test_reason_enum_is_the_contract_v1_set() -> None:
-    assert {
+    reasons = WITHDRAWAL_REASONS
+    assert reasons == {
         "facility_deactivated",
         "partner_merged",
         "partner_archived",
         "facility_flag_changed",
         "source_invalidated",
-    } == WITHDRAWAL_REASONS
+    }
 
 
 # ── admission ──────────────────────────────────────────────────────────────────
@@ -136,10 +137,12 @@ def test_malformed_row_is_refused_alone(row: dict[str, Any], fragment: str) -> N
 
 
 def test_todays_batch_level_defects_still_refuse_the_batch() -> None:
+    out_of_range = [_assert(confidence=2.0), _assert("ev:2")]
     with pytest.raises(ValueError, match="confidence must be an explicit number"):
-        admit_versioned_relationship_rows([_assert(confidence=2.0), _assert("ev:2")], TYPE)
+        admit_versioned_relationship_rows(out_of_range, TYPE)
+    repeated = [_assert(), _withdraw()]
     with pytest.raises(ValueError, match="repeated with different content"):
-        admit_versioned_relationship_rows([_assert(), _withdraw()], TYPE)
+        admit_versioned_relationship_rows(repeated, TYPE)
 
 
 # ── outcomes ───────────────────────────────────────────────────────────────────

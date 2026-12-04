@@ -337,10 +337,12 @@ async def test_l9_5_flag_off_keeps_todays_relationship_sync_ack_and_score(
     assert "_asserted_by" not in edge
     assert "evidence_version" not in edge
     # The new keys stay unknown keys: refused with today's message, nothing written.
+    withdrawal = _withdraw_row(KEPT, 2)
     with pytest.raises(ValidationError, match="unsupported keys"):
-        await _sync(_withdraw_row(KEPT, 2))
+        await _sync(withdrawal)
+    versioned_assertion = _assert_row(WITHDRAWN, version=1)
     with pytest.raises(ValidationError, match="unsupported keys"):
-        await _sync(_assert_row(WITHDRAWN, version=1))
+        await _sync(versioned_assertion)
     assert set(await _edges(graph)) == {KEPT}
     entity = await _score(graph)
     assert entity["score"] == pytest.approx(50.0)
