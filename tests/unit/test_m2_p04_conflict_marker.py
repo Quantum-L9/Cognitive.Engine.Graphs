@@ -144,10 +144,17 @@ def test_with_both_flags_off_every_touched_statement_projection_and_admission_is
 
 
 def test_the_store_flag_changes_exactly_what_it_governs(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The byte-identity pin is not a tautology: the store flag moves the sync statement, projection and admission."""
+    """The byte-identity pin is not a tautology: the store flag moves the sync statement and projection.
+
+    Admission moves only under extension capture, where main captured (and refused) the marker keys as
+    ``xenr_`` extensions. Without capture main already admitted the well-formed marker row whole and so
+    does the flag; the refusal tests below prove the admission is live.
+    """
     monkeypatch.setattr(settings, STORE, True)
     moved = _digests(monkeypatch)
-    assert {key for key in MAIN_DIGESTS if moved[key] != MAIN_DIGESTS[key]} == set(MAIN_DIGESTS)
+    assert {key for key in MAIN_DIGESTS if moved[key] != MAIN_DIGESTS[key]} == set(MAIN_DIGESTS) - {
+        "marker_row_admission"
+    }
     monkeypatch.setattr(settings, STORE, False)
     monkeypatch.setattr(settings, PROJECT, True)
     assert _digests(monkeypatch) == MAIN_DIGESTS  # the projection flag never touches sync
@@ -156,9 +163,7 @@ def test_the_store_flag_changes_exactly_what_it_governs(monkeypatch: pytest.Monk
 # ── admission (L5B-5: every refusal code) ───────────────────────────────────────
 
 
-def _admit(
-    monkeypatch: pytest.MonkeyPatch, row: dict[str, Any], *, node: str = "eie", spec: Any = None
-) -> list[str]:
+def _admit(monkeypatch: pytest.MonkeyPatch, row: dict[str, Any], *, node: str = "eie", spec: Any = None) -> list[str]:
     _two_writer(monkeypatch)
     monkeypatch.setattr(settings, STORE, True)
     spec = spec if spec is not None else _spec()
@@ -191,7 +196,9 @@ def _candidate(value: Any = 1, source: str = "inference", confidence: Any = 0.5,
         {"region_state": "unknown", "band_state": "conflicting", "band_conflict": _conflict()},
     ],
 )
-def test_a_well_formed_marker_on_a_governed_field_is_admitted(monkeypatch: pytest.MonkeyPatch, row: dict[str, Any]) -> None:
+def test_a_well_formed_marker_on_a_governed_field_is_admitted(
+    monkeypatch: pytest.MonkeyPatch, row: dict[str, Any]
+) -> None:
     assert _admit(monkeypatch, row) == []
 
 
@@ -234,7 +241,10 @@ def test_a_marker_on_a_field_that_is_not_provenance_governed_is_refused(
         {"max_load_state": "conflicting", "max_load_conflict": _conflict(_candidate(confidence=1.5), _candidate())},
         {"max_load_state": "conflicting", "max_load_conflict": _conflict(_candidate(confidence=-0.1), _candidate())},
         {"max_load_state": "conflicting", "max_load_conflict": _conflict(_candidate(confidence=True), _candidate())},
-        {"max_load_state": "conflicting", "max_load_conflict": _conflict(_candidate(confidence=float("nan")), _candidate())},
+        {
+            "max_load_state": "conflicting",
+            "max_load_conflict": _conflict(_candidate(confidence=float("nan")), _candidate()),
+        },
         {"max_load_state": "conflicting", "max_load_conflict": _conflict(_candidate(confidence="0.5"), _candidate())},
         {"max_load_state": "conflicting", "max_load_conflict": _conflict(_candidate(extra=1), _candidate())},
         {"max_load_state": "conflicting", "max_load_conflict": _conflict(_candidate(), "not-a-map")},
@@ -250,7 +260,9 @@ def test_a_marker_on_an_observed_row_is_refused_invalid(monkeypatch: pytest.Monk
     assert _admit(monkeypatch, {"max_load_state": "unknown"}, node="odoo") == ["conflict_marker_invalid"]
 
 
-@pytest.mark.parametrize("marker", [{"band_state": "unknown"}, {"band_state": "conflicting", "band_conflict": _conflict()}])
+@pytest.mark.parametrize(
+    "marker", [{"band_state": "unknown"}, {"band_state": "conflicting", "band_conflict": _conflict()}]
+)
 def test_a_marker_on_a_declared_pii_field_is_refused(monkeypatch: pytest.MonkeyPatch, marker: dict[str, Any]) -> None:
     spec = _spec()
     spec = spec.model_copy(update={"compliance": ComplianceSpec(pii=PIISpec(fields=["Band"]))})
@@ -285,7 +297,9 @@ def test_an_enriched_row_projects_one_marker_entry_per_governed_field(monkeypatc
     assert "max_load_conflict" not in projected["node"]
     marker = projected["marker"]
     assert set(marker) == {
-        f"{name}_{part}" for name in ("band", "max_load", "postal_code", "region", "title") for part in ("state", "conflict")
+        f"{name}_{part}"
+        for name in ("band", "max_load", "postal_code", "region", "title")
+        for part in ("state", "conflict")
     }
     assert marker["max_load_state"] == "conflicting"
     assert json.loads(marker["max_load_conflict"]) == {"candidates": CANDIDATES, "evidence_ref": "ev-1"}
@@ -338,7 +352,12 @@ def _rows() -> list[dict[str, Any]]:
     conflict = json.dumps({"candidates": CANDIDATES, "evidence_ref": "ev-1"}, sort_keys=True)
     return [
         {
-            "candidate": {"station_id": "a", "max_load": 300.0, "max_load_state": "conflicting", "max_load_conflict": conflict},
+            "candidate": {
+                "station_id": "a",
+                "max_load": 300.0,
+                "max_load_state": "conflicting",
+                "max_load_conflict": conflict,
+            },
             "feature_contributions": [{"feature_id": "load_headroom", "contribution": 0.4, "evidence_refs": []}],
             "missing_evidence": [],
         },

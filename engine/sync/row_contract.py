@@ -45,6 +45,7 @@ actual JSON type, never the value (a value may be PII).
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections import Counter
@@ -190,6 +191,98 @@ def withdrawal_enabled() -> bool:
     from engine.config.settings import settings
 
     return bool(settings.sync_enriched_withdrawal_enabled)
+
+
+# M2-L5B (conflict carrier contract v1, EIE D16 = A; sync_conflict_marker_enabled): an enriched row
+# may carry, for a provenance-governed field F, ``F_state`` and (with ``conflicting`` only)
+# ``F_conflict``. They are stored beside F as an annotation (``F_conflict`` as canonical JSON, a
+# Neo4j property holds no map) and replaced or reset only by a strictly newer enriched row.
+MARKER_STATE_SUFFIX = "_state"
+MARKER_CONFLICT_SUFFIX = "_conflict"
+MARKER_SUFFIXES = (MARKER_STATE_SUFFIX, MARKER_CONFLICT_SUFFIX)
+MARKER_KNOWN = "known"
+MARKER_CONFLICTING = "conflicting"
+MARKER_UNKNOWN = "unknown"
+MARKER_STATES = frozenset({MARKER_KNOWN, MARKER_CONFLICTING, MARKER_UNKNOWN})
+MARKER_SOURCES = frozenset({"observation", "claim", "inference"})
+MARKER_CANDIDATES_MIN = 2
+MARKER_CANDIDATES_MAX = 8
+MARKER_VALUE_MAX_CHARS = 256
+MARKER_CANDIDATE_KEYS = frozenset({"value", "source", "confidence"})
+MARKER_CONFLICT_KEYS = frozenset({"candidates", "evidence_ref"})
+# Row-level refusals (contract v1 "Admit/refuse").
+REFUSAL_CONFLICT_MARKER_FIELD_NOT_GOVERNED = "conflict_marker_field_not_governed"
+REFUSAL_CONFLICT_MARKER_INVALID = "conflict_marker_invalid"
+REFUSAL_CONFLICT_MARKER_PII_FIELD = "conflict_marker_pii_field"
+
+
+def conflict_marker_enabled() -> bool:
+    from engine.config.settings import settings
+
+    return bool(settings.sync_conflict_marker_enabled)
+
+
+def marker_keys(name: str) -> tuple[str, str]:
+    """The two row (and stored) keys of ``name``'s marker: ``F_state`` and ``F_conflict``."""
+    return f"{name}{MARKER_STATE_SUFFIX}", f"{name}{MARKER_CONFLICT_SUFFIX}"
+
+
+def _marker_value_valid(value: Any) -> bool:
+    """A candidate value: a scalar (string, bool, int or finite float) of at most 256 characters."""
+    if isinstance(value, str):
+        return len(value) <= MARKER_VALUE_MAX_CHARS
+    if isinstance(value, float):
+        return math.isfinite(value)
+    if isinstance(value, int):  # bool included
+        return len(str(value)) <= MARKER_VALUE_MAX_CHARS
+    return False
+
+
+def _marker_candidate_valid(candidate: Any) -> bool:
+    return (
+        isinstance(candidate, dict)
+        and set(candidate) == MARKER_CANDIDATE_KEYS
+        and _marker_value_valid(candidate["value"])
+        and isinstance(candidate["source"], str)
+        and candidate["source"] in MARKER_SOURCES
+        and confidence_valid(candidate["confidence"])
+    )
+
+
+def marker_conflict_valid(conflict: Any) -> bool:
+    """``F_conflict``: 2..8 well-formed candidates and an optional string ``evidence_ref``, nothing else."""
+    if not isinstance(conflict, dict) or not set(conflict) <= MARKER_CONFLICT_KEYS:
+        return False
+    candidates = conflict.get("candidates")
+    if not isinstance(candidates, list) or not MARKER_CANDIDATES_MIN <= len(candidates) <= MARKER_CANDIDATES_MAX:
+        return False
+    evidence_ref = conflict.get("evidence_ref")
+    return all(_marker_candidate_valid(item) for item in candidates) and (
+        evidence_ref is None or isinstance(evidence_ref, str)
+    )
+
+
+def marker_valid(state: Any, conflict: Any) -> bool:
+    """Contract v1: a known state (absent or null means known), and ``F_conflict`` exactly with ``conflicting``.
+
+    A null ``F_conflict`` counts as absent (a null never carries a value).
+    """
+    if state is None:
+        state = MARKER_KNOWN
+    if not isinstance(state, str) or state not in MARKER_STATES:
+        return False
+    if state == MARKER_CONFLICTING:
+        return marker_conflict_valid(conflict)
+    return conflict is None
+
+
+def stored_conflict(conflict: dict[str, Any]) -> str:
+    """The stored form of a valid ``F_conflict``: canonical JSON of its candidates and ``evidence_ref``."""
+    return json.dumps(
+        {"candidates": conflict["candidates"], "evidence_ref": conflict.get("evidence_ref")},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
 
 
 @dataclass(frozen=True)
@@ -1392,6 +1485,31 @@ class SyncRowContract:
         return frozenset(name for name in governed if provenance_companion(name) in self.stored)
 
     @property
+    def marked(self) -> frozenset[str]:
+        """M2-L5B: governed fields that may carry a conflict marker.
+
+        Not a field the pack declares PII (the marker is never carried for one), and not one whose
+        ``F_state`` or ``F_conflict`` name the pack already declares (that property keeps its meaning).
+        """
+        return frozenset(
+            name
+            for name in self.governed
+            if name.lower() not in self.pii_fields and not any(key in self.properties for key in marker_keys(name))
+        )
+
+    def _marker_key(self, key: str) -> str | None:
+        """The base field name of an undeclared ``*_state`` / ``*_conflict`` row key, else None."""
+        if key in self.properties or key.startswith(EXTENSION_PREFIX):
+            return None
+        for suffix in MARKER_SUFFIXES:
+            if key.endswith(suffix) and len(key) > len(suffix):
+                return key[: -len(suffix)]
+        return None
+
+    def _carries_markers(self) -> bool:
+        return self.writer_scoped and conflict_marker_enabled()
+
+    @property
     def declares_line_provenance(self) -> bool:
         """The target node declares the writer marker ``line_provenance: enum[observed|enriched]``."""
         declared = self.properties.get(LINE_PROVENANCE)
@@ -1446,7 +1564,9 @@ class SyncRowContract:
         """Row keys the pack declares: target properties and keys a childsync carries (``fromrow``)."""
         carried = {key for child in self.children for key in child.fromrow}
         withdrawn = {WITHDRAWN_FIELDS} if self.writer_scoped and withdrawal_enabled() else set()
-        return frozenset(self.properties) | frozenset(carried) | frozenset(withdrawn)
+        # M2-L5B: a marker key is a contract key, never a captured extension.
+        markers = {key for name in self.marked for key in marker_keys(name)} if self._carries_markers() else set()
+        return frozenset(self.properties) | frozenset(carried) | frozenset(withdrawn) | frozenset(markers)
 
     def extension_plan(self, row: Any) -> RowExtensions | None:
         """The capture plan of an enriched row under A2; None for any other row or with capture off."""
@@ -1511,12 +1631,60 @@ class SyncRowContract:
                 line_id = item.get(child.identity or "")
                 if line_id is None or (isinstance(line_id, str) and not line_id.strip()):
                     return REFUSAL_LINE_ID_ABSENT
+        if conflict_marker_enabled():
+            refusal = self._marker_refusal(row, writer)
+            if refusal is not None:
+                return refusal
         if WITHDRAWN_FIELDS in row and withdrawal_enabled():
             refusal = self._withdrawal_refusal(row.get(WITHDRAWN_FIELDS), writer)
             if refusal is not None:
                 return refusal
         plan = self.extension_plan(row)
         return plan.refusal if plan is not None else None
+
+    def _marker_refusal(self, row: dict[str, Any], writer: str) -> str | None:
+        """M2-L5B (contract v1): a marker names a governed, non-PII field, rides an enriched row, and is well formed."""
+        carried = False
+        for key in row:
+            name = self._marker_key(key)
+            if name is None:
+                continue
+            if name.lower() in self.pii_fields:
+                return REFUSAL_CONFLICT_MARKER_PII_FIELD
+            if name not in self.marked:
+                return REFUSAL_CONFLICT_MARKER_FIELD_NOT_GOVERNED
+            carried = True
+        if not carried:
+            return None
+        if writer != PROVENANCE_ENRICHED:
+            return REFUSAL_CONFLICT_MARKER_INVALID  # contract v1 names the enrichment writer only
+        for name in sorted(self.marked):
+            state_key, conflict_key = marker_keys(name)
+            if not marker_valid(row.get(state_key), row.get(conflict_key)):
+                return REFUSAL_CONFLICT_MARKER_INVALID
+        return None
+
+    def marker_projection(self, row: dict[str, Any]) -> dict[str, Any]:
+        """The ``row.marker`` map the write reads: per marked field, the state and conflict it stores.
+
+        An enriched row names every marked field: ``known`` (absent, null or explicit) projects nulls,
+        which is the reset; ``unknown`` projects its state and a null conflict; ``conflicting`` its
+        state and the stored JSON. An observed row projects nothing (it never writes a marker).
+        """
+        if row.get(LINE_PROVENANCE) != PROVENANCE_ENRICHED:
+            return {}
+        marker: dict[str, Any] = {}
+        for name in sorted(self.marked):
+            state_key, conflict_key = marker_keys(name)
+            state = row.get(state_key)
+            conflict = row.get(conflict_key)
+            if state == MARKER_CONFLICTING and isinstance(conflict, dict):
+                marker[state_key], marker[conflict_key] = state, stored_conflict(conflict)
+            elif state == MARKER_UNKNOWN:
+                marker[state_key], marker[conflict_key] = state, None
+            else:
+                marker[state_key], marker[conflict_key] = None, None
+        return marker
 
     def _withdrawal_refusal(self, listed: Any, writer: str) -> str | None:
         """M2-L3 Half B: only the enrichment writer withdraws, and only provenance-governed fields."""
@@ -1557,6 +1725,8 @@ class SyncRowContract:
         """One top-level key of a row: undeclared, null, or a value to check."""
         if key == WITHDRAWN_FIELDS and self.writer_scoped and withdrawal_enabled():
             return  # M2-L3: a row-level wire key the writer admission checks, never a node value
+        if self._carries_markers() and self._marker_key(key) in self.marked:
+            return  # M2-L5B: a marker key the writer admission checks, written through row.marker
         prop = self.properties.get(key)
         if prop is None:
             carried = self._carried(key)
@@ -1682,6 +1852,10 @@ class SyncRowContract:
                     names = [str(name) for name in listed] if isinstance(listed, list) else []
                     projected["withdrawn"] = names
                     projected["withdraw"] = dict.fromkeys(names, True)  # read per governed name by the write
+            if conflict_marker_enabled():
+                # M2-L5B: what the write stores per marked field (admission already refused anything else).
+                for projected, row in zip(rows, batch, strict=True):
+                    projected["marker"] = self.marker_projection(row)
         if self.captures_extensions:
             for projected, row in zip(rows, batch, strict=True):
                 self._project_extensions(projected, row)

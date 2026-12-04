@@ -1032,6 +1032,62 @@ def _attach_null_passed_gates(candidates: list[Any], props_by_gate: dict[str, tu
         ]
 
 
+def _attach_conflicting_evidence(candidates: list[Any], domain_spec: DomainSpec, candidate_label: str) -> None:
+    """M2-L5B (``match_consumer_conflicting_evidence_enabled``): the stored conflict carrier, read onto each row.
+
+    For each provenance-governed field of the candidate node (in name order): a stored ``F_state``
+    ``conflicting`` is listed in ``conflicting_evidence`` with its stored candidates and
+    ``evidence_ref``; ``unknown`` is appended to ``missing_evidence`` with reason ``unknown_by_source``.
+    Each feature contribution is marked ``contested`` when the dimension reads a conflicting field.
+    A stored conflict that is not the JSON sync wrote is reported with ``candidates`` null, never
+    guessed. Only adds keys: candidates, scores and order are untouched.
+    """
+    import json
+
+    from engine.sync.row_contract import MARKER_CONFLICTING, MARKER_UNKNOWN, marker_keys, provenance_governed
+
+    node_spec = next((node for node in domain_spec.ontology.nodes if node.label == candidate_label), None)
+    governed = sorted(provenance_governed(list(node_spec.properties))) if node_spec is not None else []
+    reads = {
+        dimension.name: {prop for prop in (dimension.candidateprop, dimension.candidateprop_lon) if prop}
+        for dimension in domain_spec.scoring.dimensions
+    }
+    for row in candidates:
+        if not isinstance(row, dict):
+            continue
+        node = row.get("candidate")
+        props = node if isinstance(node, dict) else {}
+        conflicting: list[dict[str, Any]] = []
+        unknown: list[dict[str, Any]] = []
+        for name in governed:
+            state_key, conflict_key = marker_keys(name)
+            state = props.get(state_key)
+            if state == MARKER_CONFLICTING:
+                raw = props.get(conflict_key)
+                try:
+                    stored = json.loads(raw) if isinstance(raw, str) else None
+                except ValueError:
+                    stored = None
+                stored = stored if isinstance(stored, dict) else {}
+                conflicting.append(
+                    {
+                        "field": name,
+                        "state": MARKER_CONFLICTING,
+                        "candidates": stored.get("candidates"),
+                        "evidence_ref": stored.get("evidence_ref"),
+                    }
+                )
+            elif state == MARKER_UNKNOWN:
+                unknown.append({"field": name, "reason": "unknown_by_source"})
+        contested = {entry["field"] for entry in conflicting}
+        row["conflicting_evidence"] = conflicting
+        for item in row.get("feature_contributions") or []:
+            if isinstance(item, dict):
+                item["contested"] = bool(reads.get(str(item.get("feature_id")), set()) & contested)
+        if unknown:
+            row["missing_evidence"] = [*(row.get("missing_evidence") or []), *unknown]
+
+
 def _attach_match_consumer_fields(
     candidates: list[Any],
     *,
@@ -1830,6 +1886,12 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             candidate_label=candidate_labels[0],
             effective_weights=scoring_assembler.last_effective_weights,
         )
+    if (
+        candidates_out
+        and _w2_settings.match_consumer_contract_enabled
+        and _w2_settings.match_consumer_conflicting_evidence_enabled
+    ):
+        _attach_conflicting_evidence(candidates_out, domain_spec, candidate_labels[0])
     if candidates_out and _w2_settings.match_null_pass_gate_marker_enabled:
         _attach_null_passed_gates(candidates_out, gate_compiler.last_null_pass_candidate_props)
 
