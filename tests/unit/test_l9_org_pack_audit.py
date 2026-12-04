@@ -413,3 +413,35 @@ async def test_g1_real_graph_w1_makes_c1_readiness_known(engine: Any) -> None:  
     """FIRST-PROOF §5 W1(b) on the real graph: with DQ-3 decided, C1's readiness dimension becomes known."""
     c1 = _s3_rows(await _s3_run("w1"), "executable_now")["C1"]
     assert c1["dimension_known"]["readiness"] is True, "G1: W1(b) NOT MET: C1's readiness stays unknown"
+
+
+# ── RECON (PR #673, operator D10 = B / D8 = B) ─────────────────────────────────
+#
+# The auditor checked every CEG and EIE file:line citation in DECISION-RECONCILIATION-D15-D19.md
+# against CEG main 290e58a, #666 at 1667ab5 and EIE main 3c58141, #544 ad0ea18, #548 5b9e1fd,
+# #549 78871f2 and #535 3529aac. All of them hold, and EIE decisions.json holds D1-D13 only.
+# H1. The RECON brief requires the EIE-side corrections to include PR #548's title "(D19 A)". The
+#     file lists #548's files and EIE CENSUS.md:18, but not the PR title itself, which a merge
+#     would carry into EIE's history.
+
+RECON = (
+    Path(__file__).resolve().parents[2]
+    / "docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/DECISION-RECONCILIATION-D15-D19.md"
+)
+
+
+@pytest.mark.unit
+def test_h1_recon_lists_the_eie_548_title_correction() -> None:
+    text = RECON.read_text(encoding="utf-8")
+    items = text[text.index("## Items for the EIE CTO") :].split("\n## ", 1)[0]
+    assert re.search(r"#548[^\n]*\btitle\b|\btitle\b[^\n]*#548", items), (
+        "H1: the EIE CTO items must name the correction of PR #548's title '(D19 A)' (operator D8 = B)"
+    )
+
+
+@pytest.mark.unit
+def test_h2_recon_claims_no_admission() -> None:
+    """No line of the reconciliation asserts a joint admission as fact."""
+    text = " ".join(RECON.read_text(encoding="utf-8").split()).lower()
+    asserted = re.findall(r"(?<!\")(?<!not )(?<!never )admitted on both sides(?![^\"]*\")", text)
+    assert asserted == [], asserted
