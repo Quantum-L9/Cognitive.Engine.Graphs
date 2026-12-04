@@ -1362,7 +1362,9 @@ class Settings(BaseSettings):
     # two-writer contract (precedence and the writer-scoped line contract);
     # start-up refuses otherwise. Off: `withdrawn_fields` is an undeclared key.
     sync_enriched_withdrawal_enabled: bool = False
-    # M2-L5B (CEG-M2B-EVIDENCE-INTEGRITY, M2-P04 gap 2, conflict carrier contract v1, EIE D16 = A):
+    # M2-L5B (CEG-M2B-EVIDENCE-INTEGRITY, M2-P04 gap 2, conflict carrier contract v1: CEG side
+    # accepted, CEG implementation verified, joint CEG/EIE admission pending authoritative
+    # confirmation, operator D10 = B):
     # an enriched row's `F_state` (known | conflicting | unknown) and, with conflicting,
     # `F_conflict` (2..8 candidates) for a provenance-governed F are stored beside F as an
     # annotation, never over an observed F; only a strictly newer enriched row replaces or resets
