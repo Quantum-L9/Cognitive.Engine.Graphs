@@ -23,7 +23,7 @@ v1, admitted by both owners:
 | Base | `origin/main` @ `e1504b9` |
 | Pack | `tests/fixtures/test_only_packs/synthneutral/spec.yaml` as committed, unchanged (M2-L1's harness, imported) |
 | Neo4j / driver | `neo4j:5.18-enterprise` (testcontainers, disposable); `neo4j` driver 5.28.8; Python 3.12.13 |
-| Tests | **I** = `tests/integration/m2_retraction/test_retraction_real_graph.py` (4); **U** = `tests/unit/test_m2_p02_retraction.py` (14) |
+| Tests | **I** = `tests/integration/m2_retraction/test_retraction_real_graph.py` (5) and `test_obligation_sweep_index.py` (2); **U** = `tests/unit/test_m2_p02_retraction.py` (14) |
 | Tests first | L3-1 and L3-2, with the spec, were committed at `be79841`, before any engine change. Run there, L3-1 failed (one send, no retraction) and so did L3-2 (`KeyError: 'withdrawals'`, nothing withdrawn). The two no-retraction guards passed on `main` and still pass. |
 
 ## F8 / F9 → tests
@@ -73,7 +73,9 @@ v1, admitted by both owners:
   refuses `sync_enriched_withdrawal_enabled` without `sync_provenance_precedence_enabled`, and
   without `sync_writer_scoped_line_delete_enabled` (lane decision: the withdrawal is judged by the
   two-writer provenance and written by its statement).
-- **Existing suites** pass unchanged: 463 unit and 131 integration tests, including I and U.
+- **Existing suites** pass: 497 unit and 142 integration tests at the lane head, including I and U,
+  `tests/unit/test_boot_init_schema.py`, `tests/integration/test_boot_init_schema.py` and
+  `tests/unit/test_m2_synthneutral_r9.py`.
   - unit:
     - sync: `tests/unit/test_sync.py`, `test_sync_generator.py`, `test_sync_projection.py`,
       `test_sync_provenance.py`, `test_sync_version_guard.py`, `test_sync_writer_scoped_delete.py`,
@@ -94,20 +96,26 @@ v1, admitted by both owners:
     - inference and obligation: `test_inference_resync_identity.py`,
       `test_obligation_delivery_order.py`, `test_obligation_key_content.py`
     - M2 lanes: `m2_first_proof/`, `m2_echo/`
-  - The one exception is below.
+  - M2-L6's and M2-L1's pinned keys gained only the new keys (below).
 
-## Open: stage counters (L3-5 / L3-x) — CTO-QUESTION pending
+## Stage counters (L3-5 / L3-x)
 
-- **The conflict.** Half A adds a `retract` decision to the trigger. `INFERENCE_STAGE_KEYS["decisions"]`
-  gains `retract`, as `tests/unit/test_m2_p05_stage_counters.py::test_the_decision_keys_are_exactly_the_trigger_decisions`
-  requires. Two M2-L6 tests, outside this lane's paths, pin the old seven-key snapshot:
-  - `tests/integration/m2_stage_observation/test_stage_counters_real_graph.py::test_p05_each_obligation_transition_is_counted_by_stage`
-    now fails on the extra `retract: 0`;
-  - the unit file's exact-snapshot assertions would fail the same way once L3-x adds a group.
-- **Not done here.** L3-x itself (graph-application `synced` / `stale` / `withdrawn` /
-  `withdrawal_not_applicable_observed`) changes the same snapshot, so it waits for the same answer.
-- **Proposed.** Widen the write paths to those two M2-L6 test files, so their pinned keys follow
-  `INFERENCE_STAGE_KEYS`.
+- **What is counted.** With `graph_inference_stage_counters_enabled` on, each committed node sync
+  counts in a new group, `graph_application`: rows `synced` and `stale`, and under Half B the fields
+  `withdrawn` and those left `withdrawal_not_applicable_observed`. The counts are per tenant
+  (`handle_sync` → `_count_graph_application`).
+- **Decisions.** The decision counters gain `retract`.
+- **Flag off.** Nothing is counted, and `health` is unchanged.
+- **Witness.** I `test_p02_graph_application_is_counted_per_tenant_under_the_stage_counter_flag`:
+  six rows synced, one stale, one field withdrawn, one left observed; another tenant stays all zero.
+- **M2-L6's tests (CTO ANSWER, option (a)).** The paths were widened to the two M2-L6 test files
+  only to add the new keys to their expected sets:
+  - `tests/unit/test_m2_p05_stage_counters.py`: the snapshot gains `graph_application`;
+  - `tests/integration/m2_stage_observation/test_stage_counters_real_graph.py`: `DECISION_KEYS`
+    gains `retract`, plus one assertion that, with `graph_inference_retraction_enabled` off,
+    `retract` stays 0.
+
+  No existing assertion was removed or loosened; every pre-existing key and count is exact.
 
 ## L3-8: obligation sweep index (follow-up from the M2-L7 audit on #659)
 
@@ -134,10 +142,10 @@ v1, admitted by both owners:
   rail N16 M2-FP-1..5a PASS through Gate (runs 20261203T233627Z, 20261203T235734Z)".
 - **Not verified here.** CEG does not read EIE, so the digest is the CTO's, not computed in this
   lane.
-- **Open (CTO-QUESTION).** `tests/unit/test_m2_synthneutral_r9.py::test_test_only_manifest_records_the_r9_bytes`
-  (M2-L1, outside this lane's paths) asserts that `revision_note` starts with `r9:`, so a
-  newest-first r10 fails it. Proposed: widen the paths to that one assertion, which would require
-  `r10:`.
+- **The M2-L1 assertion (CTO ANSWER, that one assertion only).**
+  `tests/unit/test_m2_synthneutral_r9.py::test_test_only_manifest_records_the_r9_bytes` now
+  asserts the newest entry starts with `r10:` and the r9 entry is present byte for byte. The r9
+  bytes and digest assertions are unchanged.
 
 ## Not claimed
 
