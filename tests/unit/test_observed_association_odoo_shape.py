@@ -221,13 +221,21 @@ class _Tx:
         return result
 
 
-def _check(*, to_count: int = 1, existing: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def _check(
+    *,
+    from_count: int = 1,
+    to_count: int = 1,
+    from_any: int | None = None,
+    to_any: int | None = None,
+    existing: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """A precheck row: ``*_count`` matches in this tenant, ``*_any`` matches in any tenant of the database."""
     return {
         "evidence_ref": EVIDENCE_REF,
-        "from_count": 1,
-        "from_any": 1,
+        "from_count": from_count,
+        "from_any": from_count if from_any is None else from_any,
         "to_count": to_count,
-        "to_any": to_count,
+        "to_any": to_count if to_any is None else to_any,
         "existing": existing or [],
     }
 
@@ -340,10 +348,26 @@ async def test_c03_a_key_differing_in_any_one_field_is_rejected_before_any_graph
 
 
 @pytest.mark.usefixtures("_sync_flags")
-async def test_c04_a_missing_to_node_is_refused_and_nothing_is_merged(install: Any) -> None:
-    tx = _Tx([_check(to_count=0)])
+@pytest.mark.parametrize(
+    ("check", "counts"),
+    [(_check(to_count=0), r"\(from: 1, to: 0\)"), (_check(from_count=0), r"\(from: 0, to: 1\)")],
+    ids=["missing-to", "missing-from"],
+)
+async def test_c04_a_missing_endpoint_node_is_refused_and_nothing_is_merged(
+    install: Any, check: dict[str, Any], counts: str
+) -> None:
+    tx = _Tx([check])
     install(tx)
-    with pytest.raises(ValidationError, match="nothing written"):
+    with pytest.raises(ValidationError, match=rf"endpoints must each resolve to exactly one existing node {counts}"):
+        await _sync(odoo_row())
+    assert len(tx.statements) == 1
+
+
+@pytest.mark.usefixtures("_sync_flags")
+async def test_an_endpoint_held_by_another_tenant_in_the_same_database_is_refused(install: Any) -> None:
+    tx = _Tx([_check(from_any=2)])
+    install(tx)
+    with pytest.raises(ValidationError, match="resolves to a node outside this tenant"):
         await _sync(odoo_row())
     assert len(tx.statements) == 1
 

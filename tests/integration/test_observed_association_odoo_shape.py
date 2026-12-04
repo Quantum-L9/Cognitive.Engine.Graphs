@@ -153,9 +153,12 @@ async def test_the_odoo_shaped_association_is_written_replayed_refused_and_tenan
             )
     assert await _count(driver, TENANT_A) == 1
 
-    # C04: a missing `to` facility is refused with nothing written.
-    with pytest.raises(ValidationError, match="nothing written"):
-        await _link(TENANT_A, odoo_row(evidence_ref="evidence:c04", to_id=f"{NAMESPACE}:303"))
+    # C04: a missing `to` or `from` facility is refused with nothing written.
+    for endpoint, counts in (("to_id", r"\(from: 1, to: 0\)"), ("from_id", r"\(from: 0, to: 1\)")):
+        with pytest.raises(
+            ValidationError, match=rf"endpoints must each resolve to exactly one existing node {counts}"
+        ):
+            await _link(TENANT_A, odoo_row(evidence_ref=f"evidence:c04:{endpoint}", **{endpoint: f"{NAMESPACE}:404"}))
     assert await _count(driver, TENANT_A) == 1
 
     # C05: a bare id or an id outside res.partner is refused before the graph.
