@@ -21,8 +21,9 @@ Usage::
 
 Bounding rules (lane decision, recorded in COMPILE-RECEIPT.md):
 
-* Each output file is a JSON object with an ``_l9_meta`` header (C-18) and, for
-  record files, a ``records`` list.
+* Each output file is JSON Lines: line 1 is the ``_l9_meta`` header (C-18), then
+  one JSON object per line with sorted keys. One line per record keeps the
+  extract reviewable within the PR size policy and independent of any formatter.
 * Repository records: one per subject repository, every field kept except the
   ``artifact_ids`` list, which is replaced by its count and a digest.
 * Edge records: every edge whose source or target belongs to a subject
@@ -83,18 +84,11 @@ def load(bundle: Path, name: str) -> Any:
     return json.loads((bundle / "payload" / f"{name}.json").read_text(encoding="utf-8"))
 
 
-def sorted_keys(value: Any) -> Any:
-    if isinstance(value, dict):
-        return {k: sorted_keys(value[k]) for k in sorted(value)}
-    if isinstance(value, list):
-        return [sorted_keys(v) for v in value]
-    return value
-
-
-def write(path: Path, value: dict[str, Any]) -> str:
-    # Body keys are sorted for determinism; the header keeps the C-18 schema field order.
-    value = {"_l9_meta": L9_META, **sorted_keys(value)}
-    data = json.dumps(value, indent=1, ensure_ascii=False).encode() + b"\n"
+def write(path: Path, rows: list[dict[str, Any]]) -> str:
+    # The header keeps the C-18 schema field order; record keys are sorted.
+    lines = [json.dumps({"_l9_meta": L9_META}, ensure_ascii=False)]
+    lines += [json.dumps(row, sort_keys=True, ensure_ascii=False) for row in rows]
+    data = ("\n".join(lines) + "\n").encode()
     path.write_bytes(data)
     return sha256(data)
 
@@ -156,22 +150,28 @@ def main(argv: list[str]) -> int:
         ]
         edge_out.append(kept)
 
-    contains_out = {
-        repo: {
+    contains_out = [
+        {
+            "repository_id": repo,
             "edge_type": SUMMARIZED_EDGE_TYPE,
             "count": len(v["ids"]),
             "edge_ids_sha256": digest_ids(v["ids"]),
             "record_sha256s_sha256": digest_ids(v["digests"]),
         }
         for repo, v in sorted(contains.items())
-    }
+    ]
 
     files = {
-        "repository-records.json": write(out / "repository-records.json", {"records": repo_out}),
-        "edge-records.json": write(out / "edge-records.json", {"records": edge_out}),
-        "contains-summary.json": write(out / "contains-summary.json", contains_out),
+        "repository-records.jsonl": write(out / "repository-records.jsonl", repo_out),
+        "edge-records.jsonl": write(out / "edge-records.jsonl", edge_out),
+        "contains-summary.jsonl": write(out / "contains-summary.jsonl", contains_out),
     }
-    manifest = {
+    counts = {
+        "repository_records": len(repo_out),
+        "edge_records_kept": len(edge_out),
+        "contains_edges_summarized": sum(v["count"] for v in contains_out),
+    }
+    header = {
         "schema": "ceg-dogfood.s2c.extract/v1",
         "source_packet": {
             "packet_id": packet["packet_id"],
@@ -186,19 +186,13 @@ def main(argv: list[str]) -> int:
         "subjects": list(SUBJECTS),
         "canonicalization": "record_sha256 = sha256(json.dumps(record, sort_keys=True, "
         "separators=(',', ':'), ensure_ascii=False).encode())",
-        "counts": {
-            "repository_records": len(repo_out),
-            "edge_records_kept": len(edge_out),
-            "contains_edges_summarized": sum(v["count"] for v in contains_out.values()),
-        },
-        "records": {
-            "repository": {r["repository_id"]: r["record_sha256"] for r in repo_out},
-            "edge": {e["edge_id"]: e["record_sha256"] for e in edge_out},
-        },
+        "counts": counts,
         "files": files,
     }
-    write(out / "MANIFEST.json", manifest)
-    sys.stdout.write(json.dumps(manifest["counts"]) + "\n")
+    digests = [{"record_id": r["repository_id"], "record_sha256": r["record_sha256"]} for r in repo_out]
+    digests += [{"record_id": e["edge_id"], "record_sha256": e["record_sha256"]} for e in edge_out]
+    write(out / "MANIFEST.jsonl", [header, *digests])
+    sys.stdout.write(json.dumps(counts) + "\n")
     return 0
 
 

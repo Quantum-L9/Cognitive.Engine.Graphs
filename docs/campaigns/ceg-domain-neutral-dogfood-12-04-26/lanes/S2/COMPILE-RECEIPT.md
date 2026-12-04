@@ -158,17 +158,17 @@ There are 26 edges. Every one starts at CEG or at a CEG artifact, and none ends 
 | EXPOSES ×3 | `capability:http-route:*` | none | `tests/unit/test_chassis_auth_middleware.py:61,65,69` |
 | EXPOSES | `capability:http-route:*` | none | `chassis/chassis_app.py:566` |
 
-The full records, with evidence content hashes, are in [`extract/edge-records.json`](extract/edge-records.json). The 2530 CEG CONTAINS edges are summarized in [`extract/contains-summary.json`](extract/contains-summary.json).
+The full records, with evidence content hashes, are in [`extract/edge-records.jsonl`](extract/edge-records.jsonl). The 2530 CEG CONTAINS edges are summarized in [`extract/contains-summary.jsonl`](extract/contains-summary.jsonl).
 
 ## Extract
 
-[`extract/`](extract/) is produced by [`extract.py`](extract.py) and covers the five repository records and 123 non-CONTAINS edges, each kept whole with `record_sha256` and resolved evidence source locations. The 9918 CONTAINS edges are summarized per repository by count, an id-list digest and a record-digest digest. `artifact_ids` lists are reduced to a count and a digest. [`extract/MANIFEST.json`](extract/MANIFEST.json) lists the per-record digests, the source packet `semantic_hash`, the source payload file hashes and the extract file hashes:
+[`extract/`](extract/) is produced by [`extract.py`](extract.py) and covers the five repository records and 123 non-CONTAINS edges, each kept whole with `record_sha256` and resolved evidence source locations. The 9918 CONTAINS edges are summarized per repository by count, an id-list digest and a record-digest digest. `artifact_ids` lists are reduced to a count and a digest. [`extract/MANIFEST.jsonl`](extract/MANIFEST.jsonl) lists the per-record digests, the source packet `semantic_hash`, the source payload file hashes and the extract file hashes:
 
 | File | sha256 |
 |---|---|
-| `repository-records.json` | `a8bd048786ba25c05b7ce7985effb6b4638eec33d1fa5ed90d603e6d7a6815ea` |
-| `edge-records.json` | `06d6c94cf51c797838a8bbc3acf6a8e6c6060d8d3e79a68e05e14fc7213ce62d` |
-| `contains-summary.json` | `a9ee7e96ef3072f649e3fde7bf72b13be276a6cc37d48c8a2a23888f57cffd66` |
+| `repository-records.jsonl` | `64dffba8491984213eb50a9881e440d966db17bd4c0cf7095534283f7dea6dfc` |
+| `edge-records.jsonl` | `a546a4b238a4920132b87dba845b7e54122338279b3a7e04e5a868d1dda28c1c` |
+| `contains-summary.jsonl` | `9640309a3da85f85df7d94f32e27ade96d9d85478584a3e0c6b1428d18248f48` |
 
 To verify, recompile from the input SHAs with `compile.sh`, run `extract.py` on the result and diff the output against this directory. Any single record can be checked with its `record_sha256` against `payload/{repository,edge}-records.json` of any recompiled packet.
 
@@ -191,17 +191,15 @@ This section holds Topology output only. CEG was not evaluated in this lane. All
 
 | File | Command | Content |
 |---|---|---|
-| [`arm-ii/impact-resolution-aware.json`](arm-ii/impact-resolution-aware.json) | `impact --entity repo:Quantum-L9/Cognitive.Engine.Graphs --direction both --resolution-aware` | Full output: 16 affected packages, 0 repositories, 0 capabilities, 0 unresolved edges. |
-| [`arm-ii/impact-both.summary.json`](arm-ii/impact-both.summary.json) | `impact --entity repo:Quantum-L9/Cognitive.Engine.Graphs --direction both` | Summary plus sha256 of the 443 010-byte full output: 1291 affected entities (1265 artifacts, 16 packages, 6 work-references, 4 capabilities), 0 repositories, 4 held relations, 0 cycles. |
-| [`arm-ii/claims-ceg-repository.json`](arm-ii/claims-ceg-repository.json) | `query-claims --subject repo:Quantum-L9/Cognitive.Engine.Graphs --limit 1000` | All 19 repository-subject claims: 16 `package.dependency`, plus `package.server`, `package.framework` and `package.name`. |
-| [`arm-ii/claims-ceg-conflicted.summary.json`](arm-ii/claims-ceg-conflicted.summary.json) | `query-claims --conflict conflicted` (17 pages of 1000), filtered to CEG-owned subjects | 5227 of the packet's 16445 conflicted claims are CEG's: 47 `confirmed` (all `document.title`, included in full) and 5180 `possible`, all `unsupported-predicate` (5056 `source.import.absolute`, 63 `workflow.uses_action`, 40 `workflow.job`, 19 `workflow.job_needs`, 2 `workflow.uses_reusable_workflow`). |
+| [`arm-ii/impact-resolution-aware.jsonl`](arm-ii/impact-resolution-aware.jsonl) | `impact --entity repo:Quantum-L9/Cognitive.Engine.Graphs --direction both --resolution-aware` | Full output: 16 affected packages, 0 repositories, 0 capabilities, 0 unresolved edges. |
+| [`arm-ii/impact-both.summary.jsonl`](arm-ii/impact-both.summary.jsonl) | `impact --entity repo:Quantum-L9/Cognitive.Engine.Graphs --direction both` | Summary plus sha256 of the 443 010-byte full output: 1291 affected entities (1265 artifacts, 16 packages, 6 work-references, 4 capabilities), 0 repositories, 4 held relations, 0 cycles. |
+| [`arm-ii/claims-ceg-repository.jsonl`](arm-ii/claims-ceg-repository.jsonl) | `query-claims --subject repo:Quantum-L9/Cognitive.Engine.Graphs --limit 1000` | All 19 repository-subject claims: 16 `package.dependency`, plus `package.server`, `package.framework` and `package.name`. |
+| [`arm-ii/claims-ceg-conflicted.summary.jsonl`](arm-ii/claims-ceg-conflicted.summary.jsonl) | `query-claims --conflict conflicted` (17 pages of 1000), filtered to CEG-owned subjects | 5227 of the packet's 16445 conflicted claims are CEG's: 47 `confirmed` (all `document.title`, included in full) and 5180 `possible`, all `unsupported-predicate` (5056 `source.import.absolute`, 63 `workflow.uses_action`, 40 `workflow.job`, 19 `workflow.job_needs`, 2 `workflow.uses_reusable_workflow`). |
 
-The two full tool outputs are wrapped as `{"_l9_meta", "_raw_tool_output", "output"}` so that they carry the C-18 header. `output` is the tool stdout verbatim, and the raw stdout hashes are:
+Every extract and arm-ii file is JSON Lines. Line 1 is the `_l9_meta` header (contract C-18), and each later line holds one record or one section. One line per record keeps the evidence reviewable under the repository's PR size policy, and it keeps the files byte-stable, because no formatter rewrites `.jsonl`. Each arm-ii file's first record line names the command and the sha256 of the raw tool stdout:
 
-- `impact-resolution-aware`: `sha256:8ccff017279bdad11be99b7363dc2bcae576895bb7c15d11316a379fe836ce73` (2906 bytes)
-- `claims-ceg-repository`: `sha256:6fc21a53f600e2bae0dd565abb64c6b79c947bfa2138fee9f7b5b641aa7c85eb` (29449 bytes)
-
-Every extract and arm-ii file carries an `_l9_meta` header (contract C-18), and the record files hold their records under `records`.
+- `impact-resolution-aware`: the output is kept verbatim on one line; raw stdout is `sha256:8ccff017279bdad11be99b7363dc2bcae576895bb7c15d11316a379fe836ce73` (2906 bytes).
+- `claims-ceg-repository`: the output is split into an `envelope` line (the output without `result.claims`) plus one line per claim, in output order; raw stdout is `sha256:6fc21a53f600e2bae0dd565abb64c6b79c947bfa2138fee9f7b5b641aa7c85eb` (29449 bytes).
 
 What arm ii can answer from Topology alone, at this snapshot:
 
