@@ -396,6 +396,69 @@ async def read_obligations(
     return {str(r["entity_id"]): dict(r["obligation"]) for r in rows or [] if isinstance(r, Mapping)}
 
 
+async def read_recoverable_obligations(
+    driver: Any, domain_spec: Any, *, tenant: str, limit: int, after: tuple[int, str, str] | None = None
+) -> list[tuple[int, str, str]]:
+    """M2-L7: the tenant's not-accepted obligations, oldest evaluation first, at most ``limit``, after ``after``.
+
+    Returns ``(evaluated_at epoch ms, entity_type, entity_id)``; the last one is the next page's cursor. A
+    delivery attempt does not move ``evaluated_at``, so a caller pages on from the cursor rather than rereading
+    the oldest obligations, which may keep failing. Delivery itself stays with ``retry_pending``.
+    """
+    cypher = (
+        "// ceg:inference:read_recoverable_obligations\n"
+        "MATCH "
+        + _pattern("o", OBLIGATION_LABEL)
+        + " WHERE o.tenant = $tenant AND o.status IN $statuses\n"
+        + "WITH o, coalesce(o.evaluated_at.epochMillis, 0) AS at\n"
+        + "WHERE $after_at IS NULL OR at > $after_at\n"
+        + "   OR (at = $after_at AND (o.entity_type > $after_type\n"
+        + "       OR (o.entity_type = $after_type AND o.entity_id > $after_id)))\n"
+        + "RETURN at, o.entity_type AS entity_type, o.entity_id AS entity_id\n"
+        + "ORDER BY at ASC, entity_type ASC, entity_id ASC LIMIT $limit"
+    )
+    after_at, after_type, after_id = after if after is not None else (None, None, None)
+    rows = await driver.execute_query(
+        cypher=cypher,
+        parameters={
+            "tenant": tenant,
+            "statuses": [STATUS_PENDING, STATUS_BLOCKED, STATUS_UNCONFIRMED],
+            "limit": int(limit),
+            "after_at": after_at,
+            "after_type": after_type,
+            "after_id": after_id,
+        },
+        database=_database(domain_spec),
+    )
+    return [(int(r["at"]), str(r["entity_type"]), str(r["entity_id"])) for r in rows or [] if isinstance(r, Mapping)]
+
+
+async def read_entity_ids_page(
+    driver: Any, domain_spec: Any, *, tenant: str, label: str, id_property: str, after: Any, limit: int
+) -> list[Any]:
+    """M2-L7: the next ``limit`` id values of the tenant's ``label`` nodes, in id order, after ``after``.
+
+    A range over the id property, which the sync endpoint's uniqueness constraint indexes, so the read is
+    an ordered index scan cut at ``limit`` (``after`` None starts from the lowest id). Returned raw, so
+    the last one is the next page's cursor.
+    """
+    prop = sanitize_label(id_property)
+    bound = f"n.{prop} > $after" if after is not None else f"n.{prop} IS NOT NULL"
+    cypher = (
+        "// ceg:inference:read_entity_ids_page\n"
+        "MATCH "
+        + _pattern("n", label)
+        + f" WHERE {bound} AND n._tenant = $tenant\n"
+        + f"RETURN n.{prop} AS id ORDER BY n.{prop} ASC LIMIT $limit"
+    )
+    rows = await driver.execute_query(
+        cypher=cypher,
+        parameters={"tenant": tenant, "after": after, "limit": int(limit)},
+        database=_database(domain_spec),
+    )
+    return [r["id"] for r in rows or [] if isinstance(r, Mapping)]
+
+
 async def record_evaluations(
     driver: Any, domain_spec: Any, *, tenant: str, label: str, rows: list[dict[str, Any]]
 ) -> set[str]:
