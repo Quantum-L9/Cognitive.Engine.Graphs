@@ -116,7 +116,7 @@ record. The witness rebuild adds the W6 order dependence (F-S4-6). Evidence:
 |---|---|
 | i | none |
 | ii | `arm-topology`: `impact`, `query-claims` and `inspect-packet` on the verifier's recompiled packet `b8162bac…` |
-| iii | `arm-ceg-match` ([`S4/tools/arm_ceg_match.py`](S4/tools/arm_ceg_match.py)): `match` in both directions over the verifier's own snapshot, plus read access to the pack spec |
+| iii | `arm-ceg-match` (source in `S4/arms.jsonl`): `match` in both directions over the verifier's own snapshot, plus read access to the pack spec |
 | iv | ii + iii |
 
 **Isolation** was instruction-level inside one container, not a sandbox. The CEG checkout holding VERIFY, S1–S3 and the answer key, and the verifier's replay output, were moved out of `/home/user` while the arms ran. Every run reported its sources (`SOURCES` in [`S4/runs.jsonl`](S4/runs.jsonl)); none reported a path outside its allowance.
