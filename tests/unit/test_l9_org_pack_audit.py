@@ -330,13 +330,54 @@ def test_b3_lower_receipt_names_the_conflicting_dq3_record() -> None:
 S3_LANE = CAMPAIGN / "lanes/S3"
 
 
-@pytest.mark.unit
-def test_g1_every_witness_meets_its_pre_registered_consequence() -> None:
+# D9 = A (operator, 2026-12-04 17:55 ET): merge with W1(b) recorded NOT MET. Only W1(b) is a strict
+# expected failure; every other witness and every other part of W1 still asserts.
+W1B_XFAIL_REASON = (
+    "condition: no committed campaign record states C1's readiness, so W1(b) is NOT MET on the S2 "
+    "snapshot; requirement preserved unchanged: FIRST-PROOF §5 W1(b) / PREREG §2.2 W1(b) (C1's "
+    "readiness becomes known once DQ-3 is decided); removal trigger: that record lands, this test "
+    "then XPASSes red under strict=True and this xfail must be removed (operator decision D9 = A)"
+)
+
+
+def _witness_rows() -> dict[str, str]:
     result = (S3_LANE / "RESULT.md").read_text(encoding="utf-8")
-    witness_rows = [line for line in result.splitlines() if re.match(r"^\| W[1-7] ", line)]
-    assert len(witness_rows) == 7, witness_rows
-    unmet = [row.split("|")[1].strip() for row in witness_rows if "not met" in row]
+    rows = {m.group(1): line for line in result.splitlines() if (m := re.match(r"^\| (W[1-7]) ", line))}
+    assert sorted(rows) == [f"W{i}" for i in range(1, 8)], sorted(rows)
+    return rows
+
+
+def _w1_parts() -> dict[str, str]:
+    text = _witness_rows()["W1"].replace("*", "").lower()
+    return {m.group(1): m.group(2).strip() for m in re.finditer(r"\(([a-e])\) ([^.(]*)", text)}
+
+
+@pytest.mark.unit
+def test_g1_every_witness_except_w1b_meets_its_pre_registered_consequence() -> None:
+    rows = _witness_rows()
+    unmet = [w for w, row in rows.items() if w != "W1" and "not met" in row.lower()]
     assert unmet == [], f"G1: S3 exit needs every witness met (SUCCESSOR §S3); not met: {unmet}"
+    parts = _w1_parts()
+    assert sorted(parts) == ["a", "b", "c", "d", "e"], parts
+    assert all(parts[p].startswith("holds") for p in "acde"), parts
+
+
+@pytest.mark.unit
+@pytest.mark.xfail(strict=True, reason=W1B_XFAIL_REASON)
+def test_g1_w1b_meets_its_pre_registered_consequence() -> None:
+    assert _w1_parts()["b"].startswith("holds"), f"G1: W1(b) NOT MET: {_w1_parts()['b']}"
+
+
+@pytest.mark.unit
+def test_g1_result_records_w1b_not_met_and_claims_no_complete_conformance() -> None:
+    text = " ".join((S3_LANE / "RESULT.md").read_text(encoding="utf-8").replace("*", "").split()).lower()
+    assert _w1_parts()["b"].startswith("not met"), "RESULT.md must state W1(b) NOT MET"
+    claims = ("complete s3 conformance", "s3 exit is met", "s3 exit met", "all witnesses hold", "every witness holds")
+    assert [c for c in claims if c in text] == [], "RESULT.md must not claim complete S3 conformance"
+    assert "only known effort" in text, "RESULT.md must say C0 leads because it alone has known effort"
+    assert re.search(r"not (because|evidence)[^.]*negative utility", text), (
+        "RESULT.md must say C0 leading is not evidence that C1-C3 have negative utility"
+    )
 
 
 @pytest.mark.unit
@@ -357,8 +398,16 @@ from tests.integration.test_l9_org_s3_evaluation import engine  # noqa: E402,F40
 
 
 @pytest.mark.integration
-async def test_g1_real_graph_w1_makes_c1_readiness_known(engine: Any) -> None:  # noqa: F811
-    """FIRST-PROOF §5 W1 on the real graph: with DQ-3 decided, C1's readiness dimension becomes known."""
+async def test_g1_real_graph_w1_makes_c1_eligible(engine: Any) -> None:  # noqa: F811
+    """FIRST-PROOF §5 W1(a) on the real graph: with DQ-3 decided, C1 passes the executable_now gate."""
     c1 = _s3_rows(await _s3_run("w1"), "executable_now")["C1"]
     assert c1["eligible"] is True
-    assert c1["dimension_known"]["readiness"] is True, "G1: W1(b) not met: C1's readiness stays unknown"
+    assert c1["failed_gates"] == []
+
+
+@pytest.mark.integration
+@pytest.mark.xfail(strict=True, reason=W1B_XFAIL_REASON)
+async def test_g1_real_graph_w1_makes_c1_readiness_known(engine: Any) -> None:  # noqa: F811
+    """FIRST-PROOF §5 W1(b) on the real graph: with DQ-3 decided, C1's readiness dimension becomes known."""
+    c1 = _s3_rows(await _s3_run("w1"), "executable_now")["C1"]
+    assert c1["dimension_known"]["readiness"] is True, "G1: W1(b) NOT MET: C1's readiness stays unknown"
