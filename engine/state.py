@@ -95,6 +95,8 @@ class EngineState:
         # M2-L6: per-tenant stage counters (fixed keys, bounded tenants) and the uncounted overflow.
         self._inference_stage_counts: dict[str, dict[str, dict[str, int]]] = {}
         self._inference_stage_overflow: int = 0
+        # M2-L7: the obligation recovery task (graph_inference_obligation_recovery_enabled), if started.
+        self._inference_recovery_task: asyncio.Task[Any] | None = None
 
     # ------------------------------------------------------------------
     # Properties (read-only after initialization)
@@ -137,6 +139,24 @@ class EngineState:
     @property
     def inference_constraint_databases(self) -> set[str]:
         return self._inference_constraint_databases
+
+    @property
+    def inference_recovery_task(self) -> asyncio.Task[Any] | None:
+        return self._inference_recovery_task
+
+    def set_inference_recovery_task(self, task: asyncio.Task[Any] | None) -> None:
+        """M2-L7: hold the recovery task so shutdown and reset can cancel it."""
+        self._inference_recovery_task = task
+
+    def cancel_inference_recovery_task(self) -> asyncio.Task[Any] | None:
+        """M2-L7: cancel and forget the recovery task; returns it so an async caller can await it."""
+        task, self._inference_recovery_task = self._inference_recovery_task, None
+        if task is not None and not task.done():
+            try:
+                task.cancel()
+            except RuntimeError:  # its event loop is already closed (reset between test loops)
+                logger.debug("recovery task's loop is closed; nothing to cancel")
+        return task
 
     @property
     def db_pool(self) -> Any | None:
@@ -213,6 +233,9 @@ class EngineState:
             # Clear compliance engines
             self._compliance_engines.clear()
 
+            # M2-L7: stop obligation recovery before its driver closes (durable state resumes it next boot)
+            self.cancel_inference_recovery_task()
+
             # Close graph driver
             if self._graph_driver is not None:
                 try:
@@ -250,6 +273,7 @@ class EngineState:
         self._inference_constraint_databases = set()
         self._inference_stage_counts = {}
         self._inference_stage_overflow = 0
+        self.cancel_inference_recovery_task()
         self._lock = asyncio.Lock()
 
     # ------------------------------------------------------------------

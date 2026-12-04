@@ -1348,6 +1348,18 @@ class Settings(BaseSettings):
     # and the health response is byte-identical. FEATURE_GATES "Graph inference
     # stage counters".
     graph_inference_stage_counters_enabled: bool = False
+    # M2-L7 (M2-P06, operator decision D4 = A): after the driver connects at boot,
+    # a background task re-delivers every pending / blocked / unconfirmed
+    # obligation under its stored key (retry_pending, through the delivery claim)
+    # and re-evaluates committed entities whose evaluation was lost
+    # (evaluate_and_record), once at startup and then every interval; each pass
+    # handles at most `graph_inference_recovery_batch_size` obligations and as
+    # many entities per tenant domain. Off: no task is created and boot,
+    # shutdown and every inference path are byte-identical. FEATURE_GATES
+    # "Graph inference obligation recovery".
+    graph_inference_obligation_recovery_enabled: bool = False
+    graph_inference_recovery_interval_seconds: int = Field(default=300, ge=30, le=3600)
+    graph_inference_recovery_batch_size: int = Field(default=100, ge=1, le=1000)
 
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> "Settings":
