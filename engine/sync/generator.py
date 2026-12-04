@@ -1640,12 +1640,16 @@ def relationship_versioned_merge_query(declaration: RelationshipDeclaration) -> 
     return base.replace(anchor, anchor + " r._asserted_by = $writer,")
 
 
-def relationship_withdrawal_apply_query(declaration: RelationshipDeclaration) -> str:
-    """Withdraw, reinstate or advance existing evidence edges; guarded by the strictly-newer version rule.
+def relationship_change_lock_query(declaration: RelationshipDeclaration) -> str:
+    """Take the write lock of every edge a change will touch, before its version is re-read.
 
-    Each change names one edge by (tenant, type, evidence_ref). The version guard
-    repeats the precheck's decision inside the write, so a change that is no
-    longer strictly newer matches nothing and the caller's count check rolls back.
+    Neo4j reads at read-committed: a guard read without a lock can see a version
+    that a concurrent, uncommitted change is about to replace (lost update). Writing
+    a temporary property takes the relationship's write lock, held until the
+    transaction ends; the property is removed in the same statement, so the edge is
+    unchanged (Neo4j operations manual 5, "Concurrent data access", the
+    temporary-property workaround). It runs as its own statement so that every
+    later read of these edges in the transaction happens under the lock.
     """
     edge_type = sanitize_label(declaration.edge_type)
     from_label = sanitize_label(declaration.from_label)
@@ -1654,13 +1658,56 @@ def relationship_withdrawal_apply_query(declaration: RelationshipDeclaration) ->
         [
             "UNWIND $changes AS c",
             f"MATCH (:{from_label})-[r:{edge_type} {{evidence_ref: c.evidence_ref}}]->(:{to_label})",
-            "WHERE r._tenant = $tenant AND (r.evidence_version IS NULL OR r.evidence_version < c.evidence_version)",
-            "FOREACH (_ IN CASE WHEN c.op = 'withdraw' THEN [1] ELSE [] END |",
-            "  SET r._withdrawn = true, r._withdrawn_version = c.evidence_version,",
-            "  r._withdrawn_reason = c.reason, r._withdrawn_at = $now)",
-            "FOREACH (_ IN CASE WHEN c.op = 'assert' THEN [1] ELSE [] END |",
-            "  REMOVE r._withdrawn, r._withdrawn_version, r._withdrawn_reason, r._withdrawn_at)",
-            "SET r.evidence_version = c.evidence_version",
-            "RETURN c.evidence_ref AS evidence_ref, properties(r) AS stored",
+            "WHERE r._tenant = $tenant",
+            "SET r._ceg_change_lock = true",
+            "REMOVE r._ceg_change_lock",
+            "RETURN count(r) AS locked",
         ]
     )
+
+
+def relationship_withdrawal_apply_query(declaration: RelationshipDeclaration) -> str:
+    """Withdraw, reinstate or advance existing evidence edges under their write lock; strictly newer only.
+
+    Run after :func:`relationship_change_lock_query` in the same transaction, so the
+    guard reads the latest committed version. One record per change: ``applied``
+    says whether it was strictly newer and written, with the version and
+    withdrawn state read under the lock before the write (``prior_version``,
+    ``was_withdrawn``), from which the caller derives the row's final outcome.
+    """
+    edge_type = sanitize_label(declaration.edge_type)
+    from_label = sanitize_label(declaration.from_label)
+    to_label = sanitize_label(declaration.to_label)
+    return "\n".join(
+        [
+            "UNWIND $changes AS c",
+            f"MATCH (:{from_label})-[r:{edge_type} {{evidence_ref: c.evidence_ref}}]->(:{to_label})",
+            "WHERE r._tenant = $tenant",
+            "WITH c, r, r.evidence_version AS prior_version, coalesce(r._withdrawn, false) AS was_withdrawn,",
+            "  (r.evidence_version IS NULL OR r.evidence_version < c.evidence_version) AS applied",
+            "FOREACH (_ IN CASE WHEN applied AND c.op = 'withdraw' THEN [1] ELSE [] END |",
+            "  SET r._withdrawn = true, r._withdrawn_version = c.evidence_version,",
+            "  r._withdrawn_reason = c.reason, r._withdrawn_at = $now, r.evidence_version = c.evidence_version)",
+            "FOREACH (_ IN CASE WHEN applied AND c.op = 'assert' THEN [1] ELSE [] END |",
+            "  REMOVE r._withdrawn, r._withdrawn_version, r._withdrawn_reason, r._withdrawn_at",
+            "  SET r.evidence_version = c.evidence_version)",
+            "RETURN c.evidence_ref AS evidence_ref, applied, prior_version, was_withdrawn, properties(r) AS stored",
+        ]
+    )
+
+
+def locked_change_outcome(op: str, incoming: int, *, applied: bool, prior: int | None, was_withdrawn: bool) -> str:
+    """The final outcome of a change from what the locked apply statement read and did.
+
+    A precheck decision can only be overtaken by a concurrent newer change, never
+    reversed toward applying: stored versions only grow.
+    """
+    if applied:
+        if op == OP_WITHDRAW:
+            return OUTCOME_WITHDRAWN
+        return OUTCOME_REINSTATED if was_withdrawn else OUTCOME_VERSION_ADVANCED
+    if prior is not None and incoming < prior:
+        return OUTCOME_STALE
+    if op == OP_WITHDRAW:
+        return OUTCOME_WITHDRAWAL_NOT_NEWER
+    return OUTCOME_ASSERTION_NOT_NEWER if was_withdrawn else OUTCOME_REPLAYED

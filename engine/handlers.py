@@ -68,9 +68,11 @@ from engine.sync.generator import (
     SyncGenerator,
     admit_versioned_relationship_rows,
     classify_versioned_row,
+    locked_change_outcome,
     normalize_relationship_rows,
     observed_association_defects,
     ref_namespace_defects,
+    relationship_change_lock_query,
     relationship_merge_query,
     relationship_precheck_query,
     relationship_uniqueness_constraint_query,
@@ -5656,14 +5658,16 @@ async def _sync_relationships_versioned(
         now = datetime.now(tz=UTC).isoformat()
         precheck = relationship_precheck_query(declaration)
         merge = relationship_versioned_merge_query(declaration)
+        lock = relationship_change_lock_query(declaration)
         apply = relationship_withdrawal_apply_query(declaration)
         await _ensure_relationship_identity(graph_driver, declaration, database, tenant)
 
-        async def _write(tx: Any) -> tuple[list[str], list[dict[str, Any]]]:
+        async def _write(tx: Any) -> tuple[list[str], list[tuple[dict[str, Any], str, Any]]]:
             params = {"batch": rows, "tenant": tenant}
             checks = {check["evidence_ref"]: check for check in await (await tx.run(precheck, params)).data()}
             defects: list[str] = []
-            outcomes: list[dict[str, Any]] = []
+            # One (row, outcome, stored_version) per unique evidence row; changes are settled under lock below.
+            decided: dict[str, tuple[dict[str, Any], str, Any]] = {}
             creates: list[dict[str, Any]] = []
             changes: list[dict[str, Any]] = []
             for row in rows:
@@ -5692,17 +5696,7 @@ async def _sync_relationships_versioned(
                             "reason": row.get("reason"),
                         }
                     )
-                outcomes.extend(
-                    _versioned_ack_row(
-                        index,
-                        row["evidence_ref"],
-                        row["op"],
-                        outcome,
-                        stored=stored,
-                        incoming=row["evidence_version"],
-                    )
-                    for index in row["indexes"]
-                )
+                decided[row["evidence_ref"]] = (row, outcome, stored)
             if defects:
                 # Nothing has been written; the empty transaction commits.
                 return sorted(defects), []
@@ -5723,29 +5717,48 @@ async def _sync_relationships_versioned(
                         f"mismatched={mismatched} written={len(written)} expected={len(creates)}"
                     )
             if changes:
-                applied = await (await tx.run(apply, {"changes": changes, "tenant": tenant, "now": now})).data()
-                expected = {change["evidence_ref"]: change for change in changes}
-                wrong = sorted(
-                    entry["evidence_ref"]
-                    for entry in applied
-                    if entry["stored"].get("evidence_version") != expected[entry["evidence_ref"]]["evidence_version"]
-                    or (entry["stored"].get("_withdrawn") is True)
-                    != (expected[entry["evidence_ref"]]["op"] == "withdraw")
-                )
-                if wrong or len(applied) != len(changes):
-                    raise _RelationshipNotRecordedError(f"changed={len(applied)} expected={len(changes)} wrong={wrong}")
-            return [], outcomes
+                change_params = {"changes": changes, "tenant": tenant, "now": now}
+                # Lock first (own statement), then re-read and apply under the lock: a precheck that a
+                # concurrent newer change overtook settles as stale / not newer instead of writing (A-1).
+                await (await tx.run(lock, change_params)).consume()
+                applied = await (await tx.run(apply, change_params)).data()
+                if len(applied) != len(changes):
+                    raise _RelationshipNotRecordedError(f"changed={len(applied)} expected={len(changes)}")
+                for entry in applied:
+                    row, _, _ = decided[entry["evidence_ref"]]
+                    outcome = locked_change_outcome(
+                        row["op"],
+                        row["evidence_version"],
+                        applied=bool(entry["applied"]),
+                        prior=entry["prior_version"],
+                        was_withdrawn=bool(entry["was_withdrawn"]),
+                    )
+                    stored_now = entry["stored"]
+                    if entry["applied"] and (
+                        stored_now.get("evidence_version") != row["evidence_version"]
+                        or (stored_now.get("_withdrawn") is True) != (row["op"] == "withdraw")
+                    ):
+                        raise _RelationshipNotRecordedError(f"wrong={entry['evidence_ref']}")
+                    decided[entry["evidence_ref"]] = (row, outcome, entry["prior_version"])
+            return [], list(decided.values())
 
-        defects, outcomes = await _write_relationships_once_retried(graph_driver, _write, database, tenant)
+        defects, decisions = await _write_relationships_once_retried(graph_driver, _write, database, tenant)
         if defects:
             raise ValidationError(
                 f"Relationship sync refused, nothing written: {'; '.join(defects)}",
                 action="sync",
                 tenant=tenant,
             )
-        acks += outcomes
-        created = sum(1 for entry in outcomes if entry["outcome"] == "created")
-        replayed = sum(1 for entry in outcomes if entry["outcome"] == "replayed")
+        acks += [
+            _versioned_ack_row(
+                index, row["evidence_ref"], row["op"], outcome, stored=stored, incoming=row["evidence_version"]
+            )
+            for row, outcome, stored in decisions
+            for index in row["indexes"]
+        ]
+        # A-2: counted per evidence edge, as today's path does, not per input row.
+        created = sum(1 for _, outcome, _ in decisions if outcome == "created")
+        replayed = sum(1 for _, outcome, _ in decisions if outcome == "replayed")
     return {
         "status": "success",
         "entity_type": entity_type,

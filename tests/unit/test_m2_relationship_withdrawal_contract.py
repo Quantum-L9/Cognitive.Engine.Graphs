@@ -30,7 +30,9 @@ from engine.sync.generator import (
     RelationshipDeclaration,
     admit_versioned_relationship_rows,
     classify_versioned_row,
+    locked_change_outcome,
     normalize_relationship_rows,
+    relationship_change_lock_query,
     relationship_merge_query,
     relationship_versioned_merge_query,
     relationship_withdrawal_apply_query,
@@ -272,3 +274,35 @@ def test_identical_duplicate_rows_keep_every_input_index() -> None:
     admitted, refusals = admit_versioned_relationship_rows([_withdraw(), _assert("ev:2"), _withdraw()], TYPE)
     assert refusals == []
     assert [(entry["evidence_ref"], entry["indexes"]) for entry in admitted] == [("ev:1", [0, 2]), ("ev:2", [1])]
+
+
+# ── auditor A-1 (#666 @054b37f): changes settle under the edge's write lock ────
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("withdraw", 3, True, 1, False, "withdrawn"),
+        ("withdraw", 2, False, 3, True, "stale_evidence_version"),
+        ("withdraw", 2, False, 2, True, "withdrawal_not_newer"),
+        ("assert", 3, True, 2, True, "reinstated"),
+        ("assert", 3, True, 2, False, "version_advanced"),
+        ("assert", 3, False, 4, False, "stale_evidence_version"),
+        ("assert", 3, False, 3, True, "assertion_not_newer"),
+        ("assert", 3, False, 3, False, "replayed"),
+    ],
+)
+def test_locked_change_outcome(case: tuple[str, int, bool, int | None, bool, str]) -> None:
+    op, incoming, applied, prior, was_withdrawn, expected = case
+    assert locked_change_outcome(op, incoming, applied=applied, prior=prior, was_withdrawn=was_withdrawn) == expected
+
+
+def test_lock_statement_leaves_the_edge_unchanged_and_apply_reads_after_it() -> None:
+    lock = relationship_change_lock_query(DECLARATION)
+    assert "SET r._ceg_change_lock = true" in lock
+    assert "REMOVE r._ceg_change_lock" in lock
+    apply = relationship_withdrawal_apply_query(DECLARATION)
+    assert "_ceg_change_lock" not in apply
+    # The guard is evaluated, not filtered: every change returns a record with its verdict.
+    assert "AS applied" in apply
+    assert "WHERE r._tenant = $tenant\n" in apply

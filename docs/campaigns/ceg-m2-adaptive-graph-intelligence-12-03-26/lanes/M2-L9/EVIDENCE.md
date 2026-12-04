@@ -24,7 +24,7 @@ Contract v1 (v0 plus EIE's three amendments) is admitted by both owners:
 | Flag | `relationship_withdrawal_enabled` (`RELATIONSHIP_WITHDRAWAL_ENABLED`), default `False` |
 | Pack | synthetic `tests/fixtures/domains/cheese-aging` copied as `it-m2-l9-withdrawal`, with the `TENDED_BY` relationship endpoint added (as `tests/integration/test_graph_evidence_score.py` does) |
 | Neo4j / driver | `neo4j:5.18-enterprise` (disposable container, `NEO4J_TEST_URI`, `CEG_REQUIRE_INTEGRATION=1`); `neo4j` driver 5.28.8; Python 3.12.13 |
-| Tests | **I** = `tests/integration/m2_relationship_withdrawal/test_withdrawal_real_graph.py` (11); **U** = `tests/unit/test_m2_relationship_withdrawal_contract.py` (47) |
+| Tests | **I** = `tests/integration/m2_relationship_withdrawal/test_withdrawal_real_graph.py` (14, of which 3 are the auditor's); **U** = `tests/unit/test_m2_relationship_withdrawal_contract.py` (56) |
 | Tests first | **I** was written first and run against the unchanged engine at `90a4ba5`. L9-1 failed there: `relationship row 0: unsupported keys ['evidence_version']; labels, types and tenancy are spec-owned`. That is today's refusal of the new key, so nothing was withdrawn and scoring still counted the edge. |
 
 ## Acceptance
@@ -60,6 +60,18 @@ L9-5 suites, run unchanged on this branch (all pass, counts by file):
 - **Codex P2, acks for duplicate rows.** An identical repeated row was written once but acknowledged only at its first index. Admission now keeps every input index (`indexes`), and the ack has one `relationship_rows` entry per input row. Witnesses: **U** `test_identical_duplicate_rows_keep_every_input_index`, **I** `test_review_identical_duplicate_rows_are_each_acknowledged`.
 - **Codex P2, non-string enums.** An array or object for `op` or `reason` raised `TypeError` and aborted the request. It is now refused alone as `withdrawal_row_invalid`. Witness: **U** `test_unhashable_new_keys_are_refused_alone_not_raised` (5 cases).
 - **Code quality.** The integration test imported `engine.handlers` both as a module and with `from`; it now uses `from` only.
+
+## Auditor findings (independent audit of #666 @ `054b37f`; tests committed at `56aad1f`)
+
+The auditor's three tests are kept as committed. None of them was edited, moved or deleted.
+
+- **A-1, ordering under concurrency.** The apply statement's strictly-newer guard was a plain read. Under Neo4j's read-committed isolation, a concurrent request that had read the edge before a newer change committed could still write. A stale v2 overwrote an acknowledged v3, and a concurrent duplicate withdrawal was acked `withdrawn` twice.
+  - **Fix:** the transaction now takes each changed edge's write lock in its own statement before re-reading it (`relationship_change_lock_query`). This is the temporary-property pattern from the Neo4j 5 operations manual, "Concurrent data access": the lock is held until the transaction ends, and the property is removed in the same statement.
+  - The apply statement then evaluates the guard under that lock and returns a verdict for every change (`applied`, `prior_version`, `was_withdrawn`). `locked_change_outcome` turns that verdict into the final outcome. A change that a concurrent newer one overtook settles as `stale_evidence_version`, `withdrawal_not_newer`, `assertion_not_newer` or `replayed`, never as a second write.
+  - **Why this is sufficient:** stored versions only grow, so a precheck can be overtaken only toward "not applied", never toward applying.
+  - **Deadlocks:** a deadlock is a transient error (`Neo.TransientError.Transaction.DeadlockDetected`), which the driver's managed write transaction retries.
+  - **Witnesses:** **I** `test_audit_a1_a_stale_withdrawal_racing_a_newer_one_never_regresses_the_version`, `test_audit_a1_a_concurrent_duplicate_withdrawal_is_idempotent`, each passing in 5 of 5 repeated runs. **U** `test_locked_change_outcome` (8 cases), `test_lock_statement_leaves_the_edge_unchanged_and_apply_reads_after_it`.
+- **A-2, ack counts.** Under the flag, `created_count` and `replayed_count` counted input rows. They now count unique evidence edges, as today's path does. Witness: **I** `test_audit_a2_flag_on_ack_counts_edges_like_todays_path`.
 
 ## What changed (all behind the flag)
 
