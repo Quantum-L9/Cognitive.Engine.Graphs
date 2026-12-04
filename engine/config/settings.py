@@ -1110,6 +1110,20 @@ class Settings(BaseSettings):
     # healthy. Off: the newest entry's timestamp alone decides, and the probe
     # reports `ok` while no job has run.
     gds_health_last_attempt_enabled: bool = True
+    # ── CEG-M2B-EVIDENCE-INTEGRITY, lane M2-L8 (default-off, appended) ──
+    # Louvain projects and writes one tenant at a time. Tenants are the distinct
+    # `_tenant` of the job's projected nodes, narrowed to the tenant allowlist when
+    # one is configured. A projected node without `_tenant`, or a failed tenant
+    # read, fails the job closed (no write). Each tenant's projection holds only its
+    # nodes and the relationships whose endpoints (and own `_tenant`, when set) are
+    # that tenant's; each tenant writes its own community id range. Off: one
+    # native projection over the whole domain database, byte for byte.
+    # FEATURE_GATES "GDS tenant-scoped projection and evidence filter (M2-L8)".
+    gds_tenant_scoped_projection_enabled: bool = False
+    # A relationship whose `expires_at` has passed at run time is left out of the
+    # Louvain projection (a Cypher projection; tenant-scoped when the flag above is
+    # on). Off: expired relationships are projected as before. Same section.
+    gds_projection_evidence_filter_enabled: bool = False
     # RU-101 / CEG-COR-059..061: entity resolution threads and validates the
     # batch threshold, verifies each member against the chosen canonical,
     # MERGEs RESOLVED_FROM (at most one per pair, no cycles) and skips batch
@@ -1260,6 +1274,13 @@ class Settings(BaseSettings):
     # (soft_match compiles like a binary match) and an undeclared bias is 1.0.
     # Off: legacy.
     communitymatch_membership_scoring_enabled: bool = False
+    # M2-L8 (CEG-M2B-EVIDENCE-INTEGRITY, EIE P-12; default-off, appended): after
+    # Louvain an edgeless candidate is a one-member community and communitymatch
+    # scored it 0.2 (mismatch) instead of 0.5 (unknown), measured in
+    # lanes/M2-L8/EVIDENCE.md. On: a candidate whose community no other node of a
+    # declared candidate label shares takes the 0.5 branch. Off: legacy, byte for
+    # byte. FEATURE_GATES "GDS tenant-scoped projection and evidence filter (M2-L8)".
+    communitymatch_singleton_as_unknown_enabled: bool = False
     # ScoringDimensionSpec.metadata (ceg-preference-attention-unreachable): a
     # preference_attention dimension without metadata.success_value is refused
     # by the scoring compiler on every match. On: the loader withholds the pack
@@ -1328,6 +1349,34 @@ class Settings(BaseSettings):
     # (D33, D38); set it the same on every delivering process. Off: today's
     # statements byte for byte. FEATURE_GATES §13.
     graph_inference_delivery_ordering_enabled: bool = True
+    # M2-L3 (M2-P02 F9, joint retraction contract v1 Half A, D3 = JOINT): a
+    # finding CEG had `accepted` that loses all support (premise superseded, or
+    # the rule no longer fires) is retracted once: one `op: retract` element
+    # naming the accepted emission's wire key, under the chained content key.
+    # Off: no retraction, byte-identical statements, keys and emissions.
+    # FEATURE_GATES "Retraction contract v1".
+    graph_inference_retraction_enabled: bool = False
+    # M2-L3 (M2-P02 F8, contract v1 Half B): an enriched row's `withdrawn_fields`
+    # removes the stored value of each listed field only where its stored
+    # provenance is enriched; an observed value is never removed. Requires the
+    # two-writer contract (precedence and the writer-scoped line contract);
+    # start-up refuses otherwise. Off: `withdrawn_fields` is an undeclared key.
+    sync_enriched_withdrawal_enabled: bool = False
+    # M2-L5B (CEG-M2B-EVIDENCE-INTEGRITY, M2-P04 gap 2, conflict carrier contract v1, EIE D16 = A):
+    # an enriched row's `F_state` (known | conflicting | unknown) and, with conflicting,
+    # `F_conflict` (2..8 candidates) for a provenance-governed F are stored beside F as an
+    # annotation, never over an observed F; only a strictly newer enriched row replaces or resets
+    # them, and an observed write never clears them. Refused whole: conflict_marker_field_not_governed,
+    # conflict_marker_invalid, conflict_marker_pii_field. Requires the two-writer contract
+    # (precedence and the writer-scoped line contract); start-up refuses otherwise.
+    # Off: marker keys are undeclared keys, byte-identical statements, projection and acks.
+    # FEATURE_GATES "Conflict carrier v1".
+    sync_conflict_marker_enabled: bool = False
+    # M2-L5B: each match row lists its stored conflicting fields in `conflicting_evidence`, its
+    # stored unknown fields in `missing_evidence` (reason unknown_by_source), and marks each
+    # feature contribution `contested`. Candidates, scores and order are unchanged. Requires
+    # match_consumer_contract_enabled. Off: rows are byte-identical.
+    match_consumer_conflicting_evidence_enabled: bool = False
     # M2-L6 (M2-P05): count, per tenant and in process, each obligation decision
     # and each delivery disposition of the graph-read trigger, and report them
     # under `graph_inference_stages` in the `health` action. Bounded (fixed keys;
@@ -1396,6 +1445,37 @@ class Settings(BaseSettings):
         """L10 (A2): enriched extension capture rides on the two-writer line contract."""
         if self.sync_enriched_extension_capture_enabled and not self.sync_writer_scoped_line_delete_enabled:
             msg = "sync_enriched_extension_capture_enabled requires sync_writer_scoped_line_delete_enabled"
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _validate_enriched_withdrawal(self) -> "Settings":
+        """M2-L3 (contract v1 Half B): a withdrawal is judged by the two-writer provenance, so it needs it live."""
+        if self.sync_enriched_withdrawal_enabled:
+            missing = [
+                name
+                for name in ("sync_provenance_precedence_enabled", "sync_writer_scoped_line_delete_enabled")
+                if not getattr(self, name)
+            ]
+            if missing:
+                msg = f"sync_enriched_withdrawal_enabled requires {', '.join(missing)}"
+                raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _validate_conflict_marker(self) -> "Settings":
+        """M2-L5B (conflict carrier v1): the marker is judged by the two-writer provenance and version."""
+        if self.sync_conflict_marker_enabled:
+            missing = [
+                name
+                for name in ("sync_provenance_precedence_enabled", "sync_writer_scoped_line_delete_enabled")
+                if not getattr(self, name)
+            ]
+            if missing:
+                msg = f"sync_conflict_marker_enabled requires {', '.join(missing)}"
+                raise ValueError(msg)
+        if self.match_consumer_conflicting_evidence_enabled and not self.match_consumer_contract_enabled:
+            msg = "match_consumer_conflicting_evidence_enabled requires match_consumer_contract_enabled"
             raise ValueError(msg)
         return self
 

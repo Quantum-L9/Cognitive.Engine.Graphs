@@ -71,6 +71,35 @@ def inference_idempotency_key(tenant: str, entity_id: str, outputs: Sequence[dic
     return f"ceg:graph-inference:{tenant}:{entity_id}:{digest[:16]}"
 
 
+RETRACT_OP = "retract"
+RETRACT_REASONS = frozenset({"premise_superseded", "rule_revision_changed"})
+
+
+def _retract_element(entity_id: str, raw: dict[str, Any]) -> dict[str, Any] | None:
+    """Contract v1 Half A: ``{entity_id, field, rule, op, value: null, retracts_key, reason, confidence: 1.0,
+    provenance: "inference"}``; anything else is dropped, never repaired into a retraction."""
+    field_name, rule, retracts_key, reason = (
+        raw.get("field"),
+        raw.get("rule"),
+        raw.get("retracts_key"),
+        raw.get("reason"),
+    )
+    if not all(isinstance(v, str) and v for v in (field_name, rule, retracts_key)) or reason not in RETRACT_REASONS:
+        logger.warning("gate_egress: malformed retract element for field=%s — dropped", field_name)
+        return None
+    return {
+        "entity_id": entity_id,
+        "field": field_name,
+        "rule": rule,
+        "op": RETRACT_OP,
+        "value": None,
+        "retracts_key": retracts_key,
+        "reason": reason,
+        "confidence": 1.0,
+        "provenance": "inference",
+    }
+
+
 def build_inference_outputs(
     entity_id: str,
     results: Sequence[Any],
@@ -88,6 +117,12 @@ def build_inference_outputs(
     outputs: list[dict[str, Any]] = []
     for result in results:
         raw = result.to_dict() if hasattr(result, "to_dict") else dict(result)
+        if raw.get("op") == RETRACT_OP:
+            # M2-L3 (joint retraction contract v1, Half A): a retract element passes in its admitted shape only.
+            retraction = _retract_element(entity_id, raw)
+            if retraction is not None:
+                outputs.append(retraction)
+            continue
         field_name = raw.get("field")
         if not field_name:
             logger.warning("gate_egress: inference output without a field name — dropped")

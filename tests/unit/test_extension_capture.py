@@ -51,6 +51,13 @@ ENRICHED_NODE = "enrichment-engine"
 # two-writer contract, and every design pack's node sync endpoint with default flags.
 MAIN_WRITER_SCOPED_SHA256 = "fdf2280249fa8037fb470e893870e209b3c676141938c65c3e185670bb1ae634"
 MAIN_DESIGN_PACKS_SHA256 = "c68af3a5b785ca58524e483966d9d32f7f8ee3b38ac45855c9c5eb5caa5b5cf4"
+# The served design packs MAIN_DESIGN_PACKS_SHA256 was taken over, and each pack admitted since,
+# pinned on its own so the main digest keeps meaning "identical to main".
+MAIN_DIGEST_PACKS = ("freight-matching", "mortgage-brokerage", "plasticos")
+ADMITTED_SINCE_SHA256 = {
+    # CEG-DOMAIN-NEUTRAL-DOGFOOD S1 (tests/fixtures/design_packs/l9-org).
+    "l9-org": "910b8764628b486adcfea4e4caaa36aab9ba2f0679bf1bb6e0bfbe0a5ea3a348",
+}
 
 
 @pytest.fixture
@@ -556,12 +563,14 @@ def test_flag_off_design_pack_cypher_is_byte_identical_to_main() -> None:
     from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
 
     digest = hashlib.sha256()
+    added: dict[str, Any] = {}
     loader = DomainPackLoader(config_path=str(DESIGN_PACKS_ROOT))
     for name in sorted(path.name for path in Path(DESIGN_PACKS_ROOT).iterdir() if path.is_dir()):
         try:
             pack = loader.load_domain(name)
         except Exception:  # a withheld pack generates nothing, on main as here
             continue
+        pack_digest = digest if name in MAIN_DIGEST_PACKS else added.setdefault(name, hashlib.sha256())
         for sync_endpoint in pack.sync.endpoints if pack.sync else []:
             if sync_endpoint.targetedge:
                 continue
@@ -569,8 +578,9 @@ def test_flag_off_design_pack_cypher_is_byte_identical_to_main() -> None:
                 cypher = SyncGenerator(pack).generate_sync_query(sync_endpoint, [])
             except Exception as exc:  # recorded the same way as on main
                 cypher = f"ERR {type(exc).__name__}"
-            digest.update(f"{name}{sync_endpoint.path}\n{cypher}\n".encode())
+            pack_digest.update(f"{name}{sync_endpoint.path}\n{cypher}\n".encode())
     assert digest.hexdigest() == MAIN_DESIGN_PACKS_SHA256
+    assert {name: d.hexdigest() for name, d in added.items()} == ADMITTED_SINCE_SHA256
 
 
 def test_flag_off_projection_adds_nothing(spec: Any, two_writer: None) -> None:

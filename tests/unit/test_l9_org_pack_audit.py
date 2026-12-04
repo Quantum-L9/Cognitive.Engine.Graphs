@@ -1,0 +1,228 @@
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [test]
+tags: [test, audit, l9-org, ceg-domain-neutral-dogfood]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+CEG-DOMAIN-NEUTRAL-DOGFOOD: independent audit of lane S1 (PR #670).
+
+Spec: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/SUCCESSOR-CAMPAIGN.md (S1),
+FIRST-PROOF.md and the verifier pre-registration in lanes/VERIFY/.
+Audit notes: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S1/AUDIT.md.
+
+The auditor owns this file. The lane builder must not edit, move or delete it.
+Each failing test is one finding. Fix the cause the test names; never weaken the test.
+
+* A1. Reach counts closed findings. The pack defines ``(Finding)-[:BLOCKS]->(Capability)``
+  as "an open finding blocks a capability" and gives ``Finding`` a ``finding_state``. Reach
+  still counts capabilities behind a *closed* finding as unblocked by resolving it. Unit check
+  on the scoring expression, plus the same behaviour on a real Neo4j.
+* A2. The FIRST-PROOF section 7 claim rule must agree with the verifier's pre-registration.
+  ``lanes/VERIFY/QUESTIONS.md`` section 4 (PR #668, bound to 0c0a3d9) fixes "leverage
+  demonstrated" as "arm iii beats both i and ii", and says replacement and incremental "do
+  not change it". S1 rewrites section 7 so incremental leverage alone (iv beats ii) counts as
+  demonstrated leverage. A criterion is not relaxed after pre-registration by the lane under
+  evaluation (L9-CORRECTNESS-001, L9-ADMISSION-001). The S1 exit criterion also requires the
+  pre-registration to be committed on the tree.
+* A3 (confirmation, expected to pass). The materially different reasoning is exercised on a
+  real graph, not only as Cypher text: executable_now excludes the decision-blocked
+  intervention, strategic_unblock ranks it with readiness unknown, and reach crosses three
+  DEPENDS_ON hops.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from engine.config.loader import validate_native_bytes
+from engine.config.schema import DomainSpec
+from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
+
+DOMAIN_ID = "l9-org"
+SPEC_PATH = DESIGN_PACKS_ROOT / DOMAIN_ID / "spec.yaml"
+CAMPAIGN = Path(__file__).resolve().parents[2] / "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26"
+FIRST_PROOF = CAMPAIGN / "FIRST-PROOF.md"
+QUESTIONS = CAMPAIGN / "lanes/VERIFY/QUESTIONS.md"
+PREREG = CAMPAIGN / "lanes/VERIFY/PREREG.md"
+
+
+def _spec() -> DomainSpec:
+    return validate_native_bytes(SPEC_PATH.read_bytes(), DOMAIN_ID, complete=True)
+
+
+def _reach_expression() -> str:
+    dim = next(d for d in _spec().scoring.dimensions if d.name == "downstream_reach")
+    return " ".join((dim.expression or "").split())
+
+
+# ── A1: reach must not count capabilities behind a closed finding ────────────
+
+
+@pytest.mark.unit
+def test_a1_reach_through_a_finding_only_counts_open_findings() -> None:
+    """Resolving a closed finding unblocks nothing, so it must contribute no reach."""
+    reach = _reach_expression()
+    via_finding = re.search(r"\(candidate\)-\[:RESOLVES\]->(?P<rest>.*?)\|", reach)
+    assert via_finding, reach
+    segment = via_finding.group("rest")
+    message = (
+        "A1: downstream_reach counts capabilities behind a closed finding as unblocked; "
+        f"the RESOLVES->Finding->BLOCKS path does not require finding_state = 'open': {segment}"
+    )
+    assert "finding_state" in segment, message
+    assert "'open'" in segment, message
+
+
+# ── A2: claim rule after pre-registration ─────────────────────────────────────
+
+
+def _section(text: str, number: str) -> str:
+    match = re.search(rf"^## {re.escape(number)}.*?(?=^## |\Z)", text, flags=re.M | re.S)
+    assert match, number
+    return " ".join(match.group(0).split())
+
+
+@pytest.mark.unit
+def test_a2_verifier_pre_registration_is_committed_on_this_tree() -> None:
+    """S1 exit: 'FIRST-PROOF section 4 pre-registration is committed and signed by the verifier'."""
+    assert PREREG.is_file(), (
+        "A2: lanes/VERIFY/PREREG.md and QUESTIONS.md (PR #668, on main) are absent from this tree; "
+        "merge origin/main into the lane branch and reconcile FIRST-PROOF section 7 with them"
+    )
+    assert QUESTIONS.is_file()
+
+
+@pytest.mark.unit
+def test_a2_first_proof_claim_rule_matches_the_pre_registered_verdict_rule() -> None:
+    """Demonstrated leverage stays the pre-registered rule: arm iii beats both i and ii."""
+    if not QUESTIONS.is_file():
+        pytest.fail("A2: the pre-registered verdict rule (lanes/VERIFY/QUESTIONS.md section 4) is not on this tree")
+    questions = _section(QUESTIONS.read_text(encoding="utf-8"), "4.")
+    assert "**leverage demonstrated** only if X = iii beats both i and ii" in questions
+    assert "Replacement and incremental are reported alongside it and do not change it" in questions
+    claim = _section(FIRST_PROOF.read_text(encoding="utf-8"), "7.")
+    assert "at least one of the two claims holds" not in claim, (
+        "A2: FIRST-PROOF section 7 records demonstrated leverage when incremental leverage "
+        "(iv beats ii) alone holds; the verifier's pre-registered rule excludes that"
+    )
+
+
+# ── Real-graph behaviour (A1 behaviour, A3 confirmation) ─────────────────────
+
+
+def _edge(from_id: str, to_id: str, ref: str) -> dict[str, Any]:
+    return {
+        "from_id": from_id,
+        "to_id": to_id,
+        "evidence_ref": ref,
+        "source_ref": "audit:s1",
+        "confidence": 1.0,
+        "assertion_status": "reported",
+        "polarity": "positive",
+    }
+
+
+def _intervention(iid: str, readiness: float, effort: float, kind: str = "change") -> dict[str, Any]:
+    return {
+        "intervention_id": iid,
+        "objective_id": "obj-1",
+        "intervention_kind": kind,
+        "readiness": readiness,
+        "estimated_effort": effort,
+    }
+
+
+@pytest.fixture
+async def l9_org_graph(
+    neo4j_container: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[None]:
+    from engine.config.loader import DomainPackLoader
+    from engine.config.settings import settings
+    from engine.graph.driver import GraphDriver
+    from engine.handlers import handle_sync, init_dependencies
+    from engine.state import get_state
+
+    monkeypatch.setattr(settings, "match_consumer_knownness_missing_evidence_enabled", True)
+    monkeypatch.setattr(settings, "match_gate_exclusion_diagnostics_enabled", True)
+    driver = GraphDriver(
+        uri=neo4j_container["uri"], username=neo4j_container["user"], password=neo4j_container["password"]
+    )
+    await driver.connect()
+    await driver.execute_query(
+        cypher=f"CREATE OR REPLACE DATABASE `{DOMAIN_ID}` WAIT", parameters={}, database="system"
+    )
+    (tmp_path / DOMAIN_ID).mkdir()
+    shutil.copy(SPEC_PATH, tmp_path / DOMAIN_ID / "spec.yaml")
+    get_state().reset()
+    init_dependencies(driver, DomainPackLoader(config_path=str(tmp_path)))
+
+    async def sync(entity_type: str, batch: list[dict[str, Any]]) -> None:
+        result = await handle_sync(DOMAIN_ID, {"entity_type": entity_type, "batch": batch})
+        assert result.get("status") in ("ok", "success"), result
+
+    await sync("objectives", [{"objective_id": "obj-1"}])
+    await sync("capabilities", [{"capability_id": f"cap-{x}"} for x in "abcdex"])
+    await sync(
+        "findings",
+        [{"finding_id": "f-1", "finding_state": "open"}, {"finding_id": "f-2", "finding_state": "closed"}],
+    )
+    await sync("decisions", [{"decision_id": "dq-3", "decided": False}])
+    await sync(
+        "interventions",
+        [
+            _intervention("C0", 1.0, 0.0, "no_intervention"),
+            _intervention("C1", 0.6, 40.0),
+            _intervention("C2", 0.8, 20.0),
+            _intervention("C3", 0.8, 20.0),
+        ],
+    )
+    await sync(
+        "depends-on", [_edge("cap-b", "cap-a", "d1"), _edge("cap-c", "cap-b", "d2"), _edge("cap-d", "cap-c", "d3")]
+    )
+    await sync("blocks", [_edge("f-1", "cap-a", "b1"), _edge("f-2", "cap-x", "b2")])
+    await sync("resolves", [_edge("C1", "f-1", "r1"), _edge("C3", "f-2", "r2")])
+    await sync("delivers", [_edge("C2", "cap-e", "v1")])
+    await sync("requires-decision", [_edge("C1", "dq-3", "q1")])
+    yield
+    await driver.close()
+
+
+async def _rows(direction: str) -> dict[str, dict[str, Any]]:
+    from engine.handlers import handle_match
+
+    response = await handle_match(
+        DOMAIN_ID, {"query": {"objective_id": "obj-1"}, "match_direction": direction, "top_n": 10}
+    )
+    return {row["candidate"]["intervention_id"]: row for row in response["candidates"]}
+
+
+@pytest.mark.integration
+async def test_a1_real_graph_resolving_a_closed_finding_unblocks_nothing(l9_org_graph: None) -> None:
+    rows = await _rows("strategic_unblock")
+    reach = rows["C3"]["dimension_scores"]["downstream_reach"]
+    assert reach == pytest.approx(0.0), f"A1: C3 resolves only the closed f-2, yet downstream_reach = {reach}"
+
+
+@pytest.mark.integration
+async def test_a3_real_graph_decision_gate_and_multi_hop_reach_are_exercised(l9_org_graph: None) -> None:
+    strategic = await _rows("strategic_unblock")
+    executable = await _rows("executable_now")
+    # Reach: cap-a plus its three DEPENDS_ON dependents = 4, scored 4 / (4 + 2).
+    assert strategic["C1"]["dimension_scores"]["downstream_reach"] == pytest.approx(4 / 6)
+    assert strategic["C2"]["dimension_scores"]["downstream_reach"] == pytest.approx(1 / 3)
+    # strategic_unblock ranks C1 with readiness unknown; executable_now does not admit it.
+    assert strategic["C1"].get("score") is not None
+    assert strategic["C1"]["dimension_known"]["readiness"] is False
+    assert executable.get("C1") is None or executable["C1"].get("score") is None
+    assert executable["C2"].get("score") is not None

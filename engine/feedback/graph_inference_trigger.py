@@ -47,7 +47,7 @@ from engine.inference_rule_registry import (
     authorized_rules,
     execute_rule,
 )
-from engine.sync.row_contract import PROVENANCE_ENRICHED, PROVENANCE_OBSERVED, SYNC_VERSION
+from engine.sync.row_contract import PROVENANCE_ENRICHED, PROVENANCE_OBSERVED, PROVENANCE_SUFFIX, SYNC_VERSION
 from engine.utils.security import sanitize_label
 
 logger = logging.getLogger(__name__)
@@ -79,6 +79,13 @@ DECISION_EMIT = "emit"
 DECISION_NOT_FOUND = "entity_not_found_for_tenant"
 DECISION_SUPERSEDED = "superseded_by_concurrent_evaluation"
 DECISION_NO_CONSTRAINT = "obligation_constraint_missing"
+# M2-L3 (graph_inference_retraction_enabled): an accepted finding lost all support; CEG retracts it.
+DECISION_RETRACT = "retract"
+RETRACT_OP = "retract"
+RETRACT_PREMISE_SUPERSEDED = "premise_superseded"
+RETRACT_RULE_REVISION_CHANGED = "rule_revision_changed"
+# A finding is still supported when its rule ran and either found it again or found it already in the graph.
+_SUPPORTED_SKIP_REASONS = frozenset({"already_in_graph"})
 
 
 def obligation_constraint_cypher() -> str:
@@ -86,6 +93,17 @@ def obligation_constraint_cypher() -> str:
     return (
         f"CREATE CONSTRAINT ceg_inference_obligation_key IF NOT EXISTS FOR (o:{sanitize_label(OBLIGATION_LABEL)}) "
         "REQUIRE (o.tenant, o.entity_type, o.entity_id) IS UNIQUE"
+    )
+
+
+OBLIGATION_SWEEP_INDEX_NAME = "ceg_inference_obligation_sweep"
+
+
+def obligation_sweep_index_cypher() -> str:
+    """M2-L3 (L3-8): the obligation recovery sweep's index: a tenant's obligations by status and evaluation time."""
+    return (
+        f"CREATE INDEX {OBLIGATION_SWEEP_INDEX_NAME} IF NOT EXISTS FOR (o:{sanitize_label(OBLIGATION_LABEL)}) "
+        "ON (o.tenant, o.status, o.evaluated_at)"
     )
 
 
@@ -504,12 +522,77 @@ async def record_evaluations(
             "    o.last_detail = CASE WHEN emit THEN null ELSE o.last_detail END,\n"
             "    o.emit_seq = CASE WHEN emit THEN coalesce(o.emit_seq, 0) + 1 ELSE o.emit_seq END\n",
         )
+    if retraction_enabled():
+        cypher = _with_retraction_decision(cypher)
     written = await driver.execute_query(
         cypher=cypher,
         parameters={"tenant": tenant, "label": label, "rows": rows},
         database=_database(domain_spec),
     )
     return {str(r["entity_id"]) for r in written or [] if isinstance(r, Mapping)}
+
+
+def retraction_enabled() -> bool:
+    return bool(settings.graph_inference_retraction_enabled)
+
+
+def _with_retraction_decision(cypher: str) -> str:
+    """M2-L3 Half A: ``record_evaluations`` with a ``retract`` decision.
+
+    A retraction is pending work like an emission (pending key, outputs, attempts reset, sequence),
+    and the obligation remembers that its pending emission is a pure retraction, so the intake ack
+    that accepts it clears ``accepted_*`` rather than replacing them.
+    """
+    return (
+        cypher.replace(
+            "WITH o, row, row.decision = 'emit' AS emit\n",
+            "WITH o, row, row.decision IN ['emit', 'retract'] AS emit\n",
+        )
+        .replace(
+            "    o.status = CASE row.decision WHEN 'emit' THEN 'pending'\n",
+            "    o.status = CASE row.decision WHEN 'emit' THEN 'pending' WHEN 'retract' THEN 'pending'\n",
+        )
+        .replace(
+            "    o.last_detail = CASE WHEN emit THEN null ELSE o.last_detail END",
+            "    o.last_detail = CASE WHEN emit THEN null ELSE o.last_detail END,\n"
+            "    o.pending_retraction = CASE WHEN emit THEN row.decision = 'retract' "
+            "ELSE o.pending_retraction END",
+            1,
+        )
+    )
+
+
+def _with_retraction_disposition(cypher: str, indent: str) -> str:
+    """M2-L3 Half A: ``record_delivery`` (either form) recording what a later retraction names.
+
+    A ``SET`` reads every right-hand side before it assigns any, so nothing here reads a property the same
+    ``SET`` writes: the accepted key and findings digest are rewritten in place, and the wire key comes from
+    the same expression ``o.wire_key`` is set from. An accepted assertion keeps what it asserted and the wire
+    key it went under; an accepted pure retraction clears every ``accepted_*`` field.
+    """
+    retraction = "coalesce(o.pending_retraction, false)"
+    accepted = "$status = 'accepted'"
+    extra = (
+        f",\n{indent}o.accepted_outputs_json = CASE WHEN {accepted} THEN "
+        f"(CASE WHEN {retraction} THEN null ELSE o.pending_outputs_json END) ELSE o.accepted_outputs_json END,\n"
+        f"{indent}o.accepted_wire_key = CASE WHEN {accepted} THEN "
+        f"(CASE WHEN {retraction} THEN null ELSE coalesce($wire_key, o.wire_key) END) ELSE o.accepted_wire_key END"
+    )
+    digest_tail = "ELSE o.accepted_findings_digest END"
+    head, found, rest = cypher.partition(digest_tail)
+    if not found:
+        msg = "record_delivery statement changed: the retraction items have no anchor"
+        raise RuntimeError(msg)
+    head = head.replace(
+        "THEN $pending_key ELSE o.accepted_key END",
+        f"THEN (CASE WHEN {retraction} THEN null ELSE $pending_key END) ELSE o.accepted_key END",
+        1,
+    ).replace(
+        "THEN o.pending_findings_digest\n",
+        f"THEN (CASE WHEN {retraction} THEN null ELSE o.pending_findings_digest END)\n",
+        1,
+    )
+    return head + digest_tail + extra + rest
 
 
 async def obligation_constraint_present(driver: Any, domain_spec: Any) -> bool:
@@ -669,6 +752,8 @@ async def _record_delivery_ordered(
         "RETURN o.emit_seq AS emit_seq, o.settled_seq AS settled_seq, o.pending_key AS pending_key,\n"
         "       o.pending_outputs_json AS pending_outputs_json"
     )
+    if retraction_enabled():
+        cypher = _with_retraction_disposition(cypher, "      ")
     rows = await driver.execute_query(
         cypher=cypher,
         parameters={
@@ -723,6 +808,8 @@ async def record_delivery(
         "    o.accepted_findings_digest = CASE WHEN $status = 'accepted' THEN o.pending_findings_digest\n"
         "                                      ELSE o.accepted_findings_digest END"
     )
+    if retraction_enabled():
+        cypher = _with_retraction_disposition(cypher, "    ")
     await driver.execute_query(
         cypher=cypher,
         parameters={
@@ -765,10 +852,72 @@ class TriggerReport:
         }
 
 
+def _accepted_assertions(prior: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """M2-L3: the findings the obligation's accepted emission asserted (stored at acceptance under the flag)."""
+    raw = (prior or {}).get("accepted_outputs_json")
+    if not raw or not (prior or {}).get("accepted_key"):
+        return []
+    try:
+        outputs = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    return [dict(o) for o in outputs if isinstance(o, Mapping) and o.get("op", "assert") != RETRACT_OP]
+
+
+def retractions(
+    prior: Mapping[str, Any] | None, evaluation: Evaluation, props: Mapping[str, Any], rules: Sequence[str]
+) -> list[dict[str, Any]]:
+    """M2-L3 Half A (contract v1): the retract elements for accepted findings that lost all support.
+
+    An accepted finding keeps its support while its rule runs and finds it again (any value: a new value is
+    an assertion, never a retraction) or finds it already in the graph (EIE's write-back). It has lost it when
+    its rule no longer runs (``rule_revision_changed``) or runs and finds nothing (``premise_superseded``, or
+    ``rule_revision_changed`` when the rules changed too). A field the system of record now holds (stored
+    provenance ``observed``) is observed data and is never retracted, and a finding never accepted is never
+    retracted. Each element names the accepted emission's wire key.
+    """
+    accepted = _accepted_assertions(prior)
+    if not accepted:
+        return []
+    found = {(f.rule_name, f.field_name) for f in evaluation.findings}
+    echoed = {s.get("rule") for s in evaluation.skipped if s.get("reason") in _SUPPORTED_SKIP_REASONS}
+    rules_changed = (prior or {}).get("rule_revision") != evaluation.rule_revision
+    retracts_key = (prior or {}).get("accepted_wire_key") or (prior or {}).get("accepted_key")
+    elements: list[dict[str, Any]] = []
+    for output in accepted:
+        rule, field_name = str(output.get("rule")), str(output.get("field"))
+        if rule in rules and ((rule, field_name) in found or rule in echoed):
+            continue
+        if props.get(f"{field_name}{PROVENANCE_SUFFIX}") == PROVENANCE_OBSERVED:
+            continue
+        reason = RETRACT_RULE_REVISION_CHANGED if rule not in rules or rules_changed else RETRACT_PREMISE_SUPERSEDED
+        elements.append(
+            {
+                "entity_id": evaluation.entity_id,
+                "field": field_name,
+                "rule": rule,
+                "op": RETRACT_OP,
+                "value": None,
+                "retracts_key": retracts_key,
+                "reason": reason,
+                "confidence": 1.0,
+                "provenance": "inference",
+            }
+        )
+    return canonical_outputs(elements)
+
+
 def _evaluation_row(
-    *, tenant: str, ref_prefix: str, entity_id: str, prior: dict[str, Any], evaluation: Evaluation, decision: str
+    *,
+    tenant: str,
+    ref_prefix: str,
+    entity_id: str,
+    prior: dict[str, Any],
+    evaluation: Evaluation,
+    decision: str,
+    retracting: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[dict[str, Any], PendingDelivery | None]:
-    """The compare-and-set row for one decided entity, plus its delivery when it emits."""
+    """The compare-and-set row for one decided entity, plus its delivery when it emits (or retracts)."""
     from engine.gate_egress import build_inference_outputs
 
     row: dict[str, Any] = {
@@ -786,7 +935,7 @@ def _evaluation_row(
         "prior_pending_key": None,
         "prior_last_sent_key": None,
     }
-    if decision != DECISION_EMIT:
+    if decision not in (DECISION_EMIT, DECISION_RETRACT):
         return row, None
     entity_ref = f"{ref_prefix}:{entity_id}"
     content_keyed = settings.graph_inference_content_key_enabled
@@ -798,6 +947,7 @@ def _evaluation_row(
     outputs = [
         {**output, "provenance": provenance} for output in build_inference_outputs(entity_id, evaluation.findings)
     ]
+    outputs.extend(dict(element) for element in retracting)  # M2-L3: as contract v1 shapes them
     if content_keyed:
         outputs = canonical_outputs(outputs)
         key = chained_content_key(tenant, entity_ref, outputs, prior)
@@ -882,6 +1032,12 @@ async def evaluate_and_record(
         if evaluation.skipped:
             report.skipped[entity_id] = evaluation.skipped
         decision = decide(priors.get(entity_id), evaluation)
+        retracting: list[dict[str, Any]] = []
+        if retraction_enabled() and decision in (DECISION_NO_FINDINGS, DECISION_EMIT):
+            # M2-L3 Half A: an accepted finding that lost all support goes out as a retract element.
+            retracting = retractions(priors.get(entity_id), evaluation, props, to_run)
+            if retracting and decision == DECISION_NO_FINDINGS:
+                decision = DECISION_RETRACT
         report.count(decision)
         if decision == DECISION_UNCHANGED:
             continue
@@ -892,6 +1048,7 @@ async def evaluate_and_record(
             prior=priors.get(entity_id) or {},
             evaluation=evaluation,
             decision=decision,
+            retracting=retracting,
         )
         if pending is not None:
             report.pending.append(pending)

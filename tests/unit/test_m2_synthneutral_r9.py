@@ -96,8 +96,21 @@ def test_r9_declares_only_the_score_term_the_request_field_and_the_outcome_label
     assert {"region", "region_provenance", "sync_version"} <= names
 
 
+R9_REVISION_NOTE = (
+    "r9: synthneutral (lane M2-L1, CEG-M2-ADAPTIVE-GRAPH-INTELLIGENCE) adds a region_fit scorin"
+    "g dimension (communitymatch of Station.region against a new optional queryschema field reg"
+    "ion; bias 1.0; weightkey w_region, defaultweight 0.0, so a request without w_region compil"
+    "es as in r8) and feedbackloop.outcome_node_label StationOutcome; no ontology property chan"
+    "ges. The EIE cartridge counterpart must mirror whatever of this its cartridge carries; the"
+    " EIE CTO owns that, CEG does not edit EIE, and the eie_cartridge sha256 above is unchanged"
+    " here."
+)
+
+
 def test_test_only_manifest_records_the_r9_bytes() -> None:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     entry = manifest["packs"]["synthneutral"]
     assert entry["ceg_spec_sha256"] == hashlib.sha256(SPEC.read_bytes()).hexdigest()
-    assert manifest["revision_note"].startswith("r9:"), manifest["revision_note"][:40]
+    # M2-L3 (L3-9): r10 is the newest entry; the r9 entry stays, byte for byte.
+    assert manifest["revision_note"].startswith("r10:"), manifest["revision_note"][:40]
+    assert R9_REVISION_NOTE in manifest["revision_note"]

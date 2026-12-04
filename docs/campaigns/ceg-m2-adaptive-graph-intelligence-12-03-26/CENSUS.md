@@ -51,6 +51,10 @@ FG = `docs/FEATURE_GATES.md`.
 No row is marked satisfied. A row is satisfied only on executable evidence of the whole
 observation, and none has that today.
 
+**Campaign closed (M2-CLOSE, operator decision D6 = C, 2026-12-04).** Each row below opens with its
+final status line. What merged, what is claimed and what stays open, each item with its owner and next step:
+[CLOSE.md](CLOSE.md).
+
 ## Flags that bound every row
 
 | Flag | Default | Where |
@@ -77,6 +81,7 @@ one authorized rule (T:92-98).
 
 ## M2-P01 — new evidence is admitted, transported, graph-applied and reevaluated
 
+**Final status (M2-CLOSE):** partially realized; the CEG-local leg is merged. M2-L1 #655 (`1ebf9467`): `tests/integration/m2_first_proof/test_first_proof_real_graph.py::test_p01_enriched_fact_with_higher_sync_version_reranks_eligible_candidates`. M2-L3 #660 (`baf8c426`) adds the CEG side of retraction contract v1 behind default-off flags (P02 below). Transport through Gate and EIE beyond EIE rail N16 M2-FP-1..5a is not claimed. See [CLOSE.md](CLOSE.md).
 **Status: partially realized.**
 **Status (M2-L1):** the CEG-local leg is demonstrated on a real Neo4j. An enriched,
 versioned score input reranks two fixed-scalar candidates in the oracle's direction
@@ -147,13 +152,14 @@ It needs a pack in which a provenance-governed, versioned field is a score input
 
 ## M2-P02 — contrary, expired or withdrawn support stops influencing evaluation; observed truth and history stay intact
 
+**Final status (M2-CLOSE):** partially realized. Contradiction: M2-L1 #655 (`1ebf9467`), `tests/integration/m2_first_proof/test_first_proof_real_graph.py::test_p02_observed_contradiction_wins_precedence_and_ranking_follows` and `::test_p02_higher_version_enriched_contradiction_and_lower_version_is_refused`. Retraction and withdrawal (D3 = JOINT, contract v1 CEG side, default off): M2-L3 #660 (`baf8c426`), `tests/integration/m2_retraction/test_retraction_real_graph.py::test_p02_accepted_finding_losing_support_emits_one_retraction_under_the_flag` and `::test_p02_enriched_withdrawal_removes_only_the_enriched_value_and_ranking_follows`; the flag-off characterization from M2-L1, `tests/integration/m2_first_proof/test_first_proof_real_graph.py::test_p02_accepted_finding_losing_support_emits_nothing_and_keeps_the_writeback`, still passes. Open: EIE's emitter half, and relationship-evidence withdrawal (M2-L9). See [CLOSE.md](CLOSE.md).
 **Status: partially realized.** Contradiction is realizable on existing mechanisms.
-Withdrawal of a scalar enriched value is **blocked** on a cross-owner contract decision.
+Withdrawal of a scalar enriched value was **blocked** on a cross-owner contract decision, since recorded: D3 = JOINT (retraction contract v1).
 Retraction of CEG's own inference findings is **absent**.
 **Status (M2-L1):** contradiction is demonstrated CEG-locally. Observed beats enriched;
 a higher enriched version supersedes; a lower one is refused as `stale_sync_version`.
 Observed truth and outcome history stay intact (L1-2, L1-4). The dependent-inference gap
-(F8/F9) is pinned by a characterization test awaiting operator decision D3 (L1-3).
+(F8/F9) is pinned by a characterization test; operator decision D3 = JOINT was recorded and M2-L3 (#660) flips it under its flags (L1-3).
 Evidence: [lanes/M2-L1/EVIDENCE.md](lanes/M2-L1/EVIDENCE.md).
 
 **What CEG does today.**
@@ -221,6 +227,7 @@ an independent source observation", is satisfiable today for the observation hal
 
 ## M2-P03 — duplicate or echoed evidence creates no duplicate effect or false corroboration
 
+**Final status (M2-CLOSE):** partially realized; today's behaviour is pinned, with no engine change. M2-L4 #656 (`bf08e067`): `tests/integration/m2_echo/test_echo_real_graph.py::test_p03_exact_duplicate_from_either_writer_keeps_one_obligation_and_one_emission`, `::test_p03_value_echo_of_a_ceg_finding_sends_nothing_more`, `::test_p03_eie_writeback_derived_from_a_ceg_finding_does_not_retrigger_as_new_support`, `::test_p03_unversioned_replay_is_refused_while_the_stale_write_guard_is_on`, `::test_p03_unversioned_replay_of_an_older_row_is_applied_while_the_guard_is_off`. See [CLOSE.md](CLOSE.md).
 **Status: partially realized.**
 **Status (M2-L4, #656 merged):** today's behaviour is pinned on a real Neo4j: exact
 duplicates, value echo, derived echo (gap 2, a characterization: it re-triggers evaluation and
@@ -296,6 +303,7 @@ does, which is the gap.
 
 ## M2-P04 — unknown, conflicting, known-zero and negative evidence stay distinguishable
 
+**Final status (M2-CLOSE):** partial. M2-L5A #658 (`e1504b9c`), default off: `tests/integration/m2_knownness/test_knownness_real_graph.py::test_p04_conflicting_and_known_zero_inputs_are_distinguishable_in_the_match_row`, `::test_p04_a_null_passed_gate_is_named_in_the_row_with_the_marker_on`, `::test_p04_the_marker_changes_no_candidate_score_or_order`, and `tests/unit/test_m2_p04_knownness.py`. Open: the conflict carrier (M2-L5B; D5 = JOINT, pending EIE D16). See [CLOSE.md](CLOSE.md).
 **Status: partially realized.**
 **Status (M2-L5A):**
 - Known zero vs absent is distinguishable on a real Neo4j with the knownness flag on (gap 1).
@@ -369,6 +377,7 @@ decision for the CTO, not a lane edit.
 
 ## M2-P05 — intake, retention, consumption, result persistence, graph application and reevaluation are distinguishable
 
+**Final status (M2-CLOSE):** partially realized; CEG-local stages are counted, default off. M2-L6 #657 (`13eb75c6`): `tests/unit/test_m2_p05_stage_counters.py` and `tests/integration/m2_stage_observation/test_stage_counters_real_graph.py::test_p05_each_obligation_transition_is_counted_by_stage`. L3-x in M2-L3 #660 (`baf8c426`) adds graph-application `synced` / `stale` / `withdrawn` / `withdrawal_not_applicable_observed`: `tests/integration/m2_retraction/test_retraction_real_graph.py::test_p02_graph_application_is_counted_per_tenant_under_the_stage_counter_flag`. Consumption and result persistence are not observed by CEG. See [CLOSE.md](CLOSE.md).
 **Status: partially realized.**
 **Status (M2-L6, #657 merged):** with `graph_inference_stage_counters_enabled` (default off),
 obligation decisions and delivery dispositions are counted per tenant and reported by `health`.
@@ -413,6 +422,7 @@ explicitly rather than inferring it.
 
 ## M2-P06 — recovery at the named points, including an idle restart
 
+**Final status (M2-CLOSE):** (a) and (c) realized behind a default-off flag (D4 = A); (b) is EIE-owned. M2-L7 #659 (`8d9a6b56`): `tests/integration/m2_recovery/test_recovery_real_graph.py::test_p06_pending_obligation_is_delivered_after_restart_without_a_resync`, `::test_p06_evaluation_lost_between_commit_and_record_is_recovered_without_any_resync`, `::test_p06_two_concurrent_sweeps_deliver_one_emission_once`, and `tests/unit/test_m2_p06_recovery.py`. The sweep's missing index (an M2-L7 known limitation) is resolved by L3-8 in #660 (`baf8c426`): `tests/integration/m2_retraction/test_obligation_sweep_index.py`. See [CLOSE.md](CLOSE.md).
 **Status: (a) partially realized; (b) absent in CEG; (c) absent.**
 
 **CEG evidence.**
@@ -465,8 +475,8 @@ obligation pending and its key stable, which it does.
   admin retry, or the in-process watcher.
 - No graceful drain at shutdown.
 - No failure-injection test at any of the three points.
-- The required idle-recovery guarantee is an open owner decision (roadmap
-  "Boundaries").
+- The required idle-recovery guarantee was an open owner decision (roadmap
+  "Boundaries"), since recorded: D4 = A (boot hook + periodic reconciler, flag default off).
 
 **Proposed lane.** **M2-L7 — obligation recovery (engine, default-off flag).** First
 discriminating test, which fails today:
@@ -479,12 +489,13 @@ characterization that passes today and pins the existing path:
 emission). Third, the gap:
 `test_p06_evaluation_lost_between_commit_and_record_is_recovered_without_any_resync`,
 which fails today. The recovery promise itself (bounded delay, at-least-once
-with a stable key) is a CTO decision before the engine change.
+with a stable key) was a CTO decision before the engine change, since recorded (D4 = A).
 
 ---
 
 ## M2-P07 — acquisition obeys budget, deadline and stopping; unresolved stays explicit; a stop is not reported as convergence
 
+**Final status (M2-CLOSE):** blocked (EIE-owned). There was no CEG lane, and none is claimed. See [CLOSE.md](CLOSE.md).
 **Status: blocked (EIE-owned).** CEG holds no part of acquisition by design.
 
 **CEG evidence.**
@@ -516,6 +527,7 @@ stop reason. That would be a consumer-contract decision.
 
 ## M2-P08 — exact inputs reproduce the result; tenant-negative cases refuse contamination; no unproven calibrated or learned claim
 
+**Final status (M2-CLOSE):** partially realized. Tenant-negative step: M2-L1 #655 (`1ebf9467`), `tests/integration/m2_first_proof/test_first_proof_real_graph.py::test_p08_an_enriched_row_for_another_tenant_changes_nothing_here`. GAP-4 (reproduction coordinates) stays downstream (M4), and no calibrated or learned improvement is claimed. See [CLOSE.md](CLOSE.md).
 **Status: partially realized.**
 **Status (M2-L1):** the M2-path tenant-negative step is demonstrated CEG-locally. An
 enriched row for another tenant changes nothing in this tenant's graph, obligations or
@@ -569,9 +581,9 @@ admits a CEG lane for it.
 | M2-L2 | tests only | P02 (inference loses support: characterize "emits nothing") | — |
 | M2-L4 | tests only | P03 echo characterization | — |
 | M2-L6 | engine (counters), default behaviour unchanged | P05 | — |
-| M2-L7 | engine, default-off flag | P06 | CTO decision on the recovery promise |
-| M2-L3 | engine, default-off flag | P02 inference retraction | cross-owner retraction-marker decision (EIE CTO) |
-| M2-L5 | contract + engine | P04 conflict state | contract decision on a conflict carrier |
+| M2-L7 | engine, default-off flag | P06 | CTO decision on the recovery promise (recorded: D4 = A) |
+| M2-L3 | engine, default-off flag | P02 inference retraction | cross-owner retraction-marker decision (EIE CTO) (recorded: D3 = JOINT) |
+| M2-L5 | contract + engine | P04 conflict state | contract decision on a conflict carrier (recorded: D5 = JOINT, pending EIE D16) |
 | rail lane | EIE-run | P01–P03, P05, P06 end to end | the hand-off package in [FIRST-PROOF.md](FIRST-PROOF.md) |
 
 P07 has no CEG-only lane. GAP-4 stays downstream (M4).
