@@ -63,7 +63,7 @@ R1 and R2 are delivered as failing tests in [`tests/unit/test_s2c_compile_receip
 
 # Lane S2 lowering and materialization — independent audit (PR #671)
 
-**Subject:** PR #671, head `83b3ad0c0a641374c5e5a47bdb522e8e4b22c238` (base `fe9d86d`).
+**Subject:** PR #671, heads `83b3ad0` and the follow-up `b0300072d37ec0d514e92f4109a6baa5a25728ab` (base `fe9d86d`). The follow-up retargets S2C-F1 CONCERNS to CEG and records CEG's contract-declared dependencies as LOWER-RECEIPT L4. The auditor checked each L4 citation at its path:line and found it holds (`engine/spec.yaml:51-57`, `rbac-policy.yaml:148`, `FEEDBACK_LOOPS.md:26`, `HANDLER_PAYLOADS.md:404`, `pyproject.toml:84`, `AGENTS.md:126`). The ontology has no Repository→Repository edge, so recording them as a finding rather than relabelling them is the non-distorting choice.
 **Spec:** [SUCCESSOR-CAMPAIGN.md](../../SUCCESSOR-CAMPAIGN.md) S2 Lower / Materialize / Snapshot identity / Exit; the operator direction of 2026-12-04 (no semantic distortion; content, not counts); the verifier's PREREG §2.1 B5 and B6.
 **Findings as tests:** `tests/unit/test_l9_org_pack_audit.py`, the `test_b*` functions (auditor-owned).
 
@@ -74,11 +74,11 @@ R1 and R2 are delivered as failing tests in [`tests/unit/test_s2c_compile_receip
 | `lower.py` re-run in-process, against the committed `batches.jsonl` and `manifest.jsonl` | Both byte-identical |
 | Row contract | Every edge row carries `from_id, to_id, evidence_ref, source_ref, confidence, assertion_status, polarity`. Batches are ≤ 500. No engine-internal property is row-supplied. Compiled facts cite the packet hash `b8162bac…`; curated facts cite a campaign record and are `curated` (PREREG B6). |
 | Materialize, then read-back by content (`tests/integration/test_l9_org_s2_snapshot.py`, real `neo4j:5.18-enterprise`) | Passed. Every node's label, id and property digest, and every edge's type, endpoints, `evidence_ref` and property digest, equal the manifest. The replay creates 0 edges and leaves the content unchanged. |
-| Lane unit tests, pack shape, S1 pack tests, neutrality acceptance | 155 passed, 8 skipped (dormant packs) |
+| Lane unit tests, pack shape, S1 pack tests, neutrality acceptance | 155 passed, 8 skipped (dormant packs), at both heads |
 | `engine/` and `chassis/` diff | Empty |
 | C3 modelled with no reach and no cost evidence | Consistent with PREREG B5 and W4; not a finding |
 
-## Verdict at `83b3ad0`: FAIL (2 findings)
+## Verdict at `b030007` (and `83b3ad0`): FAIL (2 findings)
 
 | # | Finding | Failing test |
 |---|---|---|
