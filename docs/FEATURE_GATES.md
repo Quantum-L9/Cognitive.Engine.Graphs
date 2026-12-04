@@ -257,8 +257,14 @@ campaign CEG-M2B-EVIDENCE-INTEGRITY, operator decisions D1 = GO and D5 = JOINT).
   `candidates: null`; it is never guessed.
 - in `missing_evidence`, one `{field, reason: "unknown_by_source"}` per stored `unknown` field,
   after the existing names;
-- on each `feature_contributions` entry, `contested`: true when the dimension reads a conflicting
-  field (`candidateprop` or `candidateprop_lon`).
+- on each `feature_contributions` entry, `contested`:
+  - `true` when the dimension's compiled score reads a conflicting candidate property (every
+    `candidate.<property>` of the compiled expression, metadata and compiler defaults included);
+  - `null` when the candidate has a conflict but the reads cannot be resolved (`customcypher`, an
+    indirect read);
+  - `false` otherwise.
+- The fields read back are exactly those sync admits a marker for: never PII, and never a field
+  whose `F_state` / `F_conflict` the pack itself declares.
 
 Candidates, scores and order are identical with the flag on or off (no scoring change in M2).
 Rows appended by the gate-exclusion diagnostic are not annotated.

@@ -44,7 +44,6 @@ from engine.sync.row_contract import (
     SyncRowContract,
     conflict_marker_enabled,
     extension_promotion_enabled,
-    marker_keys,
     withdrawal_enabled,
 )
 from engine.utils.security import sanitize_label
@@ -364,6 +363,18 @@ def _withdrawal_clauses(stale_line: str, governed: frozenset[str], *, capture: b
     return f"{stale_line}\n{classify}", guarded, ", withdrawn, withdrawal_observed, withdrawal_not_newer"
 
 
+def _marker_store_key(name: str, part: str) -> str:
+    """M2-L5B: the stored ``<name>_state`` / ``<name>_conflict`` key (``row_contract.marker_keys``).
+
+    The 64-character label bound applies to the base name (``sanitize_label``); the suffix is a fixed,
+    identifier-safe literal, as for the other derived keys (``_key``).
+    """
+    base = sanitize_label(name)
+    if part == "state":
+        return f"{base}_state"
+    return f"{base}_conflict"
+
+
 def _marker_clause(marked: frozenset[str]) -> str:
     """M2-L5B (conflict carrier v1): the guarded write of each marked field's ``F_state`` / ``F_conflict``.
 
@@ -376,7 +387,7 @@ def _marker_clause(marked: frozenset[str]) -> str:
     writer = sanitize_label(LINE_PROVENANCE)
     version = sanitize_label(SYNC_VERSION)
     applies = f"row.{writer} = $provenance_enriched AND (stored_version IS NULL OR row.node.{version} > stored_version)"
-    keys = [_entry_key(key) for name in sorted(marked) for key in marker_keys(sanitize_label(name))]
+    keys = [_marker_store_key(name, part) for name in sorted(marked) for part in ("state", "conflict")]
     return "    SET " + ", ".join(
         f"n.{key} = CASE WHEN {applies} THEN row.marker.{key} ELSE n.{key} END" for key in keys
     )

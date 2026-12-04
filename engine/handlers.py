@@ -1032,26 +1032,70 @@ def _attach_null_passed_gates(candidates: list[Any], props_by_gate: dict[str, tu
         ]
 
 
+_CANDIDATE_PROPERTY_READ = re.compile(r"\bcandidate\.([A-Za-z_][A-Za-z0-9_]*)")
+_CANDIDATE_INDIRECT_READ = re.compile(r"\bcandidate\s*\[|\b(?:properties|keys)\s*\(\s*candidate\s*\)")
+
+
+def _dimension_candidate_reads(domain_spec: DomainSpec) -> dict[str, frozenset[str] | None]:
+    """M2-L5B: per scoring dimension, the candidate properties its compiled score reads.
+
+    Taken from the scoring compiler's own output (a fresh ``ScoringAssembler``, so the match's state is
+    untouched): every ``candidate.<property>`` the compiled expression references, metadata-declared and
+    compiler-default inputs included. ``None`` (unknown) for ``customcypher``, for an expression that
+    reaches the candidate indirectly (``candidate[...]``, ``properties(candidate)``), and for a dimension
+    the compiler refuses. A dimension sourced from a traversal alias reads no candidate property.
+    """
+    from engine.config.schema import ComputationType
+    from engine.scoring.assembler import ScoringAssembler
+
+    assembler = ScoringAssembler(domain_spec)
+    reads: dict[str, frozenset[str] | None] = {}
+    for dimension in domain_spec.scoring.dimensions:
+        if dimension.computation is ComputationType.CUSTOMCYPHER:
+            reads[dimension.name] = None
+            continue
+        try:
+            compiled = assembler._compile_dimension(dimension)
+        except Exception:  # a refused compilation leaves the read set unknown, never empty
+            reads[dimension.name] = None
+            continue
+        if _CANDIDATE_INDIRECT_READ.search(compiled):
+            reads[dimension.name] = None
+            continue
+        reads[dimension.name] = frozenset(_CANDIDATE_PROPERTY_READ.findall(compiled))
+    return reads
+
+
 def _attach_conflicting_evidence(candidates: list[Any], domain_spec: DomainSpec, candidate_label: str) -> None:
     """M2-L5B (``match_consumer_conflicting_evidence_enabled``): the stored conflict carrier, read onto each row.
 
     For each provenance-governed field of the candidate node (in name order): a stored ``F_state``
     ``conflicting`` is listed in ``conflicting_evidence`` with its stored candidates and
     ``evidence_ref``; ``unknown`` is appended to ``missing_evidence`` with reason ``unknown_by_source``.
-    Each feature contribution is marked ``contested`` when the dimension reads a conflicting field.
-    A stored conflict that is not the JSON sync wrote is reported with ``candidates`` null, never
-    guessed. Only adds keys: candidates, scores and order are untouched.
+    Fields are the ones sync admits a marker for (``conflict_marker_fields``: never PII, never a field
+    whose ``F_state`` / ``F_conflict`` the pack declares). Each feature contribution is marked
+    ``contested`` when its compiled score reads a conflicting candidate property
+    (``_dimension_candidate_reads``), ``None`` when those reads cannot be resolved and the candidate
+    has a conflict, else ``False``. A stored conflict that is not the JSON sync wrote is reported with
+    ``candidates`` null, never guessed. Only adds keys: candidates, scores and order are untouched.
     """
     import json
 
-    from engine.sync.row_contract import MARKER_CONFLICTING, MARKER_UNKNOWN, marker_keys, provenance_governed
+    from engine.sync.row_contract import (
+        MARKER_CONFLICTING,
+        MARKER_UNKNOWN,
+        conflict_marker_fields,
+        marker_keys,
+        pii_field_names,
+    )
 
     node_spec = next((node for node in domain_spec.ontology.nodes if node.label == candidate_label), None)
-    governed = sorted(provenance_governed(list(node_spec.properties))) if node_spec is not None else []
-    reads = {
-        dimension.name: {prop for prop in (dimension.candidateprop, dimension.candidateprop_lon) if prop}
-        for dimension in domain_spec.scoring.dimensions
-    }
+    governed = (
+        sorted(conflict_marker_fields(list(node_spec.properties), pii_field_names(domain_spec)))
+        if node_spec is not None
+        else []
+    )
+    reads = _dimension_candidate_reads(domain_spec)
     for row in candidates:
         if not isinstance(row, dict):
             continue
@@ -1083,7 +1127,8 @@ def _attach_conflicting_evidence(candidates: list[Any], domain_spec: DomainSpec,
         row["conflicting_evidence"] = conflicting
         for item in row.get("feature_contributions") or []:
             if isinstance(item, dict):
-                item["contested"] = bool(reads.get(str(item.get("feature_id")), set()) & contested)
+                read = reads.get(str(item.get("feature_id")))
+                item["contested"] = False if not contested else (None if read is None else bool(read & contested))
         if unknown:
             row["missing_evidence"] = [*(row.get("missing_evidence") or []), *unknown]
 

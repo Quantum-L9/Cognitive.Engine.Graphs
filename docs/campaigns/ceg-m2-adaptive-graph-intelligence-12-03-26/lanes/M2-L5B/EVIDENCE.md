@@ -115,10 +115,19 @@ Nothing is skipped, xfailed or weakened, and no default changed. Full suite NOT 
   - The `unknown_by_source` entries are maps `{field, reason}` appended after the existing
     dimension names in `missing_evidence`, as the spec words it. A consumer reading
     `missing_evidence` must accept both entry shapes under the flag.
-- **`contested`.** It is present on every contribution under the projection flag (true or false). It
-  is true when the dimension's `candidateprop` or `candidateprop_lon` is a conflicting field.
+- **`contested`.** It is present on every contribution under the projection flag. It is `true`
+  when the dimension's compiled score reads a conflicting candidate property; `null` when a conflict
+  exists but the reads cannot be resolved (`customcypher`, an indirect read); `false` otherwise.
 - **Projection flag.** It requires `match_consumer_contract_enabled`, and start-up refuses
   otherwise, because the rows it annotates exist only under that contract.
+
+## Review of #664 (Codex, three P2 findings, all fixed at the second head)
+
+| Finding | Fix | Test (U) |
+|---|---|---|
+| The match side read a pack-declared `F_state` (and a PII field's) as a marker | one rule for both sides, `row_contract.conflict_marker_fields`, used by `SyncRowContract.marked` and `_attach_conflicting_evidence` | `test_a_pack_declared_state_property_keeps_its_meaning_on_both_sides`, `test_a_pii_field_is_never_read_back_as_a_marker` |
+| A governed field name of 56–64 characters raised `Invalid property key` in the sync statement under the store flag | `generator._marker_store_key`: `sanitize_label` bounds the base name, and the suffix is a literal, as for `_key` | `test_a_maximum_length_governed_field_compiles_its_marker_write` |
+| `contested` checked only `candidateprop` / `candidateprop_lon`, so `community_bridge` metadata inputs and compiler defaults were missed | `handlers._dimension_candidate_reads`: the `candidate.<property>` references of each dimension's compiled score, from a fresh `ScoringAssembler` (scoring unchanged); unresolvable reads give `null`, never `false` | `test_contested_follows_the_properties_the_compiled_dimension_reads` |
 
 ## Not claimed
 

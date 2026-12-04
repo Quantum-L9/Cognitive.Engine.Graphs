@@ -414,3 +414,132 @@ def test_an_unreadable_stored_conflict_is_reported_not_guessed() -> None:
     assert rows[0]["conflicting_evidence"] == [
         {"field": "max_load", "state": "conflicting", "candidates": None, "evidence_ref": None}
     ]
+
+
+# ── review of #664 (Codex P2 x3) ────────────────────────────────────────────────
+
+
+def _with_station_properties(spec: Any, *props: Any) -> Any:
+    """``spec`` with extra properties declared on Station (a copy; the committed pack is untouched)."""
+    nodes = [
+        node.model_copy(update={"properties": [*node.properties, *props]}) if node.label == "Station" else node
+        for node in spec.ontology.nodes
+    ]
+    return spec.model_copy(update={"ontology": spec.ontology.model_copy(update={"nodes": nodes})})
+
+
+def _with_dimensions(spec: Any, *dims: Any) -> Any:
+    scoring = spec.scoring.model_copy(update={"dimensions": [*spec.scoring.dimensions, *dims]})
+    return spec.model_copy(update={"scoring": scoring})
+
+
+def test_a_pack_declared_state_property_keeps_its_meaning_on_both_sides(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #664: a pack-owned ``F_state`` is neither admitted as a marker nor read back as one."""
+    from engine.config.schema import PropertySpec
+    from engine.handlers import _attach_conflicting_evidence
+    from engine.sync.row_contract import SyncRowContract
+
+    spec = _with_station_properties(_spec(), PropertySpec(name="max_load_state", type="string"))
+    _two_writer(monkeypatch)
+    monkeypatch.setattr(settings, STORE, True)
+    assert "max_load" not in SyncRowContract.from_spec(spec, spec.sync.endpoints[0]).marked
+    rows = [
+        {
+            "candidate": {"station_id": "a", "max_load": 300.0, "max_load_state": "unknown"},
+            "feature_contributions": [{"feature_id": "load_headroom", "contribution": 0.4, "evidence_refs": []}],
+            "missing_evidence": [],
+        }
+    ]
+    _attach_conflicting_evidence(rows, spec, "Station")
+    assert (rows[0]["conflicting_evidence"], rows[0]["missing_evidence"]) == ([], [])
+
+
+def test_a_pii_field_is_never_read_back_as_a_marker() -> None:
+    from engine.handlers import _attach_conflicting_evidence
+
+    spec = _spec().model_copy(update={"compliance": ComplianceSpec(pii=PIISpec(fields=["region"]))})
+    rows = [
+        {
+            "candidate": {"station_id": "a", "region_state": "unknown"},
+            "feature_contributions": [],
+            "missing_evidence": [],
+        }
+    ]
+    _attach_conflicting_evidence(rows, spec, "Station")
+    assert rows[0]["missing_evidence"] == []
+
+
+def test_a_maximum_length_governed_field_compiles_its_marker_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review of #664: a 64-character base name takes ``_state`` / ``_conflict`` like its other companions."""
+    from engine.config.schema import PropertySpec
+
+    name = "f" * 64
+    spec = _with_station_properties(
+        _spec(),
+        PropertySpec(name=name, type="float"),
+        PropertySpec(name=f"{name}_provenance", type="enum", values=["observed", "enriched"]),
+    )
+    _two_writer(monkeypatch)
+    monkeypatch.setattr(settings, STORE, True)
+    cypher = SyncGenerator(spec).generate_sync_query(spec.sync.endpoints[0], [])
+    assert f"n.{name}_state = CASE WHEN" in cypher
+    assert f"n.{name}_conflict = CASE WHEN" in cypher
+
+
+def test_contested_follows_the_properties_the_compiled_dimension_reads() -> None:
+    """Review of #664: a dimension is contested when any candidate property its compiled score reads conflicts.
+
+    ``community_bridge`` declares its inputs in ``metadata.community_properties`` (no ``candidateprop``).
+    A ``customcypher`` dimension's reads cannot be resolved, so with a conflict on the candidate it is
+    reported ``None`` (unknown), never a guessed ``False``.
+    """
+    from engine.config.schema import ScoringDimensionSpec
+    from engine.handlers import _attach_conflicting_evidence
+
+    spec = _with_dimensions(
+        _spec(),
+        ScoringDimensionSpec(
+            name="bridge",
+            source="candidateproperty",
+            computation="community_bridge",
+            weightkey="w_bridge",
+            defaultweight=0.0,
+            metadata={"community_properties": ["region"]},
+        ),
+        ScoringDimensionSpec(
+            name="custom",
+            source="candidateproperty",
+            computation="customcypher",
+            expression="1.0",
+            weightkey="w_custom",
+            defaultweight=0.0,
+        ),
+    )
+    conflict = json.dumps({"candidates": CANDIDATES, "evidence_ref": None})
+    rows = [
+        {
+            "candidate": {
+                "station_id": "a",
+                "region": "West",
+                "region_state": "conflicting",
+                "region_conflict": conflict,
+            },
+            "feature_contributions": [
+                {"feature_id": name, "contribution": 0.1, "evidence_refs": []}
+                for name in ("load_headroom", "bridge", "custom")
+            ],
+            "missing_evidence": [],
+        },
+        {
+            "candidate": {"station_id": "b", "region": "West"},
+            "feature_contributions": [{"feature_id": "custom", "contribution": 0.1, "evidence_refs": []}],
+            "missing_evidence": [],
+        },
+    ]
+    _attach_conflicting_evidence(rows, spec, "Station")
+    assert [(c["feature_id"], c["contested"]) for c in rows[0]["feature_contributions"]] == [
+        ("load_headroom", False),
+        ("bridge", True),
+        ("custom", None),
+    ]
+    assert rows[1]["feature_contributions"][0]["contested"] is False  # nothing conflicts on this candidate

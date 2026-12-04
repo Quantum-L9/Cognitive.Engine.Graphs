@@ -227,6 +227,21 @@ def marker_keys(name: str) -> tuple[str, str]:
     return f"{name}{MARKER_STATE_SUFFIX}", f"{name}{MARKER_CONFLICT_SUFFIX}"
 
 
+def conflict_marker_fields(properties: Sequence[PropertySpec], pii_fields: frozenset[str]) -> frozenset[str]:
+    """Fields of a node that may carry a conflict marker: one rule for the sync write and the match read.
+
+    Provenance-governed, not declared PII (``pii_fields`` lowercased; the marker is never carried for
+    one), and neither ``F_state`` nor ``F_conflict`` declared by the pack (that property keeps its
+    meaning).
+    """
+    declared = {prop.name for prop in properties}
+    return frozenset(
+        name
+        for name in provenance_governed(properties)
+        if name.lower() not in pii_fields and not any(key in declared for key in marker_keys(name))
+    )
+
+
 def _marker_value_valid(value: Any) -> bool:
     """A candidate value: a scalar (string, bool, int or finite float) of at most 256 characters."""
     if isinstance(value, str):
@@ -1375,6 +1390,11 @@ def classify_extensions(
     return MapExtensions(captured, captured_confidence, declared_confidence, frozenset(handled), refusal)
 
 
+def pii_field_names(domain_spec: DomainSpec) -> frozenset[str]:
+    """The names a pack declares in ``compliance.pii.fields``, lowercased (empty when none)."""
+    return _pii_fields(domain_spec)
+
+
 def _pii_fields(domain_spec: DomainSpec) -> frozenset[str]:
     """The names a pack declares in ``compliance.pii.fields``, lowercased (empty when none)."""
     compliance = domain_spec.compliance
@@ -1491,11 +1511,7 @@ class SyncRowContract:
         Not a field the pack declares PII (the marker is never carried for one), and not one whose
         ``F_state`` or ``F_conflict`` name the pack already declares (that property keeps its meaning).
         """
-        return frozenset(
-            name
-            for name in self.governed
-            if name.lower() not in self.pii_fields and not any(key in self.properties for key in marker_keys(name))
-        )
+        return self.governed & conflict_marker_fields(list(self.properties.values()), self.pii_fields)
 
     def _marker_key(self, key: str) -> str | None:
         """The base field name of an undeclared ``*_state`` / ``*_conflict`` row key, else None."""
