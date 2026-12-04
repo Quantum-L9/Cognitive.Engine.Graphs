@@ -78,7 +78,7 @@ digests.
 | `strategic_unblock` | Digest `sha256:575ec8bf…c4d3`: **MATCH** |
 | Determinism | The permuted insertion order gives the same two digests. |
 | Hand score from the pack expressions and the read-back (§3.4) | No capability `DEPENDS_ON` or `DELIVERS` edge exists. Reach = 1 − 1/(1 + 0.5·n): C1 n = 1 (RESOLVES M2-L9, which BLOCKS one capability) gives 1/3; C2 likewise gives 1/3; C0 and C3 have n = 0, giving 0. Readiness is null for all four: none is declared. Effort is known only for C0: declared 0, so efficiency 1.0. Score = Σ weight × known dimension: C0 0.25, C1 0.1667, C2 0.1667, C3 0. The gate excludes C1 (DQ-3 `decided: false`) and C3 (DN-D1 `decided: false`) in `executable_now`. **This equals the engine output.** |
-| Witness variants W1–W7 rebuilt by the verifier | **Run after audit finding V2** ([`S4/replay_witnesses.py`](S4/replay_witnesses.py); results are the `w*` lines of [`S4/replay.jsonl`](S4/replay.jsonl)). Each variant is rebuilt from the base batches plus the delta in S3 RESULT.md, on a fresh database. A delta-free control equals the base, and the base digests MATCH the record. Results are in the table below. |
+| Witness variants W1–W7 rebuilt by the verifier | **Run after audit finding V2** ([`S4/replay_witnesses.py`](S4/replay_witnesses.py); results are the `w*` lines of [`S4/replay.jsonl`](S4/replay.jsonl)). Each variant is rebuilt by the verifier from the base batches plus the delta the S3 fixture (`s3-witnesses/witness.py`) defines, on a fresh database. Per variant, the rebuild's payload digest equals the fixture's, and the S3 fixture run through the same engine gives the same evaluation digests: **digest MATCH for every variant W1–W7, 0 mismatches** (`fixture` field of each `w*` line). W4 and W5 carry no payload delta, and their digests equal the base. A delta-free control equals the base, and the base digests MATCH the record. |
 
 **Witnesses (PREREG §2.2), the verifier's own rebuild:**
 
@@ -89,7 +89,7 @@ digests.
 | W3 (controlled: 3 `DEPENDS_ON` edges onto `ceg:relationship-evidence-withdrawal`) | Holds. C1's reach goes from 0.333 to 0.667 and C0/C1 reverse in `strategic_unblock`. Other candidates, knownness and own scalars are unchanged, and `executable_now` is identical. There is no reversal in the base. |
 | W4 (base) | Holds. C0's effort is a known 0 (efficiency 1.0) and not listed as missing. C3's effort is unknown, listed in `missing_evidence`, and contributes nothing. |
 | W5 (beside the commercial `action-proof` tenant) | Holds. Commercial rows are identical with and without l9-org, l9-org rows are identical to the base, and no row carries the other tenant. |
-| W6 (insertion order) | **Holds only for orders that sync Objective before Intervention (F-S4-6).** With rows reversed in every batch and batch order kept (the S3 delta), and in the seed-7 permutation, results are identical. With batch order reversed too (Intervention before Objective), **every match row is lost in both directions (0 candidates)**, while every sync reports success. |
+| W6 (insertion order) | **Holds only for orders that sync Objective before Intervention (F-S4-6).** With the S3 permutation (rows reversed in every batch, edge batches reversed, nodes first) and the seed-7 permutation, results are identical. With batch order reversed too (Intervention before Objective), **every match row is lost in both directions (0 candidates)**, while every sync reports success. |
 | W7 (controlled: no `RESOLVES` or `DELIVERS`) | Holds. C0 is first in both directions, and no candidate with unknown utility outranks it. |
 
 **Replay verdict: MATCH** for the recorded base evaluation, so no CTO-BLOCKER on S3's reproduction
@@ -128,6 +128,8 @@ run ([`S4/ledger.jsonl`](S4/ledger.jsonl)).
 when no claim is countable, F1 is 0 when precision + recall = 0, and the macro mean is taken over
 Q1–Q15. Scores are in [`S4/scores.jsonl`](S4/scores.jsonl); the computation is in
 [`S4/score.py`](S4/score.py).
+
+**Blind scoring (QUESTIONS §3; CTO directive V1).** [`S4/blind.py`](S4/blind.py) `relabel`, with the fixed seed `ceg-dn-dogfood-s4-v1-blind`, mapped the 12 answers to opaque ids B01–B12. It also stripped the citations and SOURCES that name an arm's tools, and sealed the map in [`S4/blind.jsonl`](S4/blind.jsonl), committed before any blind score (`47d5720d`). The relabelled set was scored with the unchanged `score.py` and key. `scores.jsonl` holds those blind rows, and `blind.py unblind` maps them back to arms. **The blind scores equal the earlier arm-keyed scores item for item on all 12 runs** (matched and unsupported vectors identical; arm-keyed version at `dfc58bff`). Every metric below and the §7 verdict are therefore unchanged, and the blind result governs.
 
 ### 2.1 Results (median over 3 runs; [min, max])
 
@@ -193,8 +195,8 @@ This is evidence from the runs, not a claim about CEG in general.
 
 The pre-registration is not amended. These are reported as found.
 
-1. **Blind scoring was not achieved** (QUESTIONS.md §3, random ids before scoring). Answers self-identify their arm through their citations (`[ceg-match:…]`, `[topology:…]`), and the verifier scored them with arm identity visible. Auditor test V1 records this; whether to have an independent blind re-score of [`S4/runs.jsonl`](S4/runs.jsonl) is the CTO's decision.
-2. **The witness variants were first not rebuilt** (REPLAY §3.3; auditor V2). They have since been rebuilt and replayed (§1.2), which found F-S4-6.
+1. **Blind scoring: resolved.** The first scoring saw arm identity (auditor V1). Per CTO directive V1, the answers were relabelled under a committed seed and sealed map, re-scored blind, then unblinded (§2). The blind scores are identical to the arm-keyed ones, so no metric or verdict changes. `scores.jsonl` is the blind-keyed record.
+2. **Witness variants: resolved.** They were first not rebuilt (REPLAY §3.3; auditor V2). Per CTO directive V2, each of W1–W7 is rebuilt from the S3 fixture definitions and replayed. Every variant has a payload and evaluation digest MATCH against the S3 fixture, with 0 mismatches (§1.2). The rebuild also found F-S4-6, under a stronger permutation than S3's.
 3. **The arm-tool surface was chosen by the verifier.** FIRST-PROOF names "`l9-topology impact / claims`" and "the S3 `match` views"; the wrappers expose exactly `impact`, `query-claims`, `inspect-packet` and `match` with any query. Arm iii could also read the pack spec.
 4. **Isolation was instruction-level** (§2).
 5. **Edits after the runs.** For the Ruff gate, `replay_s3.py` was split into helpers and `score.py` / `tools/arm_ceg_match.py` use `sys.stdout.write` and context-managed files. After review, the edge read-back also records each edge's endpoints, so a miswired relationship is caught. The tools read `L9_VERIFY_NEO4J_*` from the environment (ENV-001; the secret scan rejected the throwaway local password the arms ran with, which is not committed). The committed [`replay.jsonl`](S4/replay.jsonl) is a re-run with all of these: both S3 digests MATCH, 0 rows missing, idempotent. The arms ran the pre-edit bytes of `arm_ceg_match.py`.

@@ -1,14 +1,14 @@
-{"_l9_meta": {"engine": "graph", "l9_schema": 1, "layer": ["docs"], "origin": "engine-specific", "owner": "engine-team", "status": "active", "tags": ["campaign", "ceg-domain-neutral-dogfood", "verify", "s4", "evidence"]}}
+{"_l9_meta": {"engine": "graph", "l9_schema": 1, "layer": ["docs"], "origin": "engine-specific", "owner": "engine-team", "status": "active", "tags": ["campaign", "ceg-domain-neutral-dogfood", "verify", "s4", "evidence", "blind"]}}
 {"key_items_per_question": [5, 2, 4, 5, 4, 3, 6, 3, 2, 4, 3, 4, 3, 5, 1]}
-{"matched": [5, 2, 4, 5, 4, 3, 6, 3, 2, 4, 2, 4, 3, 4, 1], "run": "i-1", "unsupported": {"11": 1}}
-{"matched": [5, 2, 4, 5, 4, 3, 6, 3, 2, 4, 3, 4, 2, 4, 1], "run": "i-2", "unsupported": {}}
-{"matched": [5, 2, 4, 3, 4, 3, 6, 3, 2, 4, 2, 4, 2, 4, 1], "run": "i-3", "unsupported": {"13": 1, "14": 1}}
-{"matched": [5, 2, 3, 2, 4, 3, 6, 3, 2, 4, 2, 4, 3, 4, 1], "run": "ii-1", "unsupported": {"11": 1, "14": 1}}
-{"matched": [5, 2, 4, 5, 4, 3, 6, 3, 2, 4, 2, 4, 3, 4, 1], "run": "ii-2", "unsupported": {"11": 1, "14": 1}}
-{"matched": [5, 2, 4, 5, 4, 3, 6, 3, 2, 4, 2, 4, 3, 4, 1], "run": "ii-3", "unsupported": {"11": 1}}
-{"matched": [5, 2, 3, 2, 4, 3, 6, 3, 2, 4, 2, 2, 1, 4, 1], "run": "iii-1", "unsupported": {"14": 1}}
-{"matched": [5, 2, 4, 2, 4, 3, 6, 3, 2, 4, 2, 1, 1, 3, 1], "run": "iii-2", "unsupported": {"11": 1, "12": 1, "14": 1}}
-{"matched": [5, 2, 3, 1, 3, 3, 6, 3, 2, 4, 2, 2, 1, 3, 1], "run": "iii-3", "unsupported": {"14": 1}}
-{"matched": [3, 2, 4, 2, 4, 3, 6, 3, 2, 4, 2, 4, 1, 3, 1], "run": "iv-1", "unsupported": {"14": 1}}
-{"matched": [5, 2, 4, 3, 4, 3, 6, 3, 2, 4, 2, 4, 1, 3, 1], "run": "iv-2", "unsupported": {"14": 1}}
-{"matched": [5, 2, 4, 5, 4, 3, 6, 3, 2, 4, 2, 4, 1, 3, 1], "run": "iv-3", "unsupported": {"11": 1, "14": 1}}
+{"matched": [5, 2, 3, 2, 4, 3, 6, 3, 2, 4, 2, 4, 3, 4, 1], "run": "B01", "unsupported": {"11": 1, "14": 1}}
+{"matched": [5, 2, 4, 3, 4, 3, 6, 3, 2, 4, 2, 4, 2, 4, 1], "run": "B02", "unsupported": {"13": 1, "14": 1}}
+{"matched": [5, 2, 4, 3, 4, 3, 6, 3, 2, 4, 2, 4, 1, 3, 1], "run": "B03", "unsupported": {"14": 1}}
+{"matched": [5, 2, 4, 5, 4, 3, 6, 3, 2, 4, 2, 4, 1, 3, 1], "run": "B04", "unsupported": {"11": 1, "14": 1}}
+{"matched": [5, 2, 4, 5, 4, 3, 6, 3, 2, 4, 2, 4, 3, 4, 1], "run": "B05", "unsupported": {"11": 1, "14": 1}}
+{"matched": [5, 2, 3, 1, 3, 3, 6, 3, 2, 4, 2, 2, 1, 3, 1], "run": "B06", "unsupported": {"14": 1}}
+{"matched": [5, 2, 4, 5, 4, 3, 6, 3, 2, 4, 3, 4, 2, 4, 1], "run": "B07", "unsupported": {}}
+{"matched": [5, 2, 4, 2, 4, 3, 6, 3, 2, 4, 2, 1, 1, 3, 1], "run": "B08", "unsupported": {"11": 1, "12": 1, "14": 1}}
+{"matched": [5, 2, 4, 5, 4, 3, 6, 3, 2, 4, 2, 4, 3, 4, 1], "run": "B09", "unsupported": {"11": 1}}
+{"matched": [5, 2, 3, 2, 4, 3, 6, 3, 2, 4, 2, 2, 1, 4, 1], "run": "B10", "unsupported": {"14": 1}}
+{"matched": [5, 2, 4, 5, 4, 3, 6, 3, 2, 4, 2, 4, 3, 4, 1], "run": "B11", "unsupported": {"11": 1}}
+{"matched": [3, 2, 4, 2, 4, 3, 6, 3, 2, 4, 2, 4, 1, 3, 1], "run": "B12", "unsupported": {"14": 1}}

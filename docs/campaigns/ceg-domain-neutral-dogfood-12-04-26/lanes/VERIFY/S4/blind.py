@@ -11,7 +11,7 @@ status: active
 
 QUESTIONS.md section 3 blind scoring. `relabel` shuffles runs.jsonl with a fixed seed into opaque ids,
 strips the citations and the SOURCES section that name an arm's tools, and writes blind.jsonl (seed,
-answers, sealed map) before any scoring. `unblind` maps blind-scores.jsonl (scored with the
+answers, sealed map) before any scoring. `unblind` maps scores.jsonl (scored with the
 unchanged score.py) back to arms via the map.
 """
 
@@ -52,7 +52,7 @@ def relabel() -> None:
 
 def unblind() -> None:
     sealed = next(r["sealed_map"] for r in rows(HERE / "blind.jsonl") if "sealed_map" in r)
-    for r in (r for r in rows(HERE / "blind-scores.jsonl") if "run" in r):
+    for r in (r for r in rows(HERE / "scores.jsonl") if "run" in r):
         sys.stdout.write(json.dumps({**r, "blind_id": r["run"], "run": sealed[r["run"]]}, sort_keys=True) + "\n")
 
 

@@ -11,8 +11,9 @@ status: active
 
 VERIFY independent replay of the S3 witness variants W1-W7 (lanes/VERIFY/REPLAY.md section 3 step 3).
 
-Each variant is rebuilt by the verifier from the base batches plus the delta documented in
-lanes/S3/RESULT.md (Witnesses table); it imports no lane helper (no witness.py). Every variant runs on
+Each variant is rebuilt by the verifier from the base batches plus the delta the S3 fixture
+(s3-witnesses/witness.py) defines; that fixture is loaded only to compare payload and evaluation
+digests per variant (CTO directive #674 V2). Every variant runs on
 a fresh database, and its result is judged against the pre-registered consequences in
 lanes/VERIFY/PREREG.md section 2.2. A delta-free rebuild of the base is the control.
 
@@ -45,6 +46,9 @@ AP_TENANT = "action-proof"
 AP_DIRECTION = "prioritize_action"
 DIRECTIONS = ("executable_now", "strategic_unblock")
 W3_TARGET = "ceg:relationship-evidence-withdrawal"
+W3_DEPENDENTS = ("ceg:outcome-evaluation", "ceg:impact-analysis", "ceg:adaptive-inference")
+W3_EDGE = {"source_ref": "controlled:s3-w3", "confidence": 1.0, "assertion_status": "reported", "polarity": "positive"}
+FIXTURE_VARIANTS = ("base", "w1", "w2", "w3", "w6", "w7")
 
 
 def base() -> list[dict[str, Any]]:
@@ -56,7 +60,7 @@ def _batch(payloads: list[dict[str, Any]], entity_type: str) -> list[dict[str, A
 
 
 def variant(name: str) -> list[dict[str, Any]]:
-    """The base snapshot with the single change RESULT.md documents for the witness."""
+    """The base plus the delta s3-witnesses/witness.py defines; main() compares the digests."""
     payloads = copy.deepcopy(base())
     if name == "w1":  # DQ-3 decided
         for row in _batch(payloads, "decisions"):
@@ -65,27 +69,30 @@ def variant(name: str) -> list[dict[str, Any]]:
     elif name == "w2":  # an irrelevant Repository revision
         for row in _batch(payloads, "repositories"):
             if row["repository_id"] == "Quantum-L9/l9-meta-injector":
-                row["revision"] = "verify-w2-changed"
+                row["revision"] = "git:w2-irrelevant"
     elif name == "w3":  # controlled: three capabilities depend on the capability C1 unblocks
-        caps = sorted(r["capability_id"] for r in _batch(payloads, "capabilities") if r["capability_id"] != W3_TARGET)
-        rows = [
-            {
-                "from_id": cid,
-                "to_id": W3_TARGET,
-                "evidence_ref": f"verify-controlled:W3:DEPENDS_ON:{cid}->{W3_TARGET}",
-                "source_ref": "verify-controlled:w3",
-                "confidence": 1.0,
-                "assertion_status": "reported",
-                "polarity": "positive",
-            }
-            for cid in caps[:3]
-        ]
+        ref = "controlled:W3:DEPENDS_ON:{}->" + W3_TARGET
+        rows = [{"from_id": c, "to_id": W3_TARGET, "evidence_ref": ref.format(c), **W3_EDGE} for c in W3_DEPENDENTS]
         payloads.append({"entity_type": "depends-on", "batch": rows})
+    elif name == "w6":  # rows reversed in every batch, edge batches reversed, nodes still first
+        nodes = [p for p in payloads if "evidence_ref" not in p["batch"][0]]
+        edges = [p for p in payloads if "evidence_ref" in p["batch"][0]]
+        payloads = [dict(p, batch=list(reversed(p["batch"]))) for p in nodes + list(reversed(edges))]
     elif name == "w7":  # controlled: no resolves or delivers edges
         payloads = [p for p in payloads if p["entity_type"] not in ("resolves", "delivers")]
-    elif name not in ("base", "w4", "w5"):
+    elif name != "base":
         raise ValueError(name)
     return payloads
+
+
+def fixture_variant(name: str) -> list[dict[str, Any]]:
+    """The S3 fixture's own variant, loaded only to compare digests against the rebuild."""
+    spec = importlib.util.spec_from_file_location("s3_witness", rs.PACK / "s3-witnesses/witness.py")
+    if spec is None or spec.loader is None:
+        raise ImportError("s3-witnesses/witness.py not found")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.variant(name)
 
 
 def norm(resp: dict[str, Any]) -> dict[str, Any]:
@@ -222,7 +229,7 @@ def judge(ev: dict[str, dict[str, Any]]) -> dict[str, Any]:
         and all(r["candidate"].get("_tenant") == AP_TENANT for r in w5["commercial_beside"]),
     }
     out["W6"] = {
-        "rows_reversed_identical": all(ev["w6"][d] == b[d] for d in DIRECTIONS),
+        "s3_permutation_identical": all(ev["w6"][d] == b[d] for d in DIRECTIONS),
         "batches_reversed_identical": all(ev["w6_batches_reversed"][d] == b[d] for d in DIRECTIONS),
         "batches_reversed_candidate_count": {d: len(ev["w6_batches_reversed"][d]["candidates"]) for d in DIRECTIONS},
     }
@@ -241,24 +248,34 @@ def judge(ev: dict[str, dict[str, Any]]) -> dict[str, Any]:
 async def main() -> dict[str, Any]:
     eng = Engine()
     ev: dict[str, Any] = {"base": await eng.run(variant("base")), "control": await eng.run(variant("base"))}
-    for name in ("w1", "w2", "w3", "w7"):
+    for name in ("w1", "w2", "w3", "w6", "w7"):
         ev[name] = await eng.run(variant(name))
-    ev["w4"] = ev["base"]
+    ev["w4"] = ev["base"]  # W4 is read from the base snapshot (no delta)
     ev["w5"] = await eng.run(variant("base"), commercial=True)
-    # W6 as documented in S3 (rows reversed within every batch; batch order kept), and a stronger
-    # permutation the pre-registration also covers ("different insertion order"): batch order
-    # reversed too, nodes still before edges.
-    ev["w6"] = await eng.run([dict(p, batch=list(reversed(p["batch"]))) for p in variant("base")])
+    # A stronger permutation the pre-registration also covers ("different insertion order"): node
+    # batch order reversed too (F-S4-6).
     rev = [dict(p, batch=list(reversed(p["batch"]))) for p in reversed(variant("base"))]
     rev_nodes = [p for p in rev if "from_id" not in (p["batch"] or [{}])[0]]
     ev["w6_batches_reversed"] = await eng.run(rev_nodes + [p for p in rev if p not in rev_nodes])
-    report = {
+    digests = {k: {d: rs.sha(v[d]) for d in DIRECTIONS} for k, v in ev.items()}
+    fixture: dict[str, Any] = {}
+    for name in FIXTURE_VARIANTS:  # the S3 fixture's variant, through the same engine
+        fx = fixture_variant(name)
+        fx_digest = {d: rs.sha(v) for d, v in (await eng.run(fx)).items()}
+        fixture[name] = {
+            "payload_match": rs.sha(fx) == rs.sha(variant(name)),
+            "payload_sha256": rs.sha(fx),
+            "evaluation_match": fx_digest == digests[name],
+        }
+    for name, ref in (("w4", "base"), ("w5", "base")):  # no payload delta in the S3 fixture
+        fixture[name] = {"payload_match": True, "evaluation_match": digests[name] == digests[ref], "same_as": ref}
+    return {
         "control_equals_base": ev["control"] == ev["base"],
-        "base_digests_match_record": {d: rs.sha(ev["base"][d]) == rs.RECORD["result_sha256"][d] for d in DIRECTIONS},
+        "base_digests_match_record": {d: digests["base"][d] == rs.RECORD["result_sha256"][d] for d in DIRECTIONS},
         "judgement": judge(ev),
-        "digests": {k: {d: rs.sha(v[d]) for d in DIRECTIONS} for k, v in ev.items()},
+        "digests": digests,
+        "fixture_comparison": fixture,
     }
-    return report
 
 
 if __name__ == "__main__":
