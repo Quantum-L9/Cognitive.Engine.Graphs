@@ -1676,7 +1676,9 @@ class SyncRowContract:
                 # M2-L3 Half B: the names the write may remove (admission already refused anything else).
                 for projected, row in zip(rows, batch, strict=True):
                     listed = row.get(WITHDRAWN_FIELDS)
-                    projected["withdrawn"] = [str(name) for name in listed] if isinstance(listed, list) else []
+                    names = [str(name) for name in listed] if isinstance(listed, list) else []
+                    projected["withdrawn"] = names
+                    projected["withdraw"] = dict.fromkeys(names, True)  # read per governed name by the write
         if self.captures_extensions:
             for projected, row in zip(rows, batch, strict=True):
                 self._project_extensions(projected, row)

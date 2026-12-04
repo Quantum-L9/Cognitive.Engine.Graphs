@@ -37,7 +37,6 @@ from engine.sync.row_contract import (
     LINE_PROVENANCE,
     PROVENANCE_ENRICHED,
     PROVENANCE_OBSERVED,
-    PROVENANCE_SUFFIX,
     SYNC_ACK_LINE_STATS,
     SYNC_VERSION,
     SYNC_VERSION_BY_WRITER,
@@ -325,28 +324,29 @@ def _withdrawal_clauses(stale_line: str, governed: frozenset[str], *, capture: b
 
     Returns the stale-guard line followed by the classification of ``row.withdrawn`` against what is
     stored (``withdrawn``: a non-null value whose companion is enriched; ``withdrawal_observed``: one
-    whose companion is observed), the guarded unit's opening lines with the removal of each withdrawn
-    governed value (and its confidence under capture) for a row that is not stale, and the two
-    columns the result rows add. The admission refused any listed name that is not governed, so each
-    one is a declared property name.
+    whose companion is observed), the guarded unit's opening lines with the removal of each governed
+    value the row withdraws (``row.withdraw.<name>``) while its stored companion is enriched (and its
+    confidence under capture), for a row that is not stale, and the two columns the result rows add.
+    The admission refused any listed name that is not governed, so each one is a declared property.
     """
     listed = "coalesce(row.withdrawn, [])"
-    companion = f"n[f + '{PROVENANCE_SUFFIX}']"
+    stored_companion = "n[f + '_provenance']"  # PROVENANCE_SUFFIX, read per listed name
     classify = (
         "  WITH n, row, stored_version, stale_write, "
-        f"[f IN {listed} WHERE {companion} = $provenance_enriched AND n[f] IS NOT NULL] AS withdrawn, "
-        f"[f IN {listed} WHERE {companion} = $provenance_observed] AS withdrawal_observed"
+        f"[f IN {listed} WHERE {stored_companion} = $provenance_enriched AND n[f] IS NOT NULL] AS withdrawn, "
+        f"[f IN {listed} WHERE {stored_companion} = $provenance_observed] AS withdrawal_observed"
     )
     removals: list[str] = []
     for name in sorted(governed):
         prop = sanitize_label(name)
-        removals.append(f"n.{prop} = CASE WHEN '{prop}' IN withdrawn THEN null ELSE n.{prop} END")
+        withdraws = f"coalesce(row.withdraw.{prop}, false) AND n.{_key(name, part='provenance')} = $provenance_enriched"
+        removals.append(f"n.{prop} = CASE WHEN {withdraws} THEN null ELSE n.{prop} END")
         if capture:
             confidence = _key(name, part="confidence")
-            removals.append(f"n.{confidence} = CASE WHEN '{prop}' IN withdrawn THEN null ELSE n.{confidence} END")
+            removals.append(f"n.{confidence} = CASE WHEN {withdraws} THEN null ELSE n.{confidence} END")
     guarded = [
-        "    WITH n, row, stale_write, withdrawn",
-        "    WITH n, row, stale_write, withdrawn WHERE NOT stale_write",
+        "    WITH n, row, stale_write",
+        "    WITH n, row, stale_write WHERE NOT stale_write",
     ]
     if removals:
         guarded.append(f"    SET {', '.join(removals)}")

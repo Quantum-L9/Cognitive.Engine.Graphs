@@ -472,16 +472,16 @@ def _with_retraction_decision(cypher: str) -> str:
     return (
         cypher.replace(
             "WITH o, row, row.decision = 'emit' AS emit\n",
-            f"WITH o, row, row.decision IN ['{DECISION_EMIT}', '{DECISION_RETRACT}'] AS emit\n",
+            "WITH o, row, row.decision IN ['emit', 'retract'] AS emit\n",
         )
         .replace(
             "    o.status = CASE row.decision WHEN 'emit' THEN 'pending'\n",
-            f"    o.status = CASE row.decision WHEN 'emit' THEN 'pending' WHEN '{DECISION_RETRACT}' THEN 'pending'\n",
+            "    o.status = CASE row.decision WHEN 'emit' THEN 'pending' WHEN 'retract' THEN 'pending'\n",
         )
         .replace(
             "    o.last_detail = CASE WHEN emit THEN null ELSE o.last_detail END",
             "    o.last_detail = CASE WHEN emit THEN null ELSE o.last_detail END,\n"
-            f"    o.pending_retraction = CASE WHEN emit THEN row.decision = '{DECISION_RETRACT}' "
+            "    o.pending_retraction = CASE WHEN emit THEN row.decision = 'retract' "
             "ELSE o.pending_retraction END",
             1,
         )
