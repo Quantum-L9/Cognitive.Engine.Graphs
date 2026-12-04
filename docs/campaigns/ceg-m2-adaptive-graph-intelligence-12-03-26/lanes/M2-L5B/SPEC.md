@@ -10,14 +10,14 @@ status: active
 
 # M2-L5B — conflict carrier v1, CEG side (CEG-M2B-EVIDENCE-INTEGRITY)
 
-**Status: ACTIVE — EIE D16 ruled A (2026-12-04 ~22:40 EST); contract v1 admitted on both sides; scheduled in campaign CEG-M2B-EVIDENCE-INTEGRITY (operator 2026-12-04).** Issued by CTO
+**Status: ACTIVE — the CEG side of contract v1 is accepted by the CEG CTO; joint CEG/EIE contract admission is pending authoritative confirmation (operator D10 = B, 2026-12-04: EIE D16 was never ruled, so the earlier "EIE D16 ruled A" claim is withdrawn); scheduled in campaign CEG-M2B-EVIDENCE-INTEGRITY (operator 2026-12-04).** See [DECISION-RECONCILIATION-D15-D19.md](../../DECISION-RECONCILIATION-D15-D19.md). Issued by CTO
 session `session_01FYrDGZ1WdUuF6P9Arng2BZ` under operator decisions D1 (GO) and **D5 =
 JOINT**. **Repository:** `Quantum-L9/Cognitive.Engine.Graphs`. **Base:** fetched
 `origin/main` at lane start (contains M2-CLOSE `90a4ba5c`).
 **Inputs:** `CENSUS.md` M2-P04 gap 2; `lanes/M2-L5A/EVIDENCE.md` "Conflict carrier";
 M2-L5A characterization of the conflicting case (P04-(2)).
 
-## Contract v1 (admitted: CEG v0 + EIE's three amendments; EIE D16 = A)
+## Contract v1 (CEG v0 + EIE's three amendments; CEG side accepted by the CEG CTO; joint admission pending authoritative confirmation, operator D10 = B)
 
 EIE → CEG, node sync row from the enriched writer, two-writer target, for a
 provenance-governed field `F`:
