@@ -170,6 +170,8 @@ The full records, with evidence content hashes, are in [`extract/edge-records.js
 | `edge-records.jsonl` | `a546a4b238a4920132b87dba845b7e54122338279b3a7e04e5a868d1dda28c1c` |
 | `contains-summary.jsonl` | `9640309a3da85f85df7d94f32e27ade96d9d85478584a3e0c6b1428d18248f48` |
 
+[`tests/unit/test_s2c_extract.py`](../../../../../tests/unit/test_s2c_extract.py) covers `extract.py` on a synthetic bundle: subject filtering, CONTAINS summarization, `record_sha256` re-derivation, determinism across two runs and missing-subject rejection. The CTO added that one file to the lane's write paths in answer to Codex P1.
+
 To verify, recompile from the input SHAs with `compile.sh`, run `extract.py` on the result and diff the output against this directory. Any single record can be checked with its `record_sha256` against `payload/{repository,edge}-records.json` of any recompiled packet.
 
 ## Replay
