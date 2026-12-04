@@ -78,9 +78,22 @@ digests.
 | `strategic_unblock` | Digest `sha256:575ec8bf…c4d3`: **MATCH** |
 | Determinism | The permuted insertion order gives the same two digests. |
 | Hand score from the pack expressions and the read-back (§3.4) | No capability `DEPENDS_ON` or `DELIVERS` edge exists. Reach = 1 − 1/(1 + 0.5·n): C1 n = 1 (RESOLVES M2-L9, which BLOCKS one capability) gives 1/3; C2 likewise gives 1/3; C0 and C3 have n = 0, giving 0. Readiness is null for all four: none is declared. Effort is known only for C0: declared 0, so efficiency 1.0. Score = Σ weight × known dimension: C0 0.25, C1 0.1667, C2 0.1667, C3 0. The gate excludes C1 (DQ-3 `decided: false`) and C3 (DN-D1 `decided: false`) in `executable_now`. **This equals the engine output.** |
-| Witness variants W1–W7 rebuilt by the verifier | **NOT RUN.** Only the base snapshot and one insertion-order permutation (W6-style) were replayed. S4 asked for the base replay; W1–W5 and W7 rest on the S3 lane and its audit. |
+| Witness variants W1–W7 rebuilt by the verifier | **Run after audit finding V2** ([`S4/replay_witnesses.py`](S4/replay_witnesses.py); results are the `w*` lines of [`S4/replay.jsonl`](S4/replay.jsonl)). Each variant is rebuilt from the base batches plus the delta in S3 RESULT.md, on a fresh database. A delta-free control equals the base, and the base digests MATCH the record. Results are in the table below. |
 
-**Replay verdict: MATCH.** No mismatch, so no CTO-BLOCKER. Evidence:
+**Witnesses (PREREG §2.2), the verifier's own rebuild:**
+
+| Witness | Result |
+|---|---|
+| W1 (DQ-3 decided) | (a) holds: C1 becomes eligible and its gate failure disappears. **(b) NOT MET:** C1's readiness stays unknown (F-S4-1, D9). (c) holds: C3 stays excluded. (d) holds: C0 and C2 are identical except rank, in the same relative order. (e) holds: `strategic_unblock` is identical. |
+| W2 (an irrelevant Repository revision) | Holds: identical in both directions. |
+| W3 (controlled: 3 `DEPENDS_ON` edges onto `ceg:relationship-evidence-withdrawal`) | Holds. C1's reach goes from 0.333 to 0.667 and C0/C1 reverse in `strategic_unblock`. Other candidates, knownness and own scalars are unchanged, and `executable_now` is identical. There is no reversal in the base. |
+| W4 (base) | Holds. C0's effort is a known 0 (efficiency 1.0) and not listed as missing. C3's effort is unknown, listed in `missing_evidence`, and contributes nothing. |
+| W5 (beside the commercial `action-proof` tenant) | Holds. Commercial rows are identical with and without l9-org, l9-org rows are identical to the base, and no row carries the other tenant. |
+| W6 (insertion order) | **Holds only for orders that sync Objective before Intervention (F-S4-6).** With rows reversed in every batch and batch order kept (the S3 delta), and in the seed-7 permutation, results are identical. With batch order reversed too (Intervention before Objective), **every match row is lost in both directions (0 candidates)**, while every sync reports success. |
+| W7 (controlled: no `RESOLVES` or `DELIVERS`) | Holds. C0 is first in both directions, and no candidate with unknown utility outranks it. |
+
+**Replay verdict: MATCH** for the recorded base evaluation, so no CTO-BLOCKER on S3's reproduction
+record. The witness rebuild adds the W6 order dependence (F-S4-6). Evidence:
 [`S4/replay_s3.py`](S4/replay_s3.py) and [`S4/replay.jsonl`](S4/replay.jsonl) (one line per replay run: base, and seed 7).
 
 ### 1.3 S3 against the pre-registered base consequences (PREREG §2.1)
@@ -202,6 +215,7 @@ This is evidence from the runs, not a claim about CEG in general.
 | F-S4-3 | **Reach in the snapshot reflects modelled edges, not dependency truth.** The snapshot holds no capability `DEPENDS_ON` edge and no `DELIVERS` edge. C3 has no `RESOLVES` edge, so its reach is a *known* 0.0. In S4 that known zero drew agents into an unsupported "C3 < C1, C2" ordering. Under Option A semantics this is a modelling limit of the S2 lowering, not an engine defect. It is consistent with PREREG B5 as written, but B5 did not anticipate that a known-zero reach would be read as an order. |
 | F-S4-4 | **E2 cost correctness in S4.** Gate diagnostics name the gate (`required_decisions_decided`), not the decision node, so the graph answer to "which failed gate excludes C1 or C3" is less specific than the records. |
 | F-S4-5 | **E1:** every `evidence_refs` is `[]`. Graph rows carry no evidence ref for an agent to follow, which weakens B6 and the provenance mechanism (ACCEPTANCE-MATRIX row 10). |
+| F-S4-6 | **The snapshot depends on node-batch order, and the sync reports success anyway.** <ul><li>The interventions endpoint writes its `ADVANCES` taxonomy edge with `OPTIONAL MATCH` on the Objective, so a missing target writes no edge (`engine/sync/generator.py:546-551`).</li><li>Interventions synced before objectives get no `ADVANCES` edge. The `advances_objective` gate then admits no candidate, and `match` returns 0 rows in both directions.</li><li>Every sync batch still returns `success`.</li><li>S3's W6 holds only because its permutation kept Objective before Intervention.</li><li>Pre-registered W6 says "different insertion order" without restriction, so **W6 is not met in general.**</li><li>Lowering and materializing the snapshot need a stated batch order: objectives before interventions. A future continuous sync (Track C) would need deferred or ordered taxonomy edges.</li><li>Classification: a silent-ordering hazard in generic sync, `generic-repair` candidate. Not repaired in this docs-only lane.</li></ul> |
 | GAP-4 limitation (RESULT §6) | `query_id` is minted per call and `scoring_meta.weights_used` is `{}`. The replay reproduced S3 only through the caller-side record (served revision, recomputed weights). It is not provable from the response alone. A spec swap between calls is undetectable; the verifier checked `served_revision` around the run. |
 | M2-L9 limitation (RESULT §6) | Relationship evidence cannot be withdrawn within a snapshot. A revision needs a new snapshot in a fresh database (`engine/sync/generator.py:1409-1426`). |
 | Snapshot, not world model | Option A applies: no currentness, completeness or retirement claim. 96 of 123 compiled edges are not lowered. |
@@ -216,7 +230,7 @@ The pre-registration is not amended. These are reported as found.
    - The verifier scored them as delivered, with arm identity visible.
    - This is raised to the CTO as a question: whether an independent re-score from
      [`S4/runs.jsonl`](S4/runs.jsonl) is wanted.
-2. **Witness variants were not rebuilt by the verifier** (REPLAY §3.3). See §1.2.
+2. **The witness variants were first not rebuilt** (REPLAY §3.3). The auditor recorded this as V2. They have since been rebuilt and replayed (§1.2), which found F-S4-6.
 3. **The arm-tool surface was chosen by the verifier.**
    - FIRST-PROOF names "`l9-topology impact / claims`" and "the S3 `match` views". The wrappers
      expose exactly `impact`, `query-claims` and `inspect-packet`, and `match` with any query.
