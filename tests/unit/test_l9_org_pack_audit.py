@@ -226,3 +226,222 @@ async def test_a3_real_graph_decision_gate_and_multi_hop_reach_are_exercised(l9_
     assert strategic["C1"]["dimension_known"]["readiness"] is False
     assert executable.get("C1") is None or executable["C1"].get("score") is None
     assert executable["C2"].get("score") is not None
+
+
+# ── S2 lowering (PR #671): compiled facts must describe the subject, not its tests ──
+#
+# B1. S2c F4 (lanes/S2/COMPILE-RECEIPT.md) records that EXPOSES edges read from test files are a
+#     test fixture misread as served surface. The lowering turns every Topology EXPOSES,
+#     IMPLEMENTS and GOVERNED_BY edge into an l9-org fact, including the 12 whose only evidence is
+#     a test file. These include CEG and EIE unit tests and Topology's own
+#     tests/fixtures/semantic_assertion_repository, which supplies both Contract nodes and both
+#     DECLARES edges. A test fixture's routes and contracts are not facts about the L9 organization.
+# B2. Topology GOVERNED_BY (an artifact is governed by a contract) is lowered as DECLARES (a
+#     repository declares a contract). Those are different relations: the pack's own
+#     GOVERNED_BY runs Capability -> Contract. Relabelling a relation to fit the ontology
+#     distorts the domain semantics (operator direction 2026-12-04).
+
+S2_SNAPSHOT = DESIGN_PACKS_ROOT / DOMAIN_ID / "s2-snapshot"
+_TEST_SEGMENTS = frozenset({"test", "tests"})
+
+
+def _s2_batches() -> list[dict[str, Any]]:
+    import json
+
+    lines = (S2_SNAPSHOT / "batches.jsonl").read_text(encoding="utf-8").splitlines()[1:]
+    return [json.loads(line) for line in lines]
+
+
+def _compiled_source_path(source_ref: str) -> str | None:
+    """``s2c:sha256:<hex>:<path>:<line>`` -> ``<path>``; None for a curated source."""
+    match = re.fullmatch(r"s2c:sha256:[0-9a-f]{64}:(?P<path>.+):(?P<line>\d+|None)", source_ref)
+    return match.group("path") if match else None
+
+
+def _is_test_path(path: str) -> bool:
+    parts = path.split("/")
+    return bool(_TEST_SEGMENTS & set(parts[:-1])) or parts[-1].startswith("test_")
+
+
+@pytest.mark.unit
+def test_b1_no_lowered_compiled_fact_rests_only_on_a_test_file() -> None:
+    from_tests = [
+        (payload["entity_type"], row["evidence_ref"], path)
+        for payload in _s2_batches()
+        for row in payload["batch"]
+        if "source_ref" in row
+        and (path := _compiled_source_path(row["source_ref"])) is not None
+        and _is_test_path(path)
+    ]
+    assert from_tests == [], (
+        f"B1: {len(from_tests)} lowered compiled edges rest only on a test file (S2c F4), e.g. {from_tests[:3]}"
+    )
+
+
+@pytest.mark.unit
+def test_b2_topology_governed_by_is_not_relabelled_as_declares() -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("l9_org_s2_lower_audit", S2_SNAPSHOT / "lower.py")
+    assert spec is not None
+    assert spec.loader is not None
+    lower = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lower)
+    mapping = lower.COMPILED_EDGE.get("GOVERNED_BY")
+    assert mapping is None or lower.EDGE_TYPES.get(mapping[2]) != "DECLARES", (
+        f"B2: Topology GOVERNED_BY (artifact governed by contract) is lowered as DECLARES: {mapping}"
+    )
+
+
+# B3. Campaign records disagree on whether DQ-3 is decided, and W1 depends on it. curated.yaml
+#     lowers DQ-3 as `decided: false`, citing CENSUS §A (open), which M2B-CLOSE and VERIFY PREREG
+#     F8 agree with. PR #666's M2-L9 SPEC says withdrawal contract v1, the DQ-3 wire form, "is
+#     admitted on both sides" (the CEG CTO, plus EIE D19 = A "on 2026-12-04 at about 23:00 EST").
+#     No D19 record exists on EIE main at the S2c-pinned 856901f. The auditor does not pick a side.
+#     The finding is that the lowering records one reading without naming the conflicting record.
+#     The lane receipt must name it, so that S3/W1 and the verifier can see that DQ-3's state is
+#     contested.
+
+
+@pytest.mark.unit
+def test_b3_lower_receipt_names_the_conflicting_dq3_record() -> None:
+    receipt = (CAMPAIGN / "lanes/S2/LOWER-RECEIPT.md").read_text(encoding="utf-8")
+    message = (
+        "B3: curated DQ-3 is decided: false (CENSUS §A), while PR #666's M2-L9 SPEC records contract v1 "
+        "as admitted by CEG and EIE (D19 = A); LOWER-RECEIPT must name that conflicting record"
+    )
+    assert "DQ-3" in receipt, message
+    assert "D19" in receipt, message
+
+
+# ── S3 evaluation (PR #672) ────────────────────────────────────────────────────
+#
+# G1. FIRST-PROOF §5 W1 requires that, once DQ-3 is decided, "C1 passes the executable_now gate,
+#     and its readiness dimension becomes known" (PREREG §2.2 W1(b)). On this snapshot C1's
+#     readiness stays unknown; RESULT.md E3 says so. The integration test then asserts that
+#     readiness stays unknown, which encodes the opposite of the pre-registered consequence. The S3
+#     exit ("Every witness meets its pre-registered consequence", SUCCESSOR-CAMPAIGN §S3) is
+#     therefore not met. The auditor does not prescribe the repair: whether readiness evidence for
+#     C1 exists in a campaign record is not the auditor's call, and inventing it is forbidden.
+# G2. The caller-side reproduction record must carry the effective weights (FIRST-PROOF §6 GAP-4)
+#     and the Neo4j image digest (VERIFY REPLAY.md:35). REPRODUCTION.json has neither. The image
+#     tag is there, and the digest appears only in RESULT.md prose.
+
+S3_LANE = CAMPAIGN / "lanes/S3"
+
+
+# D9 = A (operator, 2026-12-04 17:55 ET): merge with W1(b) recorded NOT MET. Only W1(b) is a strict
+# expected failure; every other witness and every other part of W1 still asserts.
+W1B_XFAIL_REASON = (
+    "condition: no committed campaign record states C1's readiness, so W1(b) is NOT MET on the S2 "
+    "snapshot; requirement preserved unchanged: FIRST-PROOF §5 W1(b) / PREREG §2.2 W1(b) (C1's "
+    "readiness becomes known once DQ-3 is decided); removal trigger: that record lands, this test "
+    "then XPASSes red under strict=True and this xfail must be removed (operator decision D9 = A)"
+)
+
+
+def _witness_rows() -> dict[str, str]:
+    result = (S3_LANE / "RESULT.md").read_text(encoding="utf-8")
+    rows = {m.group(1): line for line in result.splitlines() if (m := re.match(r"^\| (W[1-7]) ", line))}
+    assert sorted(rows) == [f"W{i}" for i in range(1, 8)], sorted(rows)
+    return rows
+
+
+def _w1_parts() -> dict[str, str]:
+    text = _witness_rows()["W1"].replace("*", "").lower()
+    return {m.group(1): m.group(2).strip() for m in re.finditer(r"\(([a-e])\) ([^.(]*)", text)}
+
+
+@pytest.mark.unit
+def test_g1_every_witness_except_w1b_meets_its_pre_registered_consequence() -> None:
+    rows = _witness_rows()
+    unmet = [w for w, row in rows.items() if w != "W1" and "not met" in row.lower()]
+    assert unmet == [], f"G1: S3 exit needs every witness met (SUCCESSOR §S3); not met: {unmet}"
+    parts = _w1_parts()
+    assert sorted(parts) == ["a", "b", "c", "d", "e"], parts
+    assert all(parts[p].startswith("holds") for p in "acde"), parts
+
+
+@pytest.mark.unit
+@pytest.mark.xfail(strict=True, reason=W1B_XFAIL_REASON)
+def test_g1_w1b_meets_its_pre_registered_consequence() -> None:
+    assert _w1_parts()["b"].startswith("holds"), f"G1: W1(b) NOT MET: {_w1_parts()['b']}"
+
+
+@pytest.mark.unit
+def test_g1_result_records_w1b_not_met_and_claims_no_complete_conformance() -> None:
+    text = " ".join((S3_LANE / "RESULT.md").read_text(encoding="utf-8").replace("*", "").split()).lower()
+    assert _w1_parts()["b"].startswith("not met"), "RESULT.md must state W1(b) NOT MET"
+    claims = ("complete s3 conformance", "s3 exit is met", "s3 exit met", "all witnesses hold", "every witness holds")
+    assert [c for c in claims if c in text] == [], "RESULT.md must not claim complete S3 conformance"
+    assert re.search(r"c0[^.]*only (intervention with )?known effort", text), (
+        "RESULT.md must say C0 leads because it alone has known effort"
+    )
+    assert re.search(r"not (because|evidence)[^.]*negative[^.]*utility", text), (
+        "RESULT.md must say C0 leading is not evidence that C1-C3 have negative utility"
+    )
+
+
+@pytest.mark.unit
+def test_g2_reproduction_record_carries_effective_weights_and_image_digest() -> None:
+    import json
+
+    record = json.loads((S3_LANE / "REPRODUCTION.json").read_text(encoding="utf-8"))
+    missing = [key for key in ("effective_weights", "image_digest") if key not in record]
+    assert missing == [], f"G2: REPRODUCTION.json lacks {missing} (FIRST-PROOF §6 GAP-4; VERIFY REPLAY.md:35)"
+    weights = record["effective_weights"]
+    assert set(weights) == {"w_reach", "w_readiness", "w_effort"}, weights
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", record["image_digest"]), record["image_digest"]
+
+
+from tests.integration.test_l9_org_s3_evaluation import _rows as _s3_rows  # noqa: E402
+from tests.integration.test_l9_org_s3_evaluation import _run as _s3_run  # noqa: E402
+from tests.integration.test_l9_org_s3_evaluation import engine  # noqa: E402,F401  (the S3 lane's fixture)
+
+
+@pytest.mark.integration
+async def test_g1_real_graph_w1_makes_c1_eligible(engine: Any) -> None:  # noqa: F811
+    """FIRST-PROOF §5 W1(a) on the real graph: with DQ-3 decided, C1 passes the executable_now gate."""
+    c1 = _s3_rows(await _s3_run("w1"), "executable_now")["C1"]
+    assert c1["eligible"] is True
+    assert c1["failed_gates"] == []
+
+
+@pytest.mark.integration
+@pytest.mark.xfail(strict=True, reason=W1B_XFAIL_REASON)
+async def test_g1_real_graph_w1_makes_c1_readiness_known(engine: Any) -> None:  # noqa: F811
+    """FIRST-PROOF §5 W1(b) on the real graph: with DQ-3 decided, C1's readiness dimension becomes known."""
+    c1 = _s3_rows(await _s3_run("w1"), "executable_now")["C1"]
+    assert c1["dimension_known"]["readiness"] is True, "G1: W1(b) NOT MET: C1's readiness stays unknown"
+
+
+# ── RECON (PR #673, operator D10 = B / D8 = B) ─────────────────────────────────
+#
+# The auditor checked every CEG and EIE file:line citation in DECISION-RECONCILIATION-D15-D19.md
+# against CEG main 290e58a, #666 at 1667ab5 and EIE main 3c58141, #544 ad0ea18, #548 5b9e1fd,
+# #549 78871f2 and #535 3529aac. All of them hold, and EIE decisions.json holds D1-D13 only.
+# H1. The RECON brief requires the EIE-side corrections to include PR #548's title "(D19 A)". The
+#     file lists #548's files and EIE CENSUS.md:18, but not the PR title itself, which a merge
+#     would carry into EIE's history.
+
+RECON = (
+    Path(__file__).resolve().parents[2]
+    / "docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/DECISION-RECONCILIATION-D15-D19.md"
+)
+
+
+@pytest.mark.unit
+def test_h1_recon_lists_the_eie_548_title_correction() -> None:
+    text = RECON.read_text(encoding="utf-8")
+    items = text[text.index("## Items for the EIE CTO") :].split("\n## ", 1)[0]
+    assert re.search(r"#548[^\n]*\btitle\b|\btitle\b[^\n]*#548", items), (
+        "H1: the EIE CTO items must name the correction of PR #548's title '(D19 A)' (operator D8 = B)"
+    )
+
+
+@pytest.mark.unit
+def test_h2_recon_claims_no_admission() -> None:
+    """No line of the reconciliation asserts a joint admission as fact."""
+    text = " ".join(RECON.read_text(encoding="utf-8").split()).lower()
+    asserted = re.findall(r"(?<!\")(?<!not )(?<!never )admitted on both sides(?![^\"]*\")", text)
+    assert asserted == [], asserted

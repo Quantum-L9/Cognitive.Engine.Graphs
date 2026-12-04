@@ -255,8 +255,30 @@ jobs:
         # `python3` rather than an isolated pre-commit-managed env.
         run: bash tools/deps/install_locked.sh full
 
+      - name: Require ripgrep for check-cypher-interpolation
+        # CEG-PRECOMMIT-CI: check-cypher-interpolation exits 0 when `rg` is
+        # absent (its local behaviour, kept), and the Ubuntu runner image ships
+        # no ripgrep, so without this step the hook checks nothing in CI.
+        run: |
+          if ! command -v rg >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ripgrep
+          fi
+          command -v rg
+          rg --version | head -n 1
+
       - name: Run Pre-commit Hooks
         uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
+        with:
+          # CEG-PRECOMMIT-CI (docs/campaigns/last-mile-11-30-26/lanes/ceg-precommit-ci.md):
+          # on a pull request every hook gets the PR's changed files
+          # (base...head, which pre-commit diffs from the merge base) as its file
+          # names; the hooks that read `git diff --cached` now take file names,
+          # so they check that range. push and workflow_dispatch keep --all-files.
+          extra_args: >-
+            ${{ github.event_name == 'pull_request'
+            && format('--from-ref {0} --to-ref {1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha)
+            || '--all-files' }}
         env:
           # gitleaks: the pre-commit hook runs `gitleaks protect --staged`,
           # which inspects the git *index*, not the diff of a plain

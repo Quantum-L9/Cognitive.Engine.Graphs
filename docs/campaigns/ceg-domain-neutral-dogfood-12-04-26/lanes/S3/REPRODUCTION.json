@@ -1,0 +1,59 @@
+{
+  "_l9_meta": {
+    "l9_schema": 1,
+    "origin": "engine-specific",
+    "engine": "graph",
+    "layer": ["docs"],
+    "tags": ["campaign", "ceg-domain-neutral-dogfood", "evidence", "s3"],
+    "owner": "engine-team",
+    "status": "active"
+  },
+  "effective_weights": {
+    "w_effort": 0.25,
+    "w_reach": 0.5,
+    "w_readiness": 0.25
+  },
+  "effective_weights_source": "pack scoring.dimensions[].defaultweight; the requests carry no weight override (scoring_meta.weights_used == {})",
+  "flags": {
+    "match_consumer_evidence_refs_enabled": true,
+    "match_consumer_knownness_missing_evidence_enabled": true,
+    "match_consumer_weighted_contribution_enabled": true,
+    "match_gate_exclusion_diagnostics_enabled": true
+  },
+  "identity_excludes": ["query_id", "execution_time_ms"],
+  "image": "neo4j:5.18-enterprise",
+  "image_digest": "sha256:745cfda6713a7fa14f763d0730f464fd5b16afaccf5328ff9b4c5785c87b5f37",
+  "pack_spec_sha256": "sha256:cf83c837fe2171b37f8f1b6712f60f9736f422e4f1e0e7e2d77b37eb48e4e482",
+  "requests": {
+    "executable_now": {
+      "match_direction": "executable_now",
+      "query": {
+        "objective_id": "OBJ-1"
+      },
+      "top_n": 10
+    },
+    "strategic_unblock": {
+      "match_direction": "strategic_unblock",
+      "query": {
+        "objective_id": "OBJ-1"
+      },
+      "top_n": 10
+    }
+  },
+  "result_digest_rule": "sha256 of canonical JSON (sorted keys, compact) of the match response without identity_excludes",
+  "result_sha256": {
+    "executable_now": "sha256:823d9bdf52d325e1eec6dbad5fec3ce857406857b6b01371e33a068f4b682449",
+    "strategic_unblock": "sha256:575ec8bfc3b57840fac4e78a148f76e2129de3b222476cf95752907f69cec4d3"
+  },
+  "schema": "ceg-dogfood.s3.reproduction/v1",
+  "served_revision": {
+    "sha256": "cf83c837fe2171b37f8f1b6712f60f9736f422e4f1e0e7e2d77b37eb48e4e482",
+    "source": "plain",
+    "stage": "proposed",
+    "tenant_id": "l9-org",
+    "version": "0.1.0-proposed"
+  },
+  "snapshot_batches_sha256": "sha256:7a0af2e9a0ec15833668a7540cfd3cd4f1041a1db90faaa67e4661b60cfc882e",
+  "snapshot_manifest_sha256": "sha256:9a191925ee4fc851790b82434837c7f70d4edc9b46f8c32d7549ece86b02aeca",
+  "tenant": "l9-org"
+}
