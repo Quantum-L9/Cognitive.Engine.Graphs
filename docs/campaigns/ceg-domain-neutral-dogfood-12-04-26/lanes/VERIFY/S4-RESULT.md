@@ -81,8 +81,7 @@ digests.
 | Witness variants W1–W7 rebuilt by the verifier | **NOT RUN.** Only the base snapshot and one insertion-order permutation (W6-style) were replayed. S4 asked for the base replay; W1–W5 and W7 rest on the S3 lane and its audit. |
 
 **Replay verdict: MATCH.** No mismatch, so no CTO-BLOCKER. Evidence:
-[`S4/replay_s3.py`](S4/replay_s3.py), [`S4/replay-base.json`](S4/replay-base.json),
-[`S4/replay-base-seed7.json`](S4/replay-base-seed7.json).
+[`S4/replay_s3.py`](S4/replay_s3.py) and [`S4/replay.jsonl`](S4/replay.jsonl) (one line per replay run: base, and seed 7).
 
 ### 1.3 S3 against the pre-registered base consequences (PREREG §2.1)
 
@@ -118,7 +117,7 @@ digests.
 - the CEG checkout holding VERIFY, S1–S3 and the answer key was moved out of `/home/user`, together
   with the verifier's replay output;
 - each arm was told to stay inside its allowed paths, and each reported its sources (the `SOURCES`
-  section of every [run](S4/runs/));
+  section of every run in [`S4/runs.jsonl`](S4/runs.jsonl));
 - no run reported a path outside its allowance.
 
 This is instruction-level isolation inside one container, not a sandbox.
@@ -128,7 +127,7 @@ run ([`S4/ledger.jsonl`](S4/ledger.jsonl)).
 
 **Scoring.** Scoring follows [QUESTIONS.md](QUESTIONS.md) §3 against the 54-item key: precision is 0
 when no claim is countable, F1 is 0 when precision + recall = 0, and the macro mean is taken over
-Q1–Q15. Scores are in [`S4/scores.json`](S4/scores.json); the computation is in
+Q1–Q15. Scores are in [`S4/scores.jsonl`](S4/scores.jsonl); the computation is in
 [`S4/score.py`](S4/score.py).
 
 ### 2.1 Results (median over 3 runs; [min, max])
@@ -216,7 +215,7 @@ The pre-registration is not amended. These are reported as found.
    - Answers self-identify their arm through their citations (`[ceg-match:…]`, `[topology:…]`).
    - The verifier scored them as delivered, with arm identity visible.
    - This is raised to the CTO as a question: whether an independent re-score from
-     [`S4/runs/`](S4/runs/) is wanted.
+     [`S4/runs.jsonl`](S4/runs.jsonl) is wanted.
 2. **Witness variants were not rebuilt by the verifier** (REPLAY §3.3). See §1.2.
 3. **The arm-tool surface was chosen by the verifier.**
    - FIRST-PROOF names "`l9-topology impact / claims`" and "the S3 `match` views". The wrappers
@@ -227,7 +226,7 @@ The pre-registration is not amended. These are reported as found.
 5. **The evidence scripts were edited for lint after the runs.** The repository's Ruff gate required it.
    - `replay_s3.py`: `main` was split into helpers, and the output file is written outside the async function.
      Re-run on the same database, it produces output **identical** to the committed
-     [`replay-base.json`](S4/replay-base.json) (`_l9_meta` aside).
+     base line of [`replay.jsonl`](S4/replay.jsonl) (`_l9_meta` and `name` aside).
    - `score.py` and `tools/arm_ceg_match.py`: `print` became `sys.stdout.write`, and the open file is a
      context-managed `Path`. The scores and the match output are unchanged.
    - `tools/arm_ceg_match.py` also reads the throwaway local container's `NEO4J_URI` and

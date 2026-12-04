@@ -30,7 +30,7 @@ def score(matched, unsup):
 
 if __name__ == "__main__":
     with Path(sys.argv[1]).open(encoding="utf-8") as fh:
-        runs = json.load(fh)
-    for name, r in runs.items():
+        rows = [json.loads(line) for line in fh]
+    for r in (row for row in rows if "run" in row):
         c, u, f = score(r["matched"], r["unsupported"])
-        sys.stdout.write(f"{name} {round(c, 4)} {u} {[round(x, 2) for x in f]}\n")
+        sys.stdout.write(f"{r['run']} {round(c, 4)} {u} {[round(x, 2) for x in f]}\n")
