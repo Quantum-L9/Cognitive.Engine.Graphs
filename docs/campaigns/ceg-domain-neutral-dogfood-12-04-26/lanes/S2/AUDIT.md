@@ -58,3 +58,32 @@ What passed: every input SHA, the packet hash, both `SHA256SUMS` and the extract
 R1 and R2 are delivered as failing tests in [`tests/unit/test_s2c_compile_receipt_audit.py`](../../../../../tests/unit/test_s2c_compile_receipt_audit.py), a write path the CTO approved on 2026-12-04. The auditor owns that file, and the builder does not edit it.
 - `test_r1_conflicted_claims_digest_names_what_it_digests`
 - `test_r2_f2_reports_that_untracked_files_enter_the_packet_as_artifacts`
+
+---
+
+# Lane S2 lowering and materialization — independent audit (PR #671)
+
+**Subject:** PR #671, heads `83b3ad0` and the follow-up `b0300072d37ec0d514e92f4109a6baa5a25728ab` (base `fe9d86d`). The follow-up retargets S2C-F1 CONCERNS to CEG and records CEG's contract-declared dependencies as LOWER-RECEIPT L4. The auditor checked each L4 citation at its path:line and found it holds (`engine/spec.yaml:51-57`, `rbac-policy.yaml:148`, `FEEDBACK_LOOPS.md:26`, `HANDLER_PAYLOADS.md:404`, `pyproject.toml:84`, `AGENTS.md:126`). The ontology has no Repository→Repository edge, so recording them as a finding rather than relabelling them is the non-distorting choice.
+**Spec:** [SUCCESSOR-CAMPAIGN.md](../../SUCCESSOR-CAMPAIGN.md) S2 Lower / Materialize / Snapshot identity / Exit; the operator direction of 2026-12-04 (no semantic distortion; content, not counts); the verifier's PREREG §2.1 B5 and B6.
+**Findings as tests:** `tests/unit/test_l9_org_pack_audit.py`, the `test_b*` functions (auditor-owned).
+
+## What reproduces (auditor's own run)
+
+| Check | Result |
+|---|---|
+| `lower.py` re-run in-process, against the committed `batches.jsonl` and `manifest.jsonl` | Both byte-identical |
+| Row contract | Every edge row carries `from_id, to_id, evidence_ref, source_ref, confidence, assertion_status, polarity`. Batches are ≤ 500. No engine-internal property is row-supplied. Compiled facts cite the packet hash `b8162bac…`; curated facts cite a campaign record and are `curated` (PREREG B6). |
+| Materialize, then read-back by content (`tests/integration/test_l9_org_s2_snapshot.py`, real `neo4j:5.18-enterprise`) | Passed. Every node's label, id and property digest, and every edge's type, endpoints, `evidence_ref` and property digest, equal the manifest. The replay creates 0 edges and leaves the content unchanged. |
+| Lane unit tests, pack shape, S1 pack tests, neutrality acceptance | 155 passed, 8 skipped (dormant packs), at both heads |
+| `engine/` and `chassis/` diff | Empty |
+| C3 modelled with no reach and no cost evidence | Consistent with PREREG B5 and W4; not a finding |
+
+## Verdict at `b030007` (and `83b3ad0`): FAIL (3 findings; B3 added on CTO request)
+
+| # | Finding | Failing test |
+|---|---|---|
+| B1 | 12 of the 39 lowered compiled edges have only a test file as evidence. They are 3 CEG `tests/unit/test_chassis_auth_middleware.py` routes, 2 EIE test routes, and Topology's `tests/fixtures/semantic_assertion_repository` (3 routes, 2 `IMPLEMENTS`, 2 `GOVERNED_BY`). They become l9-org `PROVIDES` capabilities, **both** `Contract` nodes and **both** `DECLARES` edges. S2c F4 (on main) already records that test-file `EXPOSES` edges are not served surface. LOWER-RECEIPT does not mention it. | `test_b1_no_lowered_compiled_fact_rests_only_on_a_test_file` |
+| B2 | Topology `GOVERNED_BY` (an artifact governed by a contract) is lowered as `DECLARES` (a repository declares a contract). That relabels a relation to fit the ontology. The pack's `GOVERNED_BY` is Capability→Contract. | `test_b2_topology_governed_by_is_not_relabelled_as_declares` |
+| B3 | The campaign records disagree on whether DQ-3 is decided, and W1 depends on it. `curated.yaml` has `decided: false`, citing CENSUS §A (open); M2B-CLOSE:41 and VERIFY PREREG F8 agree. PR #666's M2-L9 SPEC:14-15 says withdrawal contract v1 (the DQ-3 wire form, CLOSE.md:94) "is admitted on both sides": the CEG CTO, plus EIE D19 = A "on 2026-12-04 at about 23:00 EST". No `D19` record exists on EIE main at the S2c-pinned `856901f`. The auditor does not pick a side. LOWER-RECEIPT records one reading and does not name the conflicting record. | `test_b3_lower_receipt_names_the_conflicting_dq3_record` |
+
+Observation (not a finding): DN-D1 is recorded with Topology and CEG as owners. DECISION-WORLD-MODEL-OWNERSHIP §6 also names the Memory owner, which is not a repository in this snapshot (Option A: no completeness claim).
