@@ -109,6 +109,36 @@ v1, admitted by both owners:
 - **Proposed.** Widen the write paths to those two M2-L6 test files, so their pinned keys follow
   `INFERENCE_STAGE_KEYS`.
 
+## L3-8: obligation sweep index (follow-up from the M2-L7 audit on #659)
+
+- **The index.** `init_schema` (`engine/handlers.py` `_init_schema`) creates
+  `ceg_inference_obligation_sweep`: a RANGE index on `CegInferenceObligation (tenant, status,
+  evaluated_at)`, the M2-L7 sweep's predicates.
+- **When.** Beside the obligation constraint, so while the graph-read trigger is on. It is
+  idempotent (`IF NOT EXISTS`).
+- **Accounting.** It is not one of the constraints `init_schema` counts, so the reported count
+  and the existing tests that pin it are unchanged. A failure is logged and never fatal, at boot
+  included.
+- **Inert.** An index changes no statement, response, key or emission, whatever M2-L7's flag says.
+- **Witness.** I `tests/integration/m2_retraction/test_obligation_sweep_index.py::test_init_schema_creates_the_obligation_sweep_index_idempotently[trigger-on,trigger-off]`:
+  the index exists once after two runs with the trigger on, and is absent with it off.
+- **Existing suites.** `tests/unit/test_boot_init_schema.py` and
+  `tests/integration/test_boot_init_schema.py` pass unchanged.
+
+## L3-9: TEST_ONLY.json r10
+
+- **The change.** `tests/fixtures/test_only_packs/TEST_ONLY.json` gets synthneutral
+  `eie_cartridge.sha256 = 784c509bc07abe6596eac38ffed1cca5dae44d9fc4bc7bbfc3f115aaf3c06e3d`.
+- **The note.** The CTO's text, verbatim and newest first: "r10: EIE counterpart of r9 published
+  (EIE #536, merge 6911eabc22ad7dcc2bd94983df32886324f5bfa5; mirrors queryschema.region); EIE
+  rail N16 M2-FP-1..5a PASS through Gate (runs 20261203T233627Z, 20261203T235734Z)".
+- **Not verified here.** CEG does not read EIE, so the digest is the CTO's, not computed in this
+  lane.
+- **Open (CTO-QUESTION).** `tests/unit/test_m2_synthneutral_r9.py::test_test_only_manifest_records_the_r9_bytes`
+  (M2-L1, outside this lane's paths) asserts that `revision_note` starts with `r9:`, so a
+  newest-first r10 fails it. Proposed: widen the paths to that one assertion, which would require
+  `r10:`.
+
 ## Not claimed
 
 - **EIE's half.** EIE emitting `withdrawn_fields`, EIE auto-withdrawing values derived purely from a
