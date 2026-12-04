@@ -1110,6 +1110,20 @@ class Settings(BaseSettings):
     # healthy. Off: the newest entry's timestamp alone decides, and the probe
     # reports `ok` while no job has run.
     gds_health_last_attempt_enabled: bool = True
+    # ── CEG-M2B-EVIDENCE-INTEGRITY, lane M2-L8 (default-off, appended) ──
+    # Louvain projects and writes one tenant at a time. Tenants are the distinct
+    # `_tenant` of the job's projected nodes, narrowed to the tenant allowlist when
+    # one is configured. A projected node without `_tenant`, or a failed tenant
+    # read, fails the job closed (no write). Each tenant's projection holds only its
+    # nodes and the relationships whose endpoints (and own `_tenant`, when set) are
+    # that tenant's; community ids are offset so no two tenants share one. Off: one
+    # native projection over the whole domain database, byte for byte.
+    # FEATURE_GATES "GDS tenant-scoped projection and evidence filter (M2-L8)".
+    gds_tenant_scoped_projection_enabled: bool = False
+    # A relationship whose `expires_at` has passed at run time is left out of the
+    # Louvain projection (a Cypher projection; tenant-scoped when the flag above is
+    # on). Off: expired relationships are projected as before. Same section.
+    gds_projection_evidence_filter_enabled: bool = False
     # RU-101 / CEG-COR-059..061: entity resolution threads and validates the
     # batch threshold, verifies each member against the chosen canonical,
     # MERGEs RESOLVED_FROM (at most one per pair, no cycles) and skips batch

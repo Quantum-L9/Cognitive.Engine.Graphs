@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 from collections import Counter, defaultdict, deque
@@ -86,6 +87,97 @@ _KNOWN_ALGORITHMS: frozenset[str] = frozenset(
         *NODE_SIMILARITY_ALGORITHMS,
     }
 )
+
+
+# ── M2-L8: tenant-scoped / evidence-filtered Louvain projection ──────────────
+# GDS Cypher aggregation projection `gds.graph.project(graphName, sourceNode,
+# targetNode, dataConfig, configuration)` (GDS 2.6 manual, "Projecting graphs
+# using Cypher"; verified on GDS 2.6.2 / Neo4j 5.18.1). A null target (from the
+# OPTIONAL MATCH) projects the source as an unconnected node, as the native
+# projection projects an edgeless node of a listed label.
+
+_LOUVAIN_MUTATE_PROPERTY = "m2l8_community"  # in-memory only; dropped with the projection
+
+
+class TenantSetUndeterminableError(ValueError):
+    """M2-L8: the tenants a Louvain job would write cannot be established; nothing is written."""
+
+
+def _label_predicate(var: str, labels: list[str]) -> str:
+    """``(var:A OR var:B)`` over sanitized labels; ``true`` for the native wildcard ``*``."""
+    if "*" in labels:
+        return "true"
+    return "(" + " OR ".join(f"{var}:{sanitize_label(label)}" for label in labels) + ")"
+
+
+def _projected_labels(var: str, labels: list[str]) -> str:
+    """The node's labels the job projects (only the listed ones, as the native projection does)."""
+    if "*" in labels:
+        return f"labels({var})"
+    return f"[label IN labels({var}) WHERE label IN $node_labels]"
+
+
+def projection_evidence_predicates(rel: str) -> list[str]:
+    """Conditions a relationship's evidence state must meet to be projected.
+
+    One list, so a later evidence state (M2-L9 withdrawn evidence) is one more
+    entry, not a reshaped projection. ``expires_at`` is the ISO-8601 string with
+    a UTC offset sync writes (``engine/sync/generator.py`` ``_row_expiry``).
+    """
+    return [f"({rel}.expires_at IS NULL OR datetime({rel}.expires_at) > datetime($as_of))"]
+
+
+def louvain_tenant_cypher(job_spec: GDSJobSpec) -> str:
+    """Every ``_tenant`` value among the job's projected nodes, with its node count (null included)."""
+    return (
+        f"MATCH (n) WHERE {_label_predicate('n', job_spec.projection.nodelabels)}\n"
+        "RETURN n._tenant AS tenant, count(*) AS nodes"
+    )
+
+
+def louvain_projection_cypher(job_spec: GDSJobSpec, *, tenant_scoped: bool, evidence_filter: bool) -> str:
+    """Cypher aggregation projection of the job's labels and types, optionally per tenant and evidence state.
+
+    Tenant-scoped: the source and target carry ``_tenant = $tenant`` and a
+    relationship's own ``_tenant``, when present, is the same tenant.
+    """
+    labels = job_spec.projection.nodelabels
+    types = job_spec.projection.edgetypes
+    source_where = [_label_predicate("source", labels)]
+    rel_where = [_label_predicate("target", labels)]
+    if "*" not in types:
+        rel_where.insert(0, "type(r) IN $edge_types")
+    if tenant_scoped:
+        source_where.append("source._tenant = $tenant")
+        rel_where += ["target._tenant = $tenant", "(r._tenant IS NULL OR r._tenant = $tenant)"]
+    if evidence_filter:
+        rel_where += projection_evidence_predicates("r")
+    data_config = (
+        f"{{sourceNodeLabels: {_projected_labels('source', labels)}, "
+        f"targetNodeLabels: {_projected_labels('target', labels)}, relationshipType: type(r)}}"
+    )
+    return (
+        f"MATCH (source) WHERE {' AND '.join(source_where)}\n"
+        f"OPTIONAL MATCH (source)-[r]->(target) WHERE {' AND '.join(rel_where)}\n"
+        f"WITH gds.graph.project($graph_name, source, target, {data_config}) AS g\n"
+        "RETURN g.graphName AS graphName, g.nodeCount AS nodeCount, g.relationshipCount AS relationshipCount"
+    )
+
+
+def louvain_tenant_write_cypher(write_prop: str) -> str:
+    """Write this run's community (offset) onto the projected nodes of ``$tenant`` only."""
+    return (
+        "CALL gds.graph.nodeProperty.stream($graph_name, $mutate_prop) YIELD nodeId, propertyValue\n"
+        "WITH gds.util.asNode(nodeId) AS n, propertyValue\n"
+        "WHERE n._tenant = $tenant\n"
+        f"SET n.{sanitize_label(write_prop)} = $offset + toInteger(propertyValue)\n"
+        "RETURN count(n) AS written"
+    )
+
+
+def tenant_projection_name(job_name: str, tenant: str) -> str:
+    """Unique per (job, tenant); the tenant id enters only as a digest."""
+    return f"{sanitize_label(job_name)}_graph_t{hashlib.sha256(tenant.encode()).hexdigest()[:16]}"
 
 
 class GDSScheduler:
@@ -734,6 +826,15 @@ class GDSScheduler:
 
     async def _run_louvain(self, job_spec: GDSJobSpec) -> dict[str, Any]:
         """Run Louvain community detection via GDS."""
+        from engine.config.settings import settings
+
+        # M2-L8: either flag routes to the Cypher projection; both off is the native projection below.
+        if settings.gds_tenant_scoped_projection_enabled or settings.gds_projection_evidence_filter_enabled:
+            return await self._run_projected_louvain(
+                job_spec,
+                tenant_scoped=settings.gds_tenant_scoped_projection_enabled,
+                evidence_filter=settings.gds_projection_evidence_filter_enabled,
+            )
         db = self.domain_spec.domain.id
         # Sanitize job name for use in graph projection name
         safe_job_name = sanitize_label(job_spec.name)
@@ -795,6 +896,189 @@ class GDSScheduler:
                 await self.graph_driver.execute_query(drop_cypher, parameters=gds_params, database=db)
             except Exception:
                 logger.exception(f"Failed to drop projected graph '{graph_name}'")
+
+    async def _drop_projection(self, graph_name: str, db: str, *, stale: bool) -> None:
+        """Drop ``graph_name`` if present; a stale-drop error other than not-found propagates."""
+        params = {"graph_name": graph_name}
+        if stale:
+            pre_drop = (
+                "CALL gds.graph.exists($graph_name) YIELD exists\n"
+                "WITH exists WHERE exists\n"
+                "CALL gds.graph.drop($graph_name) YIELD graphName\n"
+                "RETURN graphName"
+            )
+            try:
+                await self.graph_driver.execute_query(pre_drop, parameters=params, database=db)
+            except Exception as exc:
+                exc_msg = str(exc).lower()
+                if "not found" not in exc_msg and "does not exist" not in exc_msg:
+                    logger.exception("GDS pre-drop failed unexpectedly for %s", graph_name)
+                    raise
+            return
+        drop = "CALL gds.graph.drop($graph_name, false) YIELD graphName RETURN graphName"
+        try:
+            await self.graph_driver.execute_query(drop, parameters=params, database=db)
+        except Exception:
+            logger.exception("Failed to drop projected graph '%s'", graph_name)
+
+    async def _louvain_tenants(self, job_spec: GDSJobSpec, db: str) -> tuple[list[str], int]:
+        """M2-L8: the tenants to run, sorted, and how many found tenants the allowlist excludes.
+
+        Tenants are the distinct ``_tenant`` of the job's projected nodes (sync
+        stamps it on every node it writes), narrowed to ``EngineState``'s tenant
+        allowlist when one is configured. Raises ``TenantSetUndeterminableError``
+        (logged, counts only) when the read fails or a projected node has no
+        ``_tenant``: such a node belongs to no tenant's projection.
+        """
+        from engine.state import get_state
+
+        try:
+            found = await self.graph_driver.execute_query(louvain_tenant_cypher(job_spec), parameters={}, database=db)
+        except Exception as exc:
+            msg = f"tenant set undeterminable for job {job_spec.name}: tenant read failed ({type(exc).__name__})"
+            logger.warning(msg)
+            raise TenantSetUndeterminableError(msg) from exc
+        unattributed = sum(int(row["nodes"]) for row in found if not isinstance(row.get("tenant"), str))
+        if unattributed:
+            msg = (
+                f"tenant set undeterminable for job {job_spec.name}: "
+                f"{unattributed} projected node(s) carry no string _tenant; nothing written"
+            )
+            logger.warning(msg)
+            raise TenantSetUndeterminableError(msg)
+        tenants = sorted({row["tenant"] for row in found})
+        allowlist = get_state().tenant_allowlist
+        if allowlist is None:
+            return tenants, 0
+        allowed = [tenant for tenant in tenants if tenant in allowlist]
+        return allowed, len(tenants) - len(allowed)
+
+    async def _run_projected_louvain(
+        self, job_spec: GDSJobSpec, *, tenant_scoped: bool, evidence_filter: bool
+    ) -> dict[str, Any]:
+        """M2-L8: Louvain over a Cypher projection, per tenant and/or without expired relationships.
+
+        Database-wide (evidence filter only): one projection, ``gds.louvain.write``
+        as the native path does. Tenant-scoped: per tenant, project only that
+        tenant, ``gds.louvain.mutate`` with consecutive ids, then write each
+        node's id plus the communities of the tenants before it (so no two
+        tenants share a community id) onto that tenant's nodes only. Every
+        projection is dropped, also on failure. A tenant that fails leaves the
+        others written: the job is ``partial``; all failing is ``failed``.
+        """
+        db = self.domain_spec.domain.id
+        write_prop = sanitize_label(
+            declared(
+                job_spec.writeproperty,
+                "louvain_write",
+                f"GDS job {job_spec.name!r} (louvain) declares no writeproperty",
+            )
+        )
+        project_cypher = louvain_projection_cypher(
+            job_spec, tenant_scoped=tenant_scoped, evidence_filter=evidence_filter
+        )
+        params: dict[str, Any] = {
+            "node_labels": job_spec.projection.nodelabels,
+            "edge_types": job_spec.projection.edgetypes,
+            "write_prop": write_prop,
+        }
+        if evidence_filter:
+            params["as_of"] = datetime.now(tz=UTC).isoformat()
+
+        if not tenant_scoped:
+            return await self._run_database_louvain(job_spec, project_cypher, params, db)
+
+        tenants, excluded = await self._louvain_tenants(job_spec, db)
+        if not tenants:
+            reason = f"no allowlisted tenant among the projected nodes ({excluded} excluded)"
+            logger.info("Louvain %s: %s", job_spec.name, reason)
+            return {"status": "skipped", "reason": reason, "tenants": 0, "tenants_excluded": excluded}
+
+        offset = 0
+        per_tenant: list[dict[str, Any]] = []
+        errors: dict[str, str] = {}
+        for tenant in tenants:
+            run = {**params, "tenant": tenant, "offset": offset}
+            try:
+                outcome = await self._run_tenant_louvain(job_spec, project_cypher, write_prop, run, db)
+            except Exception as exc:
+                logger.exception("Louvain %s: tenant run failed", job_spec.name)
+                errors[tenant] = str(exc)
+                continue
+            per_tenant.append(outcome)
+            offset += outcome["communities"]
+
+        modularities = [float(t["modularity"]) for t in per_tenant if t["modularity"] is not None]
+        result: dict[str, Any] = {
+            "communities": sum(t["communities"] for t in per_tenant),
+            "modularity": sum(modularities) / len(modularities) if modularities else None,
+            "tenants": len(per_tenant),
+            "tenants_excluded": excluded,
+            "tenant_results": per_tenant,
+            "evidence_filter": evidence_filter,
+        }
+        if errors:
+            result["status"] = "partial" if per_tenant else "failed"
+            result["error"] = f"{len(errors)} tenant run(s) failed"
+            result["tenant_errors"] = errors
+        logger.info("Louvain %s (tenant-scoped): %s", job_spec.name, {k: result[k] for k in ("communities", "tenants")})
+        return result
+
+    async def _run_database_louvain(
+        self, job_spec: GDSJobSpec, project_cypher: str, params: dict[str, Any], db: str
+    ) -> dict[str, Any]:
+        """M2-L8 evidence filter without tenant scope: one projection, ``gds.louvain.write`` as natively."""
+        graph_name = f"{sanitize_label(job_spec.name)}_graph"
+        run = {**params, "graph_name": graph_name}
+        await self._drop_projection(graph_name, db, stale=True)
+        try:
+            await self.graph_driver.execute_query(project_cypher, parameters=run, database=db)
+            result = await self.graph_driver.execute_query(
+                "CALL gds.louvain.write($graph_name, {writeProperty: $write_prop})\n"
+                "YIELD communityCount, modularity\n"
+                "RETURN communityCount, modularity",
+                parameters=run,
+                database=db,
+            )
+        finally:
+            await self._drop_projection(graph_name, db, stale=False)
+        data = result[0] if result else {}
+        return {
+            "communities": data.get("communityCount"),
+            "modularity": data.get("modularity"),
+            "evidence_filter": True,
+        }
+
+    async def _run_tenant_louvain(
+        self, job_spec: GDSJobSpec, project_cypher: str, write_prop: str, run: dict[str, Any], db: str
+    ) -> dict[str, Any]:
+        """M2-L8: one tenant's projection, mutate and offset write; the projection is always dropped."""
+        tenant = run["tenant"]
+        graph_name = tenant_projection_name(job_spec.name, tenant)
+        run = {**run, "graph_name": graph_name, "mutate_prop": _LOUVAIN_MUTATE_PROPERTY}
+        await self._drop_projection(graph_name, db, stale=True)
+        try:
+            await self.graph_driver.execute_query(project_cypher, parameters=run, database=db)
+            mutated = await self.graph_driver.execute_query(
+                "CALL gds.louvain.mutate($graph_name, {mutateProperty: $mutate_prop, consecutiveIds: true})\n"
+                "YIELD communityCount, modularity\n"
+                "RETURN communityCount, modularity",
+                parameters=run,
+                database=db,
+            )
+            stats = mutated[0] if mutated else {}
+            written = await self.graph_driver.execute_query(
+                louvain_tenant_write_cypher(write_prop), parameters=run, database=db
+            )
+        finally:
+            await self._drop_projection(graph_name, db, stale=False)
+        return {
+            "tenant": tenant,
+            "communities": int(stats.get("communityCount") or 0),
+            "modularity": stats.get("modularity"),
+            "nodes_written": (written[0] if written else {}).get("written", 0),
+            "community_offset": run["offset"],
+        }
 
     async def _run_node_similarity(self, job_spec: GDSJobSpec) -> dict[str, Any]:
         """CEG-GDS-SIM: run ``gds.nodeSimilarity.write`` over the job's projection.
