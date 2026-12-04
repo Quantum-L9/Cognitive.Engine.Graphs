@@ -12,9 +12,11 @@ status: active
 
 Spec: [SPEC.md](SPEC.md). Inputs: `CLOSE.md` open item M2-L9 (DQ-3, G3-5); EIE pack OD-16, IC-1, IC-5.
 
-Contract v1 (v0 plus EIE's three amendments) is admitted by both owners:
-- the CEG CTO accepted v1;
-- the EIE operator ruled EIE D19 = A on 2026-12-04 at about 23:00 EST.
+Two claims, kept apart:
+- **Verified:** the CEG implementation of contract v1 (v0 plus EIE's three amendments),
+  with the tests and audit recorded below. The CEG CTO accepted v1 for the CEG side.
+- **Not yet admitted:** joint CEG/EIE admission of contract v1. It needs a recorded
+  cross-owner decision by the EIE owner; none is recorded, and nothing here claims one.
 
 ## Run coordinates
 

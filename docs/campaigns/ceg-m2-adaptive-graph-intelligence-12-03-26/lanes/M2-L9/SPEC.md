@@ -11,9 +11,11 @@ status: active
 # M2-L9 — relationship-evidence withdrawal v1, CEG side (CEG-M2B-EVIDENCE-INTEGRITY)
 
 **Issued by:** CTO session `session_01FYrDGZ1WdUuF6P9Arng2BZ`, 2026-12-04, under the
-operator's instruction to run CEG-M2B overnight with EIE. **Contract v1 is admitted on
-both sides:** the CEG CTO accepted it, and the EIE operator ruled EIE D19 = A on
-2026-12-04 at about 23:00 EST. **Repository:** `Quantum-L9/Cognitive.Engine.Graphs`.
+operator's instruction to run CEG-M2B overnight with EIE. **Admission status:** the CEG
+CTO accepted contract v1 for the CEG side. Joint CEG/EIE admission of the contract is
+**not yet recorded**: it needs a recorded cross-owner decision by the EIE owner, and no
+such record exists. This lane claims the CEG implementation of contract v1 only.
+**Repository:** `Quantum-L9/Cognitive.Engine.Graphs`.
 **Base:** fetched `origin/main` at lane start.
 **Inputs:** `CLOSE.md` open item M2-L9 (DQ-3, G3-5); EIE pack OD-16, IC-1, IC-5.
 
