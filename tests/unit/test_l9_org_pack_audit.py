@@ -291,3 +291,24 @@ def test_b2_topology_governed_by_is_not_relabelled_as_declares() -> None:
     assert mapping is None or lower.EDGE_TYPES.get(mapping[2]) != "DECLARES", (
         f"B2: Topology GOVERNED_BY (artifact governed by contract) is lowered as DECLARES: {mapping}"
     )
+
+
+# B3. Campaign records disagree on whether DQ-3 is decided, and W1 depends on it. curated.yaml
+#     lowers DQ-3 as `decided: false`, citing CENSUS §A (open), which M2B-CLOSE and VERIFY PREREG
+#     F8 agree with. PR #666's M2-L9 SPEC says withdrawal contract v1, the DQ-3 wire form, "is
+#     admitted on both sides" (the CEG CTO, plus EIE D19 = A "on 2026-12-04 at about 23:00 EST").
+#     No D19 record exists on EIE main at the S2c-pinned 856901f. The auditor does not pick a side.
+#     The finding is that the lowering records one reading without naming the conflicting record.
+#     The lane receipt must name it, so that S3/W1 and the verifier can see that DQ-3's state is
+#     contested.
+
+
+@pytest.mark.unit
+def test_b3_lower_receipt_names_the_conflicting_dq3_record() -> None:
+    receipt = (CAMPAIGN / "lanes/S2/LOWER-RECEIPT.md").read_text(encoding="utf-8")
+    message = (
+        "B3: curated DQ-3 is decided: false (CENSUS §A), while PR #666's M2-L9 SPEC records contract v1 "
+        "as admitted by CEG and EIE (D19 = A); LOWER-RECEIPT must name that conflicting record"
+    )
+    assert "DQ-3" in receipt, message
+    assert "D19" in receipt, message
