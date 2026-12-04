@@ -128,3 +128,39 @@ async def test_flag_off_keeps_database_wide_projection(graph_driver: Any) -> Non
     assert result["status"] == "success", result
     assert found["a1"][1] == found["b1"][1]  # the cross-tenant edge joined them
     assert found["c1"][1] is not None  # the non-allowlisted tenant was written
+
+
+@pytest.fixture
+def allowlist_a() -> Iterator[None]:
+    state = get_state()
+    previous = state._tenant_allowlist
+    state._tenant_allowlist = {"a"}
+    yield
+    state._tenant_allowlist = previous
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("domain_database", "clean_db", "allowlist_a")
+async def test_a_connected_non_allowlisted_tenant_is_never_written(
+    graph_driver: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """L8-1 witness (auditor on #665): tenant c sits between two of tenant a's nodes.
+
+    a1 -> c1 -> a2, allowlist {a}. Only a is run; c1 is reachable from a's nodes,
+    so a projection without the target ``_tenant`` filter would carry c1 into a's
+    graph, and a write without the ``_tenant`` guard would write it.
+    """
+    monkeypatch.setattr(settings, FLAG, True)
+    await seed_facilities(graph_driver, [("a1", "a"), ("a2", "a"), ("c1", "c")])
+    await link(graph_driver, [("a1", "c1", None), ("c1", "a2", None)])
+    job = louvain_job()
+
+    result = await GDSScheduler(facility_spec([job]), graph_driver).execute_job(job)
+    found = await communities(graph_driver)
+
+    assert result["status"] == "success", result
+    assert result["tenants"] == 1
+    assert result["tenant_results"][0]["nodes_written"] == 2
+    assert found["c1"][1] is None, "tenant c's node was written by tenant a's run"
+    assert found["a1"][1] is not None
+    assert found["a2"][1] is not None

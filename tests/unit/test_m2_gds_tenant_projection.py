@@ -204,7 +204,8 @@ def test_singleton_flag_on_routes_a_one_member_community_to_unknown(monkeypatch:
     assert compiled == (
         "CASE "
         "  WHEN candidate.cluster IS NULL OR $community_id IS NULL"
-        " OR COUNT { MATCH (peer:Facility) WHERE peer.cluster = candidate.cluster } = 1 THEN 0.5 "
+        " OR COUNT { MATCH (peer:Facility) WHERE peer.cluster = candidate.cluster"
+        " AND peer._tenant = candidate._tenant } = 1 THEN 0.5 "
         "  WHEN candidate.cluster = $community_id THEN 1.5 "
         "  ELSE 0.2 "
         "END"

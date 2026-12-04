@@ -736,14 +736,26 @@ class ScoringAssembler:
         Louvain singleton (an edgeless node after Louvain), so its community
         carries no evidence: it scores like an unknown community (0.5), not a
         mismatch (0.2). Members are counted over the domain's declared candidate
-        labels, as one label expression. No declared candidate label: no predicate.
+        labels, as one label expression, and only within the candidate's own
+        ``_tenant`` (read from the candidate node: the match query carries no tenant
+        parameter), so another tenant sharing the id never makes a singleton look
+        populated. A candidate without ``_tenant`` counts no peer and keeps the
+        legacy branches. No declared candidate label: no predicate.
         """
         labels = sorted({entity.label for entity in self.domain_spec.matchentities.candidate})
         if not labels:
             return ""
         peers = "|".join(sanitize_label(label) for label in labels)
         prop = sanitize_label(cand_prop)
-        return " OR COUNT { MATCH (peer:" + peers + ") WHERE peer." + prop + " = candidate." + prop + " } = 1"
+        return (
+            " OR COUNT { MATCH (peer:"
+            + peers
+            + ") WHERE peer."
+            + prop
+            + " = candidate."
+            + prop
+            + " AND peer._tenant = candidate._tenant } = 1"
+        )
 
     def _compile_inverselinear(self, dim: ScoringDimensionSpec) -> str:
         min_val = cypher_number(self._declared_number(dim.minvalue, 0.0))

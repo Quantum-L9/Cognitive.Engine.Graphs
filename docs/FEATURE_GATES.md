@@ -3298,7 +3298,7 @@ Evidence: `docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/lanes/M2-L
 |---|---|---|---|
 | `gds_tenant_scoped_projection_enabled` (`GDS_TENANT_SCOPED_PROJECTION_ENABLED`) | `false` | A `louvain` job (including `stability_runs`) runs once per tenant. It projects only that tenant's nodes and the relationships between them, then writes only that tenant's nodes. Community ids do not repeat across tenants. If the tenant set cannot be determined, nothing is written and the job reports `failed`. | One native `gds.graph.project` over the whole domain database. Communities can span tenants, and every tenant's nodes are written. |
 | `gds_projection_evidence_filter_enabled` (`GDS_PROJECTION_EVIDENCE_FILTER_ENABLED`) | `false` | A relationship whose `expires_at` has passed at run time is not projected. This applies to the tenant-scoped projection, or, with the flag above off, to one database-wide Cypher projection followed by `gds.louvain.write`. | Expired relationships are projected and shape communities. |
-| `communitymatch_singleton_as_unknown_enabled` (`COMMUNITYMATCH_SINGLETON_AS_UNKNOWN_ENABLED`) | `false` | A candidate whose community has no other node of a declared candidate label scores the unknown value 0.5, not the mismatch value 0.2. | After Louvain, an edgeless candidate is a one-member community and scores 0.2 against any query community. |
+| `communitymatch_singleton_as_unknown_enabled` (`COMMUNITYMATCH_SINGLETON_AS_UNKNOWN_ENABLED`) | `false` | A candidate whose community has no other node of a declared candidate label in its own `_tenant` scores the unknown value 0.5, not the mismatch value 0.2. | After Louvain, an edgeless candidate is a one-member community and scores 0.2 against any query community. |
 
 **How the tenant set is determined.** The scheduler takes the distinct `_tenant`
 values of the job's projected nodes (`projection.nodelabels`; sync stamps `_tenant`
@@ -3361,7 +3361,10 @@ datetime(r.expires_at) > datetime($as_of)`, with `$as_of` set to the run start i
 UTC. A malformed `expires_at` fails the projection, so the job writes nothing.
 
 **Singleton communities.** The member count is `COUNT { MATCH (peer:<candidate
-labels>) WHERE peer.<candidateprop> = candidate.<candidateprop> } = 1`. It ORs into
+labels>) WHERE peer.<candidateprop> = candidate.<candidateprop> AND peer._tenant =
+candidate._tenant } = 1`. Peers are counted only within the candidate's own tenant,
+so another tenant sharing the id never makes a singleton look populated; a
+candidate without `_tenant` counts no peer and keeps the legacy branches. It ORs into
 the unknown branch of both the binary and the `soft_match` expressions, so a
 singleton scores 0.5 even when the query names its community. A domain with no
 declared candidate label gets no predicate. The count runs once per scored

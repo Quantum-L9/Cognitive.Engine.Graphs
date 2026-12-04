@@ -186,8 +186,24 @@ session testcontainer (`tests/conftest.py`) starts the same image.
    (`engine/gds/node_similarity.py`), outside this lane's write paths. The spec
    scopes it in only "if it shares the projection code", and it does not.
 7. **Singleton count.** Members are counted over the domain's declared candidate
-   labels (`matchentities.candidate`), using one label expression
-   `(peer:A|B)`. A domain with no candidate label gets no predicate.
+   labels (`matchentities.candidate`), using one label expression `(peer:A|B)`, and
+   only within the candidate's own tenant: `peer._tenant = candidate._tenant`. A
+   domain with no candidate label gets no predicate.
+   - **CTO REMEDIATE 665, item 1.** The first revision counted peers across the
+     whole database. Any id two tenants share, for example ids a native (flag-off)
+     run wrote, then let another tenant's members make a singleton look populated.
+   - **Where the tenant comes from.** The tenant is read from the candidate node,
+     not passed as a `$param`. The match query carries no tenant parameter, and
+     adding one means editing `engine/handlers.py`, outside this lane's write paths.
+   - **A candidate without `_tenant`** counts no peer and keeps the legacy branches.
+   - **Witness:** `tests/integration/m2_gds/test_singleton_tenant_scope.py`. Tenants
+     `a` and `b` share community id 7 and a1 is `a`'s only member. a1 scores 0.5
+     with the flag on, where the cross-tenant count of `b43eacd6` scored it 0.2.
+8. **L8-1 witness for a connected tenant (CTO REMEDIATE 665, item 2).**
+   `test_a_connected_non_allowlisted_tenant_is_never_written` has allowlist {a} and
+   edges a1 → c1 → a2. It asserts c1 is unwritten and exactly a's two nodes are
+   written. I removed the projection's target `_tenant` filter and the write's
+   `_tenant` guard locally, and the test then fails.
 
 ## Residual risk and open items
 
