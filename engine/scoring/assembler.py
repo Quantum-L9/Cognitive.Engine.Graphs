@@ -703,6 +703,11 @@ class ScoringAssembler:
             declared(dim.candidateprop, "community", f"scoring {dim.name!r} (communitymatch) declares no candidateprop")
         )
         query_prop = sanitize_label(dim.queryprop or (cand_prop if required() else "community_id"))
+        singleton = (
+            self._communitymatch_singleton_predicate(cand_prop)
+            if settings.communitymatch_singleton_as_unknown_enabled
+            else ""
+        )
 
         if getattr(dim, "soft_match", False) and not membership:
             # S2-17: Graduated community scoring — Hierarchical Attention Network pattern.
@@ -710,7 +715,7 @@ class ScoringAssembler:
             # Closer community IDs ≈ closer in hierarchy → higher partial credit.
             return (
                 f"CASE "
-                f"  WHEN candidate.{cand_prop} IS NULL OR ${query_prop} IS NULL THEN 0.5 "
+                f"  WHEN candidate.{cand_prop} IS NULL OR ${query_prop} IS NULL{singleton} THEN 0.5 "
                 f"  WHEN candidate.{cand_prop} = ${query_prop} THEN {bias} "
                 f"  ELSE toFloat({bias}) / (1.0 + abs(candidate.{cand_prop} - ${query_prop})) "
                 f"END"
@@ -718,11 +723,26 @@ class ScoringAssembler:
 
         return (
             f"CASE "
-            f"  WHEN candidate.{cand_prop} IS NULL OR ${query_prop} IS NULL THEN 0.5 "
+            f"  WHEN candidate.{cand_prop} IS NULL OR ${query_prop} IS NULL{singleton} THEN 0.5 "
             f"  WHEN candidate.{cand_prop} = ${query_prop} THEN {bias} "
             f"  ELSE 0.2 "
             f"END"
         )
+
+    def _communitymatch_singleton_predicate(self, cand_prop: str) -> str:
+        """M2-L8 (``communitymatch_singleton_as_unknown_enabled``): `` OR <one member>``.
+
+        A candidate whose community no other candidate-label node shares is a
+        Louvain singleton (an edgeless node after Louvain), so its community
+        carries no evidence: it scores like an unknown community (0.5), not a
+        mismatch (0.2). Members are counted over the domain's declared candidate
+        labels, as one label expression. No declared candidate label: no predicate.
+        """
+        labels = sorted({sanitize_label(entity.label) for entity in self.domain_spec.matchentities.candidate})
+        if not labels:
+            return ""
+        peers = "|".join(labels)
+        return f" OR COUNT {{ MATCH (peer:{peers}) WHERE peer.{cand_prop} = candidate.{cand_prop} }} = 1"
 
     def _compile_inverselinear(self, dim: ScoringDimensionSpec) -> str:
         min_val = cypher_number(self._declared_number(dim.minvalue, 0.0))

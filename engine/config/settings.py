@@ -1274,6 +1274,13 @@ class Settings(BaseSettings):
     # (soft_match compiles like a binary match) and an undeclared bias is 1.0.
     # Off: legacy.
     communitymatch_membership_scoring_enabled: bool = False
+    # M2-L8 (CEG-M2B-EVIDENCE-INTEGRITY, EIE P-12; default-off, appended): after
+    # Louvain an edgeless candidate is a one-member community and communitymatch
+    # scored it 0.2 (mismatch) instead of 0.5 (unknown), measured in
+    # lanes/M2-L8/EVIDENCE.md. On: a candidate whose community no other node of a
+    # declared candidate label shares takes the 0.5 branch. Off: legacy, byte for
+    # byte. FEATURE_GATES "GDS tenant-scoped projection and evidence filter (M2-L8)".
+    communitymatch_singleton_as_unknown_enabled: bool = False
     # ScoringDimensionSpec.metadata (ceg-preference-attention-unreachable): a
     # preference_attention dimension without metadata.success_value is refused
     # by the scoring compiler on every match. On: the loader withholds the pack
