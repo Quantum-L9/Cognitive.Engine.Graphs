@@ -8,6 +8,12 @@
     "owner": "engine-team",
     "status": "active"
   },
+  "effective_weights": {
+    "w_effort": 0.25,
+    "w_reach": 0.5,
+    "w_readiness": 0.25
+  },
+  "effective_weights_source": "pack scoring.dimensions[].defaultweight; the requests carry no weight override (scoring_meta.weights_used == {})",
   "flags": {
     "match_consumer_evidence_refs_enabled": true,
     "match_consumer_knownness_missing_evidence_enabled": true,
@@ -16,6 +22,7 @@
   },
   "identity_excludes": ["query_id", "execution_time_ms"],
   "image": "neo4j:5.18-enterprise",
+  "image_digest": "sha256:745cfda6713a7fa14f763d0730f464fd5b16afaccf5328ff9b4c5785c87b5f37",
   "pack_spec_sha256": "sha256:cf83c837fe2171b37f8f1b6712f60f9736f422e4f1e0e7e2d77b37eb48e4e482",
   "requests": {
     "executable_now": {

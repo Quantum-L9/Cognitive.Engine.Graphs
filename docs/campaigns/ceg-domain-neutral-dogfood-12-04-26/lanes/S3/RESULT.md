@@ -56,6 +56,7 @@ Real-Neo4j tests are in `tests/integration/test_l9_org_s3_evaluation.py`, and un
 - the requests and flags;
 - the snapshot manifest, batches and pack digests;
 - `served_revision` from `admin get_domain` (pack `cf83c837…e482`, `0.1.0-proposed`);
+- the effective weights (`w_reach` 0.5, `w_readiness` 0.25, `w_effort` 0.25, which are the pack defaults, since the requests override none and the response echoes `weights_used: {}`) and the Neo4j image digest;
 - the result digest per direction, computed as sha256 of canonical JSON without `query_id` and `execution_time_ms`:
   - `executable_now`: `sha256:823d9bdf…2449`
   - `strategic_unblock`: `sha256:575ec8bf…c4d3`

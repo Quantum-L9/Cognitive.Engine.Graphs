@@ -109,3 +109,6 @@ def test_reproduction_record_binds_the_committed_snapshot_and_flags() -> None:
     assert record["flags"] == dict.fromkeys(w.FLAGS, True)
     assert sorted(record["requests"]) == sorted(w.DIRECTIONS)
     assert record["identity_excludes"] == list(w.VOLATILE)
+    spec = yaml.safe_load((w.PACK / "spec.yaml").read_text(encoding="utf-8"))
+    defaults = {d["weightkey"]: d["defaultweight"] for d in spec["scoring"]["dimensions"]}
+    assert record["effective_weights"] == defaults  # no request override (GAP-4: weights_used is {})
