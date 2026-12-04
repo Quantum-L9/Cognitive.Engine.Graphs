@@ -124,6 +124,16 @@ by construction. The CTO extended the lane paths to exactly these two edits:
 | `tests/unit/test_domain_neutrality_acceptance.py` | `"l9-org"` added to the expected served-pack list in `test_served_packs_declare_every_structural_property_they_use` | The pack is served. The loop now also checks its structural property declarations; `structural_property_defects` on `l9-org` is `[]`. |
 | `tests/unit/test_graphonly_field.py` | The main-identity digest is computed over the explicitly named set `MAIN_DIGEST_PACKS = (freight-matching, mortgage-brokerage, plasticos)`, which are the packs served on main. `MAIN_GATE_SCORING_SHA256` is **unchanged**. | The test keeps meaning "identical to main". `l9-org` is still covered by `test_setting_graphonly_changes_no_gate_or_scoring_cypher`. |
 
+A second CTO answer on 2026-12-04 extended the paths to three more served-pack inventories.
+Codex found the first; a sweep of every non-integration test touching the design-pack root found
+the other two, and CI "Analyze (central Core)" on `0d19822` failed on exactly these three.
+
+| File | Edit | Rationale |
+|---|---|---|
+| `tests/unit/test_legacy_pack_serving_boundary.py` | `"l9-org"` added to `SERVED_PACKS` | The served set is exact. `l9-org` is now also run through `test_previously_served_pack_is_unaffected` and the handle_match test for every servable pack. |
+| `tests/unit/test_extension_capture.py` | `MAIN_DESIGN_PACKS_SHA256` is unchanged and still taken over main's three packs (`MAIN_DIGEST_PACKS`). `l9-org`'s flag-off sync Cypher is pinned on its own in `ADMITTED_SINCE_SHA256` (`910b8764…a348`). The served set must equal the union. | Nothing is loosened: the main digest is unchanged, and the new pack gets its own exact value instead of a wildcard. |
+| `tests/unit/test_outcome_vocabulary_required.py` | `"l9-org": None` added | The true value: the feedback loop is off and no outcome label is declared. |
+
 The pack was not made dormant: it is proposed, not retired.
 
 ## Not done in this lane (by scope)
