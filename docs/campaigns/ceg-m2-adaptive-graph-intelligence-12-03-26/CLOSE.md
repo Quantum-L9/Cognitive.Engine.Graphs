@@ -17,8 +17,17 @@ and every unfinished item stays open with its owner and next step. Lane spec:
 [docs/evolution/M2-ADAPTIVE-GRAPH-INTELLIGENCE.md](../../evolution/M2-ADAPTIVE-GRAPH-INTELLIGENCE.md).
 Every `file:line` below is at `origin/main` `baf8c426` unless stated.
 
-**Campaign-close integration receipt:** _PENDING — the receipt path and its verdict will be
-recorded here when the campaign CTO sends them._
+Campaign-close integration receipt: verdict **pass**, purpose `campaign_close`, candidate `ceg-m2-close`, base `baf8c42693ecc224e5bf081b30d6e75270dfc627`, 2026-12-04.
+- The candidate rebuilt the seven audited heads (#654–#660) onto main. Its tree is identical to main's (91cde91c).
+- Static checks passed: `make setup`, `make validate`, `make check`.
+- Suite: 340 tests passed, none failed, on real Neo4j. It covered:
+  - tests/integration/m2_{echo,first_proof,knownness,recovery,retraction,stage_observation};
+  - tests/unit/test_m2_*.py and tests/unit/test_audit_m2_*.py;
+  - the sync provenance/stale-guard/unlive-contract suites;
+  - the graph-inference trigger/handler suites;
+  - the obligation key/delivery-order (incl. multiprocess)/resync-identity suites;
+  - null_semantics, multi_tenant, sync_handler.
+- The receipt is kept in the CTO workspace (`.l9/cto-mode/integration/ceg-m2-close.json`), not in the repo.
 
 ## Merged
 
