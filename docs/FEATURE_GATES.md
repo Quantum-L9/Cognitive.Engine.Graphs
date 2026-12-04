@@ -3287,6 +3287,86 @@ Requires the Neo4j Graph Data Science plugin. Tests:
 `tests/unit/test_gds_node_similarity.py`,
 `tests/integration/test_gds_node_similarity.py`.
 
+## GDS tenant-scoped projection and evidence filter (M2-L8)
+
+Campaign CEG-M2B-EVIDENCE-INTEGRITY, lane M2-L8 (contract C-3 tenant isolation;
+EIE P-11, P-12). All three flags default to `False`. With all three off, the Louvain
+statements and the `communitymatch` expression are byte-identical to before.
+Evidence: `docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/lanes/M2-L8/EVIDENCE.md`.
+
+| Flag (env var) | Default | Behaviour when on | Behaviour when off |
+|---|---|---|---|
+| `gds_tenant_scoped_projection_enabled` (`GDS_TENANT_SCOPED_PROJECTION_ENABLED`) | `false` | A `louvain` job (including `stability_runs`) runs once per tenant. It projects only that tenant's nodes and the relationships between them, then writes only that tenant's nodes. Community ids do not repeat across tenants. If the tenant set cannot be determined, nothing is written and the job reports `failed`. | One native `gds.graph.project` over the whole domain database. Communities can span tenants, and every tenant's nodes are written. |
+| `gds_projection_evidence_filter_enabled` (`GDS_PROJECTION_EVIDENCE_FILTER_ENABLED`) | `false` | A relationship whose `expires_at` has passed at run time is not projected. This applies to the tenant-scoped projection, or, with the flag above off, to one database-wide Cypher projection followed by `gds.louvain.write`. | Expired relationships are projected and shape communities. |
+| `communitymatch_singleton_as_unknown_enabled` (`COMMUNITYMATCH_SINGLETON_AS_UNKNOWN_ENABLED`) | `false` | A candidate whose community has no other node of a declared candidate label scores the unknown value 0.5, not the mismatch value 0.2. | After Louvain, an edgeless candidate is a one-member community and scores 0.2 against any query community. |
+
+**How the tenant set is determined.** The scheduler takes the distinct `_tenant`
+values of the job's projected nodes (`projection.nodelabels`; sync stamps `_tenant`
+on every node and relationship it writes). When `EngineState.tenant_allowlist` is
+configured, only listed tenants are kept. Each excluded tenant is counted in
+`tenants_excluded` and none of its nodes is written. The set is undeterminable, so
+the job fails closed with no projection and no write, when:
+
+- the tenant read fails, or
+- any projected node has no string `_tenant`.
+
+The logged reason gives counts only, never node ids or properties. When no tenant
+remains after the allowlist filter, the job reports `skipped`.
+
+**Per tenant, in sorted tenant order:**
+
+1. Drop any stale projection named `<job>_graph_t<16 hex of sha256(tenant)>`. The
+   name is unique per (job, tenant).
+2. Run the Cypher aggregation projection `gds.graph.project($graph_name, source,
+   target, dataConfig)`. Every value is passed as a `$parameter`, and labels go
+   through `sanitize_label()`. The projection holds:
+   - source nodes with `_tenant = $tenant`;
+   - relationships of the job's types whose target is in the same tenant and whose
+     own `_tenant`, when set, is that tenant;
+   - only the labels the job lists;
+   - with a null target from the `OPTIONAL MATCH`, an unconnected node, as the
+     native projection projects an edgeless node.
+3. Run `gds.louvain.mutate` with `consecutiveIds: true`.
+4. Stream the in-memory community and `SET n.<writeproperty> = $offset +
+   community` on nodes with `n._tenant = $tenant`. `$offset` is the community
+   count of the tenants written before this one.
+5. Drop the projection, always, including on failure.
+
+A failing tenant does not undo the others: the job reports `partial` with
+`tenant_errors`. If every tenant fails, the job reports `failed`. The result
+reports:
+
+- `communities`: the total;
+- `modularity`: the mean across tenants;
+- `tenants` and `tenants_excluded`;
+- `tenant_results`: per tenant, its communities, modularity, nodes written and
+  offset.
+
+**Evidence filter.** The relationship predicates come from
+`engine.gds.scheduler.projection_evidence_predicates`. That function returns one
+list, so a later evidence state (M2-L9 withdrawn evidence) adds an entry without
+reshaping the projection. Today the list holds `r.expires_at IS NULL OR
+datetime(r.expires_at) > datetime($as_of)`, with `$as_of` set to the run start in
+UTC. A malformed `expires_at` fails the projection, so the job writes nothing.
+
+**Singleton communities.** The member count is `COUNT { MATCH (peer:<candidate
+labels>) WHERE peer.<candidateprop> = candidate.<candidateprop> } = 1`. It ORs into
+the unknown branch of both the binary and the `soft_match` expressions, so a
+singleton scores 0.5 even when the query names its community. A domain with no
+declared candidate label gets no predicate. The count runs once per scored
+candidate. It can use an index on the candidate label's community property when
+one exists.
+
+GDS API: the Cypher aggregation projection as documented in the GDS 2.6 manual
+("Projecting graphs using Cypher"). Verified on GDS 2.6.2 with Neo4j 5.18.1
+enterprise, the image CI uses. `nodeSimilarity` keeps its own native projection
+(`engine/gds/node_similarity.py`) and is not changed by these flags.
+
+Tests: `tests/unit/test_m2_gds_tenant_projection.py`,
+`tests/integration/m2_gds/test_tenant_isolation.py`,
+`tests/integration/m2_gds/test_evidence_filter.py`,
+`tests/integration/m2_gds/test_communitymatch_measurement.py`.
+
 ## Scoring compiler defaults (CEG scoring audit L7)
 
 Operator decisions 2026-11-26 ("go with recommendations"), rules Q1 and Q3.
