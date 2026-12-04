@@ -217,9 +217,10 @@ and with the flag off the response has no such key. Witnesses:
 
 ### Conflict carrier v1 (M2-L5B, `SYNC_CONFLICT_MARKER_ENABLED` / `MATCH_CONSUMER_CONFLICTING_EVIDENCE_ENABLED`, default off)
 
-The CEG side of conflict carrier contract v1 (CEG v0 plus EIE's three amendments; EIE D16 = A;
-campaign CEG-M2B-EVIDENCE-INTEGRITY, operator decisions D1 = GO and D5 = JOINT). Both flags are
-`False` by default.
+The CEG side of conflict carrier contract v1 (CEG v0 plus EIE's three amendments; campaign
+CEG-M2B-EVIDENCE-INTEGRITY, operator decisions D1 = GO and D5 = JOINT). The CEG side is accepted
+and the CEG implementation is verified; joint CEG/EIE admission is pending authoritative
+confirmation (operator D10 = B). Both flags are `False` by default.
 
 **Store, `sync_conflict_marker_enabled` (EIE → CEG).** It requires the two-writer contract:
 `sync_provenance_precedence_enabled` and `sync_writer_scoped_line_delete_enabled`. Start-up
