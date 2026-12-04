@@ -24,6 +24,7 @@ M2-L8 (CEG-M2B-EVIDENCE-INTEGRITY), no database:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from typing import Any
 
@@ -235,10 +236,9 @@ def test_evidence_filter_is_one_predicate_list_on_the_relationship() -> None:
 
 
 def test_labels_are_sanitized_and_wildcards_mean_any() -> None:
+    injected = _job(nodelabels=["Facility) DETACH DELETE (x"])
     with pytest.raises(ValueError):
-        louvain_projection_cypher(
-            _job(nodelabels=["Facility) DETACH DELETE (x"]), tenant_scoped=True, evidence_filter=False
-        )
+        louvain_projection_cypher(injected, tenant_scoped=True, evidence_filter=False)
     cypher = louvain_projection_cypher(
         _job(nodelabels=["*"], edgetypes=["*"]), tenant_scoped=False, evidence_filter=True
     )
@@ -379,7 +379,9 @@ def test_tenant_community_ranges_are_disjoint_and_above_native_ids() -> None:
     assert len(set(bases)) == len(bases)
     assert all(base >= 2**31 and base % 2**31 == 0 for base in bases)
     assert max(bases) + 2**31 <= 2**63 - 1  # fits a Neo4j integer
-    assert tenant_community_base("a") == tenant_community_base("a")
+    # The documented derivation: slot from the first 8 bytes of sha256(tenant), never another tenant.
+    slot = int.from_bytes(hashlib.sha256(b"a").digest()[:8], "big") % (2**31 - 1) + 1
+    assert tenant_community_base("a") == slot * 2**31
 
 
 @pytest.mark.asyncio

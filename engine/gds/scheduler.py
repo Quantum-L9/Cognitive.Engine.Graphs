@@ -96,7 +96,9 @@ _KNOWN_ALGORITHMS: frozenset[str] = frozenset(
 # OPTIONAL MATCH) projects the source as an unconnected node, as the native
 # projection projects an edgeless node of a listed label.
 
-_LOUVAIN_MUTATE_PROPERTY = "m2l8_community"  # in-memory only; dropped with the projection
+_LOUVAIN_MUTATE_PROPERTY = "m2l8_community"
+# Server messages for a projection that is already gone (drop of a missing graph).
+_GRAPH_ABSENT_MARKERS = ("not found", "does not exist")  # in-memory only; dropped with the projection
 
 
 class TenantSetUndeterminableError(ValueError):
@@ -926,9 +928,8 @@ class GDSScheduler:
             try:
                 await self.graph_driver.execute_query(pre_drop, parameters=params, database=db)
             except Exception as exc:
-                exc_msg = str(exc).lower()
-                if "not found" not in exc_msg and "does not exist" not in exc_msg:
-                    logger.exception("GDS pre-drop failed unexpectedly for %s", graph_name)
+                if not any(marker in str(exc).lower() for marker in _GRAPH_ABSENT_MARKERS):
+                    logger.exception("GDS stale-projection drop failed for %s", graph_name)
                     raise
             return
         drop = "CALL gds.graph.drop($graph_name, false) YIELD graphName RETURN graphName"
