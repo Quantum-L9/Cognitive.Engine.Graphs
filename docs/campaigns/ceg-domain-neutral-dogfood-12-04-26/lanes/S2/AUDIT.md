@@ -58,3 +58,31 @@ What passed: every input SHA, the packet hash, both `SHA256SUMS` and the extract
 R1 and R2 are delivered as failing tests in [`tests/unit/test_s2c_compile_receipt_audit.py`](../../../../../tests/unit/test_s2c_compile_receipt_audit.py), a write path the CTO approved on 2026-12-04. The auditor owns that file, and the builder does not edit it.
 - `test_r1_conflicted_claims_digest_names_what_it_digests`
 - `test_r2_f2_reports_that_untracked_files_enter_the_packet_as_artifacts`
+
+---
+
+# Lane S2 lowering and materialization — independent audit (PR #671)
+
+**Subject:** PR #671, head `83b3ad0c0a641374c5e5a47bdb522e8e4b22c238` (base `fe9d86d`).
+**Spec:** [SUCCESSOR-CAMPAIGN.md](../../SUCCESSOR-CAMPAIGN.md) S2 Lower / Materialize / Snapshot identity / Exit; the operator direction of 2026-12-04 (no semantic distortion; content, not counts); the verifier's PREREG §2.1 B5 and B6.
+**Findings as tests:** `tests/unit/test_l9_org_pack_audit.py`, the `test_b*` functions (auditor-owned).
+
+## What reproduces (auditor's own run)
+
+| Check | Result |
+|---|---|
+| `lower.py` re-run in-process, against the committed `batches.jsonl` and `manifest.jsonl` | Both byte-identical |
+| Row contract | Every edge row carries `from_id, to_id, evidence_ref, source_ref, confidence, assertion_status, polarity`. Batches are ≤ 500. No engine-internal property is row-supplied. Compiled facts cite the packet hash `b8162bac…`; curated facts cite a campaign record and are `curated` (PREREG B6). |
+| Materialize, then read-back by content (`tests/integration/test_l9_org_s2_snapshot.py`, real `neo4j:5.18-enterprise`) | Passed. Every node's label, id and property digest, and every edge's type, endpoints, `evidence_ref` and property digest, equal the manifest. The replay creates 0 edges and leaves the content unchanged. |
+| Lane unit tests, pack shape, S1 pack tests, neutrality acceptance | 155 passed, 8 skipped (dormant packs) |
+| `engine/` and `chassis/` diff | Empty |
+| C3 modelled with no reach and no cost evidence | Consistent with PREREG B5 and W4; not a finding |
+
+## Verdict at `83b3ad0`: FAIL (2 findings)
+
+| # | Finding | Failing test |
+|---|---|---|
+| B1 | 12 of the 39 lowered compiled edges have only a test file as evidence. They are 3 CEG `tests/unit/test_chassis_auth_middleware.py` routes, 2 EIE test routes, and Topology's `tests/fixtures/semantic_assertion_repository` (3 routes, 2 `IMPLEMENTS`, 2 `GOVERNED_BY`). They become l9-org `PROVIDES` capabilities, **both** `Contract` nodes and **both** `DECLARES` edges. S2c F4 (on main) already records that test-file `EXPOSES` edges are not served surface. LOWER-RECEIPT does not mention it. | `test_b1_no_lowered_compiled_fact_rests_only_on_a_test_file` |
+| B2 | Topology `GOVERNED_BY` (an artifact governed by a contract) is lowered as `DECLARES` (a repository declares a contract). That relabels a relation to fit the ontology. The pack's `GOVERNED_BY` is Capability→Contract. | `test_b2_topology_governed_by_is_not_relabelled_as_declares` |
+
+Observation (not a finding): DN-D1 is recorded with Topology and CEG as owners. DECISION-WORLD-MODEL-OWNERSHIP §6 also names the Memory owner, which is not a repository in this snapshot (Option A: no completeness claim).

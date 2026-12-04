@@ -226,3 +226,68 @@ async def test_a3_real_graph_decision_gate_and_multi_hop_reach_are_exercised(l9_
     assert strategic["C1"]["dimension_known"]["readiness"] is False
     assert executable.get("C1") is None or executable["C1"].get("score") is None
     assert executable["C2"].get("score") is not None
+
+
+# ── S2 lowering (PR #671): compiled facts must describe the subject, not its tests ──
+#
+# B1. S2c F4 (lanes/S2/COMPILE-RECEIPT.md) records that EXPOSES edges read from test files are a
+#     test fixture misread as served surface. The lowering turns every Topology EXPOSES,
+#     IMPLEMENTS and GOVERNED_BY edge into an l9-org fact, including the 12 whose only evidence is
+#     a test file. These include CEG and EIE unit tests and Topology's own
+#     tests/fixtures/semantic_assertion_repository, which supplies both Contract nodes and both
+#     DECLARES edges. A test fixture's routes and contracts are not facts about the L9 organization.
+# B2. Topology GOVERNED_BY (an artifact is governed by a contract) is lowered as DECLARES (a
+#     repository declares a contract). Those are different relations: the pack's own
+#     GOVERNED_BY runs Capability -> Contract. Relabelling a relation to fit the ontology
+#     distorts the domain semantics (operator direction 2026-12-04).
+
+S2_SNAPSHOT = DESIGN_PACKS_ROOT / DOMAIN_ID / "s2-snapshot"
+_TEST_SEGMENTS = frozenset({"test", "tests"})
+
+
+def _s2_batches() -> list[dict[str, Any]]:
+    import json
+
+    lines = (S2_SNAPSHOT / "batches.jsonl").read_text(encoding="utf-8").splitlines()[1:]
+    return [json.loads(line) for line in lines]
+
+
+def _compiled_source_path(source_ref: str) -> str | None:
+    """``s2c:sha256:<hex>:<path>:<line>`` -> ``<path>``; None for a curated source."""
+    match = re.fullmatch(r"s2c:sha256:[0-9a-f]{64}:(?P<path>.+):(?P<line>\d+|None)", source_ref)
+    return match.group("path") if match else None
+
+
+def _is_test_path(path: str) -> bool:
+    parts = path.split("/")
+    return bool(_TEST_SEGMENTS & set(parts[:-1])) or parts[-1].startswith("test_")
+
+
+@pytest.mark.unit
+def test_b1_no_lowered_compiled_fact_rests_only_on_a_test_file() -> None:
+    from_tests = [
+        (payload["entity_type"], row["evidence_ref"], path)
+        for payload in _s2_batches()
+        for row in payload["batch"]
+        if "source_ref" in row
+        and (path := _compiled_source_path(row["source_ref"])) is not None
+        and _is_test_path(path)
+    ]
+    assert from_tests == [], (
+        f"B1: {len(from_tests)} lowered compiled edges rest only on a test file (S2c F4), e.g. {from_tests[:3]}"
+    )
+
+
+@pytest.mark.unit
+def test_b2_topology_governed_by_is_not_relabelled_as_declares() -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("l9_org_s2_lower_audit", S2_SNAPSHOT / "lower.py")
+    assert spec is not None
+    assert spec.loader is not None
+    lower = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lower)
+    mapping = lower.COMPILED_EDGE.get("GOVERNED_BY")
+    assert mapping is None or lower.EDGE_TYPES.get(mapping[2]) != "DECLARES", (
+        f"B2: Topology GOVERNED_BY (artifact governed by contract) is lowered as DECLARES: {mapping}"
+    )
