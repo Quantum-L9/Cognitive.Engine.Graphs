@@ -110,30 +110,16 @@ record. The witness rebuild adds the W6 order dependence (F-S4-6). Evidence:
 
 ## 2. Arms (FIRST-PROOF §7; QUESTIONS.md §1)
 
-**Run design.**
-
-- Four arms, three runs each, all launched as fresh subagents on the same model as this session.
-- Each run had the same question text ([`S4/ARMS-PROTOCOL.md`](S4/ARMS-PROTOCOL.md); sheet sha256
-  `29510828…0419`, no key) and the same budget: at most 45 tool calls.
-- Each run had read access to the five repositories at the SHAs above.
-- Each round launched one run of every arm concurrently, so machine load was shared equally.
+**Run design.** Four arms × three runs, fresh subagents on this session's model, launched one run per arm per round so machine load was shared. Every run had the same question sheet (sha256 `29510828…0419`, no key), the same 45-tool-call budget and read access to the five repositories at the SHAs above. The sheet, the exact prompt of each arm (identical across its three runs) and the arm tool wrappers are in [`S4/arms.jsonl`](S4/arms.jsonl).
 
 | Arm | Tools beyond repository read and search |
 |---|---|
 | i | none |
-| ii | [`arm-topology`](S4/tools/arm-topology.sh): `impact`, `query-claims` and `inspect-packet` on the verifier's recompiled packet `b8162bac…` |
-| iii | [`arm-ceg-match`](S4/tools/arm-ceg-match.sh): `match` in both directions over the verifier's own materialized snapshot, plus read access to the pack spec |
+| ii | `arm-topology`: `impact`, `query-claims` and `inspect-packet` on the verifier's recompiled packet `b8162bac…` |
+| iii | `arm-ceg-match` ([`S4/tools/arm_ceg_match.py`](S4/tools/arm_ceg_match.py)): `match` in both directions over the verifier's own snapshot, plus read access to the pack spec |
 | iv | ii + iii |
 
-**Isolation.** While the arms ran:
-
-- the CEG checkout holding VERIFY, S1–S3 and the answer key was moved out of `/home/user`, together
-  with the verifier's replay output;
-- each arm was told to stay inside its allowed paths, and each reported its sources (the `SOURCES`
-  section of every run in [`S4/runs.jsonl`](S4/runs.jsonl));
-- no run reported a path outside its allowance.
-
-This is instruction-level isolation inside one container, not a sandbox.
+**Isolation** was instruction-level inside one container, not a sandbox. The CEG checkout holding VERIFY, S1–S3 and the answer key, and the verifier's replay output, were moved out of `/home/user` while the arms ran. Every run reported its sources (`SOURCES` in [`S4/runs.jsonl`](S4/runs.jsonl)); none reported a path outside its allowance.
 
 **Meter.** The harness counters `subagent_tokens`, `tool_uses` and `duration_ms` were used for every
 run ([`S4/ledger.jsonl`](S4/ledger.jsonl)).
@@ -174,27 +160,10 @@ Q1–Q15. Scores are in [`S4/scores.jsonl`](S4/scores.jsonl); the computation is
 
 This is evidence from the runs, not a claim about CEG in general.
 
-1. **Q13: the decision is not named** (S3 E2).
-   - All six runs with `arm-ceg-match` answered from the `executable_now` view. They gave "excluded
-     by the failed gate `required_decisions_decided`" for both C1 and C3, without naming DQ-3 or
-     DN-D1.
-   - The key requires the decision, so those runs matched 1 of 3 items.
-   - The arms without CEG read the decisions from the campaign records and matched 2–3 of 3.
-2. **Q14: unmodelled reach was read as evidence** (F-S4-3).
-   - Every CEG-bearing run ordered `{C1 = C2} > {C0 = C3}` by `downstream_reach`. That places C3
-     below C1 and C2 because the snapshot gives C3 no `RESOLVES` or `DELIVERS` edge.
-   - The source records state that C3's value is conditional on S4, so that ordering is
-     unsupported.
-   - It also ties C1 with C2, where the baseline has C1 ≻ C2.
-   - Order agreement: 0.500 for every CEG-bearing run, against 0.667–0.833 without CEG.
-3. **Q4 and Q12: anchoring.**
-   - CEG-bearing runs more often answered "what would withdrawal unblock" and "what evidence is
-     missing for C3" from the graph's single reach edge and its `missing_evidence` rows.
-   - They then listed fewer of the evolution-document exit rows (M5-P05, M6-P05) and owner plans
-     that the key holds.
-4. **No cost reduction.** Every arm spent close to the same tokens (216k–243k). The match views did
-   not shorten the investigation, because the questions mostly need source facts the snapshot does
-   not carry: contracts, handlers and evolution exit rows.
+1. **Q13: the decision is not named** (S3 E2). All six runs with `arm-ceg-match` answered from the `executable_now` view: "excluded by the failed gate `required_decisions_decided`" for C1 and C3, without DQ-3 or DN-D1. They matched 1 of 3 key items; the arms without CEG read the decisions from the records and matched 2–3.
+2. **Q14: unmodelled reach was read as evidence** (F-S4-3). Every CEG-bearing run ordered `{C1 = C2} > {C0 = C3}` by `downstream_reach`, placing C3 below C1 and C2 only because the snapshot gives C3 no `RESOLVES` or `DELIVERS` edge, while the records make C3's value conditional on S4. It also tied C1 with C2 (baseline C1 ≻ C2). Order agreement: 0.500 for every CEG-bearing run, 0.667–0.833 without CEG.
+3. **Q4 and Q12: anchoring.** CEG-bearing runs more often answered from the graph's single reach edge and its `missing_evidence` rows, and listed fewer of the evolution exit rows (M5-P05, M6-P05) and owner plans the key holds.
+4. **No cost reduction.** Every arm spent 216k–243k tokens. The questions mostly need source facts the snapshot does not carry (contracts, handlers, evolution exit rows), so the match views did not shorten the investigation.
 
 ## 3. One-off build cost (S1 + S2), amortization
 
@@ -224,31 +193,11 @@ This is evidence from the runs, not a claim about CEG in general.
 
 The pre-registration is not amended. These are reported as found.
 
-1. **Blind scoring was not achieved** (QUESTIONS.md §3: "answers are relabelled with random ids
-   before scoring").
-   - Answers self-identify their arm through their citations (`[ceg-match:…]`, `[topology:…]`).
-   - The verifier scored them as delivered, with arm identity visible.
-   - This is raised to the CTO as a question: whether an independent re-score from
-     [`S4/runs.jsonl`](S4/runs.jsonl) is wanted.
-2. **The witness variants were first not rebuilt** (REPLAY §3.3). The auditor recorded this as V2. They have since been rebuilt and replayed (§1.2), which found F-S4-6.
-3. **The arm-tool surface was chosen by the verifier.**
-   - FIRST-PROOF names "`l9-topology impact / claims`" and "the S3 `match` views". The wrappers
-     expose exactly `impact`, `query-claims` and `inspect-packet`, and `match` with any query.
-   - Arm iii could also read the pack spec, so it could interpret the views.
-4. **Isolation was instruction-level** (see §2): one container, with the key moved out of reach.
-
-5. **The evidence scripts were edited for lint after the runs.** The repository's Ruff gate required it.
-   - `replay_s3.py`: `main` was split into helpers, and the output file is written outside the async function.
-   - After review (PR #674), the edge read-back also records each edge's endpoints. A relationship
-     wired to the wrong nodes would otherwise go undetected.
-   - The replay was re-run with both changes, and the committed [`replay.jsonl`](S4/replay.jsonl) is
-     that run. Both S3 digests still MATCH, row containment is 0 missing, and idempotence holds.
-   - `score.py` and `tools/arm_ceg_match.py`: `print` became `sys.stdout.write`, and the open file is a
-     context-managed `Path`. The scores and the match output are unchanged.
-   - `tools/arm_ceg_match.py` also reads the throwaway local container's `L9_VERIFY_NEO4J_URI` and
-     `L9_VERIFY_NEO4J_PASSWORD` from the environment. The secret scan rejected the literal the arms ran with,
-     and it is not committed.
-   - The arms ran the pre-edit bytes of `arm_ceg_match.py`.
+1. **Blind scoring was not achieved** (QUESTIONS.md §3, random ids before scoring). Answers self-identify their arm through their citations (`[ceg-match:…]`, `[topology:…]`), and the verifier scored them with arm identity visible. Auditor test V1 records this; whether to have an independent blind re-score of [`S4/runs.jsonl`](S4/runs.jsonl) is the CTO's decision.
+2. **The witness variants were first not rebuilt** (REPLAY §3.3; auditor V2). They have since been rebuilt and replayed (§1.2), which found F-S4-6.
+3. **The arm-tool surface was chosen by the verifier.** FIRST-PROOF names "`l9-topology impact / claims`" and "the S3 `match` views"; the wrappers expose exactly `impact`, `query-claims`, `inspect-packet` and `match` with any query. Arm iii could also read the pack spec.
+4. **Isolation was instruction-level** (§2).
+5. **Edits after the runs.** For the Ruff gate, `replay_s3.py` was split into helpers and `score.py` / `tools/arm_ceg_match.py` use `sys.stdout.write` and context-managed files. After review, the edge read-back also records each edge's endpoints, so a miswired relationship is caught. The tools read `L9_VERIFY_NEO4J_*` from the environment (ENV-001; the secret scan rejected the throwaway local password the arms ran with, which is not committed). The committed [`replay.jsonl`](S4/replay.jsonl) is a re-run with all of these: both S3 digests MATCH, 0 rows missing, idempotent. The arms ran the pre-edit bytes of `arm_ceg_match.py`.
 
 ## 6. Verifier cost of this S4
 
