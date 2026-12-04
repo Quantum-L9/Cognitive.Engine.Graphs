@@ -312,3 +312,53 @@ def test_b3_lower_receipt_names_the_conflicting_dq3_record() -> None:
     )
     assert "DQ-3" in receipt, message
     assert "D19" in receipt, message
+
+
+# ── S3 evaluation (PR #672) ────────────────────────────────────────────────────
+#
+# G1. FIRST-PROOF §5 W1 requires that, once DQ-3 is decided, "C1 passes the executable_now gate,
+#     and its readiness dimension becomes known" (PREREG §2.2 W1(b)). On this snapshot C1's
+#     readiness stays unknown; RESULT.md E3 says so. The integration test then asserts that
+#     readiness stays unknown, which encodes the opposite of the pre-registered consequence. The S3
+#     exit ("Every witness meets its pre-registered consequence", SUCCESSOR-CAMPAIGN §S3) is
+#     therefore not met. The auditor does not prescribe the repair: whether readiness evidence for
+#     C1 exists in a campaign record is not the auditor's call, and inventing it is forbidden.
+# G2. The caller-side reproduction record must carry the effective weights (FIRST-PROOF §6 GAP-4)
+#     and the Neo4j image digest (VERIFY REPLAY.md:35). REPRODUCTION.json has neither. The image
+#     tag is there, and the digest appears only in RESULT.md prose.
+
+S3_LANE = CAMPAIGN / "lanes/S3"
+
+
+@pytest.mark.unit
+def test_g1_every_witness_meets_its_pre_registered_consequence() -> None:
+    result = (S3_LANE / "RESULT.md").read_text(encoding="utf-8")
+    witness_rows = [line for line in result.splitlines() if re.match(r"^\| W[1-7] ", line)]
+    assert len(witness_rows) == 7, witness_rows
+    unmet = [row.split("|")[1].strip() for row in witness_rows if "not met" in row]
+    assert unmet == [], f"G1: S3 exit needs every witness met (SUCCESSOR §S3); not met: {unmet}"
+
+
+@pytest.mark.unit
+def test_g2_reproduction_record_carries_effective_weights_and_image_digest() -> None:
+    import json
+
+    record = json.loads((S3_LANE / "REPRODUCTION.json").read_text(encoding="utf-8"))
+    missing = [key for key in ("effective_weights", "image_digest") if key not in record]
+    assert missing == [], f"G2: REPRODUCTION.json lacks {missing} (FIRST-PROOF §6 GAP-4; VERIFY REPLAY.md:35)"
+    weights = record["effective_weights"]
+    assert set(weights) == {"w_reach", "w_readiness", "w_effort"}, weights
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", record["image_digest"]), record["image_digest"]
+
+
+from tests.integration.test_l9_org_s3_evaluation import _rows as _s3_rows  # noqa: E402
+from tests.integration.test_l9_org_s3_evaluation import _run as _s3_run  # noqa: E402
+from tests.integration.test_l9_org_s3_evaluation import engine  # noqa: E402,F401  (the S3 lane's fixture)
+
+
+@pytest.mark.integration
+async def test_g1_real_graph_w1_makes_c1_readiness_known(engine: Any) -> None:  # noqa: F811
+    """FIRST-PROOF §5 W1 on the real graph: with DQ-3 decided, C1's readiness dimension becomes known."""
+    c1 = _s3_rows(await _s3_run("w1"), "executable_now")["C1"]
+    assert c1["eligible"] is True
+    assert c1["dimension_known"]["readiness"] is True, "G1: W1(b) not met: C1's readiness stays unknown"
