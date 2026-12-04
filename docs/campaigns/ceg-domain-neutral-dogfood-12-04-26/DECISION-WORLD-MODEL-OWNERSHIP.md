@@ -100,7 +100,11 @@ cannot be read as retirement.
    consumption of published Topology artifacts; see [SUCCESSOR-CAMPAIGN.md](SUCCESSOR-CAMPAIGN.md)
    S2). CEG claims no currentness or retirement from a snapshot.
 3. **Gate the realization ADR on CEG evidence.** The supersession takes effect only after:
-   - S3 shows useful graph-derived evaluation on an L9 snapshot;
+   - S4 records demonstrated leverage ([FIRST-PROOF.md](FIRST-PROOF.md) §7, replacement or
+     incremental). A successful S3 evaluation is necessary but not sufficient: continuous
+     lifecycle implementation waits for demonstrated leverage at S4 (operator direction
+     2026-12-04). Existing ADR authority (Topology ADR-0041, ADR-0021) is preserved until the
+     successor ADR is admitted by its owner;
    - CEG has a lane plan for the lifecycle gaps in [CENSUS.md](CENSUS.md) §C (graph-level
      retirement, scope-complete reconciliation, multi-batch atomicity, durable restoration);
    - finding 3 has a Topology plan.
@@ -112,6 +116,6 @@ cannot be read as retirement.
 | Operator | Confirm the target split (recommendation C/B) or choose A | Before Track C lanes are specified; not needed for S1–S3 |
 | Topology owner | Author a successor ADR to 0041 (and the affected 0021 bullet `0021:41-43`) that names a per-fact-class durable owner. Fix the index status (finding 1). Decide on the `reconcile_scope` drift (finding 2) and the coverage lowering (finding 3). | Before CEG lifecycle lanes |
 | Memory owner | Narrow ADR-095 / `0041:233` scope to institutional records under C. Confirm the "cite by key, never decide lifecycle" rule. | Same |
-| CEG owner | Accept the realizer role for current-state classes. Commit the lifecycle work as generic mechanisms behind default-off flags, with no L9 semantics in `engine/` (ADR-112). | After S3 evidence |
+| CEG owner | Accept the realizer role for current-state classes. Commit the lifecycle work as generic mechanisms behind default-off flags, with no L9 semantics in `engine/` (ADR-112). | After S4 demonstrated leverage |
 
 Until these are recorded by their owners, this document is advisory.

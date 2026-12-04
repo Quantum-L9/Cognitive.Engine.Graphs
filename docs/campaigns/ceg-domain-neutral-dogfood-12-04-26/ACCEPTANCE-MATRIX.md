@@ -19,7 +19,7 @@ The L9 column names the witness the successor must produce
 
 | # | Generic mechanism | RevOps reference (existing) | L9 reference (required) | Structurally different? |
 |---|---|---|---|---|
-| 1 | Native admission of a domain pack | A01, A02 | S1 admission test | Different ontology. The S1 anti-renaming test enforces that no labels, edge types or scored properties are shared. |
+| 1 | Native admission of a domain pack | A01, A02 | S1 admission test (`tests/unit/test_l9_org_pack.py`) | Yes, by reasoning behavior: through the same `match` compilation the L9 pack performs candidate-anchored multi-hop dependency reach and gates on an organizational decision state, which `action-proof` does not. A disjoint vocabulary is supporting evidence only. |
 | 2 | Hard gate exclusion, with reasons | A06, A07, GAP-3 | `executable_now` gate on an undecided cross-owner decision | Yes: the gate is on an organizational decision state, not commercial terms |
 | 3 | **Multi-hop structural dependency reach** | not exercised (AG context is one hop) | Candidate-anchored `*1..N` reach over DEPENDS_ON / ENABLES / BLOCKS | **L9-only mechanism** |
 | 4 | Related-fact consequence | A11 (ranking reverses) | W1: the justified consequence only. W3: ranking reversal only in a controlled variant | Yes: consequence-first, not ranking-first |
@@ -35,9 +35,13 @@ The L9 column names the witness the successor must produce
 | 14 | Outcome against a baseline | not in M3 | S5 via `outcomes` with `match_id`, measured against C0 | **L9-only in this campaign** |
 | 15 | Evidence withdrawal | M2 scalar withdrawal (#660) | Not applicable to a frozen snapshot. M2-L9 limitation stated. | — |
 
-**Anti-renaming rule:** at least three L9-only mechanisms must pass. Rows 3, 10, 11 and 14 are
-candidates. If fewer than three pass, the L9 case does not count as evidence of generic
-intelligence, whatever rows 1–9 show.
+**Anti-renaming rule (reasoning behavior, operator direction 2026-12-04):** generic intelligence
+is shown by materially different reasoning behavior on the same engine, never by different
+labels. A renamed copy of the commercial ontology with the same reasoning shape does not count,
+however disjoint its vocabulary; and legitimate domain semantics are not distorted to achieve
+zero engine diff or artificially different labels. Concretely, at least three L9-only
+mechanisms must pass. Rows 3, 10, 11 and 14 are candidates. If fewer than three pass, the L9
+case does not count as evidence of generic intelligence, whatever rows 1–9 show.
 
 ## 2. Separate readiness claims (baseline `7e7911e`, before any successor lane)
 

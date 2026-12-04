@@ -12,7 +12,8 @@ status: active
 
 **Principle.** Snapshot intelligence (Track A) depends on nothing outside CEG tests and
 read-only compilation. Each later capability starts only after the one before it has shown it
-is useful. Nothing in Track A waits for the projection lifecycle, EIE integration, corpus
+is useful. In particular, continuous lifecycle implementation (Track C) waits for demonstrated
+leverage at S4, not merely a successful S3 (operator direction 2026-12-04; FIRST-PROOF.md §7). Nothing in Track A waits for the projection lifecycle, EIE integration, corpus
 consolidation, GAP-4 or M2-L9.
 
 ```mermaid
@@ -41,7 +42,7 @@ flowchart TD
 |---|---|---|---|
 | **A** Snapshot intelligence | S0–S5 ([SUCCESSOR-CAMPAIGN.md](SUCCESSOR-CAMPAIGN.md)) | S0 | CEG CTO; independent verifier |
 | **B** Generic repairs | GAP-4 response coordinates: independent, can start any time, default-off flag. GR-1..GR-7 ([CENSUS.md](CENSUS.md) §B), only when a Track A lane produces failing evidence. M2-L9 wire form: joint, parallel. | Evidence, or an operator choice for GAP-4 | match contract owner; CEG engine team; CEG and EIE for M2-L9 |
-| **C** Continuous world model | Ownership decision DN-D1, then Topology coverage lowering, then generic CEG lifecycle mechanisms: snapshot identity and multi-batch atomic reconciliation (harvest IdeaOS mechanics), node and edge retirement, durable restoration, N-source precedence. Then durable synchronization. | S4 leverage demonstrated **and** DN-D1 recorded by its owners | Topology, Memory, CEG |
+| **C** Continuous world model | Ownership decision DN-D1, then Topology coverage lowering, then generic CEG lifecycle mechanisms: snapshot identity and multi-batch atomic reconciliation (harvest IdeaOS mechanics), node and edge retirement, durable restoration, N-source precedence. Then durable synchronization. | S4 leverage demonstrated (replacement or incremental, FIRST-PROOF.md §7) **and** DN-D1 recorded by its owners. A successful S3 alone does not open Track C. Until the successor ADR is admitted, Topology ADR-0041 / ADR-0021 authority is preserved. | Topology, Memory, CEG |
 | **D** EIE collaboration | EIE decides the knowledge-gap request form (a new action, or `enrich` carrying a gap payload) and budget ownership. Probe on a local rail with a non-commercial EIE spec. Staging waits on GATE-KEY-01. | S3 exposes a consequential evidence gap | EIE; operator (Gate keys) |
 | **E** Other L9 repositories | Repeat S1–S5 for a second subject repository | S5 verified | CEG CTO |
 
