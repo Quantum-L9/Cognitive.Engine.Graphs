@@ -135,8 +135,11 @@ Do not build a third intelligence engine, universal knowledge runtime/compiler, 
 | [Concept v1.1](Client_Knowledge_and_Distributed_Intelligence_Concept_v1.1.md) | Operator intentions V01-V21, client KB inventory, architecture, MACK, reference scenario, source coordinates, scope and unresolved questions |
 | [Full Blue Sky audit](blue_sky_strategy__client_knowledge_eie_ceg__2026-12-03.md) | Evidence-bound repository diagnosis, six path alternatives, scorecard, recommendation, conflicts U/X registers, adversarial counterexamples, proof requests and partial convergence |
 
-This index is a derived roadmap view of the supplied documents, not a new strategic or semantic authority. It preserves the audit's conditional proposals and historical coordinates. No fresh repo audit, independent reconstruction, canonical projection validation, mechanical semantic compilation, deployment proof, or change to an active plan is claimed by this editorial consolidation. Source documents are retained byte-for-byte; the source identity recorded by the audit was checked against the supplied concept. Exact hashes follow.
+This index is a derived roadmap view of the supplied documents, not a new strategic or semantic authority. It preserves the audit's conditional proposals and historical coordinates. No fresh repo audit, independent reconstruction, canonical projection validation, mechanical semantic compilation, deployment proof, or change to an active plan is claimed by this editorial consolidation. The source identity recorded by the audit was checked against the supplied concept.
 
-- `Client_Knowledge_and_Distributed_Intelligence_Concept_v1.1.md`: 77,024 bytes; SHA-256 `b0c81510d09b5a2c2fdcdf810b1eac8069dec9a9956c868d15868f2b57a7da59`.
+The source bodies are unchanged, but the committed files are not byte-identical to the supplied artifacts. Admission made two transformations (commit `c1edc3c`): it added the required C-18 `L9_META` header to each file, and it stripped seven trailing-space Markdown hard breaks that the repository's whitespace hook rejects. Removing the header alone therefore does not reproduce the original hash.
 
-- `blue_sky_strategy__client_knowledge_eie_ceg__2026-12-03.md`: 60,113 bytes; SHA-256 `0b23560c9fc8e68884c535b0114be40a15915a9da014b8a7bb0c83de123a2734`.
+| Document | Original supplied artifact (identity only) | Committed repository file (verify against this) |
+|---|---|---|
+| `Client_Knowledge_and_Distributed_Intelligence_Concept_v1.1.md` | 77,024 bytes; SHA-256 `b0c81510d09b5a2c2fdcdf810b1eac8069dec9a9956c868d15868f2b57a7da59` | 77,204 bytes; SHA-256 `5466df58e25a8066d7722df5aea992596d3539cd97b01cd18e4efe07196525d4` |
+| `blue_sky_strategy__client_knowledge_eie_ceg__2026-12-03.md` | 60,113 bytes; SHA-256 `0b23560c9fc8e68884c535b0114be40a15915a9da014b8a7bb0c83de123a2734` | 60,285 bytes; SHA-256 `ebec73f1e2b771c74d7b66f6ad6081336c20427d86e42120932e52c697666a91` |
