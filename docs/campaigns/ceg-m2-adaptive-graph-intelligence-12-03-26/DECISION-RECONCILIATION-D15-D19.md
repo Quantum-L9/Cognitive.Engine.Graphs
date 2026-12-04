@@ -118,6 +118,8 @@ Records searched:
 
 1. D16: correct the "D16 A" / "operator ruling D16 A … CEG agrees" claims on EIE main listed above. Keep the N20 implementation and evidence; state that joint admission is pending authoritative confirmation (operator D10 = B).
 2. D19: correct the "D19 A" claims on EIE main `CENSUS.md:18` and across #548 before it merges (operator D8 = B).
+   That includes the #548 pull request title, which carries "(D19 A)" and would enter EIE's history on merge.
+   This session could not read EIE PR titles over REST. The RECON audit (H1, on this PR) reports the title.
 3. D15: record D15 in `decisions.json` with the operator's verbatim answer once confirmed, and reconcile the EIE `v1` answer key with CEG's `Option A`.
 4. OD-6: when recording, avoid reusing D15+ for the #535 III/IV ledger (EIE `PHASE0_REBIND.md:58`).
 
