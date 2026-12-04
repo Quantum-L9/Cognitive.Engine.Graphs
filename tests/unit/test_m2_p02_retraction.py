@@ -283,3 +283,26 @@ def test_the_ack_carries_withdrawals_only_when_the_write_returns_them() -> None:
         ("t", "not_applicable", "withdrawal_not_applicable_observed"),
         ("u", "stale", "stale_sync_version"),  # rows follow the write's records; a stale row reports no withdrawal
     ]
+
+
+def test_a_withdrawal_not_above_the_stored_version_is_a_reported_no_op() -> None:
+    """Review of #660 (contract v1: strictly above): an equal version withdraws nothing and says so."""
+    from engine.sync.row_contract import sync_ack
+
+    ack, stale = sync_ack(
+        [],
+        [
+            {
+                "id": "s",
+                "stale_write": False,
+                "withdrawn": [],
+                "withdrawal_observed": [],
+                "withdrawal_not_newer": ["region"],
+            }
+        ],
+    )
+    assert stale == 0
+    assert ack["withdrawals"] == {"withdrawn": [], "not_applicable_observed": []}
+    assert [(r["id"], r["outcome"], r["reason"], r["field"]) for r in ack["rows"]] == [
+        ("s", "no_op", "withdrawal_not_newer", "region")
+    ]

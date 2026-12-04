@@ -181,6 +181,9 @@ REFUSAL_WITHDRAWAL_FIELD_NOT_GOVERNED = "withdrawal_field_not_governed"
 REFUSAL_WITHDRAWAL_NOT_ENRICHED = "withdrawal_requires_enriched_row"
 # Per field, in the ack: the stored value is observed, so it is left untouched.
 WITHDRAWAL_NOT_APPLICABLE_OBSERVED = "withdrawal_not_applicable_observed"
+# Per field, in the ack rows: the row's enriched version is not above the stored one, so nothing is removed (a
+# no-op, never a refusal: an exact replay of a withdrawal stays idempotent).
+WITHDRAWAL_NOT_NEWER = "withdrawal_not_newer"
 
 
 def withdrawal_enabled() -> bool:
@@ -1847,6 +1850,17 @@ def _ack_withdrawals(record: dict[str, Any], withdrawals: dict[str, list[dict[st
     row_id = _ack_id(record.get("id"))
     for name in record.get("withdrawn") or []:
         withdrawals["withdrawn"].append({"id": row_id, "field": str(name)})
+    for name in record.get("withdrawal_not_newer") or []:
+        rows.append(
+            {
+                "id": row_id,
+                "outcome": "no_op",
+                "reason": WITHDRAWAL_NOT_NEWER,
+                "field": str(name),
+                "stored_version": _ack_version(record.get("stored_version")),
+                "incoming_version": _ack_version(record.get("incoming_version")),
+            }
+        )
     for name in record.get("withdrawal_observed") or []:
         withdrawals["not_applicable_observed"].append({"id": row_id, "field": str(name)})
         rows.append(

@@ -325,32 +325,41 @@ def _withdrawal_clauses(stale_line: str, governed: frozenset[str], *, capture: b
     Returns the stale-guard line followed by the classification of ``row.withdrawn`` against what is
     stored (``withdrawn``: a non-null value whose companion is enriched; ``withdrawal_observed``: one
     whose companion is observed), the guarded unit's opening lines with the removal of each governed
-    value the row withdraws (``row.withdraw.<name>``) while its stored companion is enriched (and its
-    confidence under capture), for a row that is not stale, and the two columns the result rows add.
+    value the row withdraws (``row.withdraw.<name>``) while its stored companion is enriched and the row's
+    version is above the enrichment writer's stored one (and its confidence under capture), for a row
+    that is not stale, and the two columns the result rows add.
     The admission refused any listed name that is not governed, so each one is a declared property.
     """
     listed = "coalesce(row.withdrawn, [])"
     stored_companion = "n[f + '_provenance']"  # PROVENANCE_SUFFIX, read per listed name
+    # Contract v1: only a row *above* the enrichment writer's stored version withdraws. The stale guard
+    # refuses only a lower one, so an equal version (a replay, or another row at that version) removes nothing.
+    above = f"(stored_version IS NULL OR row.node.{sanitize_label(SYNC_VERSION)} > stored_version)"
     classify = (
         "  WITH n, row, stored_version, stale_write, "
-        f"[f IN {listed} WHERE {stored_companion} = $provenance_enriched AND n[f] IS NOT NULL] AS withdrawn, "
-        f"[f IN {listed} WHERE {stored_companion} = $provenance_observed] AS withdrawal_observed"
+        f"[f IN {listed} WHERE {stored_companion} = $provenance_enriched AND n[f] IS NOT NULL AND {above}] "
+        "AS withdrawn, "
+        f"[f IN {listed} WHERE {stored_companion} = $provenance_observed] AS withdrawal_observed, "
+        f"[f IN {listed} WHERE {stored_companion} = $provenance_enriched AND NOT {above}] AS withdrawal_not_newer"
     )
     removals: list[str] = []
     for name in sorted(governed):
         prop = sanitize_label(name)
-        withdraws = f"coalesce(row.withdraw.{prop}, false) AND n.{_key(name, part='provenance')} = $provenance_enriched"
+        withdraws = (
+            f"coalesce(row.withdraw.{prop}, false) AND n.{_key(name, part='provenance')} = $provenance_enriched "
+            f"AND {above}"
+        )
         removals.append(f"n.{prop} = CASE WHEN {withdraws} THEN null ELSE n.{prop} END")
         if capture:
             confidence = _key(name, part="confidence")
             removals.append(f"n.{confidence} = CASE WHEN {withdraws} THEN null ELSE n.{confidence} END")
     guarded = [
-        "    WITH n, row, stale_write",
-        "    WITH n, row, stale_write WHERE NOT stale_write",
+        "    WITH n, row, stale_write, stored_version",
+        "    WITH n, row, stale_write, stored_version WHERE NOT stale_write",
     ]
     if removals:
         guarded.append(f"    SET {', '.join(removals)}")
-    return f"{stale_line}\n{classify}", guarded, ", withdrawn, withdrawal_observed"
+    return f"{stale_line}\n{classify}", guarded, ", withdrawn, withdrawal_observed, withdrawal_not_newer"
 
 
 def _projection(variable: str, entries: list[tuple[str, str]]) -> str:

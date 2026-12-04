@@ -267,3 +267,23 @@ async def test_p02_graph_application_is_counted_per_tenant_under_the_stage_count
         "withdrawal_not_applicable_observed": 1,
     }
     assert await counted("synthneutral-b") == dict.fromkeys(INFERENCE_STAGE_KEYS["graph_application"], 0)
+
+
+@pytest.mark.asyncio
+async def test_p02_a_withdrawal_not_above_the_stored_version_is_a_reported_no_op(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #660: an equal enriched version withdraws nothing, is not refused, and is reported."""
+    set_flag(monkeypatch, WITHDRAWAL_FLAG, True)
+    await world.sync(*base_rows())
+    await world.sync(enriched(LIGHT, 3, region=REQUEST_REGION))
+    before = await world.graph()
+    result = await world.sync(withdrawal(LIGHT, 3, "region"))
+    assert (result["synced_count"], result["stale_count"]) == (1, 0), result
+    assert result["withdrawals"] == {"withdrawn": [], "not_applicable_observed": []}, result
+    assert [(r["id"], r["outcome"], r["reason"], r["field"]) for r in result["rows"]] == [
+        (LIGHT, "no_op", "withdrawal_not_newer", "region")
+    ], result
+    stored = await world.station(LIGHT)
+    assert (stored["region"], stored["region_provenance"]) == (REQUEST_REGION, ENRICHED), stored
+    assert await world.graph() == before
