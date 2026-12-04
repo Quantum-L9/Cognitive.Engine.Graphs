@@ -68,18 +68,22 @@ repos:
         stages: [pre-commit]
 
   # Security: Block banned imports in engine/
+  # CEG-PRECOMMIT-CI: the hook takes its file names from pre-commit (staged
+  # files on commit, the --from-ref/--to-ref range in CI) instead of reading
+  # `git diff --cached`, which is empty on a CI checkout. The `--` is bash's
+  # $0, so every file name pre-commit appends lands in "$@".
   - repo: local
     hooks:
       - id: block-fastapi-in-engine
         name: Block FastAPI imports in engine/
         entry: >
-          bash -c 'if git diff --cached --name-only | grep "^engine/.*\.py$" |
-          xargs grep -l "from fastapi import\|import fastapi" |
+          bash -c 'if grep -l "from fastapi import\|import fastapi" "$@" |
           grep -v "engine/handlers.py"; then
           echo "ERROR: FastAPI imports found in engine/ (only handlers.py allowed)";
-          exit 1; fi'
+          exit 1; fi' --
         language: system
-        pass_filenames: false
+        files: ^engine/.*\.py$
+        pass_filenames: true
 
   # Security: Check for Cypher injection patterns
   - repo: local
@@ -87,16 +91,16 @@ repos:
       - id: check-cypher-interpolation
         name: Check Cypher label interpolation
         entry: >
-          bash -c 'files=$(git diff --cached --name-only | grep "\.py$");
-          [ -z "$files" ] && exit 0;
+          bash -c '[ "$#" -eq 0 ] && exit 0;
           if command -v rg >/dev/null 2>&1; then
-          matches=$(echo "$files" | xargs rg -l "f\".*MATCH.*\\(.*:\\{" 2>/dev/null);
+          matches=$(rg -l "f\".*MATCH.*\\(.*:\\{" "$@" 2>/dev/null);
           [ -z "$matches" ] && exit 0;
           echo "$matches" | xargs grep -L "sanitize_label" 2>/dev/null | grep -v "test" | grep -q . &&
           { echo "ERROR: Cypher label interpolation without sanitize_label()"; exit 1; };
-          fi; exit 0'
+          fi; exit 0' --
         language: system
-        pass_filenames: false
+        files: \.py$
+        pass_filenames: true
       - id: cypher-lint
         name: make cypher-lint (C-009)
         entry: python tools/cypher_lint.py
@@ -193,16 +197,16 @@ repos:
           bash -c '
           VIOLATIONS=0;
           for pattern in "\\bprint\\(" "\\bOptional\\[" "\\bList\\[" "\\bDict\\["; do
-            if git diff --cached --name-only | grep "\.py$" | grep -E "^(engine|tests)/" |
-               xargs grep -l -P "$pattern" 2>/dev/null | grep -v __pycache__ | grep -q .; then
+            if grep -l -P "$pattern" "$@" 2>/dev/null | grep -v __pycache__ | grep -q .; then
               echo "❌ Found forbidden term: $pattern";
               VIOLATIONS=$((VIOLATIONS+1));
             fi;
           done;
           [ $VIOLATIONS -eq 0 ] || { echo "Use: transportPacket, list[T], T | None"; exit 1; };
-          exit 0'
+          exit 0' --
         language: system
-        pass_filenames: false
+        files: ^(engine|tests)/.*\.py$
+        pass_filenames: true
 
   # YAML validation
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -225,5 +229,10 @@ repos:
         exclude: \.(diff|patch)$
       - id: trailing-whitespace
         exclude: \.(diff|patch)$
+      # CEG-PRECOMMIT-CI: --enforce-all checks every file name the hook is
+      # given. Without it the hook keeps only `git diff --staged
+      # --diff-filter=A`, which is empty in CI, and this hook has no other CI
+      # owner (docs/ci/CI-DEDUP-CEG.md, Finding). No tracked file is over the
+      # limit, so the push run (--all-files) is unaffected.
       - id: check-added-large-files
-        args: [--maxkb=1000]
+        args: [--maxkb=1000, --enforce-all]

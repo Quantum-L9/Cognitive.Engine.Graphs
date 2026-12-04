@@ -118,6 +118,8 @@ check.
 
 ### Hooks that read only the staging area
 
+This table and the next record the state in job 143057618794, with the line numbers of that head. The state now, after CEG-PRECOMMIT-CI (#645), is in "Fixed state" below.
+
 | Hook | `.pre-commit-config.yaml` | What it reads | Result in job 143057618794 | Checks anything in CI? |
 |---|---|---|---|---|
 | `block-fastapi-in-engine` | `.pre-commit-config.yaml:73-82` (read at `:76`) | `git diff --cached --name-only`, `pass_filenames: false` | log line 884 "Block FastAPI imports in engine/ … Passed" | **No** |
@@ -159,7 +161,23 @@ The other two have none:
   and Core `make check`), so the risk is covered, though not by this hook.
 - **`check-added-large-files`.** It has no CI owner at all.
 
-### Proposed follow-up lane (not built here): CEG-PRECOMMIT-CI
+### Fixed state (CEG-PRECOMMIT-CI, #645)
+
+The lane below was built in #645 (spec: `docs/campaigns/last-mile-11-30-26/lanes/ceg-precommit-ci.md`).
+
+On a pull request, ci.yml's `Pre-commit Hooks` step now runs pre-commit with `--from-ref <base.sha> --to-ref <head.sha>` (`.github/workflows/ci.yml:278`), so every hook gets the pull request's changed files as its file names. Push and `workflow_dispatch` keep `--all-files`. The step before it requires ripgrep (`.github/workflows/ci.yml:258`).
+
+| Hook | `.pre-commit-config.yaml` now | What it reads now | Checks anything in CI? |
+|---|---|---|---|
+| `block-fastapi-in-engine` | `.pre-commit-config.yaml:77-86` (reads `"$@"` at `:80`) | the file names pre-commit passes (`pass_filenames: true`, `files: ^engine/.*\.py$`); same rule | **Yes**: the PR's changed `engine/*.py` files |
+| `check-cypher-interpolation` | `.pre-commit-config.yaml:91-103` (reads `"$@"` at `:95`) | the file names pre-commit passes (`pass_filenames: true`, `files: \.py$`); same rule, and it still exits 0 without `rg`, which the job now installs | **Yes**: the PR's changed `.py` files |
+| `terminology-guard` | `.pre-commit-config.yaml:194-209` (reads `"$@"` at `:198`) | the file names pre-commit passes (`pass_filenames: true`, `files: ^(engine\|tests)/.*\.py$`); same four terms | **Yes**: the PR's changed `engine/` and `tests/` Python files |
+| `check-added-large-files` | `.pre-commit-config.yaml:237-238` (`args: [--maxkb=1000, --enforce-all]`) | every file name it is given (`--enforce-all`), no longer only `git diff --staged --diff-filter=A` | **Yes**: the PR's changed files over 1000 KB |
+| `gitleaks` | `.pre-commit-config.yaml:38-39` | `gitleaks protect --staged`, unchanged | Not run (`SKIP`), as before. The `security` job's gitleaks scans the commit range. |
+
+`tests/unit/test_precommit_ci_change_range.py` forbids `--cached` and `--staged` in every hook but `gitleaks`. It also runs each of the three hooks on a planted violation and on a clean file.
+
+### Follow-up lane CEG-PRECOMMIT-CI (built in #645; proposal as written)
 
 Make the CI pre-commit job check what it reports:
 1. **Run against the PR's changed files.** On pull requests, run
