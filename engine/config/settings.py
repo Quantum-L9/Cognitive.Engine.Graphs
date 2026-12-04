@@ -1328,13 +1328,6 @@ class Settings(BaseSettings):
     # (D33, D38); set it the same on every delivering process. Off: today's
     # statements byte for byte. FEATURE_GATES §13.
     graph_inference_delivery_ordering_enabled: bool = True
-    # M2-L6 (M2-P05): count, per tenant and in process, each obligation decision
-    # and each delivery disposition of the graph-read trigger, and report them
-    # under `graph_inference_stages` in the `health` action. Bounded (fixed keys;
-    # allowlisted tenants or MAX_STAGE_COUNTER_TENANTS). Off: nothing is counted
-    # and the health response is byte-identical. FEATURE_GATES "Graph inference
-    # stage counters".
-    graph_inference_stage_counters_enabled: bool = False
     # M2-L3 (M2-P02 F9, joint retraction contract v1 Half A, D3 = JOINT): a
     # finding CEG had `accepted` that loses all support (premise superseded, or
     # the rule no longer fires) is retracted once: one `op: retract` element
@@ -1348,6 +1341,13 @@ class Settings(BaseSettings):
     # two-writer contract (precedence and the writer-scoped line contract);
     # start-up refuses otherwise. Off: `withdrawn_fields` is an undeclared key.
     sync_enriched_withdrawal_enabled: bool = False
+    # M2-L6 (M2-P05): count, per tenant and in process, each obligation decision
+    # and each delivery disposition of the graph-read trigger, and report them
+    # under `graph_inference_stages` in the `health` action. Bounded (fixed keys;
+    # allowlisted tenants or MAX_STAGE_COUNTER_TENANTS). Off: nothing is counted
+    # and the health response is byte-identical. FEATURE_GATES "Graph inference
+    # stage counters".
+    graph_inference_stage_counters_enabled: bool = False
 
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> "Settings":
