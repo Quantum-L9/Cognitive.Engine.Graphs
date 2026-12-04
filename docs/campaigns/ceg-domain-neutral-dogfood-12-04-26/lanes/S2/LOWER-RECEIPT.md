@@ -60,5 +60,10 @@ uv run pytest tests/integration/test_l9_org_s2_snapshot.py               # 1 pas
   - **CEG → Enrichment.Inference.Engine.** The ENRICH feedback loops are EIE's, and Gate owns `enrich` for EIE: `docs/contracts/FEEDBACK_LOOPS.md:26`, `docs/contracts/HANDLER_PAYLOADS.md:404`.
   - **CEG → Quantum-L9/Gate_SDK** (`constellation-node-sdk`, TransportPacket): `pyproject.toml:84`, `AGENTS.md:126`. This one is outside the campaign set, so it is a citation only, never a node.
   - **Topology and Meta:** no CEG file outside the campaign folder declares either one as a dependency.
+- **L5: whether DQ-3 is decided is contested across the records, and W1 depends on it (audit B3).**
+  - **The lowered reading, `decided: false`:** CENSUS §A gives M2-L9 / DQ-3 as open. M2B-CLOSE:41 and VERIFY PREREG F8 agree. This is the reading the CTO confirmed.
+  - **The conflicting record:** PR #666, `docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/lanes/M2-L9/SPEC.md:13-15` at head `5e28697`, says withdrawal contract v1 (the DQ-3 wire form) "is admitted on both sides": the CEG CTO accepted it, and "the EIE operator ruled EIE D19 = A on 2026-12-04 at about 23:00 EST".
+  - **Why the lowered reading stands:** PR #666 is open and unmerged, and no `D19` record exists in EIE at the S2c-pinned `856901f`.
+  - **Effect:** If D19 = A is committed, DQ-3's node fact changes. That is exactly the W1 change, and it needs a new snapshot. S3 and the verifier must treat DQ-3's state as contested until then.
 
 Option A semantics apply: this snapshot claims no currentness, completeness or retirement. Curated facts are not compiled facts and are marked as curated.
