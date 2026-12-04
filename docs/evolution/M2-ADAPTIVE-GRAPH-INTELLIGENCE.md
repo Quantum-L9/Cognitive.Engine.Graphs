@@ -74,3 +74,7 @@ Withdrawal semantics, the required idle-recovery guarantee, actual consumer diag
 ## Next useful proof
 
 Trace one changed—and then withdrawn—piece of evidence through the actual EIE–Gate–CEG path. Hold unrelated inputs fixed, verify both expected evaluation changes, and distinguish every processing stage. This bounded proof informs M2 completion and whichever M4 workflows actually depend on it.
+
+## Outcome
+
+Campaign CEG-M2-ADAPTIVE-GRAPH-INTELLIGENCE closed on 2026-12-04 by operator decision D6 = C. Seven PRs merged, #654 (`a56d5428`) through #660 (`baf8c426`). Every new capability sits behind a default-off flag, and nothing is activated in production. No exit-evidence row above is claimed satisfied. The conflict carrier (M2-L5B), Louvain tenant isolation and the `communitymatch` delta (M2-L8), and relationship-evidence withdrawal (M2-L9) remain open, each with an owner and a next step. The close-out record, with what merged, what is claimed, what is not, and every open item: [CLOSE.md](../campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/CLOSE.md).
