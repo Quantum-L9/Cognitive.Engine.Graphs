@@ -78,11 +78,12 @@ R1 and R2 are delivered as failing tests in [`tests/unit/test_s2c_compile_receip
 | `engine/` and `chassis/` diff | Empty |
 | C3 modelled with no reach and no cost evidence | Consistent with PREREG B5 and W4; not a finding |
 
-## Verdict at `b030007` (and `83b3ad0`): FAIL (2 findings)
+## Verdict at `b030007` (and `83b3ad0`): FAIL (3 findings; B3 added on CTO request)
 
 | # | Finding | Failing test |
 |---|---|---|
 | B1 | 12 of the 39 lowered compiled edges have only a test file as evidence. They are 3 CEG `tests/unit/test_chassis_auth_middleware.py` routes, 2 EIE test routes, and Topology's `tests/fixtures/semantic_assertion_repository` (3 routes, 2 `IMPLEMENTS`, 2 `GOVERNED_BY`). They become l9-org `PROVIDES` capabilities, **both** `Contract` nodes and **both** `DECLARES` edges. S2c F4 (on main) already records that test-file `EXPOSES` edges are not served surface. LOWER-RECEIPT does not mention it. | `test_b1_no_lowered_compiled_fact_rests_only_on_a_test_file` |
 | B2 | Topology `GOVERNED_BY` (an artifact governed by a contract) is lowered as `DECLARES` (a repository declares a contract). That relabels a relation to fit the ontology. The pack's `GOVERNED_BY` is Capability→Contract. | `test_b2_topology_governed_by_is_not_relabelled_as_declares` |
+| B3 | The campaign records disagree on whether DQ-3 is decided, and W1 depends on it. `curated.yaml` has `decided: false`, citing CENSUS §A (open); M2B-CLOSE:41 and VERIFY PREREG F8 agree. PR #666's M2-L9 SPEC:14-15 says withdrawal contract v1 (the DQ-3 wire form, CLOSE.md:94) "is admitted on both sides": the CEG CTO, plus EIE D19 = A "on 2026-12-04 at about 23:00 EST". No `D19` record exists on EIE main at the S2c-pinned `856901f`. The auditor does not pick a side. LOWER-RECEIPT records one reading and does not name the conflicting record. | `test_b3_lower_receipt_names_the_conflicting_dq3_record` |
 
 Observation (not a finding): DN-D1 is recorded with Topology and CEG as owners. DECISION-WORLD-MODEL-OWNERSHIP §6 also names the Memory owner, which is not a repository in this snapshot (Option A: no completeness claim).
