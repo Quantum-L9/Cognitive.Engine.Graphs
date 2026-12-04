@@ -160,13 +160,15 @@ def test_runtime_loader_serves_the_pack_from_the_design_pack_root() -> None:
 
 
 def test_publication_stage_is_refused_for_the_proposed_pack() -> None:
+    data = SPEC_PATH.read_bytes()
     with pytest.raises(DomainSpecError, match="reviewed or production"):
-        validate_native_bytes(SPEC_PATH.read_bytes(), DOMAIN_ID, complete=True, require_reviewed=True)
+        validate_native_bytes(data, DOMAIN_ID, complete=True, require_reviewed=True)
 
 
 def test_pack_identity_must_equal_the_tenant_lookup_key() -> None:
+    data = SPEC_PATH.read_bytes()
     with pytest.raises(DomainSpecError, match="directory name is the lookup key"):
-        validate_native_bytes(SPEC_PATH.read_bytes(), "l9-org-b", complete=True)
+        validate_native_bytes(data, "l9-org-b", complete=True)
 
 
 def test_every_relationship_endpoint_resolves_to_one_declared_directed_sync_edge() -> None:
