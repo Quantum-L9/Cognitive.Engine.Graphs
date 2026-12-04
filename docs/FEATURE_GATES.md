@@ -3701,3 +3701,25 @@ flag adds no OpenTelemetry dependency, tracer or exporter and leaves the
 TransportPacket wire shape unchanged.
 
 Tests: `tests/unit/test_trace_root_continuity.py`.
+
+## Relationship-evidence withdrawal (M2-L9, contract v1, CEG side)
+
+| Flag (env var) | Default | Origin | Behaviour when on | Behaviour when off |
+|---|---|---|---|---|
+| `relationship_withdrawal_enabled` (`RELATIONSHIP_WITHDRAWAL_ENABLED`) | `false` | CEG-M2B-EVIDENCE-INTEGRITY M2-L9; contract v1 admitted by the CEG CTO and by EIE D19 = A | A relationship sync row may carry `evidence_version` (int ≥ 0) and `op` (`assert` \| `withdraw`). A withdrawal row is `{relationship_type, evidence_ref, from_id, to_id, evidence_version, op: "withdraw", reason}`; `reason` is `facility_deactivated`, `partner_merged`, `partner_archived`, `facility_flag_changed` or `source_invalidated`. A row whose new keys are malformed is refused alone (`withdrawal_row_invalid`). A strictly newer withdrawal sets `_withdrawn`, `_withdrawn_version`, `_withdrawn_reason`, `_withdrawn_at` and `evidence_version` on that one `(_tenant, type, evidence_ref)` edge; nothing is deleted. A strictly newer re-assertion of the same evidence clears them (`reinstated`). The verified writer node is stamped as `_asserted_by` when an edge is created; where one is recorded, only that writer may change the edge (`withdrawal_not_owner`). Every row gets one outcome in `relationship_rows` (`ceg.relationship_withdrawal_ack.v1`). `GraphEvidenceBinding` reads `_withdrawn` and `graph_evidence_priority_v1` never qualifies a withdrawn observation | The new keys are unknown keys and refuse the batch as today; nothing is stamped, the ack is today's, and scoring does not read `_withdrawn` |
+
+Outcomes: `created`, `replayed`, `version_advanced`, `reinstated`,
+`assertion_not_newer`, `withdrawn`, `withdrawal_not_newer`,
+`withdrawal_evidence_not_found`, `withdrawal_not_owner`, `stale_evidence_version`,
+`withdrawal_row_invalid`. An assertion whose evidence differs from the stored edge
+beyond its version still refuses the whole batch. An edge recorded without a
+version orders before every version. `expires_at` is unchanged: expiry is not
+withdrawal.
+
+Not covered: match-path readers that traverse spec-declared edge types without
+reading the evidence schema (gates, traversal steps, `preference_attention`,
+causal serializer and attribution, resolve degree); see the lane's
+`EVIDENCE.md`. The GDS projection filter is M2-L9 step 4.
+
+Tests: `tests/unit/test_m2_relationship_withdrawal_contract.py`,
+`tests/integration/m2_relationship_withdrawal/test_withdrawal_real_graph.py`.
