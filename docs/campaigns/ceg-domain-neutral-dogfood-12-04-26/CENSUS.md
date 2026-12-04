@@ -56,8 +56,9 @@ documents are not edited.
 
 Lanes #664 and #665 call themselves campaign "CEG-M2B-EVIDENCE-INTEGRITY"
 (M2-L8/SPEC.md:11; FEATURE_GATES.md:221, :3351). That campaign has no START_HERE or CLOSE of
-its own, so it was never formally set up (*inferred*). The operator should either record a
-close for it or fold it into this successor.
+its own, so it was never formally set up (*inferred*). **Resolved by operator decision D3
+(2026-12-04):** both lanes are folded into this campaign as closed lanes; the close record is
+[M2B-CLOSE.md](M2B-CLOSE.md). The closed M2 folder is not edited.
 
 **Sealed pack:** `pack/ceg-revops-cto-pack-v2.zip`. `sha256sum -c` from the pack directory
 returned `OK`. It holds 17 entries, including the internal `MANIFEST.sha256` (14 files). It is

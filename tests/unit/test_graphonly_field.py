@@ -31,6 +31,9 @@ pytestmark = pytest.mark.unit
 # sha256 of the gate and scoring Cypher every loadable design pack compiles to on
 # main (0fcbad8e), for each declared match direction, with default settings.
 MAIN_GATE_SCORING_SHA256 = "f7ed9e0878706b5d41b322a8e1537c617ed32d15d32ea52a3a71ee891cf99084"
+# The served design packs the digest above was taken over. A pack added later (l9-org, CEG-DOMAIN-NEUTRAL-DOGFOOD
+# S1) is covered by test_setting_graphonly_changes_no_gate_or_scoring_cypher, not by this main-identity pin.
+MAIN_DIGEST_PACKS = ("freight-matching", "mortgage-brokerage", "plasticos")
 
 
 def test_graphonly_parses_and_defaults_false() -> None:
@@ -98,8 +101,8 @@ def _design_packs() -> list[Any]:
 
 def test_without_the_key_gate_and_scoring_cypher_is_byte_identical_to_main() -> None:
     digest = hashlib.sha256()
-    packs = _design_packs()
-    assert packs
+    packs = [spec for spec in _design_packs() if spec.domain.id in MAIN_DIGEST_PACKS]
+    assert [spec.domain.id for spec in packs] == list(MAIN_DIGEST_PACKS)
     for spec in packs:
         digest.update(f"{spec.domain.id}\n{_compiled(spec)}".encode())
     assert digest.hexdigest() == MAIN_GATE_SCORING_SHA256
