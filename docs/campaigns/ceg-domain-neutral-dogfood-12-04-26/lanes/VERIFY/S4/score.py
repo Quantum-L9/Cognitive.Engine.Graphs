@@ -8,6 +8,7 @@ tags: [campaign, ceg-domain-neutral-dogfood, verify, s4, evidence]
 owner: engine-team
 status: active
 --- /L9_META ---
+
 Verifier scoring per QUESTIONS.md §3 (precision/recall/F1 per question, macro mean)."""
 
 import json

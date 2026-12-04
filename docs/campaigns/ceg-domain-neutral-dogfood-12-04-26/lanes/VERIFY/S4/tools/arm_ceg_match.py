@@ -8,6 +8,7 @@ tags: [campaign, ceg-domain-neutral-dogfood, verify, s4, evidence]
 owner: engine-team
 status: active
 --- /L9_META ---
+
 Arm iii tool: CEG `match` over the frozen S2 snapshot (tenant l9-org), AG-04R flags on.
 Usage: arm-ceg-match <executable_now|strategic_unblock> ['{"objective_id": "OBJ-1"}'] [top_n]"""
 
