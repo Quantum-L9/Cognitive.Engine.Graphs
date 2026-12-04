@@ -39,7 +39,8 @@
 #
 # Reach. "How much downstream capability does this intervention unlock" is
 # candidate-anchored bounded traversal: the capabilities an intervention
-# delivers or unblocks, plus every capability that depends on them within
+# delivers or unblocks (by resolving an open finding; a closed finding blocks
+# nothing), plus every capability that depends on them within
 # three DEPENDS_ON hops (five hops in all, under max_hop_hard_cap 10). Reach is
 # a count of distinct capabilities, so it is a scoring expression over a bounded
 # pattern comprehension rather than a traversal step: a MATCH step yields one
@@ -113,7 +114,9 @@ ontology:
       managedby: sync
       properties:
         - {name: finding_id, type: string, required: true, nullable: false}
-        - {name: finding_state, type: enum, values: [open, closed]}
+        # A finding is open (it still blocks) or closed; never unknown, so reach
+        # cannot count a closed blocker or silently drop an unrecorded one.
+        - {name: finding_state, type: enum, values: [open, closed], required: true, nullable: false}
         - {name: source_class, type: enum, values: [compiled, curated]}
         - {name: record_ref, type: string}
     - label: Decision
@@ -184,13 +187,16 @@ scoring:
   dimensions:
     - name: downstream_reach
       description: >-
-        Distinct capabilities the intervention delivers or unblocks, plus the
-        capabilities depending on them within three DEPENDS_ON hops; n / (n + 2).
+        Distinct capabilities the intervention delivers or unblocks by resolving
+        an open finding, plus the capabilities depending on them within three
+        DEPENDS_ON hops; n / (n + 2). A closed finding no longer blocks anything,
+        so resolving it unblocks nothing.
       source: computed
       computation: customcypher
       expression: >-
         1.0 - 1.0 / (1.0 + 0.5 * toFloat(size(reduce(seen = [], cid IN
-        [(candidate)-[:RESOLVES]->(:Finding)-[:BLOCKS]->(:Capability)<-[:DEPENDS_ON*0..3]-(down:Capability) | down.capability_id]
+        [(candidate)-[:RESOLVES]->(blocker:Finding)-[:BLOCKS]->(:Capability)<-[:DEPENDS_ON*0..3]-(down:Capability)
+        WHERE blocker.finding_state = 'open' | down.capability_id]
         + [(candidate)-[:DELIVERS]->(:Capability)<-[:DEPENDS_ON*0..3]-(down:Capability) | down.capability_id]
         | CASE WHEN cid IN seen THEN seen ELSE seen + cid END))))
       weightkey: w_reach

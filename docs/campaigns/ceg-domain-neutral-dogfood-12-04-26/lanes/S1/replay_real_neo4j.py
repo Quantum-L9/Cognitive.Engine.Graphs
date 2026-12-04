@@ -91,7 +91,10 @@ async def _run(uri: str) -> dict[str, Any]:
 
     await sync("objectives", [{"objective_id": "obj-1"}])
     await sync("capabilities", [{"capability_id": f"cap-{x}"} for x in "abcde"])
-    await sync("findings", [{"finding_id": "f-1", "finding_state": "open"}])
+    await sync(
+        "findings",
+        [{"finding_id": "f-1", "finding_state": "open"}, {"finding_id": "f-2", "finding_state": "closed"}],
+    )
     await sync("decisions", [{"decision_id": "dq-3", "decided": False}])
     await sync(
         "interventions",
@@ -117,14 +120,24 @@ async def _run(uri: str) -> dict[str, Any]:
                 "readiness": 0.8,
                 "estimated_effort": 20.0,
             },
+            # C3 resolves only a closed finding: it unblocks nothing (AUDIT A1).
+            {
+                "intervention_id": "C3",
+                "objective_id": "obj-1",
+                "intervention_kind": "change",
+                "readiness": 0.8,
+                "estimated_effort": 20.0,
+            },
         ],
     )
     # cap-d -> cap-c -> cap-b -> cap-a (each depends on the next); cap-e stands alone.
+    # f-1 (open) and f-2 (closed) both block cap-a.
     await sync(
         "depends-on", [_edge("cap-b", "cap-a", "d1"), _edge("cap-c", "cap-b", "d2"), _edge("cap-d", "cap-c", "d3")]
     )
     await sync("blocks", [_edge("f-1", "cap-a", "b1")])
-    await sync("resolves", [_edge("C1", "f-1", "r1")])
+    await sync("blocks", [_edge("f-2", "cap-a", "b2")])
+    await sync("resolves", [_edge("C1", "f-1", "r1"), _edge("C3", "f-2", "r2")])
     await sync("delivers", [_edge("C2", "cap-e", "v1")])
     await sync("requires-decision", [_edge("C1", "dq-3", "q1")])
 

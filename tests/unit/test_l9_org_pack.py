@@ -65,7 +65,7 @@ EXECUTABLE_NOW = "executable_now"
 STRATEGIC_UNBLOCK = "strategic_unblock"
 
 # Recorded in docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S1/EVIDENCE.md.
-FIXTURE_SHA256 = "d1dda2d332c45c01a2697660d233b9b0c05e03169aec7b57050b6097ab112844"
+FIXTURE_SHA256 = "3903bb74514d2efc17e5b5cdd6835ce700aef4ba574287e15bfe79f6d67ef3dd"
 
 REQUIRED_GUARDS = (
     "domain_strict_validation",
@@ -85,7 +85,11 @@ DECISION_GATE = (
 )
 # Reach is anchored at the matched candidate and bounded: two fixed hops into the
 # dependency structure, then at most three DEPENDS_ON hops against the edge direction.
-REACH_VIA_FINDING = "(candidate)-[:RESOLVES]->(:Finding)-[:BLOCKS]->(:Capability)<-[:DEPENDS_ON*0..3]-(down:Capability)"
+REACH_VIA_FINDING = (
+    "(candidate)-[:RESOLVES]->(blocker:Finding)-[:BLOCKS]->(:Capability)<-[:DEPENDS_ON*0..3]-(down:Capability)"
+)
+# Only a live blocker unblocks anything: a closed finding contributes no reach (AUDIT A1).
+OPEN_BLOCKER_ONLY = "WHERE blocker.finding_state = 'open' | down.capability_id"
 REACH_VIA_DELIVERY = "(candidate)-[:DELIVERS]->(:Capability)<-[:DEPENDS_ON*0..3]-(down:Capability)"
 VARIABLE_LENGTH = re.compile(r"\[[^\]]*\*\d*\.\.\d+\]")
 
@@ -251,6 +255,22 @@ async def test_reach_is_candidate_anchored_bounded_multi_hop_dependency_traversa
         deepest = fixed + 3
         assert deepest <= settings.max_hop_hard_cap
         assert all(not hop.endswith("..]") for hop in VARIABLE_LENGTH.findall(pattern))
+
+
+@pytest.mark.asyncio
+async def test_reach_counts_only_capabilities_behind_open_findings() -> None:
+    spec = _spec()
+    compiled = await _compiled_match(spec, STRATEGIC_UNBLOCK, {"objective_id": "obj-1"})
+    cypher = compiled["cypher"]
+    # The filter belongs to the finding route's own comprehension: nothing sits between them.
+    start = cypher.index(REACH_VIA_FINDING) + len(REACH_VIA_FINDING)
+    assert cypher[start : cypher.index(OPEN_BLOCKER_ONLY, start)].strip() == ""
+    # The state is never unknown, so the filter neither counts a closed blocker nor drops an unrecorded one.
+    finding = next(n for n in spec.ontology.nodes if n.label == "Finding")
+    state = next(p for p in finding.properties if p.name == "finding_state")
+    assert state.required
+    assert state.nullable is False
+    assert set(state.values or []) == {"open", "closed"}
 
 
 @pytest.mark.asyncio

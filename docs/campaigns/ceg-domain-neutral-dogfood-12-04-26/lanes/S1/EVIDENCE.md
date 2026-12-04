@@ -31,8 +31,8 @@ The lane observed these source classes:
 
 | Path | What |
 |---|---|
-| `tests/fixtures/design_packs/l9-org/spec.yaml` | The pack, `domain.id: l9-org`, `0.1.0-proposed`. SHA-256 `d1dda2d332c45c01a2697660d233b9b0c05e03169aec7b57050b6097ab112844` |
-| `tests/unit/test_l9_org_pack.py` | 13 unit tests: admission, plus reasoning through the existing `match` compilation |
+| `tests/fixtures/design_packs/l9-org/spec.yaml` | The pack, `domain.id: l9-org`, `0.1.0-proposed`. SHA-256 `3903bb74514d2efc17e5b5cdd6835ce700aef4ba574287e15bfe79f6d67ef3dd` |
+| `tests/unit/test_l9_org_pack.py` | 14 unit tests: admission, plus reasoning through the existing `match` compilation |
 | `lanes/S1/replay_real_neo4j.py` | Replay on a disposable real Neo4j through native `sync` and `match`. Evidence only, not a test. |
 
 **Layout.** The brief first named `tests/fixtures/design_packs/l9_org/`. Two rules refuse that:
@@ -53,7 +53,7 @@ and the pack now lives there.
 | Edge direction | Every gate edge is outbound from the candidate: `ADVANCES`, `REQUIRES_DECISION`. `DEPENDS_ON` runs downstream→upstream. `BLOCKS` runs finding→capability. | Meaning first. Gates stay outbound one-hop (CENSUS GR-4) |
 | `executable_now` decision gate | Exclusion gate: `NOT EXISTS (candidate)-[:REQUIRES_DECISION]->(d) WHERE d.decided = false`. `decided` is `required, nullable: false`. | "Every required decision is decided", expressed with an existing gate type. Because `decided` is non-null, an unrecorded decision is `false`, never a null that would slip past the gate |
 | `strategic_unblock` | The same dimensions and candidates, without the decision gate | Ranks an intervention for strategic reach while it waits on an owner decision |
-| Reach | The `downstream_reach` scoring expression is a bounded pattern comprehension anchored at `candidate`. It runs `RESOLVES→Finding→BLOCKS→Capability`, or `DELIVERS→Capability`, then `<-[:DEPENDS_ON*0..3]-` to dependents. It counts distinct capability ids and returns n/(n+2). Five hops at most, under `max_hop_hard_cap` 10. | A traversal *step* yields one row per path, and `match` keeps a candidate's best row, so a step cannot count reach. The comprehension is still candidate-anchored and bounded. |
+| Reach | The `downstream_reach` scoring expression is a bounded pattern comprehension anchored at `candidate`. It runs `RESOLVES→Finding→BLOCKS→Capability` for an **open** finding only (`finding_state` is required and non-null), or `DELIVERS→Capability`, then `<-[:DEPENDS_ON*0..3]-` to dependents. It counts distinct capability ids and returns n/(n+2). Five hops at most, under `max_hop_hard_cap` 10. | A traversal *step* yields one row per path, and `match` keeps a candidate's best row, so a step cannot count reach. The comprehension is still candidate-anchored and bounded. |
 | Readiness | Null while any required decision is undecided, or when absent or out of range | FIRST-PROOF W1: the readiness dimension "becomes known" when the decision is decided |
 | Effort | `1 - effort/100`. A declared 0 is a known 1.0. Null or out of range is unknown. | W4 known zero vs unknown |
 | C0 | `intervention_kind: no_intervention`. Advances the objective, reaches nothing, needs no decision, effort 0. | A modelled abstention candidate (A14 pattern) |
@@ -66,7 +66,7 @@ and the pack now lives there.
 |---|---|---|
 | Complete native admission | `.venv/bin/python tools/validate_domain.py --complete tests/fixtures/design_packs/l9-org/spec.yaml` | `[PASS] native-admission: Domain 'l9-org' admitted (0.1.0-proposed)` |
 | Strict scoring dry run | `.venv/bin/python tools/validate_domain.py --dry-run tests/fixtures/design_packs/l9-org/spec.yaml` | `NO PACK REFUSED` |
-| Lane tests | `.venv/bin/python -m pytest tests/unit/test_l9_org_pack.py -q` | 13 passed |
+| Lane tests | `.venv/bin/python -m pytest tests/unit/test_l9_org_pack.py -q` | 14 passed |
 | Neighbouring groups | `pytest` over `test_observed_association_schema`, `test_wave1_invariants`, `test_native_strict_compatibility`, `test_declared_node_identity`, `test_domain_neutrality_acceptance`, `action_graph/test_action_proof_admission`, `test_spec_extract_scope` | all passed |
 | Design-pack shape | `pytest tests/unit/test_domain_pack_shape.py` | passed at `tests/fixtures/design_packs/l9-org/` |
 | Served design-pack inventories | `pytest tests/unit/test_graphonly_field.py tests/unit/test_domain_neutrality_acceptance.py` | passed after the two CTO-approved edits below |
@@ -82,19 +82,21 @@ runs on `neo4j:5.18-enterprise` with `match_consumer_knownness_missing_evidence_
 
 Toy graph:
 - `cap-d → cap-c → cap-b → cap-a` (`DEPENDS_ON`);
-- `f-1 BLOCKS cap-a`;
+- `f-1` (open) and `f-2` (closed) both `BLOCKS cap-a`;
 - C1 `RESOLVES f-1` and `REQUIRES_DECISION dq-3` (`decided: false`);
 - C2 `DELIVERS cap-e`;
+- C3 `RESOLVES f-2`, the closed finding;
 - C0 is no intervention.
 
 | Direction | Observed order (score; readiness known?) |
 |---|---|
-| `strategic_unblock` | C2 0.5667 (yes), C0 0.5 (yes), C1 0.4833 (**no**: reach 0.667 known, readiness unknown behind dq-3) |
-| `executable_now` | C2 0.5667, C0 0.5. C1 is **excluded**: its diagnostic row has no score. |
-| `executable_now` after `dq-3.decided = true` | C1 0.6333 (readiness now known), C2 0.5667, C0 0.5 |
+| `strategic_unblock` | C2 0.5667 (yes), C0 0.5 (yes), C1 0.4833 (**no**: reach 0.667 known, readiness unknown behind dq-3), C3 0.4 (yes; reach **0**) |
+| `executable_now` | C2 0.5667, C0 0.5, C3 0.4. C1 is **excluded**: its diagnostic row has no score. |
+| `executable_now` after `dq-3.decided = true` | C1 0.6333 (readiness now known), C2 0.5667, C0 0.5, C3 0.4 |
 
 C1's reach of 4 is cap-a plus three dependents through three `DEPENDS_ON` hops. C2's reach of 1 is
-cap-e. The decision flip shows the W1 consequence shape: C1 passes the gate, and its readiness
+cap-e. C3's reach is 0: it resolves only the closed `f-2`, and a closed finding blocks nothing
+(AUDIT A1). The decision flip shows the W1 consequence shape: C1 passes the gate, and its readiness
 becomes known. These rows are a mechanism demonstration on synthetic facts. They are **not** a
 graph-derived evaluation of C0–C3 and not S3 evidence.
 
@@ -136,12 +138,20 @@ the other two, and CI "Analyze (central Core)" on `0d19822` failed on exactly th
 
 The pack was not made dormant: it is proposed, not retired.
 
+## AUDIT findings on `657a64b` and their fixes (CTO directive 2026-12-04)
+
+| Finding | Fix |
+|---|---|
+| **A1.** `downstream_reach` counted capabilities behind **closed** findings. | Pack only. The finding route of the reach comprehension now filters `WHERE blocker.finding_state = 'open'`. `finding_state` is `required, nullable: false`, so a closed blocker is never counted and an unrecorded one is never silently dropped. Lane test `test_reach_counts_only_capabilities_behind_open_findings`. On the real-Neo4j replay, C3 (resolves only a closed finding) has reach 0. Engine diff stays zero. |
+| **A2.** The branch rewrote the FIRST-PROOF §7 claim rule so that incremental leverage alone counted as demonstrated leverage. | `FIRST-PROOF.md` is restored to main's bytes, which the verifier's pre-registration (#668) froze. SUCCESSOR S4 cites arm iv and the replacement and incremental comparisons from `lanes/VERIFY/QUESTIONS.md`, reported alongside the §7 claim-rule verdict and not changing it. DEPENDENCY-ORDER Track C and DECISION §5.3 gate on that verdict. |
+
+The brief's "FIRST-PROOF §7 gains the replacement vs incremental arms" amendment is therefore
+carried by the verifier's `lanes/VERIFY/QUESTIONS.md` §1 (arms) and §4 (comparisons and verdicts), not by an edit to FIRST-PROOF.
+
 ## Not done in this lane (by scope)
 
-- **FIRST-PROOF §4 pre-registration.** It is signed by the independent verifier (decision D2),
-  who is briefed separately. This lane does not author it and does not touch `lanes/VERIFY/`.
-  The S1 exit criterion "pre-registration committed and signed" therefore remains open until
-  the verifier commits it.
+- **FIRST-PROOF §4 pre-registration.** It is the independent verifier's (decision D2), landed on
+  main in #668 (`lanes/VERIFY/`). This lane does not author it and does not touch `lanes/VERIFY/`.
 - **Out of scope:** S2 lowering, S3 evaluation, any flag default, any production publication,
   any other repository.
 - **Observed and not edited (outside the brief's amendment list):**
