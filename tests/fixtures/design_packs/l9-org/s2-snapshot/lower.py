@@ -51,11 +51,21 @@ EDGE_TYPES = {  # entity_type -> relationship type, sync order
     "resolves": "RESOLVES",
     "requires-decision": "REQUIRES_DECISION",
 }
-COMPILED_EDGE = {  # Topology edge type -> (target id prefix, node type, edge type)
+# Topology edge type -> (target id prefix, node type, edge type). Only relations the pack holds with
+# the same meaning: Topology GOVERNED_BY (artifact governed by a contract) is not DECLARES (audit B2).
+COMPILED_EDGE = {
     "EXPOSES": ("capability:", "capabilities", "provides"),
     "IMPLEMENTS": ("capability:", "capabilities", "provides"),
-    "GOVERNED_BY": ("contract-reference:", "contracts", "declares"),
 }
+TEST_SEGMENTS = frozenset({"test", "tests"})
+
+
+def is_test_path(path: str) -> bool:
+    """A test file or fixture: evidence about the subject's tests, not the subject (S2c F4, audit B1)."""
+    parts = path.split("/")
+    return bool(TEST_SEGMENTS & set(parts[:-1])) or parts[-1].startswith("test_")
+
+
 EDGE_INTERNAL = ("_tenant", "_subject_ref", "_object_ref", "_evidence_schema")
 
 
@@ -103,12 +113,17 @@ def lower(extract: Path = EXTRACT, curated_path: Path = HERE / "curated.yaml") -
             key = f"{kind}->{target.split(':', 1)[0]}"
             skipped[key] = skipped.get(key, 0) + 1
             continue
+        sources = [s for s in rec["evidence_sources"] if not is_test_path(s["source_path"])]
+        if not sources:
+            key = f"{kind}->{target.split(':', 1)[0]} (test-only evidence)"
+            skipped[key] = skipped.get(key, 0) + 1
+            continue
         rid = _repo(rec["source_repository_id"])
         id_prop = NODE_TYPES[node_type][1]
         nodes[node_type].setdefault(
             target, {id_prop: target, "source_class": "compiled", "record_ref": f"s2c:edge-records#{rec['edge_id']}"}
         )
-        src = rec["evidence_sources"][0]
+        src = sources[0]
         source = f"s2c:{packet}:{src['source_path']}:{src.get('line_number')}"
         conf = LEVEL_CONFIDENCE[rec["confidence"]["level"]]
         edges[edge_kind][rec["edge_id"]] = _edge_row(

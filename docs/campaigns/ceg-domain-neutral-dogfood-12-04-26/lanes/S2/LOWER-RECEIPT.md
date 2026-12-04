@@ -16,11 +16,11 @@ Lane S2 of [SUCCESSOR-CAMPAIGN.md](../../SUCCESSOR-CAMPAIGN.md) §S2, covering t
 
 | | |
 |---|---|
-| Content read-back | **Equal to the manifest by content.** Nodes: label, id and the digest of every stored property. Edges: type, both endpoint ids, `evidence_ref` and the digest of every stored property. 65 nodes and 68 edges. The read-back covers the whole tenant database, not only the rows written. |
-| Manifest content digest | `sha256:d6945884de5e49ca2819bc7bb7733b0750c90ebbe95ae950e6f1cf7d5acb2470` (canonical JSON of `content` in [`manifest.jsonl`](../../../../../tests/fixtures/design_packs/l9-org/s2-snapshot/manifest.jsonl)) |
-| Replay | A second sync of every batch: `created_count` 0, `replayed_count` 64 (one per edge row), and an identical read-back with no duplicate node or edge. |
-| Determinism | `lower.py` run twice gives byte-identical batches. The committed `batches.jsonl` (`sha256:56a0c53a…e243`) and `manifest.jsonl` (`sha256:0fdb0d5b…e96`) equal its output, which the unit test checks. |
-| Counts (secondary) | Repository 5, Capability 46, Contract 2, Finding 5, Decision 2, Intervention 4, Objective 1. PROVIDES 46, DECLARES 2, CONCERNS 6, OWNED_BY 4, ADVANCES 4, BLOCKS 2, RESOLVES 2, REQUIRES_DECISION 2. |
+| Content read-back | **Equal to the manifest by content.** Nodes: label, id and the digest of every stored property. Edges: type, both endpoint ids, `evidence_ref` and the digest of every stored property. 53 nodes and 56 edges. The read-back covers the whole tenant database, not only the rows written. |
+| Manifest content digest | `sha256:8011275b52878748bc72934bb7287a09c760c564270630dee29bdf5e60211e52` (canonical JSON of `content` in [`manifest.jsonl`](../../../../../tests/fixtures/design_packs/l9-org/s2-snapshot/manifest.jsonl)) |
+| Replay | A second sync of every batch: `created_count` 0, `replayed_count` 52 (one per edge row), and an identical read-back with no duplicate node or edge. |
+| Determinism | `lower.py` run twice gives byte-identical batches. The committed `batches.jsonl` (`sha256:7a0af2e9…882e`) and `manifest.jsonl` (`sha256:9a191925…aeca`) equal its output, which the unit test checks. |
+| Counts (secondary) | Repository 5, Capability 36, Finding 5, Decision 2, Intervention 4, Objective 1. PROVIDES 36, CONCERNS 6, OWNED_BY 4, ADVANCES 4, BLOCKS 2, RESOLVES 2, REQUIRES_DECISION 2. |
 
 ## Inputs
 
@@ -33,13 +33,12 @@ Lane S2 of [SUCCESSOR-CAMPAIGN.md](../../SUCCESSOR-CAMPAIGN.md) §S2, covering t
 | Source | Lowered to |
 |---|---|
 | Repository record | `Repository {repository_id: <owner/name>, revision: git:<sha>, source_class: compiled, record_ref: s2c:repository-records#<record_sha256>}` |
-| `EXPOSES` / `IMPLEMENTS` to `capability:*` | `Capability` node, plus `PROVIDES` from the owning repository |
-| `GOVERNED_BY` to `contract-reference:*` | `Contract` node, plus `DECLARES` from the owning repository |
+| `EXPOSES` / `IMPLEMENTS` to `capability:*`, with at least one non-test evidence source | `Capability` node, plus `PROVIDES` from the owning repository (27 edges) |
 | Compiled edge row | `evidence_ref` is the Topology `edge_id`. `source_ref` is `s2c:<packet semantic_hash>:<path>:<line>`. `assertion_status` is `observed`. `source_revision` is the repository revision. `confidence` comes from the Topology level: high 0.9, medium 0.6, low 0.3. |
 | Curated row | Node: `source_class: curated`, `record_ref` set to the record path. Edge: `evidence_ref` is `curated:<TYPE>:<from>-><to>`, `source_ref` is `curated:<record>`, `assertion_status` is `reported`, `confidence` is 1.0. Values that no record states are omitted, so they score as missing evidence. |
-| Not lowered (no label in the pack) | Package `DEPENDS_ON` 59; work-reference `SUPERSEDES` 11, `REFERENCES` 8, `BLOCKED_BY` 4, `DEPENDS_ON` 2. Recorded in the manifest's `not_lowered`. |
+| Not lowered | **No label in the pack:** package `DEPENDS_ON` 59; work-reference `SUPERSEDES` 11, `REFERENCES` 8, `BLOCKED_BY` 4, `DEPENDS_ON` 2. **Evidence only in test files (S2c F4, audit B1):** `EXPOSES` 8, `IMPLEMENTS` 2. A path counts as a test path when a directory segment is `test` or `tests`, or the file name starts with `test_`. **No equal-meaning relation (audit B2):** Topology `GOVERNED_BY` 2, where an artifact is governed by a contract; it is not the pack's `DECLARES`. All are recorded in the manifest's `not_lowered`. |
 
-No repository→repository edge is lowered, because none exists in the compiled evidence (S2c F1). The sync order is: nodes, then edges, in the fixed order of `lower.NODE_TYPES` and `lower.EDGE_TYPES`. Each batch holds at most 500 rows; the largest has 46.
+No repository→repository edge is lowered, because none exists in the compiled evidence (S2c F1). The sync order is: nodes, then edges, in the fixed order of `lower.NODE_TYPES` and `lower.EDGE_TYPES`. Each batch holds at most 500 rows; the largest has 36.
 
 ## Materialize
 
@@ -55,7 +54,7 @@ uv run pytest tests/integration/test_l9_org_s2_snapshot.py               # 1 pas
 
 - **L1: `admin init_schema` cannot initialize this pack.** Its best-effort heuristic (`engine/handlers.py:3931-3945`: required and the name contains `id`) creates UNIQUE on `Decision.decided` and on `Intervention.objective_id`. Sync then fails with `ConstraintValidationFailed` for the two undecided decisions; this was reproduced. The D8 boot path (declared `idproperty` only, default on) is correct, so S2 uses it. This is a generic-repair candidate, reported to the CTO, with no engine change here.
 - **L2: `ADVANCES` taxonomy edges carry no properties.** The interventions endpoint's `taxonomyedges` writes `ADVANCES` with no `evidence_ref`, `source_ref` or `_tenant`. Its provenance exists only on the Intervention node (`objective_id`, `record_ref`). The manifest models these edges as empty-property edges, and the read-back checks them.
-- **L3:** 84 of the 123 compiled edges have no label in the S1 ontology (see Mapping), so the graph holds only part of the packet's repository facts.
+- **L3:** 96 of the 123 compiled edges are not lowered (see Mapping), so the graph holds only part of the packet's repository facts. The 27 lowered edges are the non-test `EXPOSES` and `IMPLEMENTS` edges, the only compiled relations the pack can hold with the same meaning. The audit (B1, B2; [AUDIT.md](AUDIT.md)) removed 10 test-fixture edges and the 2 `GOVERNED_BY` edges that had been relabelled as `DECLARES`, so no `Contract` node is materialized.
 - **L4: CEG's contract-declared dependencies cannot be expressed in the S1 ontology.** The pack has no Repository→Repository edge. Its `DEPENDS_ON` is Capability→Capability, and expressing a dependency through another type or an invented capability is not allowed. None is lowered, and each is recorded here:
   - **CEG → Constellation.Gate.** Gate routes CEG's six actions and holds the caller policy: `engine/spec.yaml:51-57`, `docs/contracts/auth/rbac-policy.yaml:148`.
   - **CEG → Enrichment.Inference.Engine.** The ENRICH feedback loops are EIE's, and Gate owns `enrich` for EIE: `docs/contracts/FEEDBACK_LOOPS.md:26`, `docs/contracts/HANDLER_PAYLOADS.md:404`.
