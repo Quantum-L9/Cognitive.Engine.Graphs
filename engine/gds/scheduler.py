@@ -175,6 +175,22 @@ def louvain_tenant_write_cypher(write_prop: str) -> str:
     )
 
 
+_TENANT_COMMUNITY_SPAN = 1 << 31  # community ids a tenant can hold; Louvain's consecutive ids stay below it
+
+
+def tenant_community_base(tenant: str) -> int:
+    """First community id of ``tenant``'s range: ``slot * 2**31``, slot in [1, 2**31 - 1] from sha256.
+
+    A tenant's ids depend on its id alone, never on which other tenants ran or
+    failed, so ids a failed tenant keeps from an earlier run cannot be reused by
+    another tenant. Slot 0 is never used: ids a native (flag-off) run wrote are
+    below 2**31 and cannot meet a tenant range. Two present tenants sharing a
+    slot fail the job closed (``GDSScheduler._louvain_tenants``).
+    """
+    digest = int.from_bytes(hashlib.sha256(tenant.encode()).digest()[:8], "big")
+    return (digest % (_TENANT_COMMUNITY_SPAN - 1) + 1) * _TENANT_COMMUNITY_SPAN
+
+
 def tenant_projection_name(job_name: str, tenant: str) -> str:
     """Unique per (job, tenant); the tenant id enters only as a digest."""
     return f"{sanitize_label(job_name)}_graph_t{hashlib.sha256(tenant.encode()).hexdigest()[:16]}"
@@ -947,6 +963,13 @@ class GDSScheduler:
             logger.warning(msg)
             raise TenantSetUndeterminableError(msg)
         tenants = sorted({row["tenant"] for row in found})
+        if len({tenant_community_base(tenant) for tenant in tenants}) != len(tenants):
+            msg = (
+                f"tenant set undeterminable for job {job_spec.name}: two of {len(tenants)} tenants "
+                "share a community id range; nothing written"
+            )
+            logger.warning(msg)
+            raise TenantSetUndeterminableError(msg)
         allowlist = get_state().tenant_allowlist
         if allowlist is None:
             return tenants, 0
@@ -961,8 +984,9 @@ class GDSScheduler:
         Database-wide (evidence filter only): one projection, ``gds.louvain.write``
         as the native path does. Tenant-scoped: per tenant, project only that
         tenant, ``gds.louvain.mutate`` with consecutive ids, then write each
-        node's id plus the communities of the tenants before it (so no two
-        tenants share a community id) onto that tenant's nodes only. Every
+        node's id plus the tenant's own range base (``tenant_community_base``,
+        so no two tenants share a community id, across runs too) onto that
+        tenant's nodes only. Every
         projection is dropped, also on failure. A tenant that fails leaves the
         others written: the job is ``partial``; all failing is ``failed``.
         """
@@ -994,11 +1018,10 @@ class GDSScheduler:
             logger.info("Louvain %s: %s", job_spec.name, reason)
             return {"status": "skipped", "reason": reason, "tenants": 0, "tenants_excluded": excluded}
 
-        offset = 0
         per_tenant: list[dict[str, Any]] = []
         errors: dict[str, str] = {}
         for tenant in tenants:
-            run = {**params, "tenant": tenant, "offset": offset}
+            run = {**params, "tenant": tenant, "offset": tenant_community_base(tenant)}
             try:
                 outcome = await self._run_tenant_louvain(job_spec, project_cypher, write_prop, run, db)
             except Exception as exc:
@@ -1006,7 +1029,6 @@ class GDSScheduler:
                 errors[tenant] = str(exc)
                 continue
             per_tenant.append(outcome)
-            offset += outcome["communities"]
 
         modularities = [float(t["modularity"]) for t in per_tenant if t["modularity"] is not None]
         result: dict[str, Any] = {
@@ -1067,6 +1089,9 @@ class GDSScheduler:
                 database=db,
             )
             stats = mutated[0] if mutated else {}
+            if int(stats.get("communityCount") or 0) >= _TENANT_COMMUNITY_SPAN:
+                msg = f"tenant community count {stats.get('communityCount')} exceeds its id range; not written"
+                raise ValueError(msg)
             written = await self.graph_driver.execute_query(
                 louvain_tenant_write_cypher(write_prop), parameters=run, database=db
             )
@@ -1772,12 +1797,22 @@ class GDSScheduler:
         logger.info(f"Running stable Louvain with {runs} runs for {job_spec.name}")
         all_results: list[dict[str, Any]] = []
 
+        partial = False
         for i in range(runs):
             try:
                 result = await self._run_louvain(job_spec)
-                all_results.append(result)
             except Exception as e:
                 logger.warning(f"Stability run {i + 1}/{runs} failed: {e}")
+                continue
+            # M2-L8: the tenant-scoped path reports a status instead of raising; the native path never does.
+            status = result.get("status")
+            if status == "skipped":
+                return result
+            if status == "failed":
+                logger.warning(f"Stability run {i + 1}/{runs} failed: {result.get('error')}")
+                continue
+            partial = partial or status == "partial"
+            all_results.append(result)
 
         if not all_results:
             return {"status": "failed", "error": "All stability runs failed"}
@@ -1800,7 +1835,7 @@ class GDSScheduler:
             ),
             # Labels on the graph are the last successful run's, not a consensus.
             "consensus": False,
-        }
+        } | ({"status": "partial", "error": "a stability run left a tenant unwritten"} if partial else {})
 
     # ── Lifecycle ──────────────────────────────────────────
 

@@ -36,6 +36,7 @@ from engine.gds.scheduler import (
     louvain_projection_cypher,
     louvain_tenant_cypher,
     projection_evidence_predicates,
+    tenant_community_base,
     tenant_projection_name,
 )
 from engine.scoring.assembler import ScoringAssembler
@@ -318,7 +319,10 @@ async def test_each_allowlisted_tenant_is_projected_written_and_dropped_with_off
     assert result["tenants_excluded"] == 1
     assert result["communities"] == 5
     writes = driver.statements("gds.graph.nodeProperty.stream")
-    assert [(w[1]["tenant"], w[1]["offset"]) for w in writes] == [("a", 0), ("b", 2)]
+    assert [(w[1]["tenant"], w[1]["offset"]) for w in writes] == [
+        ("a", tenant_community_base("a")),
+        ("b", tenant_community_base("b")),
+    ]
     assert all(w[1]["graph_name"] == tenant_projection_name(job.name, w[1]["tenant"]) for w in writes)
     assert "c" not in {call[1].get("tenant") for call in driver.calls}
     drops = [call[1]["graph_name"] for call in driver.statements("CALL gds.graph.drop($graph_name, false)")]
@@ -341,7 +345,11 @@ async def test_a_failing_tenant_is_partial_and_its_projection_is_still_dropped(
     assert result["status"] == "partial"
     assert sorted(result["tenant_errors"]) == ["b"]
     assert [t["tenant"] for t in result["tenant_results"]] == ["a", "c"]
-    assert [t["community_offset"] for t in result["tenant_results"]] == [0, 2]
+    # Each tenant's range is its own: the failed tenant b shifts nobody's ids.
+    assert [t["community_offset"] for t in result["tenant_results"]] == [
+        tenant_community_base("a"),
+        tenant_community_base("c"),
+    ]
     drops = [call[1]["graph_name"] for call in driver.statements("CALL gds.graph.drop($graph_name, false)")]
     assert tenant_projection_name(job.name, "b") in drops
     assert len(drops) == 3
@@ -360,4 +368,62 @@ async def test_no_allowlisted_tenant_is_skipped_without_a_projection(
 
     assert result["status"] == "skipped"
     assert result["tenants_excluded"] == 3
+    assert len(driver.calls) == 1
+
+
+# ── Review findings on #665 (Codex P2) ───────────────────────────────────────
+
+
+def test_tenant_community_ranges_are_disjoint_and_above_native_ids() -> None:
+    bases = [tenant_community_base(f"tenant-{i}") for i in range(500)]
+    assert len(set(bases)) == len(bases)
+    assert all(base >= 2**31 and base % 2**31 == 0 for base in bases)
+    assert max(bases) + 2**31 <= 2**63 - 1  # fits a Neo4j integer
+    assert tenant_community_base("a") == tenant_community_base("a")
+
+
+@pytest.mark.asyncio
+async def test_colliding_tenant_ranges_write_nothing(monkeypatch: pytest.MonkeyPatch, allowlist: Any) -> None:
+    monkeypatch.setattr(settings, "gds_tenant_scoped_projection_enabled", True)
+    monkeypatch.setattr("engine.gds.scheduler.tenant_community_base", lambda tenant: 2**31)
+    allowlist._tenant_allowlist = None
+    driver = _tenant_driver()
+    job = _job()
+
+    result = await GDSScheduler(_spec([job]), driver).execute_job(job)
+
+    assert result["status"] == "failed"
+    assert "share a community id range" in result["error"]
+    assert len(driver.calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fail_tenant", "tenants", "expected"),
+    [("b", None, "partial"), ("a", {"a"}, "failed")],
+    ids=["one-tenant-failed-each-run", "every-tenant-failed-each-run"],
+)
+async def test_stability_runs_keep_tenant_failure_status(
+    monkeypatch: pytest.MonkeyPatch, allowlist: Any, fail_tenant: str, tenants: set[str] | None, expected: str
+) -> None:
+    monkeypatch.setattr(settings, "gds_tenant_scoped_projection_enabled", True)
+    allowlist._tenant_allowlist = tenants
+    driver = _tenant_driver(fail_tenant=fail_tenant)
+    job = _job(stability_runs=3)
+
+    result = await GDSScheduler(_spec([job]), driver).execute_job(job)
+
+    assert result["status"] == expected
+
+
+@pytest.mark.asyncio
+async def test_stability_runs_with_no_tenant_are_skipped(monkeypatch: pytest.MonkeyPatch, allowlist: Any) -> None:
+    monkeypatch.setattr(settings, "gds_tenant_scoped_projection_enabled", True)
+    allowlist._tenant_allowlist = {"z"}
+    driver = _tenant_driver()
+    job = _job(stability_runs=3)
+
+    result = await GDSScheduler(_spec([job]), driver).execute_job(job)
+
+    assert result["status"] == "skipped"
     assert len(driver.calls) == 1

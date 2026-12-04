@@ -1116,7 +1116,7 @@ class Settings(BaseSettings):
     # one is configured. A projected node without `_tenant`, or a failed tenant
     # read, fails the job closed (no write). Each tenant's projection holds only its
     # nodes and the relationships whose endpoints (and own `_tenant`, when set) are
-    # that tenant's; community ids are offset so no two tenants share one. Off: one
+    # that tenant's; each tenant writes its own community id range. Off: one
     # native projection over the whole domain database, byte for byte.
     # FEATURE_GATES "GDS tenant-scoped projection and evidence filter (M2-L8)".
     gds_tenant_scoped_projection_enabled: bool = False

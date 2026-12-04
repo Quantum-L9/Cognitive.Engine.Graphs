@@ -163,9 +163,20 @@ session testcontainer (`tests/conftest.py`) starts the same image.
 3. **Community ids are disjoint across tenants.** Per-tenant `gds.louvain.write`
    would restart ids at each projection, so two tenants would share community ids,
    and a `communitymatch` reading across tenants would score them as a match.
-   Instead, each tenant is mutated with `consecutiveIds: true` and written with an
-   offset, through a statement that sets only nodes of `$tenant`. Ids remain labels
-   per run, as before.
+   Instead, each tenant is mutated with `consecutiveIds: true` and written into its
+   own id range, through a statement that sets only nodes of `$tenant`. The range
+   base is `slot × 2^31`, where `slot` is in [1, 2^31 − 1] and comes from the
+   SHA-256 of the tenant id. Ids remain labels per run, as before.
+   - **Fixed after review (Codex on #665).** The first revision offset each tenant by
+     the community counts of the tenants written before it. If a tenant failed on a
+     later run, it kept its old ids while another tenant was rewritten into the same
+     ids. Ranges keyed on the tenant id alone close that.
+   - **Edge cases.** If two present tenants fall into the same range, the job fails
+     closed. A tenant with 2^31 or more communities is refused.
+   - **Stability runs.** In the same review, `_run_stable_louvain` was found to
+     average a tenant-scoped `failed` or `partial` run as a success. It now drops
+     `failed` runs, reports `partial`, and returns `skipped` unchanged. The native
+     path reports no status, so its behaviour is unchanged.
 4. **Partial failure.** A failing tenant leaves the tenants already written in
    place. The job reports `partial`; if every tenant fails, it reports `failed`.
 5. **Evidence filter without tenant scope.** With only

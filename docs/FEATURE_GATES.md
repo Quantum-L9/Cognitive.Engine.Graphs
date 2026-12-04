@@ -3328,19 +3328,30 @@ remains after the allowlist filter, the job reports `skipped`.
      native projection projects an edgeless node.
 3. Run `gds.louvain.mutate` with `consecutiveIds: true`.
 4. Stream the in-memory community and `SET n.<writeproperty> = $offset +
-   community` on nodes with `n._tenant = $tenant`. `$offset` is the community
-   count of the tenants written before this one.
+   community` on nodes with `n._tenant = $tenant`. `$offset` is the tenant's own
+   range base, `slot × 2^31`, where `slot` is in [1, 2^31 − 1] and comes from the
+   SHA-256 of the tenant id (`engine.gds.scheduler.tenant_community_base`).
 5. Drop the projection, always, including on failure.
 
+**Community id ranges.** A tenant's ids depend only on the tenant id. They never
+depend on which other tenants ran or failed, so ids a failed tenant keeps from an
+earlier run cannot be reused by another tenant. Every range starts at 2^31 or
+above, so it never meets the ids a native (flag-off) run writes, which are below
+the node count. If two tenants present in the graph fall into the same range, the
+job fails closed with nothing written. A tenant with 2^31 or more communities is
+refused, not written.
+
 A failing tenant does not undo the others: the job reports `partial` with
-`tenant_errors`. If every tenant fails, the job reports `failed`. The result
-reports:
+`tenant_errors`. If every tenant fails, the job reports `failed`. With
+`stability_runs` > 1, a run that reports `failed` does not count as a successful
+run, any `partial` run makes the job `partial`, and `skipped` ends the job as
+`skipped`. The result reports:
 
 - `communities`: the total;
 - `modularity`: the mean across tenants;
 - `tenants` and `tenants_excluded`;
 - `tenant_results`: per tenant, its communities, modularity, nodes written and
-  offset.
+  range base (`community_offset`).
 
 **Evidence filter.** The relationship predicates come from
 `engine.gds.scheduler.projection_evidence_predicates`. That function returns one
