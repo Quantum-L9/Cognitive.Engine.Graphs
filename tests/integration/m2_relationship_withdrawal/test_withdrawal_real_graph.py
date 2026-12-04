@@ -407,6 +407,10 @@ class _PausingTx:
             return await self._tx.run(query, params, **kwargs)
         if self._role == "early" and "changes" in params:
             result = await self._tx.run(query, params, **kwargs)
+            # `run` returns on the RUN header, before the statement has executed, so the early
+            # request may not yet hold the edge's write lock. Peeking the first record waits for
+            # the statement to execute (and for the lock) without consuming what the engine reads.
+            await result.peek()
             self._plan["early_applied"].set()
             # Keep the write uncommitted while the late request's guard reads the edge.
             await asyncio.sleep(1.5)
