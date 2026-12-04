@@ -1,0 +1,251 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [test]
+# tags: [test, fixtures, design-pack, l9-org, ceg-domain-neutral-dogfood]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# CEG-DOMAIN-NEUTRAL-DOGFOOD lane S1: the L9 organization reference domain pack.
+# Spec: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/SUCCESSOR-CAMPAIGN.md (S1)
+# and FIRST-PROOF.md. Evidence: lanes/S1/EVIDENCE.md.
+#
+# A test and design pack, never production-published in this campaign; the
+# "-proposed" stage is deliberate and must not be relabelled reviewed/production.
+#
+# What the domain models. L9's own repositories, the capabilities they provide,
+# the contracts that govern those capabilities, findings that block capabilities,
+# cross-owner decisions, and candidate interventions C0-C3 evaluated against an
+# organizational objective. Repositories, capabilities and contracts are
+# compiled facts (S2 lowers them from a Topology packet); findings, decisions
+# and interventions are curated facts that cite a campaign record. Each node
+# carries that class in `source_class`.
+#
+# Edge direction is chosen for meaning:
+#   (Repository)-[:PROVIDES]->(Capability)       a repository provides a capability
+#   (Repository)-[:DECLARES]->(Contract)         a repository declares a contract
+#   (Capability)-[:GOVERNED_BY]->(Contract)      a capability is governed by a contract
+#   (Capability)-[:DEPENDS_ON]->(Capability)     downstream depends on upstream
+#   (Finding)-[:BLOCKS]->(Capability)            an open finding blocks a capability
+#   (Finding)-[:CONCERNS]->(Repository)          the repository a finding is about
+#   (Decision)-[:OWNED_BY]->(Repository)         the owner of a cross-owner decision
+#   (Intervention)-[:RESOLVES]->(Finding)        an intervention resolves a finding
+#   (Intervention)-[:DELIVERS]->(Capability)     an intervention delivers a capability
+#   (Intervention)-[:REQUIRES_DECISION]->(Decision)  a decision the intervention needs
+#   (Intervention)-[:ADVANCES]->(Objective)      the objective the intervention is evaluated for
+# so every gate is an outbound one-hop edge from the candidate (CENSUS.md GR-4).
+#
+# Reach. "How much downstream capability does this intervention unlock" is
+# candidate-anchored bounded traversal: the capabilities an intervention
+# delivers or unblocks, plus every capability that depends on them within
+# three DEPENDS_ON hops (five hops in all, under max_hop_hard_cap 10). Reach is
+# a count of distinct capabilities, so it is a scoring expression over a bounded
+# pattern comprehension rather than a traversal step: a MATCH step yields one
+# row per path and match keeps a candidate's best row, which cannot count.
+#
+# Two match directions over the same candidates:
+#   executable_now     interventions whose every required decision is decided
+#                      (exclusion gate on an outbound REQUIRES_DECISION edge to
+#                      a Decision with decided = false)
+#   strategic_unblock  the same evaluation with no decision gate, so an
+#                      intervention blocked on an owner decision is still ranked
+#                      for its strategic reach
+#
+# C0 (no intervention) is a modelled candidate in both directions: it advances
+# the objective, resolves and delivers nothing (reach zero), needs no decision,
+# and has a declared zero effort (a known zero, not an unknown).
+#
+# Unknown stays unknown: a readiness or effort that is absent or out of range,
+# or a readiness behind an undecided required decision, scores null (missing
+# evidence), never zero.
+domain:
+  id: l9-org
+  name: L9 organization reference domain
+  version: 0.1.0-proposed
+  description: >-
+    L9 repositories, capabilities, contracts, findings, cross-owner decisions and
+    candidate interventions, evaluated for an organizational objective (CEG-DOMAIN-NEUTRAL-DOGFOOD S1).
+ontology:
+  nodes:
+    - label: Intervention
+      managedby: sync
+      candidate: true
+      properties:
+        - {name: intervention_id, type: string, required: true, nullable: false}
+        - {name: objective_id, type: string, required: true, nullable: false}
+        - {name: intervention_kind, type: enum, values: [no_intervention, change]}
+        - {name: readiness, type: float}
+        - {name: estimated_effort, type: float}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+    - label: Objective
+      managedby: sync
+      queryentity: true
+      properties:
+        - {name: objective_id, type: string, required: true, nullable: false}
+        - {name: statement, type: string}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+    - label: Repository
+      managedby: sync
+      properties:
+        - {name: repository_id, type: string, required: true, nullable: false}
+        - {name: revision, type: string}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+    - label: Capability
+      managedby: sync
+      properties:
+        - {name: capability_id, type: string, required: true, nullable: false}
+        - {name: readiness_state, type: enum, values: [ready, ready_by_configuration, not_ready]}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+    - label: Contract
+      managedby: sync
+      properties:
+        - {name: contract_id, type: string, required: true, nullable: false}
+        - {name: contract_version, type: string}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+    - label: Finding
+      managedby: sync
+      properties:
+        - {name: finding_id, type: string, required: true, nullable: false}
+        - {name: finding_state, type: enum, values: [open, closed]}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+    - label: Decision
+      managedby: sync
+      properties:
+        - {name: decision_id, type: string, required: true, nullable: false}
+        # A cross-owner decision is either recorded by its owners or it is not;
+        # an unrecorded decision is `false`, never null, so the gate cannot
+        # mistake an unknown decision for a decided one.
+        - {name: decided, type: bool, required: true, nullable: false}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+  edges:
+    - {type: PROVIDES, from: Repository, to: Capability, direction: DIRECTED, category: capability, managedby: sync}
+    - {type: DECLARES, from: Repository, to: Contract, direction: DIRECTED, category: capability, managedby: sync}
+    - {type: GOVERNED_BY, from: Capability, to: Contract, direction: DIRECTED, category: context, managedby: sync}
+    - {type: DEPENDS_ON, from: Capability, to: Capability, direction: DIRECTED, category: context, managedby: sync}
+    - {type: BLOCKS, from: Finding, to: Capability, direction: DIRECTED, category: context, managedby: sync}
+    - {type: CONCERNS, from: Finding, to: Repository, direction: DIRECTED, category: context, managedby: sync}
+    - {type: OWNED_BY, from: Decision, to: Repository, direction: DIRECTED, category: context, managedby: sync}
+    - {type: RESOLVES, from: Intervention, to: Finding, direction: DIRECTED, category: intent, managedby: sync}
+    - {type: DELIVERS, from: Intervention, to: Capability, direction: DIRECTED, category: intent, managedby: sync}
+    - {type: REQUIRES_DECISION, from: Intervention, to: Decision, direction: DIRECTED, category: context, managedby: sync}
+    - {type: ADVANCES, from: Intervention, to: Objective, direction: DIRECTED, category: intent, managedby: sync}
+matchentities:
+  candidate:
+    - {label: Intervention, matchdirection: executable_now}
+    - {label: Intervention, matchdirection: strategic_unblock}
+  queryentity:
+    - {label: Objective, matchdirection: executable_now}
+    - {label: Objective, matchdirection: strategic_unblock}
+queryschema:
+  matchdirections: [executable_now, strategic_unblock]
+  fields:
+    - {name: objective_id, type: string, required: true}
+traversal:
+  steps:
+    - name: intervention_objective
+      pattern: '(candidate:Intervention)-[:ADVANCES]->(objective:Objective)'
+      required: true
+      matchdirections: [executable_now, strategic_unblock]
+gates:
+  - name: advances_objective
+    type: traversal
+    edgetype: ADVANCES
+    tonode: Objective
+    candidateprop: objective_id
+    queryparam: objective_id
+    nullbehavior: fail
+    matchdirections: [executable_now, strategic_unblock]
+  - name: objective_property
+    type: boolean
+    candidateprop: objective_id
+    queryparam: objective_id
+    nullbehavior: fail
+    matchdirections: [executable_now, strategic_unblock]
+  - name: required_decisions_decided
+    description: >-
+      Excludes an intervention that requires a cross-owner decision its owners
+      have not recorded as decided. Only executable_now carries it.
+    type: exclusion
+    edgetype: REQUIRES_DECISION
+    candidateprop: decided
+    queryparam: false
+    nullbehavior: fail
+    matchdirections: [executable_now]
+scoring:
+  dimensions:
+    - name: downstream_reach
+      description: >-
+        Distinct capabilities the intervention delivers or unblocks, plus the
+        capabilities depending on them within three DEPENDS_ON hops; n / (n + 2).
+      source: computed
+      computation: customcypher
+      expression: >-
+        1.0 - 1.0 / (1.0 + 0.5 * toFloat(size(reduce(seen = [], cid IN
+        [(candidate)-[:RESOLVES]->(:Finding)-[:BLOCKS]->(:Capability)<-[:DEPENDS_ON*0..3]-(down:Capability) | down.capability_id]
+        + [(candidate)-[:DELIVERS]->(:Capability)<-[:DEPENDS_ON*0..3]-(down:Capability) | down.capability_id]
+        | CASE WHEN cid IN seen THEN seen ELSE seen + cid END))))
+      weightkey: w_reach
+      defaultweight: 0.5
+    - name: readiness
+      description: >-
+        The intervention's declared readiness in [0, 1]. Unknown while any
+        decision it requires is undecided, or when absent or out of range.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN candidate.readiness IS NULL OR candidate.readiness < 0.0 OR candidate.readiness > 1.0 THEN null
+          WHEN any(pending IN [(candidate)-[:REQUIRES_DECISION]->(req:Decision) | req.decided] WHERE pending = false) THEN null
+          ELSE candidate.readiness END
+      weightkey: w_readiness
+      defaultweight: 0.25
+    - name: effort_efficiency
+      description: >-
+        One minus the declared effort on a 0-100 scale. A declared zero is a
+        known contribution; an absent or out-of-range effort is unknown.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN candidate.estimated_effort IS NULL OR candidate.estimated_effort < 0.0
+          OR candidate.estimated_effort > 100.0 THEN null
+          ELSE 1.0 - candidate.estimated_effort / 100.0 END
+      weightkey: w_effort
+      defaultweight: 0.25
+sync:
+  endpoints:
+    - path: /v1/sync/interventions
+      targetnode: Intervention
+      idproperty: intervention_id
+      batchstrategy: UNWINDMERGE
+      taxonomyedges:
+        - {field: objective_id, edgetype: ADVANCES, targetlabel: Objective, targetid: objective_id}
+    - {path: /v1/sync/objectives, targetnode: Objective, idproperty: objective_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/repositories, targetnode: Repository, idproperty: repository_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/capabilities, targetnode: Capability, idproperty: capability_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/contracts, targetnode: Contract, idproperty: contract_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/findings, targetnode: Finding, idproperty: finding_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/decisions, targetnode: Decision, idproperty: decision_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/provides, targetedge: PROVIDES, fromnode: Repository, tonode: Capability, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/declares, targetedge: DECLARES, fromnode: Repository, tonode: Contract, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/governed-by, targetedge: GOVERNED_BY, fromnode: Capability, tonode: Contract, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/depends-on, targetedge: DEPENDS_ON, fromnode: Capability, tonode: Capability, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/blocks, targetedge: BLOCKS, fromnode: Finding, tonode: Capability, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/concerns, targetedge: CONCERNS, fromnode: Finding, tonode: Repository, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/owned-by, targetedge: OWNED_BY, fromnode: Decision, tonode: Repository, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/resolves, targetedge: RESOLVES, fromnode: Intervention, tonode: Finding, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/delivers, targetedge: DELIVERS, fromnode: Intervention, tonode: Capability, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/requires-decision, targetedge: REQUIRES_DECISION, fromnode: Intervention, tonode: Decision, batchstrategy: UNWINDMERGE}
+capabilities:
+  - {name: l9_org_match, actions: ['match:read'], allowed_subjects: [l9-org]}
+  - {name: l9_org_sync, actions: ['sync:write'], allowed_subjects: [l9-org]}
+feedbackloop: {enabled: false}
+causal: {enabled: false}
+counterfactual: {enabled: false}

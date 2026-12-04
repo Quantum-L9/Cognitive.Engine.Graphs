@@ -1,0 +1,126 @@
+{
+ "strategic_unblock": [
+  {
+   "intervention_id": "C2",
+   "score": 0.5666666666666667,
+   "dimension_scores": {
+    "downstream_reach": 0.33333333333333337,
+    "readiness": 0.8,
+    "effort_efficiency": 0.8
+   },
+   "dimension_known": {
+    "downstream_reach": true,
+    "readiness": true,
+    "effort_efficiency": true
+   }
+  },
+  {
+   "intervention_id": "C0",
+   "score": 0.5,
+   "dimension_scores": {
+    "downstream_reach": 0.0,
+    "readiness": 1.0,
+    "effort_efficiency": 1.0
+   },
+   "dimension_known": {
+    "downstream_reach": true,
+    "readiness": true,
+    "effort_efficiency": true
+   }
+  },
+  {
+   "intervention_id": "C1",
+   "score": 0.4833333333333334,
+   "dimension_scores": {
+    "downstream_reach": 0.6666666666666667,
+    "readiness": 0.0,
+    "effort_efficiency": 0.6
+   },
+   "dimension_known": {
+    "downstream_reach": true,
+    "readiness": false,
+    "effort_efficiency": true
+   }
+  }
+ ],
+ "executable_now": [
+  {
+   "intervention_id": "C2",
+   "score": 0.5666666666666667,
+   "dimension_scores": {
+    "downstream_reach": 0.33333333333333337,
+    "readiness": 0.8,
+    "effort_efficiency": 0.8
+   },
+   "dimension_known": {
+    "downstream_reach": true,
+    "readiness": true,
+    "effort_efficiency": true
+   }
+  },
+  {
+   "intervention_id": "C0",
+   "score": 0.5,
+   "dimension_scores": {
+    "downstream_reach": 0.0,
+    "readiness": 1.0,
+    "effort_efficiency": 1.0
+   },
+   "dimension_known": {
+    "downstream_reach": true,
+    "readiness": true,
+    "effort_efficiency": true
+   }
+  },
+  {
+   "intervention_id": "C1",
+   "score": null,
+   "dimension_scores": null,
+   "dimension_known": null
+  }
+ ],
+ "executable_now_after_dq3_decided": [
+  {
+   "intervention_id": "C1",
+   "score": 0.6333333333333334,
+   "dimension_scores": {
+    "downstream_reach": 0.6666666666666667,
+    "readiness": 0.6,
+    "effort_efficiency": 0.6
+   },
+   "dimension_known": {
+    "downstream_reach": true,
+    "readiness": true,
+    "effort_efficiency": true
+   }
+  },
+  {
+   "intervention_id": "C2",
+   "score": 0.5666666666666667,
+   "dimension_scores": {
+    "downstream_reach": 0.33333333333333337,
+    "readiness": 0.8,
+    "effort_efficiency": 0.8
+   },
+   "dimension_known": {
+    "downstream_reach": true,
+    "readiness": true,
+    "effort_efficiency": true
+   }
+  },
+  {
+   "intervention_id": "C0",
+   "score": 0.5,
+   "dimension_scores": {
+    "downstream_reach": 0.0,
+    "readiness": 1.0,
+    "effort_efficiency": 1.0
+   },
+   "dimension_known": {
+    "downstream_reach": true,
+    "readiness": true,
+    "effort_efficiency": true
+   }
+  }
+ ]
+}
