@@ -1,0 +1,62 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [test]
+# tags: [test, fixtures, l9-org, ceg-domain-neutral-dogfood, s2]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# CEG-DOMAIN-NEUTRAL-DOGFOOD S2: curated facts, taken from campaign records only (FIRST-PROOF §6).
+# Every node and edge cites its record. Unstated values are omitted (missing evidence), never
+# invented. Lowered by lower.py; see lanes/S2/LOWER-RECEIPT.md.
+record_root: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26
+nodes:
+  objectives:
+    - {objective_id: OBJ-1, statement: unlock the most downstream CEG and L9 capability, record_ref: FIRST-PROOF.md#1-subject-and-question}
+  interventions:
+    - {intervention_id: C0, objective_id: OBJ-1, intervention_kind: no_intervention, estimated_effort: 0.0, record_ref: lanes/S1/EVIDENCE.md#modelling-lane-local-decisions}
+    - {intervention_id: C1, objective_id: OBJ-1, intervention_kind: change, record_ref: FIRST-PROOF.md#2-candidates}
+    - {intervention_id: C2, objective_id: OBJ-1, intervention_kind: change, record_ref: FIRST-PROOF.md#2-candidates}
+    - {intervention_id: C3, objective_id: OBJ-1, intervention_kind: change, record_ref: FIRST-PROOF.md#2-candidates}
+  findings:
+    - {finding_id: GAP-4, finding_state: open, record_ref: CENSUS.md#a-reconciliation-of-campaign-records-d1}
+    - {finding_id: M2-L9, finding_state: open, record_ref: CENSUS.md#a-reconciliation-of-campaign-records-d1}
+    - {finding_id: S2C-F1, finding_state: open, record_ref: lanes/S2/COMPILE-RECEIPT.md#findings}
+    - {finding_id: S2C-F2, finding_state: open, record_ref: lanes/S2/COMPILE-RECEIPT.md#findings}
+    - {finding_id: S2C-F3, finding_state: open, record_ref: lanes/S2/COMPILE-RECEIPT.md#findings}
+  decisions:
+    - {decision_id: DQ-3, decided: false, record_ref: CENSUS.md#a-reconciliation-of-campaign-records-d1}
+    - {decision_id: DN-D1, decided: false, record_ref: DEPENDENCY-ORDER.md#tracks}
+  capabilities:
+    - {capability_id: ceg:entity-evaluation, record_ref: CENSUS.md#b-capability-census-d2-d4}
+    - {capability_id: ceg:relationship-reasoning, record_ref: CENSUS.md#b-capability-census-d2-d4}
+    - {capability_id: ceg:contextual-action-evaluation, record_ref: CENSUS.md#b-capability-census-d2-d4}
+    - {capability_id: ceg:impact-analysis, record_ref: CENSUS.md#b-capability-census-d2-d4}
+    - {capability_id: ceg:evidence-gap-discovery, record_ref: CENSUS.md#b-capability-census-d2-d4}
+    - {capability_id: ceg:adaptive-inference, record_ref: CENSUS.md#b-capability-census-d2-d4}
+    - {capability_id: ceg:outcome-evaluation, record_ref: CENSUS.md#b-capability-census-d2-d4}
+    - {capability_id: ceg:contextual-views, record_ref: CENSUS.md#b-capability-census-d2-d4}
+    - {capability_id: ceg:relationship-evidence-withdrawal, record_ref: CENSUS.md#c-projection-lifecycle-census-d3}
+edges:
+  provides:
+    - {from: Quantum-L9/Cognitive.Engine.Graphs, to: [ceg:entity-evaluation, ceg:relationship-reasoning, ceg:contextual-action-evaluation, ceg:impact-analysis, ceg:evidence-gap-discovery, ceg:adaptive-inference, ceg:outcome-evaluation, ceg:contextual-views, ceg:relationship-evidence-withdrawal], record: CENSUS.md#b-capability-census-d2-d4}
+  blocks:
+    - {from: GAP-4, to: [ceg:contextual-views], record: CENSUS.md#b-capability-census-d2-d4}
+    - {from: M2-L9, to: [ceg:relationship-evidence-withdrawal], record: CENSUS.md#c-projection-lifecycle-census-d3}
+  concerns:
+    - {from: GAP-4, to: [Quantum-L9/Cognitive.Engine.Graphs], record: CENSUS.md#a-reconciliation-of-campaign-records-d1}
+    - {from: M2-L9, to: [Quantum-L9/Cognitive.Engine.Graphs, Quantum-L9/Enrichment.Inference.Engine], record: CENSUS.md#a-reconciliation-of-campaign-records-d1}
+    - {from: S2C-F1, to: [Quantum-L9/l9-meta-injector], record: lanes/S2/COMPILE-RECEIPT.md#findings}
+    - {from: S2C-F2, to: [Quantum-L9/l9-meta-injector], record: lanes/S2/COMPILE-RECEIPT.md#findings}
+    - {from: S2C-F3, to: [Quantum-L9/l9-constellation-topology], record: lanes/S2/COMPILE-RECEIPT.md#findings}
+  owned-by:
+    - {from: DQ-3, to: [Quantum-L9/Cognitive.Engine.Graphs, Quantum-L9/Enrichment.Inference.Engine], record: CENSUS.md#a-reconciliation-of-campaign-records-d1}
+    - {from: DN-D1, to: [Quantum-L9/l9-constellation-topology, Quantum-L9/Cognitive.Engine.Graphs], record: DEPENDENCY-ORDER.md#tracks}
+  resolves:
+    - {from: C1, to: [M2-L9], record: FIRST-PROOF.md#2-candidates}
+    - {from: C2, to: [GAP-4], record: FIRST-PROOF.md#2-candidates}
+  requires-decision:
+    - {from: C1, to: [DQ-3], record: FIRST-PROOF.md#5-sensitivity-and-invariant-witnesses-real-neo4j-flags-on-in-tests-only}
+    - {from: C3, to: [DN-D1], record: DEPENDENCY-ORDER.md#tracks}
