@@ -24,7 +24,7 @@ Contract v1 (v0 plus EIE's three amendments) is admitted by both owners:
 | Flag | `relationship_withdrawal_enabled` (`RELATIONSHIP_WITHDRAWAL_ENABLED`), default `False` |
 | Pack | synthetic `tests/fixtures/domains/cheese-aging` copied as `it-m2-l9-withdrawal`, with the `TENDED_BY` relationship endpoint added (as `tests/integration/test_graph_evidence_score.py` does) |
 | Neo4j / driver | `neo4j:5.18-enterprise` (disposable container, `NEO4J_TEST_URI`, `CEG_REQUIRE_INTEGRATION=1`); `neo4j` driver 5.28.8; Python 3.12.13 |
-| Tests | **I** = `tests/integration/m2_relationship_withdrawal/test_withdrawal_real_graph.py` (10); **U** = `tests/unit/test_m2_relationship_withdrawal_contract.py` (41) |
+| Tests | **I** = `tests/integration/m2_relationship_withdrawal/test_withdrawal_real_graph.py` (11); **U** = `tests/unit/test_m2_relationship_withdrawal_contract.py` (47) |
 | Tests first | **I** was written first and run against the unchanged engine at `90a4ba5`. L9-1 failed there: `relationship row 0: unsupported keys ['evidence_version']; labels, types and tenancy are spec-owned`. That is today's refusal of the new key, so nothing was withdrawn and scoring still counted the edge. |
 
 ## Acceptance
@@ -54,6 +54,12 @@ L9-5 suites, run unchanged on this branch (all pass, counts by file):
 - `tests/integration/test_tenant_mapping_identity.py` (5)
 
 #662 (the Odoo-shape tests) is not merged at publication. If it merges, `origin/main` is merged into this branch and its tests are run here.
+
+## Review findings on #666 (fixed at the second head)
+
+- **Codex P2, acks for duplicate rows.** An identical repeated row was written once but acknowledged only at its first index. Admission now keeps every input index (`indexes`), and the ack has one `relationship_rows` entry per input row. Witnesses: **U** `test_identical_duplicate_rows_keep_every_input_index`, **I** `test_review_identical_duplicate_rows_are_each_acknowledged`.
+- **Codex P2, non-string enums.** An array or object for `op` or `reason` raised `TypeError` and aborted the request. It is now refused alone as `withdrawal_row_invalid`. Witness: **U** `test_unhashable_new_keys_are_refused_alone_not_raised` (5 cases).
+- **Code quality.** The integration test imported `engine.handlers` both as a module and with `from`; it now uses `from` only.
 
 ## What changed (all behind the flag)
 

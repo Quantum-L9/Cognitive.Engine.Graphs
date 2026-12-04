@@ -245,3 +245,30 @@ def test_withdrawn_observation_never_qualifies() -> None:
     )
     assert _contribution(base, {TYPE: 1.0}) == pytest.approx(0.5)
     assert _contribution(base.model_copy(update={"withdrawn": True}), {TYPE: 1.0}) is None
+
+
+# ── review findings on #666 ────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("row", "op"),
+    [
+        (_assert(op=["withdraw"]), None),
+        (_assert(op={"x": 1}), None),
+        (_withdraw(reason=["partner_merged"]), "withdraw"),
+        (_withdraw(reason={"x": 1}), "withdraw"),
+        (_assert(relationship_type=[TYPE]), "assert"),
+    ],
+)
+def test_unhashable_new_keys_are_refused_alone_not_raised(row: dict[str, Any], op: str | None) -> None:
+    admitted, refusals = admit_versioned_relationship_rows([row, _assert("ev:ok")], TYPE)
+    assert [entry["evidence_ref"] for entry in admitted] == ["ev:ok"]
+    [refusal] = refusals
+    assert refusal.index == 0
+    assert refusal.op == op
+
+
+def test_identical_duplicate_rows_keep_every_input_index() -> None:
+    admitted, refusals = admit_versioned_relationship_rows([_withdraw(), _assert("ev:2"), _withdraw()], TYPE)
+    assert refusals == []
+    assert [(entry["evidence_ref"], entry["indexes"]) for entry in admitted] == [("ev:1", [0, 2]), ("ev:2", [1])]

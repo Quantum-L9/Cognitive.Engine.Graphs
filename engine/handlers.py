@@ -5692,15 +5692,16 @@ async def _sync_relationships_versioned(
                             "reason": row.get("reason"),
                         }
                     )
-                outcomes.append(
+                outcomes.extend(
                     _versioned_ack_row(
-                        row["index"],
+                        index,
                         row["evidence_ref"],
                         row["op"],
                         outcome,
                         stored=stored,
                         incoming=row["evidence_version"],
                     )
+                    for index in row["indexes"]
                 )
             if defects:
                 # Nothing has been written; the empty transaction commits.

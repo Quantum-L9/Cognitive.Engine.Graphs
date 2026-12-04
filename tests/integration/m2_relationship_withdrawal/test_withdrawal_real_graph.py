@@ -35,11 +35,10 @@ import pytest
 import pytest_asyncio
 import yaml
 
-import engine.handlers as handlers_module
 from engine.config.loader import DomainPackLoader
 from engine.config.settings import settings
 from engine.graph.driver import GraphDriver
-from engine.handlers import ValidationError, handle_score, handle_sync, init_dependencies
+from engine.handlers import ValidationError, _require_deps, handle_score, handle_sync, init_dependencies
 from engine.scoring.graph_evidence import GraphEvidenceBinding, approved_relevance_from_spec
 from engine.state import get_state
 from engine.sync.writer_context import writer_node
@@ -164,7 +163,7 @@ async def _edges(driver: GraphDriver) -> dict[str, dict[str, Any]]:
 
 
 async def _score(driver: GraphDriver) -> dict[str, Any]:
-    _, loader = handlers_module._require_deps()
+    _, loader = _require_deps()
     binding = GraphEvidenceBinding(
         driver, approved_relevance_from_spec(loader.load_domain(TENANT)), relationship_types=(EDGE_TYPE,)
     )
@@ -344,3 +343,14 @@ async def test_l9_5_flag_off_keeps_todays_relationship_sync_ack_and_score(
     assert set(await _edges(graph)) == {KEPT}
     entity = await _score(graph)
     assert entity["score"] == pytest.approx(50.0)
+
+
+async def test_review_identical_duplicate_rows_are_each_acknowledged(graph: GraphDriver) -> None:
+    await _two_supported_edges(graph)
+    result = await _sync(_withdraw_row(WITHDRAWN, 2), _withdraw_row(KEPT, 2), _withdraw_row(WITHDRAWN, 2))
+    assert [(row["index"], row["evidence_ref"], row["outcome"]) for row in result["relationship_rows"]] == [
+        (0, WITHDRAWN, "withdrawn"),
+        (1, KEPT, "withdrawn"),
+        (2, WITHDRAWN, "withdrawn"),
+    ]
+    assert result["synced_count"] == 3

@@ -1492,7 +1492,8 @@ def _evidence_version(row: dict[str, Any], *, required: bool) -> int | None:
 def _withdrawal_shape_defect(row: dict[str, Any], relationship_type: str) -> str | None:
     """Why the row's M2-L9 keys are malformed, else None (assertion fields are checked later)."""
     op = row.get(OP_KEY, OP_ASSERT)
-    if op not in RELATIONSHIP_OPS:
+    # JSON may carry an array or object here: type-check before any set membership.
+    if not isinstance(op, str) or op not in RELATIONSHIP_OPS:
         return f"{OP_KEY} must be one of {sorted(RELATIONSHIP_OPS)}"
     if "relationship_type" in row and row["relationship_type"] != relationship_type:
         return f"relationship_type must be this endpoint's {relationship_type!r}"
@@ -1505,7 +1506,7 @@ def _withdrawal_shape_defect(row: dict[str, Any], relationship_type: str) -> str
     keys = set(row)
     if keys != _WITHDRAW_ROW_KEYS:
         return f"a withdrawal row carries exactly {sorted(_WITHDRAW_ROW_KEYS)}; got {sorted(keys)}"
-    if row["reason"] not in WITHDRAWAL_REASONS:
+    if not isinstance(row["reason"], str) or row["reason"] not in WITHDRAWAL_REASONS:
         return f"reason must be one of {sorted(WITHDRAWAL_REASONS)}"
     for key in ("from_id", "to_id"):
         value = row[key]
@@ -1530,7 +1531,8 @@ def admit_versioned_relationship_rows(
     is malformed is refused alone (``withdrawal_row_invalid``). Everything an
     assertion row carried before this lane is validated exactly as
     :func:`normalize_relationship_rows` does, and its defects still refuse the batch.
-    Each result carries ``op``, ``index`` and ``incoming_version``; an assertion's
+    Each result carries ``op``, ``index`` (first occurrence), ``indexes`` (every
+    input index of an identical repeat) and ``evidence_version``; an assertion's
     ``props`` gains ``evidence_version`` when the row sends one.
     """
     if not 1 <= len(batch) <= MAX_RELATIONSHIP_BATCH:
@@ -1550,7 +1552,7 @@ def admit_versioned_relationship_rows(
                 RelationshipRowRefusal(
                     index=index,
                     evidence_ref=ref if isinstance(ref, str) else None,
-                    op=op if op in RELATIONSHIP_OPS else None,
+                    op=op if isinstance(op, str) and op in RELATIONSHIP_OPS else None,
                     detail=defect,
                 )
             )
@@ -1575,11 +1577,14 @@ def admit_versioned_relationship_rows(
             normalized["evidence_version"] = version
         evidence_ref = normalized["evidence_ref"]
         seen = by_evidence.get(evidence_ref)
-        if seen is not None and {k: v for k, v in seen.items() if k != "index"} != normalized:
+        if seen is not None and {k: v for k, v in seen.items() if k not in {"index", "indexes"}} != normalized:
             msg = f"relationship row {index}: evidence_ref {evidence_ref!r} repeated with different content"
             raise ValueError(msg)
         if seen is None:
-            by_evidence[evidence_ref] = {**normalized, "index": index}
+            by_evidence[evidence_ref] = {**normalized, "index": index, "indexes": [index]}
+        else:
+            # An identical repeat is written once but acknowledged at every input index.
+            seen["indexes"].append(index)
     return list(by_evidence.values()), refusals
 
 
