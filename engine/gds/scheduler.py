@@ -130,7 +130,7 @@ def projection_evidence_predicates(rel: str) -> list[str]:
 def louvain_tenant_cypher(job_spec: GDSJobSpec) -> str:
     """Every ``_tenant`` value among the job's projected nodes, with its node count (null included)."""
     return (
-        f"MATCH (n) WHERE {_label_predicate('n', job_spec.projection.nodelabels)}\n"
+        "MATCH (n) WHERE " + _label_predicate("n", job_spec.projection.nodelabels) + "\n"
         "RETURN n._tenant AS tenant, count(*) AS nodes"
     )
 
@@ -157,9 +157,9 @@ def louvain_projection_cypher(job_spec: GDSJobSpec, *, tenant_scoped: bool, evid
         f"targetNodeLabels: {_projected_labels('target', labels)}, relationshipType: type(r)}}"
     )
     return (
-        f"MATCH (source) WHERE {' AND '.join(source_where)}\n"
-        f"OPTIONAL MATCH (source)-[r]->(target) WHERE {' AND '.join(rel_where)}\n"
-        f"WITH gds.graph.project($graph_name, source, target, {data_config}) AS g\n"
+        "MATCH (source) WHERE " + " AND ".join(source_where) + "\n"
+        "OPTIONAL MATCH (source)-[r]->(target) WHERE " + " AND ".join(rel_where) + "\n"
+        "WITH gds.graph.project($graph_name, source, target, " + data_config + ") AS g\n"
         "RETURN g.graphName AS graphName, g.nodeCount AS nodeCount, g.relationshipCount AS relationshipCount"
     )
 

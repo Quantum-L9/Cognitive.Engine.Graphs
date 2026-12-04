@@ -738,11 +738,12 @@ class ScoringAssembler:
         mismatch (0.2). Members are counted over the domain's declared candidate
         labels, as one label expression. No declared candidate label: no predicate.
         """
-        labels = sorted({sanitize_label(entity.label) for entity in self.domain_spec.matchentities.candidate})
+        labels = sorted({entity.label for entity in self.domain_spec.matchentities.candidate})
         if not labels:
             return ""
-        peers = "|".join(labels)
-        return f" OR COUNT {{ MATCH (peer:{peers}) WHERE peer.{cand_prop} = candidate.{cand_prop} }} = 1"
+        peers = "|".join(sanitize_label(label) for label in labels)
+        prop = sanitize_label(cand_prop)
+        return " OR COUNT { MATCH (peer:" + peers + ") WHERE peer." + prop + " = candidate." + prop + " } = 1"
 
     def _compile_inverselinear(self, dim: ScoringDimensionSpec) -> str:
         min_val = cypher_number(self._declared_number(dim.minvalue, 0.0))
