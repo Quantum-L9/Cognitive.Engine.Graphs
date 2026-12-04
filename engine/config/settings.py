@@ -658,6 +658,13 @@ class Settings(BaseSettings):
     # A1: graph_evidence_priority_v1 dedupes on (relationship_type, evidence_ref),
     # the identity relationship sync writes. Off: evidence_ref alone. §28.
     evidence_identity_per_type_enabled: bool = True
+    # M2-L9 (relationship-evidence withdrawal contract v1, CEG side): a relationship
+    # row may carry `evidence_version` and `op: assert|withdraw`. A withdrawal marks
+    # one (_tenant, type, evidence_ref) edge `_withdrawn` (nothing is deleted) when its
+    # version is strictly newer; a strictly newer re-assertion reinstates it; each row
+    # gets an outcome in `relationship_rows`; graph-evidence scoring skips withdrawn
+    # edges. Off (default): the new keys stay unknown keys, byte-identical to before.
+    relationship_withdrawal_enabled: bool = False
     # GATE-KEY-01: SDK /v1/execute accepts a Gate-claiming packet only when it is
     # signed under a key id in L9_GATE_SIGNING_KEY_IDS (required in staging/prod,
     # where hmac-sha256 is refused). Off: the claim-only gate-only check, under
