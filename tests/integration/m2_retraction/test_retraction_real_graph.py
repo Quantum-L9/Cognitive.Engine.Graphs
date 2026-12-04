@@ -236,3 +236,34 @@ async def test_p02_enriched_withdrawal_removes_only_the_enriched_value_and_ranki
     assert [(r["id"], r["max_load"], r["title"]) for r in observed_after] == [
         (r["id"], r["max_load"], r["title"]) for r in truth
     ]
+
+
+# ── L3-5 (L3-x): graph application in the stage counters ─────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_p02_graph_application_is_counted_per_tenant_under_the_stage_counter_flag(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.handlers import handle_health
+    from engine.state import INFERENCE_STAGE_KEYS
+
+    async def counted(tenant: str = "synthneutral") -> dict[str, int]:
+        return (await handle_health(tenant, {}))["graph_inference_stages"]["graph_application"]
+
+    set_flag(monkeypatch, WITHDRAWAL_FLAG, True)
+    monkeypatch.setattr(settings, "graph_inference_stage_counters_enabled", True)
+    await world.sync(*base_rows())  # 2 rows written
+    await world.sync(enriched(LIGHT, 2, region=REQUEST_REGION))  # 1 written
+    await world.sync(withdrawal(LIGHT, 3, "region"))  # 1 written, 1 field withdrawn
+    await world.sync(observed(HEAVY, 2, title=f"Station {HEAVY}", max_load=LOADS[HEAVY], region="East"))  # 1
+    await world.sync(withdrawal(HEAVY, 5, "region"))  # 1 written, 1 field left observed
+    await world.sync(withdrawal(LIGHT, 1, "region"))  # 1 stale
+    assert await counted() == {
+        **dict.fromkeys(INFERENCE_STAGE_KEYS["graph_application"], 0),
+        "synced": 6,
+        "stale": 1,
+        "withdrawn": 1,
+        "withdrawal_not_applicable_observed": 1,
+    }
+    assert await counted("synthneutral-b") == dict.fromkeys(INFERENCE_STAGE_KEYS["graph_application"], 0)
