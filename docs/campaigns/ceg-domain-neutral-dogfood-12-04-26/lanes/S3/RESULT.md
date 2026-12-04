@@ -12,6 +12,8 @@ status: active
 
 Lane S3 of [SUCCESSOR-CAMPAIGN.md](../../SUCCESSOR-CAMPAIGN.md) §S3, against [FIRST-PROOF.md](../../FIRST-PROOF.md) §§2–6. This is a **graph-derived evaluation**: evidence, not a strategic value rating (FIRST-PROOF §3). It is not compared with the verifier's baseline, which is S4's job.
 
+**Status: accepted under operator exception D9 (2026-12-04), not fully conformant.** W1(b) is **NOT MET**. The pre-registered requirement (FIRST-PROOF §5 W1, PREREG §2.2 W1(b)) stands unchanged. It was not amended after results existed. The cause is that no committed campaign record gives C1 a readiness value, so C1's readiness stays unknown however DQ-3 is set. Readiness is never invented. W1(b) stays open, and S4 carries the gap as a finding. Every other witness and sub-consequence is met as stated below.
+
 **Mechanism.** The S2 snapshot (`s2-snapshot/batches.jsonl`, unchanged) is materialized through the D8 boot path and native `sync` on `neo4j:5.18-enterprise` (image `sha256:745cfda6713a7fa14f763d0730f464fd5b16afaccf5328ff9b4c5785c87b5f37`). It is then evaluated with `match` only, request `{objective_id: OBJ-1, top_n: 10}`, in both directions. The four AG-04R flags are on in the test process only; production defaults are unchanged. The `engine/` diff is empty.
 
 ## Evaluation
@@ -30,7 +32,9 @@ Per row (the same in both directions wherever a row is eligible):
 | C2 (GAP-4) | 1/3 known (resolves GAP-4 → blocks 1 capability) | unknown | unknown | reach 0.1667 | readiness, effort |
 | C3 (Track C) | 0.0 known (no resolves or delivers edge) | unknown | unknown | reach 0.0 | readiness, effort |
 
-**Insufficient evidence.** No candidate has a declared readiness, and C1–C3 have no declared effort. Every candidate's score therefore rests on reach, plus C0's declared zero effort. C0 is first in both directions because it has the only known effort, **not** because any candidate has negative utility. C1 versus C2 is a tie that the snapshot cannot break.
+**Insufficient evidence.** No candidate has a declared readiness, and C1–C3 have no declared effort. Every candidate's score therefore rests on reach, plus C0's declared zero effort.
+- **C0 ranks first in both directions because it is the only intervention with known effort.** That is **not** evidence that C1–C3 have negative or lower utility. Their utility is **unknown, not negative**: the unknown dimensions contribute nothing to the score instead of being scored as low.
+- C1 versus C2 is a tie that the snapshot cannot break.
 
 **Exclusion diagnostics.** C1's `executable_now` row names the gate `required_decisions_decided`. C1 REQUIRES_DECISION DQ-3, which is undecided. C3's row names the same gate; C3 requires DN-D1, which is also undecided. The diagnostic names the gate, not the decision node (finding E2).
 
@@ -42,7 +46,7 @@ Real-Neo4j tests are in `tests/integration/test_l9_org_s3_evaluation.py`, and un
 
 | Witness | Variant | Result |
 |---|---|---|
-| W1 relevant evidence | DQ-3 `decided: true` (controlled; DQ-3 is contested, LOWER-RECEIPT L5; PR #666's D19 claim is not used as evidence) | (a) **holds**: C1 becomes eligible in `executable_now` and its gate failure disappears. (b) **not met**: C1's readiness stays unknown, because the snapshot holds no readiness for C1 (no record states one), and readiness is null when it is absent whatever the decision. (c) **holds**: C3 stays excluded on DN-D1. (d) **holds**: C0 and C2 rows are identical except their ranks, and their relative order is the same. (e) **holds**: `strategic_unblock` is unchanged. The change is attributable to DQ-3 alone. |
+| W1 relevant evidence | DQ-3 `decided: true` (controlled; DQ-3 is contested, LOWER-RECEIPT L5; PR #666's D19 claim is not used as evidence) | (a) **holds**: C1 becomes eligible in `executable_now` and its gate failure disappears. (b) **not met** (NOT MET, accepted under operator exception D9, open; the pre-registered requirement is unchanged): C1's readiness stays unknown, because no committed campaign record gives C1 a readiness value, and readiness is null when it is absent whatever the decision. (c) **holds**: C3 stays excluded on DN-D1. (d) **holds**: C0 and C2 rows are identical except their ranks, and their relative order is the same. (e) **holds**: `strategic_unblock` is unchanged. The change is attributable to DQ-3 alone. |
 | W2 irrelevant evidence | `Repository Quantum-L9/l9-meta-injector` revision changed | **Holds**: both directions are identical. The unit test shows no gate, traversal step, scoring expression or match entity names `Repository`, and no Repository edge type appears in them. |
 | W3 controlled ranking | **Controlled**: 3 `DEPENDS_ON` edges onto `ceg:relationship-evidence-withdrawal`, the capability C1 unblocks | **Holds**: C1's reach rises from 1/3 to 2/3 and the pair C0/C1 reverses in `strategic_unblock` (C1 0.333 > C0 0.25). The other relative orders, every own-scalar dimension and all knownness are identical. `executable_now` is identical, since C1 is excluded there. The reversal does not occur in the base run. This is not evidence about the real snapshot. |
 | W4 known zero vs unknown | base | **Holds**: C0's declared effort 0 is a known effort contribution and is not listed as missing. C3's effort is unknown, listed in `missing_evidence`, and absent from its contributions, never reported as 0. |
@@ -74,7 +78,7 @@ Integration tests run in the nightly deep plan, not on pull requests, so the rea
 
 - **E1: evidence refs are empty.** The engine fills `evidence_refs` only from a pack `feature_catalog` entry's `evidence_ref_property` (`engine/handlers.py:853-861`, `:893-903`). The merged S1 pack declares no feature catalog, so no row carries an evidence ref, even with `match_consumer_evidence_refs_enabled`. This is a pack-modelling gap, not an engine defect.
 - **E2: exclusion diagnostics name the gate, not the decision.** `failed_gates` gives `required_decisions_decided` for both C1 and C3, not DQ-3 or DN-D1. Telling them apart requires reading the graph or the W1 variant.
-- **E3: W1(b) is not met on this snapshot** (see W1). The cause is missing readiness evidence, not the gate.
+- **E3: W1(b) is NOT MET on this snapshot** (see W1). The cause is missing readiness evidence (no committed C1 readiness record), not the gate. It is accepted under operator decision D9 as an open exception: the requirement is not changed, S3 is not claimed fully conformant, and S4 carries the gap as a finding.
 
 ## Limitations (FIRST-PROOF §6)
 
