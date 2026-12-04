@@ -3842,6 +3842,14 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
                 raise
             logger.warning("Obligation constraint failed in %s: %s", db, exc)
             failed.append(f"ceg_inference_obligation_key: {type(exc).__name__}: {exc}")
+        # M2-L3 (L3-8): the obligation recovery sweep reads a tenant's obligations by status, oldest
+        # evaluation first. An index is inert for every other statement; a failure is logged, never fatal.
+        from engine.feedback.graph_inference_trigger import obligation_sweep_index_cypher
+
+        try:
+            await ensure(obligation_sweep_index_cypher())  # an index, not one of the constraints counted
+        except Exception as exc:
+            logger.warning("Obligation sweep index failed in %s: %s", db, exc)
     if strict and failed:
         msg = f"init_schema failed for {len(failed)} constraint(s) in database {db}: " + "; ".join(failed)
         raise RuntimeError(msg)

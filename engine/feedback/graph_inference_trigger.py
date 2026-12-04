@@ -96,6 +96,17 @@ def obligation_constraint_cypher() -> str:
     )
 
 
+OBLIGATION_SWEEP_INDEX_NAME = "ceg_inference_obligation_sweep"
+
+
+def obligation_sweep_index_cypher() -> str:
+    """M2-L3 (L3-8): the obligation recovery sweep's index: a tenant's obligations by status and evaluation time."""
+    return (
+        f"CREATE INDEX {OBLIGATION_SWEEP_INDEX_NAME} IF NOT EXISTS FOR (o:{sanitize_label(OBLIGATION_LABEL)}) "
+        "ON (o.tenant, o.status, o.evaluated_at)"
+    )
+
+
 def trigger_active(settings: Any, domain_spec: Any) -> bool:
     """All three activation boundaries: trigger flag, egress flag, domain opt-in."""
     return bool(
