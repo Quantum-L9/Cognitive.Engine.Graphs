@@ -1486,6 +1486,9 @@ def stored_evidence(stored: dict[str, Any]) -> dict[str, Any]:
 
 RELATIONSHIP_WITHDRAWAL_ACK_SCHEMA = "ceg.relationship_withdrawal_ack.v1"
 EVIDENCE_VERSION_KEY = "evidence_version"
+# The largest evidence_version admitted: a signed 64-bit integer, what Neo4j stores. A larger
+# value is refused per row (withdrawal_row_invalid), never truncated (reconciliation D-1).
+EVIDENCE_VERSION_MAX = 2**63 - 1
 OP_KEY = "op"
 OP_ASSERT = "assert"
 OP_WITHDRAW = "withdraw"
@@ -1529,6 +1532,9 @@ def _evidence_version(row: dict[str, Any], *, required: bool) -> int | None:
         return None
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         msg = f"{EVIDENCE_VERSION_KEY} must be an integer >= 0"
+        raise ValueError(msg)
+    if value > EVIDENCE_VERSION_MAX:
+        msg = f"{EVIDENCE_VERSION_KEY} must be at most 2**63 - 1"
         raise ValueError(msg)
     return value
 

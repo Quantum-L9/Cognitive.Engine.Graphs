@@ -26,6 +26,7 @@ from engine.config.settings import Settings
 from engine.scoring.evidence_priority import EvidenceObservation, _contribution
 from engine.scoring.graph_evidence import _observation
 from engine.sync.generator import (
+    EVIDENCE_VERSION_MAX,
     WITHDRAWAL_REASONS,
     RelationshipDeclaration,
     admit_versioned_relationship_rows,
@@ -134,6 +135,22 @@ def test_malformed_row_is_refused_alone(row: dict[str, Any], fragment: str) -> N
     [refusal] = refusals
     assert refusal.index == 0
     assert fragment in refusal.detail
+
+
+@pytest.mark.parametrize("row", [_assert(evidence_version=2**63 - 1), _withdraw(version=2**63 - 1)])
+def test_version_at_the_64_bit_bound_is_admitted(row: dict[str, Any]) -> None:
+    admitted, refusals = admit_versioned_relationship_rows([row], TYPE)
+    assert refusals == []
+    assert [entry["evidence_version"] for entry in admitted] == [EVIDENCE_VERSION_MAX]
+
+
+@pytest.mark.parametrize("row", [_assert(evidence_version=2**63), _withdraw(version=2**63)])
+def test_version_above_the_64_bit_bound_is_refused_alone(row: dict[str, Any]) -> None:
+    admitted, refusals = admit_versioned_relationship_rows([row, _assert("ev:ok")], TYPE)
+    assert [entry["evidence_ref"] for entry in admitted] == ["ev:ok"]
+    [refusal] = refusals
+    assert refusal.index == 0
+    assert "evidence_version must be at most 2**63 - 1" in refusal.detail
 
 
 def test_todays_batch_level_defects_still_refuse_the_batch() -> None:
