@@ -1,0 +1,4357 @@
+{
+ "_l9_meta": {
+  "l9_schema": 1,
+  "origin": "engine-specific",
+  "engine": "graph",
+  "layer": [
+   "docs"
+  ],
+  "tags": [
+   "campaign",
+   "ceg-domain-neutral-dogfood",
+   "evidence",
+   "s2c"
+  ],
+  "owner": "engine-team",
+  "status": "active"
+ },
+ "records": [
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:03811e9cc8c851a7d5150926d62d668057ed692159cd5e0635f3d47834a5e37e",
+   "edge_type": "SUPERSEDES",
+   "evidence_refs": [
+    "evidence:e337720bfcf56489d528f35f8934f75f0b2f2fb2148961eb5c9f37d5f541f049"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:526f33ddabc7ca9de71e6469da9189568bf36a8948c5d2c99b23a993648adbf6",
+     "line_number": 7,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "docs/adr/0038-derive-content-identity-from-the-commit.md",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "the `GIT_TREE_MANIFEST.json` part of the release-integrity remediation recorded in `CHANGELOG.md` and `VALIDATION.md`, and the `--omit GIT_TREE_MANIFEST.json` / regenerate step in [ADR-0031](0031-bind-repository-metadata-to-l9-meta-injector.md)",
+    "assertion_predicate": "work.supersedes",
+    "declared_by": "artifact:ae9d2bbd5b4fe17d91ef183564a7375cb00127c17e9d8faa34a6759b43a4633a",
+    "projected_from_claim_id": "claim:56cb8a2b2be286416173a84c23220f3e4d95a029a45738821fdbe0b59c69a033",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:151aec052a5437f64d173fcd82ea0e0940a5ef705674952d7f9bd27bb8fb9e7b",
+   "source_id": "artifact:ae9d2bbd5b4fe17d91ef183564a7375cb00127c17e9d8faa34a6759b43a4633a",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "work-reference:5683f9c5034dd4a5a51734800f7578f0ddef44d4358499f04ee742bc497b44b0",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:03c11de47ea2bed9d2504858549eabb7abe08d041a5b0fdbd8bb453231caeada",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:74eb787b9bbd1243ce76c691acbf67bc688cb0378c37d4ea02607219ba1c896c"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:756269d7e62f7adbb44b92ffc0ad1745c0414e97ab0b574bb3a5a4c4d6d14aaf",
+     "line_number": 11,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/src/constellation_gate/runtime/metrics_endpoint.py",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:9d2882b069fe636f46b9a5fcf408c1af9ba41ea2d7f2bd0dd28a7146a76fb566",
+   "source_id": "artifact:8eef8c07f748e8a22d9a0685cadad92fc1703c1af53b0a9a5d14c174e57fe428",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "capability:http-route:1355e8076ea201c517ec1b67b5ce755190bc0862136ced10ab4c71f0e23a0e72",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:07a6d20bf6fa41a56c51930865d4b815273928636f4cc94f54f8087d3d8d8382",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:67f5f7f1167a53da6d0a47cf05fb7fd4c558ab1bef958e32a0a4e42cdc257ba9"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:df6547b15a3a953ffb5b24457de06c9e744781009553655669bc8423d111bead",
+     "line_number": 41,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/pyproject.toml",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {
+    "assertion_object": "pyyaml",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "pyyaml",
+    "projected_from_claim_id": "claim:af4730c7c0b777a9efc5d72e438517db7967e813ef2dcdd580dd34d6b14c355c"
+   },
+   "record_sha256": "sha256:e3451cedf8808e1bf197e75843bfabe2bc55dc0ae367fdf75e72f575bd579099",
+   "source_id": "artifact:cb95412ab1408c2a50d4d6b10fc25d917aa34258518acc48cb735987d5059a00",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "package:pyyaml",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:0db98a0a592acbcaf3441d6eb3c98d4d466f89e5c2993dab5dc05e9266e59198",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:1a3bb2b18e357508092a6cf9261ec86f2dd1e980862693f1f4dfccb4436f5e31"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c52215c22a06a1ac94ee8ec4b6d178cad9ea8f611cccc3fc9cc240d5e5735dc3",
+     "line_number": 485,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/score/score_api.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:bb170fdab68e32bf8f919cb5aace2b5328f378c1670e74b500ef3e20a8427137",
+   "source_id": "artifact:a2b8e5bbe8e2365aeb927821558e4d916c629df20350835db845abed5f7396ec",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:0ab2c966699cbdc19380170cfe6f573561d1c20c7d2dd661ec36f166142b5bca",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:0fe8eb856a2c3d0f05699bd5124ad8599ddb663c291f9be8130976bc4ee5e38e",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:c36b7857ed9d42c29d61363291a653d8f3bc4fb0c3ad58679f58b491ccad3300"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 15,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "pyyaml",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "pyyaml",
+    "projected_from_claim_id": "claim:c9a6afecd48fca52f548d424751e1d744b5e8fab48373caaf967ceb553566758"
+   },
+   "record_sha256": "sha256:3a5f36017c38fb428c11b2515d85dc32e27e719f23ee24817f3abbf7c72bea77",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:pyyaml",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:108357b746ab2ad473430ce127fec9f11c574f01d73ce4eaecf28861be19aa38",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:06dd6249a6c9f8036e8c1342d4618d1d789ee3f399354d3d78971bba14ed5778"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:0820a66235c24b3e19039971cda9c0ea385dfcd6577473a6e21119bd2eeca61d",
+     "line_number": 14,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/api/v1/attestation.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:a7784242deb3607f4444ac01811d037c432df9fb9ddf10223e5be277639cd498",
+   "source_id": "artifact:8b301dfb41155e10080bd09d4a61a19fa225a1e5a6866fe635a762d2d1f4e023",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:4045d3d5b6c1d960ebc198ec078a948e9f27c6b83c787ffe2a3f5c4970a37965",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:11e1c1f5814652cf674bf1e17410c33efb2009836f49efbe685978beb19b1f76",
+   "edge_type": "REFERENCES",
+   "evidence_refs": [
+    "evidence:4b41c6289bc5bbecf16dc7936afad811c2d1d81d7350dd5774274ee4685badab"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:e202edc297b14f64f29c1363ca48f024873ce1afdf151c8fec7986af9c81e2a5",
+     "line_number": 9,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "docs/decisions/036-read-only-local-source-acquisition.md",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "[ADR-030](030-repository-model-packet-egress.md),",
+    "assertion_predicate": "work.references",
+    "declared_by": "artifact:4a5d2f6f2036d4635fc26aea22373058b2bd201a15fc08fa89b6c47bb78b01ab",
+    "projected_from_claim_id": "claim:2c9e87721cc31f74a7024165db277d297f11c59bdf90c7e3068db2d7194120e2",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:4f56f681fd9775d44b842bf44af06874aa9069d1fe4afaf33d8d8e9fb4207502",
+   "source_id": "artifact:4a5d2f6f2036d4635fc26aea22373058b2bd201a15fc08fa89b6c47bb78b01ab",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "work-reference:de58b548e3e741404b5ebeba92b6874c1d65bc8705953a75ed638466812d67dc",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:193c797cb82c09b7dc75934a2d98df0369e44612ea972485e9f1a31d2fe814e9",
+   "edge_type": "SUPERSEDES",
+   "evidence_refs": [
+    "evidence:6190ca7d73fb83e66af68807be9bb83604355d852b2b13fb23690b2da1047d07"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:e288baf83c2c5026f630e79620bd756da9aece28907e8b9d858147a2631ea397",
+     "line_number": 8,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "docs/adr/0040-budget-the-pr-test-phase-for-core-expense-judge.md",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "ADR-0032's \"exactly three keys\" wording for `.l9/repo-workflow.json` (the fourth key is `pr_test_budget_seconds`; schema, facade and phases are unchanged), and its statement that CI is unchanged by the contract",
+    "assertion_predicate": "work.supersedes",
+    "declared_by": "artifact:882d00d48e26df25e693a1669e56f5b89d9785ebbe75e052b6c4d40a84de04de",
+    "projected_from_claim_id": "claim:92e1bea6dccfb6118c1c63331b2baca7f0a02195f23bec500a2ed07fc45ea656",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:7e51b70d03bd47e24130a1e250d948c0a1ec61e9acb4eb82deb1cbbf1cfeb042",
+   "source_id": "artifact:882d00d48e26df25e693a1669e56f5b89d9785ebbe75e052b6c4d40a84de04de",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "work-reference:a357e201a2df581cd0e1e36ae4d286ba4203f0d409678965622822909916afb7",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:1948fd96eb3654a56045d2e8a0cb18b2ba0f58924b6cf5ca3f7b654f5169b5ec",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:a7f9353f7de6159759b480d58842f7f1c0d7df5bf3fb0f61253e8af6d7f43ada"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b2c157fb7ec2088c828c3d4b1afc03366a0924178bcf2b3142d3f982447c1d14",
+     "line_number": 21,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "pydantic",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "pydantic",
+    "projected_from_claim_id": "claim:c0ff05d9429a4363a5a82f6eda0b6783676885ab13dd18acdd4b1fb52f06d0c8"
+   },
+   "record_sha256": "sha256:e88f44beb3e6d1ad0a681f46df97f2a93eb0cf939edf6dcd96df1afb14970886",
+   "source_id": "repo:Quantum-L9/l9-constellation-topology",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "package:pydantic",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:1c90b7b7eb8447d9871c7d4c77fb1f024e685cb2ecc675ef5ad939d20fc3e607",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:74946cd9cad861d15712cd9c25eb2eeb75900e5333913e87b2d62276019bb352"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:365c084c2bbd84decd3e58607d0feada037a79e106d992bba247f8e6f13f1b67",
+     "line_number": 6,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/sample_constellation/l9-gate-sdk/pyproject.toml",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "pydantic",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "pydantic",
+    "projected_from_claim_id": "claim:27080a1cc303ed9e512d263eb8f2232688c47ad7f4f31f1590144b36313df0bc"
+   },
+   "record_sha256": "sha256:87b9f8f14cc528f07116aca557fc765e745fa07d90bffa33dcaeb248e56d08fe",
+   "source_id": "artifact:55fada7d3863317e0ecbbe343bd6a0d89e92a6428c7488cb55fcd8e89dd170ce",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "package:pydantic",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:1deada4ce05e78c3a51df79be3d1e091336c91d04ae3ec001acdbc39219c15f0",
+   "edge_type": "BLOCKED_BY",
+   "evidence_refs": [
+    "evidence:4c840582be70a2b5047967486031fb234965dba2f3008688e6c980475cd7ae01"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:07f4d2d88a6461298aa8c294afc4afed4f6c2a7eb7a03425375027b323c60db0",
+     "line_number": 75,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "DEFERRED.md",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "Requires the contract author (or someone with full context on the 24-contract ↔ 29-doc ↔ 20-test-class intended mapping) to make the mapping decisions",
+    "assertion_predicate": "work.blocked_by",
+    "declared_by": "artifact:54a6b5ef815b4c19c4b6b0bffe91fdf78ca67b19fe59651f2c56f2f3a07b3ec7",
+    "projected_from_claim_id": "claim:72dbdc3ae0b6cbd1ba2db191f15d195412d65a70a042bdb81a20aa2810e3a282",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:89a7a3637808fef0538a93ef5e0d47065ae9ef5b82842ee6bae072cdc2354898",
+   "source_id": "artifact:54a6b5ef815b4c19c4b6b0bffe91fdf78ca67b19fe59651f2c56f2f3a07b3ec7",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "work-reference:64e68420f3c2b5ebec587d019a2c1f73642e55774cd0fe1d04b51b372ea489d4",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:1feab48fdd6435314b5b898bb429e58bb66e3738936359b1d13f608c49f5b83d",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:313c43d82a37a31fe5d75184f4d6d80c2bee997b54a0a006d6213a796db7511e"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 20,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "structlog",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "structlog",
+    "projected_from_claim_id": "claim:97fb3a12246fd0d4c03ddb1e64fe5cd57551e35f64b641f858e7ce70806bb3e6"
+   },
+   "record_sha256": "sha256:cc3f4018429ac02fd202e35358c7e00422be5c2efcb219e6aa715086f4e0a847",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:structlog",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:2023937815dd60d971425377459fa67cec0955cdb7ac059a128f7702b7571505",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:1bef4ac28d80bd2d37d494e210e265aacb7fc5d269adf48f1b3081eefa872611"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:9ad3af5c33f560bb82cdfca081afbb67a3d25f2183920ca7644bd58b8e490681",
+     "line_number": 2025,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "docs/FEATURE_GATES.md",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "Neo4j Enterprise Edition 5.7+ (relationship property uniqueness constraints)",
+    "assertion_predicate": "work.depends_on",
+    "declared_by": "artifact:eefa793e6c3eba30282dc546a10d45797d1d1c5b6486d2a088c6cd28f0270bb8",
+    "projected_from_claim_id": "claim:8e568452493d30b9cedee942d078c5dc544d4e7dda83c9fb094d596277ba62e5",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:7ccfa89482a0d066c33e3cda2b06c609b9389db908b0c0b281d784448207c850",
+   "source_id": "artifact:eefa793e6c3eba30282dc546a10d45797d1d1c5b6486d2a088c6cd28f0270bb8",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "work-reference:e2c3e119cc9619321dadacff927a9d96cee7acb76ece93d353cea9b281ea84c3",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:22cfa7485c1b3c50956c7b90bac2d76df20c31d915e122fb8064624bde9d8351",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:9bd58a1148e65bd5a15f8fa665845b153a9a2eafeb5330efa577dbd84f555f21"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 22,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "constellation-node-sdk",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "constellation-node-sdk",
+    "projected_from_claim_id": "claim:85e351dede318b61ab16ae40f0d35d1806226f946bd86ffa1278b750fdaa0a59"
+   },
+   "record_sha256": "sha256:2336765d1f0a2d8206ee821f462349e793577ce8bc6a7320c27f18574cd2d038",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:constellation-node-sdk",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:28532aea29cd5007fecdc5789ad221c0235fe834148e5d32d3c62d80d04d0d34",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:5af86163a70badde1b79a4606e638f0ba82098af1361654be7a85fbd0f9a9f1f"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:e5d9943702bb51c0b13a5891bf396d41a5b0d269f583ad57534e5021a32af50d",
+     "line_number": 1,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "fixtures/repository-model/phase1-semantics/requirements-dev.txt",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "pytest",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "pytest",
+    "projected_from_claim_id": "claim:7b9b58462011980320cd0c00635d2e67b2552627d6289add91f433bec4082e27"
+   },
+   "record_sha256": "sha256:9f4991a9550f514b4874a7286e00850e1b60771c87c8305bcf379967f1952614",
+   "source_id": "artifact:858f7e80dffc2628fe9924fdafbe5deea2efe230b17d227cd0c40e4c65af5dbf",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "package:pytest",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "corroborated",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:2c00d7da23129a973778ea7069edd472f728a311fbc1b0a5423f67b7fc7a23f8",
+   "edge_type": "BLOCKED_BY",
+   "evidence_refs": [
+    "evidence:9e5a78fe042daa39a14684ffa319eb6a3629e2645fc8c6650b5048cc0b64d20c",
+    "evidence:ef661688adfb75f9d668b732347c17af06a4836e28cd2d27fbedddc495f5f5c7"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:07f4d2d88a6461298aa8c294afc4afed4f6c2a7eb7a03425375027b323c60db0",
+     "line_number": 46,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "DEFERRED.md",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    },
+    {
+     "content_hash": "sha256:07f4d2d88a6461298aa8c294afc4afed4f6c2a7eb7a03425375027b323c60db0",
+     "line_number": 23,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "DEFERRED.md",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "Provider SDK selection (not yet finalized for production)",
+    "assertion_predicate": "work.blocked_by",
+    "declared_by": "artifact:54a6b5ef815b4c19c4b6b0bffe91fdf78ca67b19fe59651f2c56f2f3a07b3ec7",
+    "projected_from_claim_id": "claim:c44757ee7ed324d519480d95cfba53767d2dacee328579a25ff8d756962ed8a4",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:22ac18a898b80a01a347d2bfd2afa1abc5445f638a9dd17fd8b3b12c144054cc",
+   "source_id": "artifact:54a6b5ef815b4c19c4b6b0bffe91fdf78ca67b19fe59651f2c56f2f3a07b3ec7",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "work-reference:4c092ca8506c96346164fde83c78be840579b972b8b70b48c6c7e19b61fb2bde",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:2d62084660373317b07fa1be7d8cdc818baffd8ef21d663d7b57ef144a5f11b6",
+   "edge_type": "IMPLEMENTS",
+   "evidence_refs": [
+    "evidence:15092dee2196127e87278a79d6c9eabb2cf53ef39c8bd0ab7ce8c2a0e910429f"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:4917a181626eb6beaa209d98703a4c9aabd661c4b3c5d2954fa8e63e2fd90d54",
+     "line_number": 7,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/semantic_assertion_repository/spec.yaml",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:38d87eba2a627275701e50195b6da12c85169346a544da64e2d10444e33168a3",
+   "source_id": "artifact:a1b1ff300617830c3808cbf90f5b88f7c32921b33dedc8d211f65b992d088c2f",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "capability:service-action:e263e92237ab4a54c34b38e0977b067bd2f47b291d9699a39d60dadc20fc491f",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:309280c29bcbc675cdf5c3f481c6c19739e21fae2f0e0d4a2729eb272d27013e",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:ce697158e9ab65390793f888fb2763ef12eee2e1b5eca24c78eafd7a1ebaab05"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 42,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "opentelemetry-instrumentation-fastapi",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "opentelemetry-instrumentation-fastapi",
+    "projected_from_claim_id": "claim:1f83c58a794f276b3af5d5cacf2ae6e4d818e70d6c61d076108f1f8175677598"
+   },
+   "record_sha256": "sha256:7793fd351028d0df2885a4c1fd44eef5a7c18f70d61300f2a603a702d4d8db1b",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:opentelemetry-instrumentation-fastapi",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:322ca80d4129381bc8c13c0789a182c792a8ee513630fb52d75ca680df1cba23",
+   "edge_type": "SUPERSEDES",
+   "evidence_refs": [
+    "evidence:1bd0fdb9e75eadacbb6cdd4aefc238d128abf66d3272dcff8405f9be4e30d1c0"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:4efa0ab6654c10a104179686a16da12fee80296fc8126e4543bc90e36dc4055e",
+     "line_number": 5,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "docs/decisions/021-read-only-check-operation.md",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "none",
+    "assertion_predicate": "work.supersedes",
+    "declared_by": "artifact:d54943b608499f1416d9ab4128b961a6253654c8d03e661bd1eb8687296942db",
+    "projected_from_claim_id": "claim:6e500b0b1310497f568717e87c64968ce417a4985ed86bc95321382b6b164919",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:a898981f33e9581556fe377c94ad5256ca262ba5d070f80f4747c78bb57e1790",
+   "source_id": "artifact:d54943b608499f1416d9ab4128b961a6253654c8d03e661bd1eb8687296942db",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "work-reference:b1b0c812eeb00a426eb8fe30e5b20791d4685106ab11285e1b2cfd894d2f0d3d",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:35fb95bf9ae6c30bef8fce3b2f6046e95b8db23c1647305b79ce7374d60c7b89",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:a145538ebbf43a17061a7776ef2983fe4130ef41a7ad07ec4f12850c5b04f77c"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 25,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "uvicorn",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "uvicorn",
+    "projected_from_claim_id": "claim:5094bb4d9368f978c65a196b2ffe3fbc0fbc4fe3c186417bed5977c9a61b0036"
+   },
+   "record_sha256": "sha256:5b52a13ecd3b63b2e8577c1d640ca39428b829a0f84c51487e5874a5de6a2ccc",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:uvicorn",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:373abe891292e094f0433de4f2f452aa105dc1fb29cc173f9a54af9a7b08bfd9",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:825335d8409aebdf18fab5cefd289eedf7e3a6ef3814fc5457308c3f65edb630"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 28,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "pydantic-settings",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "pydantic-settings",
+    "projected_from_claim_id": "claim:9ef3a7a3996d544cc38df73338c229bc4cd0f3a0f5d4a0a8caf99e2fa5fc2a7d"
+   },
+   "record_sha256": "sha256:a5970c122d20940f1776a6dec85f35f2775267df55723f1d92a6709a07c7d99a",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:pydantic-settings",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:377af8b3be69d767cb3a23cfb50569ff617acd9172a30f60a7d9f7ecb3f18ad5",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:82097c3237c6e68431a145ebe9ba5fc81b86a762065644d5b358688f5d12e510"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 40,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "opentelemetry-sdk",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "opentelemetry-sdk",
+    "projected_from_claim_id": "claim:3cc0bfa2f96dac52f7f97233832bce3b4c4b3a723a8eb06d4c39412c59916316"
+   },
+   "record_sha256": "sha256:6fcb2d650435dda420117f9fdd245b2056ce5a2a31aa8e6978c9e7dc97d43b4a",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:opentelemetry-sdk",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:37f626e309070eee200b83091e807d1e7af1b8f418c7cc0034e4560fc9dbb37a",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:ae59fb07133a5cb4ba686657e294c1680a57df92fee82ef0df0f72a912ed819b"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:6eef532ebb6cbc8b90c500bd9e5f7266fd1e1de45abd9d49d722c3d1d4dc31c2",
+     "line_number": 4,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "fixtures/repository-model/phase1-semantics/requirements.txt",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "neo4j",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "neo4j",
+    "projected_from_claim_id": "claim:4cdb2dd63df08ec0b70638cafb66c0277fee31b8a8b9e34a07efcddfec6b7a4a"
+   },
+   "record_sha256": "sha256:34c410dd61c715654799d9775ca2b13a276b5ace96fabdb5d838dfa934ad718a",
+   "source_id": "artifact:83cf959c76ee9325b2c9458586c05f83688759f8db1a348a3c4bbea8a350ae3c",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "package:neo4j",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:3f45fce61bc8f8d666b8ba4fe92f30a388dd0cd67dd7416fd84d26493c27d408",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:035d2fc8ece5f0fa6b4634eff27b2104cd94296e5a72f5a573517b38bd831287"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 19,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "httpx",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "httpx",
+    "projected_from_claim_id": "claim:9b5270bdbef0ad10327d906ba99470f34127d636fc586b6eb885790f468f41ad"
+   },
+   "record_sha256": "sha256:bacd2f6ece61f2fa88887c1ca9401affdb1da5360d077a6939fedbc425c7b7c1",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:httpx",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:43bc70f802ea868f7aa776d7227c7acbbd7adb177e23c4064c7e79d67e69ec69",
+   "edge_type": "REFERENCES",
+   "evidence_refs": [
+    "evidence:877b163712889e1bc2fdf6c49811ab08db82121e2b1fa7d8fd0dec0af569c30d"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c3c161ae1622873fc7bc15bdafc94d0390b4865e2d27850cfe69fc3ecd7342c4",
+     "line_number": 7,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "docs/decisions/052-semantic-foundation-binding.md",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "[ADR-047](047-one-glob-dialect-and-fail-closed-repository-modes.md) (one",
+    "assertion_predicate": "work.references",
+    "declared_by": "artifact:6a27d347c5a8efa4e928db256a89f8c13b2d6a2c3c31082b662664bd109fdc00",
+    "projected_from_claim_id": "claim:fbec868f284549f17d2a194b967662451868d2681f0a255a3c5e0ccc64ffc36b",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:36fa0512f3834badac5d0d9cb1fa280984a6b2e9ad8d73fef712a5f12c2d51d3",
+   "source_id": "artifact:6a27d347c5a8efa4e928db256a89f8c13b2d6a2c3c31082b662664bd109fdc00",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "work-reference:439b685f582ad6711a5d48289b0548940f5f47668ba537972efdffdd8a89070f",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:4c4c8dd2029f256c55e395dd0a4efc5c6cfbab04fce7c041b96721e4e81e4f1f",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:2d048fb72bd773fc2c76ee9f087d9643685f011639450d6eea093c111534dd02"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:7ed6c36b8af8feb228532aa84ea4cce573c783aee6e0865a5c34abca8409e113",
+     "line_number": 894,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/api/v1/converge.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:0be173e8976d19c8bb8ce528eac9c74713a8fa1b78c921b6ffe6711dc396a990",
+   "source_id": "artifact:7141522a304634672a7c18df163f490dd34d65c92996c7570f5e2d72c5f7e0dc",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:8bc8779f5e5d31ed1f8915439a7b86e0a928f64a0a6183e044cb8d25ed03a505",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:4c6821313a950060e7c8cfa5e1547539132435932725e53e1a68d02d14427a50",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:b3808a8cee20bdf4eccb9d25e30e5e77a357f37152736432bb4613b356dbed1e"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:ed576b0bfd41ed81730be41d33231abbfe8323e13f0dee78a3ed04d0ea48fab5",
+     "line_number": 9,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/semantic_assertion_repository/engine/main.py",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:2f7504dcc809feb1ed5a1d57ff549298a0f348a410cd4c6a6e9855b1f9180e76",
+   "source_id": "artifact:02e37a780a00fd861c1aa55f1b155a29a49139e109f486eda3b96f2ace3c16ec",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "capability:http-route:08fd5233e537159718571071baa65a683a560c6706c35d92c7439d2f62b498cd",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:504271189a0186879f8fc6bb2276a6f24a6081212a705d169da35a0390783ee5",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:590a0ff68c45e580b4f6a34873b9226e72a450017f5965c52c7150c373e0ce38"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:f652eef27e5d139db578bf46d81f9f76a8647fffef58c77e7fd73a6c9ce481e0",
+     "line_number": 170,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/src/constellation_gate/api/main.py",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:2e80d85aefeb4da468f74401e3946520b634fa6659b820dc6e0d3c6780fdec9e",
+   "source_id": "artifact:77d983859d6b81e20a4615e1eedd5f9ed1d73e44a3d08bebdd95c96af5fa2b93",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "capability:http-route:ea62821b953ee74213f33ce9d502f8927cf872616a01f0a35a09ac4c14796c1e",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:509feaa60085c79a1f4d7fbdac98aca28d669d1bf9b1f8e5e585a713ad5c14c1",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:496ddab8cbf204ac0943e38c436c9594b81ad85886b4ca84bc7b457f610cff0d"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b6123a98a31a54604df623ea535f74cbebbe7511cc68d736248094935b923636",
+     "line_number": 10,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/semantic_assertion_repository/pyproject.toml",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "fastapi",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "fastapi",
+    "projected_from_claim_id": "claim:f755a5bbccf2e1fa132a79760074bfd0069ad195c742319f02484cdb963d784c"
+   },
+   "record_sha256": "sha256:70ec7cce61fe2c9e119dac742355be2738a411dee70327d93fb6eb11f17f4b4f",
+   "source_id": "artifact:94b3d6431b520c9e2831f3d91d95ea99504737bd27cc55bf7a45fb3e45e94146",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "package:fastapi",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:50f8455ed1a0e87a87fabb119c49511ffdb29907c8d3c6a94f665e610b8198c1",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:561e26d76e2b4ca30fae5de51ef84ee6dd7cfdf9ddb806278121a1e4b29af276"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:bfda5845b36ed31c85fc1bbaf61cd2d19e311c05401c92f78313b1f3b5287362",
+     "line_number": 61,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "tests/unit/test_chassis_auth_middleware.py",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:a8dc6d48646a4c9265d6f54c0cebb98cf13fbcd1c65abdea7ce2467ae1c0b4f7",
+   "source_id": "artifact:71b3b43c47828ba5b480a251a7d5b7ef8e68332c5e8cc53f6c67704a03a6b13d",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "capability:http-route:f35e86998472312ca4755d9ebe23085288ccc5f8298059e5cd9bea01fb741441",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:515dd341cd48bbbf6bf80a930803b83021e42a8f53ec0ee67977e5cb08cbfdab",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:490e4293dc767a63540fab1e03a5fd8e6e66db887a94e7e2070b06c19f8e9a68"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 25,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "constellation-node-sdk",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "constellation-node-sdk",
+    "projected_from_claim_id": "claim:08806b37e72dafe2fd584a63f2c31d990181680de0189ca68902d806abb92873"
+   },
+   "record_sha256": "sha256:ceb05701c2a3b5c8e44176683764c1b69a211902afd6a0c432c9a88d9c589eb5",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:constellation-node-sdk",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:55828a1a50b76b05b773bfb8cb43ad74c9bc11c184a585927a442fb6d8636402",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:2b812c64e653d17c60348f7bb3c8bb7efec49bf0d338472161f16d606cb2537d"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:f652eef27e5d139db578bf46d81f9f76a8647fffef58c77e7fd73a6c9ce481e0",
+     "line_number": 106,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/src/constellation_gate/api/main.py",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:dfb9671aa66ac938151d10d91ead340b3aeecee0993caff0629b38c3f8e7a8f6",
+   "source_id": "artifact:77d983859d6b81e20a4615e1eedd5f9ed1d73e44a3d08bebdd95c96af5fa2b93",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "capability:http-route:d4d5a61d90724c5ff3c4ce24ae0d4f3d2992d1fa29b86dd12a5ee1284ca46047",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:5a7f65fec070376523d5fa91563042b4c60085cc8fee152a5fdab6a196085920",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:988a08cd3da97ba8fb377bb22fa657ac5dacb3f44427fca4ee6ee677b9ba1931"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c52215c22a06a1ac94ee8ec4b6d178cad9ea8f611cccc3fc9cc240d5e5735dc3",
+     "line_number": 363,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/score/score_api.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:6bd85611f49aab686a5bb504256800b0d986f6f19c64af61624a3522df171ba0",
+   "source_id": "artifact:a2b8e5bbe8e2365aeb927821558e4d916c629df20350835db845abed5f7396ec",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:256b2af72880cd91bd6cf2036d9860677618411607289cd9bf61e10f5147c27c",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:5b2e43efc8aa6dabf4f7b6f2ae21d5f62746a1efaa81d8960d84bcc3895d6ccd",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:0297c1e3dc70650fda82953f18d1d830c7998cf4bbcfd4a51e434bc6ae376ce6"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 33,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "sqlalchemy",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "sqlalchemy",
+    "projected_from_claim_id": "claim:81b674181950b69fa56769c703fc665537289810950a71075f9da4462135e5a2"
+   },
+   "record_sha256": "sha256:cefdcf25ced7c928390c79a15f4fce0751c16401403efe4be0469ccdca007820",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:sqlalchemy",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:5c907f0d224142c9be67948b8fe94a3d3d96dc9f688c2040d4419b7242b5f586",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:6807428fa6c18673afeb3f31bb6e68fa4abe84610e417e7df6779bc5532ff6f1"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b6123a98a31a54604df623ea535f74cbebbe7511cc68d736248094935b923636",
+     "line_number": 12,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/semantic_assertion_repository/pyproject.toml",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "pydantic",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "pydantic",
+    "projected_from_claim_id": "claim:00d5959c26b521cf71247aa0296a94bf17452518ce796ed63da8dcf3c91ea59b"
+   },
+   "record_sha256": "sha256:0876e3d4a31cc367cf07853c954a36d296b7616f2cae1ce64456e3d5074556fd",
+   "source_id": "artifact:94b3d6431b520c9e2831f3d91d95ea99504737bd27cc55bf7a45fb3e45e94146",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "package:pydantic",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:63df0c5f3060d3eb819bdcc5180d5f09e1a8ee972de8cc6b6306d41581e60e24",
+   "edge_type": "SUPERSEDES",
+   "evidence_refs": [
+    "evidence:c61656aa7faf9cd7516791e336c4a1c9917c74f9010a006aea7e59ed7b2f7abd"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:e202edc297b14f64f29c1363ca48f024873ce1afdf151c8fec7986af9c81e2a5",
+     "line_number": 6,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "docs/decisions/036-read-only-local-source-acquisition.md",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "the sibling-`*.l9extracted` materialization model of",
+    "assertion_predicate": "work.supersedes",
+    "declared_by": "artifact:4a5d2f6f2036d4635fc26aea22373058b2bd201a15fc08fa89b6c47bb78b01ab",
+    "projected_from_claim_id": "claim:03b9d6405d2b608effe649f12ac03789eea0f6d1267fc955eedf7114485184f4",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:4d00f25be10ba83dba249f1cd30a9ea43bf62a51656837081e9b68400c0aac16",
+   "source_id": "artifact:4a5d2f6f2036d4635fc26aea22373058b2bd201a15fc08fa89b6c47bb78b01ab",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "work-reference:c970dc649f8e7ce58e9b8f3f541df7fce0138572a477e0dc79bd02e116b02dc9",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:647fb33d820d7bb1bd852dc0e6560f9b61b58706a6505dfec89af126745570b7",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:d9f3a0c8e4b0af07928c44213362b92bb69362c4d024b11ccd5753ebf8231917"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 18,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "apscheduler",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "apscheduler",
+    "projected_from_claim_id": "claim:32022e46b849c987983caaac96cc5918fbabc0e56d13c70d7154a71de13309c4"
+   },
+   "record_sha256": "sha256:b299d70d9341e5eb2a7c149b9e526ed25dc3e58bf216e8b9f323fe75f2a9a8a9",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:apscheduler",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:64abc31f9f2211b076d7d96172d01255c0e9f4b65be38ee3a985b5d17fceb5ad",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:26829890d0cd1f5dd4ae82757e74cd859b34757f3a2b8355d4fb6b6919f3a67c"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b6123a98a31a54604df623ea535f74cbebbe7511cc68d736248094935b923636",
+     "line_number": 11,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/semantic_assertion_repository/pyproject.toml",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "uvicorn",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "uvicorn",
+    "projected_from_claim_id": "claim:5939fc4385de6a0f7eb44f4081f26e0049948a6456cf9a24ff880f8676c43223"
+   },
+   "record_sha256": "sha256:ad39456e1206bca4b9f08821b5f6430a556ab9187e28e52af47f0f4933854e2d",
+   "source_id": "artifact:94b3d6431b520c9e2831f3d91d95ea99504737bd27cc55bf7a45fb3e45e94146",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "package:uvicorn",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:64e94bfbe965a435c12fcb9e78b35c36e2a32c5f173133c01358301e137dfb51",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:60ce53c23734192f18d176da7a5deca227d4d7061156590397bacccb3cc0742a"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:f652eef27e5d139db578bf46d81f9f76a8647fffef58c77e7fd73a6c9ce481e0",
+     "line_number": 159,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/src/constellation_gate/api/main.py",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:f57f575ee2796cf04736745bb512190daad0536144a7ef218b1cc98782d8de8e",
+   "source_id": "artifact:77d983859d6b81e20a4615e1eedd5f9ed1d73e44a3d08bebdd95c96af5fa2b93",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "capability:http-route:e87a00d0cf762b2c18d2f1eff9e89d01435edbd0721ab85c62f8a0a06ab52991",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:655c327558e724eb4f65afdc84df073dfe6f89d96c8cde337ff8bd63ae62d6a3",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:76ab3da58dd010a7fe29d6e1f529f7e703a6a2d00bafbf8dba4200516036dc5b"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:f652eef27e5d139db578bf46d81f9f76a8647fffef58c77e7fd73a6c9ce481e0",
+     "line_number": 192,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/src/constellation_gate/api/main.py",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:aae03cc5681ebe4ac7387602d74bd937be4773a7c41bc87026b07544c13fdfde",
+   "source_id": "artifact:77d983859d6b81e20a4615e1eedd5f9ed1d73e44a3d08bebdd95c96af5fa2b93",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "capability:http-route:ce49c0620d43877ce365d1e5b17e831925c6aa994276838920588fbf8f95ac21",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:6870c2634553d48f257ceb11d74bd98d1ffb2d0b30f7f6aeeb09010d51213887",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:c3edfce2c840e8be4a4b3a10659cffeb6ad1b4ce08200dd3d3c1754bfd4a848e"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 38,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "perplexityai",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "perplexityai",
+    "projected_from_claim_id": "claim:fce066f21b2c89845c9de57a4d69b323fa0d2ad7277a96a01d664ecf64974702"
+   },
+   "record_sha256": "sha256:a24ee346e31322b893faab97da39fc6cc932302ab52223c2aa25e4fffa6bcfb1",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:perplexityai",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:6d6d92925744e3c85643f4b20b418a1ad32e47aaa30dc7070c3418f7d6e181d0",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:66d25a1755491275dbc7365af406f0951586071884bce4d86214185c1fcd8090"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:bfda5845b36ed31c85fc1bbaf61cd2d19e311c05401c92f78313b1f3b5287362",
+     "line_number": 65,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "tests/unit/test_chassis_auth_middleware.py",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:ec999ef27638a8139b063f377b759eaba4c328f56236d11f16c94b079387752d",
+   "source_id": "artifact:71b3b43c47828ba5b480a251a7d5b7ef8e68332c5e8cc53f6c67704a03a6b13d",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "capability:http-route:567364d23d141c777750686484b00929f131b0688d6393dd17ff2790e6c94b77",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:6e4d3ee1d592265632c89e332d276bc74aee0bc9c7788733ddd2cbcf98dd3492",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:80d50bb727fb28d1c8e7affdbdb7a8d6ca7b2ff7673ab63a92d39674adf05fb7"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:6eef532ebb6cbc8b90c500bd9e5f7266fd1e1de45abd9d49d722c3d1d4dc31c2",
+     "line_number": 3,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "fixtures/repository-model/phase1-semantics/requirements.txt",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "fastapi",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "fastapi",
+    "projected_from_claim_id": "claim:8b0043097c611cafbaef41f8fa5b08ec040d32258c96e808468a1f2dc6f57c97"
+   },
+   "record_sha256": "sha256:0774f8c012c7166ee2d48a59d7d873717a4766f7b472167aa16cdc5f3cd5fe08",
+   "source_id": "artifact:83cf959c76ee9325b2c9458586c05f83688759f8db1a348a3c4bbea8a350ae3c",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "package:fastapi",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:6fcbc5ac7b797bd63182f67eb62d2ef516ee48f3485210c899096cc82459159a",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:36823d225f0c597aa932fd523489087f9b2c66ca5920a69899a14bfdfcd3134c"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b2c157fb7ec2088c828c3d4b1afc03366a0924178bcf2b3142d3f982447c1d14",
+     "line_number": 23,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "jsonschema",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "jsonschema",
+    "projected_from_claim_id": "claim:386e70391601740347f9e5df0ea8972d6e0e99d6c95452d90996aa1e247e6cd9"
+   },
+   "record_sha256": "sha256:5ab71f22d0283e008be75071f16ded0358f49a1bd813d490f3a874df9a9fa8ac",
+   "source_id": "repo:Quantum-L9/l9-constellation-topology",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "package:jsonschema",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:73811a1a27a9ec352d6f5f2b78e8aaa0df5433f4e722ad3ffba6d033901faf39",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:d615aa8361c5fead171ae992e5b2841892aeecbad78129579bad1fa985a62d23"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 14,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "pydantic-settings",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "pydantic-settings",
+    "projected_from_claim_id": "claim:ed9dd3139c914fbe2d8ec35db40d2b77fe29ae3c5d0546c72a6b88fb7faf72e8"
+   },
+   "record_sha256": "sha256:a0ecf50d118df46da11ac1d8884007ba580033e474345c2f8c236b0027252a21",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:pydantic-settings",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:76abae819a52602f07066ebdacf7c37703de277983c8722fb63bbb153938b34d",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:79787c6201d59f09b8527335315f3e02c4daa372be78c39469e2c11358858846"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:650d60d31e3b8e5721b682f580f50c97ad07d247668fdfc88496a00c5197074d",
+     "line_number": 48,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "tests/test_rate_limiter.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:d86c19137946fbee0bf19c104fc8eb1438b15660ce65b3858430b87f6523f22a",
+   "source_id": "artifact:55c3826c11a4b70cd509cb7ad9c8d727b1a7b070414ef895427fa0cdf853b7f6",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:e7251c444a4e056750fa7ed81a98caeb06440758f46f79994a7885f04076dea9",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:77645dd6861486d7f83fca47fd0951850a7420e55bac751a471059bdd2dd4b00",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:f4f43a96375486078c8189959945bbb8bcf36d2495720985c3b96636357666fa"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:2d280f644b701a7bab5b3b36311eebc2afc4a02fde9554f137312513e8fd0b71",
+     "line_number": 6,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/sample_constellation/l9-mcp-server/pyproject.toml",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "l9-gate-sdk",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "l9-gate-sdk",
+    "projected_from_claim_id": "claim:4d1c7e11517cd1b8051d3ba2b0d9424be83e1a9a23fc8e35bacb8afa41186587"
+   },
+   "record_sha256": "sha256:a4262a4092206c1f27e582baf97c1f057c56d342386dab717edb92b7641f2d72",
+   "source_id": "artifact:8f540aae1aa5ccbd802accf1ec0a93f4d26444379888b649e85e16561cf8f0cc",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "package:l9-gate-sdk",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:777c761b1e5833ca9da922afc99b043437e180fe893f0e186d1c1956691bb3b2",
+   "edge_type": "REFERENCES",
+   "evidence_refs": [
+    "evidence:59773bd6f32199797810aa550dabeefdf0d88e6c12a034c790fa8bf132db60b9"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:e555a829aea395a1d35d3131945df6e6d01edf21ceb3b62b4a715f41d778591c",
+     "line_number": 6,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "docs/decisions/019-canonical-operation-and-authority-contracts.md",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "ADR-010, ADR-013, ADR-017, ADR-018",
+    "assertion_predicate": "work.references",
+    "declared_by": "artifact:43c13e682e878ee59d14d50d270d3c8e4a8338a6fc6956bc08dca5dedefee59d",
+    "projected_from_claim_id": "claim:41772641d3bde192ec4ce8c65cfe18d7cb339f15cff280ca1ea85c207e57e358",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:0bad5d380737ad6fb0a6e48c7789281e8a134d581f81b5ca3c0dc599b089f016",
+   "source_id": "artifact:43c13e682e878ee59d14d50d270d3c8e4a8338a6fc6956bc08dca5dedefee59d",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "work-reference:ca1ecae2eab0a5e4bbcefecf25e40694b675580311b9cc2fc5694584ba8ce8f3",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:78200223fcbcc13dedbc5b80a0074d277d367057ee79253497b5446573593312",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:57fcdd80719fc2e43a4fa56c527ed87f54787d795d68e9534a5469c81cf4335c"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c52215c22a06a1ac94ee8ec4b6d178cad9ea8f611cccc3fc9cc240d5e5735dc3",
+     "line_number": 269,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/score/score_api.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:aadc678ce664338e8d581b79bc7d78e534b8c9907f2cf1ba9be4247ad9849181",
+   "source_id": "artifact:a2b8e5bbe8e2365aeb927821558e4d916c629df20350835db845abed5f7396ec",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:e9a8220474d96ce9bdf7bc2cdac179372e509f71089aa270b751e1577d23dfbd",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:7c279f5dbc17d8c5c5e339d4933de6aa229199c815a2765d22fcc73a962a8a99",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:7a5b256c016b5aff9bf1088f46507a7ecd26117e3ba80085eae77168fd8fb190"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:85f7e20371c547515fc02c7912966aa128a008b74e242437c56c2de06e4f05c5",
+     "line_number": 578,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/main.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:0495b3e8264aac9ea159094667210339410c664b2a20257c1da0c9c8c0dd4fb9",
+   "source_id": "artifact:88247c80c6f27bd307156350a21375f8b1df48b2b45487ad0b5d2de33828eb2a",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:2910dd5ab8e642f9afba1ce94ad2aca65a1e83dfe5cc32c5d03c1ac0c3a717a6",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:7d2d7c4a8132b901fe5fd489493ef6edc58b9d6cb2b04c73619c7dc5ae1ceeb2",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:eca83dcf429b294a97e1c178e80c5177bbadd51020c48af34a3ba15874333052"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:bfda5845b36ed31c85fc1bbaf61cd2d19e311c05401c92f78313b1f3b5287362",
+     "line_number": 69,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "tests/unit/test_chassis_auth_middleware.py",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:c5e27816705cece2a99ddb783111fea68cf6d78011ec519fb4adc8b4384689b2",
+   "source_id": "artifact:71b3b43c47828ba5b480a251a7d5b7ef8e68332c5e8cc53f6c67704a03a6b13d",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "capability:http-route:35569dbac07844a9dfd137afb315c056852aecae51d4fda2cefce06d71a872ca",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:8054ad27a387fbee4433d80b400f1affd112c699e6551bde1020842d8d002954",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:18867a848caf4dd28061ae6f408b978ce1fcbd7fd095d4fae59b16ba6db84bb2"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:7ed6c36b8af8feb228532aa84ea4cce573c783aee6e0865a5c34abca8409e113",
+     "line_number": 1085,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/api/v1/converge.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:a3519f6982b17a5fc21c21fa8dc8befde1bc769ecd9356f51e1da42f89eda941",
+   "source_id": "artifact:7141522a304634672a7c18df163f490dd34d65c92996c7570f5e2d72c5f7e0dc",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:ab11d401a3da05515c1f9621e2f0b03b5be50934f62d829c3db1d9e01ea1a86e",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:8327cfc2824270999ea3bb939f488c2142bc55cba5e93694f1193c8dcc05381a",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:5c51da41ec6a905ccd6e397e393ade1ac985ecd49f1eb8077675f4b3d9d99e70"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:365c084c2bbd84decd3e58607d0feada037a79e106d992bba247f8e6f13f1b67",
+     "line_number": 7,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/sample_constellation/l9-gate-sdk/pyproject.toml",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "httpx",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "httpx",
+    "projected_from_claim_id": "claim:a9235de53294ad4650cbe8f51c6fa7613d9676e68de0d5d97974c64e7088877d"
+   },
+   "record_sha256": "sha256:bcd07ed08f40c1794ecf4bad45898a2d976059d301c9ce462cc3f38e334e557c",
+   "source_id": "artifact:55fada7d3863317e0ecbbe343bd6a0d89e92a6428c7488cb55fcd8e89dd170ce",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "package:httpx",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:834948d4bd99ac435e7683111cf00c34e704f05a58af12beb5e3b433ec4074cf",
+   "edge_type": "SUPERSEDES",
+   "evidence_refs": [
+    "evidence:ef2e6337f39c394335cf92fc41bf6de73509dafbc115a6723eb0b1c7a6f4de1d"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:75a2e8c8bb82569dc4e9cf27a9503fe158e775274a465a92cbef14c6a46ef5e4",
+     "line_number": 29,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "docs/design/l9-constellation-topology-spec.md",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "l9_constellation_topology_nuclear_coding_contract v4.0.0",
+    "assertion_predicate": "work.supersedes",
+    "declared_by": "artifact:bcb470a3f750dd425fba7e7100aaad2d6819b1a7cdb0d75a1c19dbd8fa6e1ea6",
+    "projected_from_claim_id": "claim:388a05fe1b28ccbb3297f11f5fa9baa898e6a9d1f1a7c438657864558baa6e58",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:625bbc069c06cbcd9412c5dbdb9930457ab1385c08c2d0958f0c6c0b7702bd52",
+   "source_id": "artifact:bcb470a3f750dd425fba7e7100aaad2d6819b1a7cdb0d75a1c19dbd8fa6e1ea6",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "work-reference:f66c0159588c7e19db5d0c400d3cb44bb98d71ecac7128cb7fb5bd1634ee56ad",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:837e54a4dd42d48389417ba6e168702afbe8aec96944e9244123ddf6bebafb7d",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:27d54503d49098220e4e84e384a3658b99da9d42453cf0ef98f39f8b78e4515d"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 44,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "opentelemetry-instrumentation-redis",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "opentelemetry-instrumentation-redis",
+    "projected_from_claim_id": "claim:2133778e734aaf5405cc1b42195e85b1eb51f381a0b3b1481331d150674ebeca"
+   },
+   "record_sha256": "sha256:1e542b93ad4f90d21969706131de3604022c455d27c4d39914c3ca49f7cdbd38",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:opentelemetry-instrumentation-redis",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:8420a8ab8f18fd2ffbf81fad2f767b712af34067328223350c12dc957f16d869",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:7abfc9293dc02ea7bd049d749525e5c2848ac44b1c4464ea1972899f0c869dd1"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 10,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "fastapi",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "fastapi",
+    "projected_from_claim_id": "claim:3e8a9b2327fa1632e8f510ad9feaeac058518c26e0f6f68a9ba3ddf0711f598c"
+   },
+   "record_sha256": "sha256:05786da8e6b095759a6403952a3dd806f54c94d6d54be0e32b420ec3b28affab",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:fastapi",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:84cfb391e4d8daf8757acc8d5fb8b858df76bfc881ea111671a79043e1a33457",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:496c274d61d940095d6d34a80128c0958eaf78ffabb6315bd4c563c5bd617552"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c52215c22a06a1ac94ee8ec4b6d178cad9ea8f611cccc3fc9cc240d5e5735dc3",
+     "line_number": 306,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/score/score_api.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:2dc9b0835445a154b4bf8f9e8eed8b02c27895699a52f2204529c8be8a06514b",
+   "source_id": "artifact:a2b8e5bbe8e2365aeb927821558e4d916c629df20350835db845abed5f7396ec",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:9250e7b41dd3b14e684379f6983a400bff66e0eacb51e41fbaeb26888ba35bde",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:85988f78886b38216052f0d5fc39ffcb7752df55787885893028c5389285c58e",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:4e2e0b316464ddcce685f95f5b5212c7e2fa4d159ea5b278d3dc9f58415e23f3"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 43,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "opentelemetry-instrumentation-httpx",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "opentelemetry-instrumentation-httpx",
+    "projected_from_claim_id": "claim:dc97da62cb5236b9449a1c5b0b5ad4164bbe9260e87a309fa066de33dcd4fd16"
+   },
+   "record_sha256": "sha256:95648678ffd8bb8f32dc8a05b5c309cf5150ca0a98916ee7cd66605efadfebad",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:opentelemetry-instrumentation-httpx",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:86e085dde1766320e530272e7c7d5b5509235a1e0dfe9bf5d90ed5ee7d95347c",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:f52171afaecf6396975faa8b8c1875c3054242f2b436122160eb57f76847e058"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 21,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "prometheus-client",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "prometheus-client",
+    "projected_from_claim_id": "claim:022622030028b4f33dc94ae9e63982d8ce8739deb8da4244c7c53acdcd8d416e"
+   },
+   "record_sha256": "sha256:fd42ed809b6906094b53532befc92ad662f47aa566f0c68835c88797abd5e425",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:prometheus-client",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:9007ed2cbcc3db659ed6c01db14e7c745c7777050327b584a61e3f1608c780a1",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:e488b2ac0726f97272fa0342b58fc7fb6ef1870875c9b8b7b45c9fa29dab1654"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:f652eef27e5d139db578bf46d81f9f76a8647fffef58c77e7fd73a6c9ce481e0",
+     "line_number": 96,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/src/constellation_gate/api/main.py",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:10ecc05a26432ec7e78f3d44375c0b1f21306bc83776e5e20bb685a5165c6eee",
+   "source_id": "artifact:77d983859d6b81e20a4615e1eedd5f9ed1d73e44a3d08bebdd95c96af5fa2b93",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "capability:http-route:acc03d02a11d98d34b84632d2a94a03b4a1e1e4c45abf3bed83e21371f6eefbc",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:91dca132f6d7ad947209a3d6203d898da236bbd7b40e916347ee0867fd0fdf05",
+   "edge_type": "SUPERSEDES",
+   "evidence_refs": [
+    "evidence:e07bf771cae0276016f62b4e20a0bc81927d29ea08adeb4467fe365cf2b412d4"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:353e97a4a98e701bac7f465fc1835a0a06e541948a7d73cca9336178af2481b2",
+     "line_number": 7,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "docs/decisions/022-contained-action-and-cli-dispatch.md",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "composite Action mode branching in `action.yml`",
+    "assertion_predicate": "work.supersedes",
+    "declared_by": "artifact:7f09a72275444f3e54876b5787884bbeefcf9b21c597fcbb83426ee550838d2e",
+    "projected_from_claim_id": "claim:2d0a935e7f3c7f10c3c1da4cba60272d286d4e8a87b04bf4dd2ee5193bd86c6e",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:85a157d5e5d91b544ee64dddec9644526a765d581362af765e68c7560f230643",
+   "source_id": "artifact:7f09a72275444f3e54876b5787884bbeefcf9b21c597fcbb83426ee550838d2e",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "work-reference:a00404b83f62015e3a4840cc0b8e34b95fc829e6921d714060bbc0489339630c",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:929345258111224a8ee18ba30ff7f20e958e952bfa215b977f52e65d4fc4acd0",
+   "edge_type": "SUPERSEDES",
+   "evidence_refs": [
+    "evidence:1c0904eafbdb660715baa5b89803a6106ca79cb0dcb68afd032523ff2f4fce87"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:e555a829aea395a1d35d3131945df6e6d01edf21ceb3b62b4a715f41d778591c",
+     "line_number": 5,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "docs/decisions/019-canonical-operation-and-authority-contracts.md",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "none",
+    "assertion_predicate": "work.supersedes",
+    "declared_by": "artifact:43c13e682e878ee59d14d50d270d3c8e4a8338a6fc6956bc08dca5dedefee59d",
+    "projected_from_claim_id": "claim:a1606ce05cc4679fcfd8282ef3d3843faa8ba1f6b57be6afc321fde6a1c614d9",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:218ed4ef77ca666725596edbd7ec114585013da66fb6fcb08e7503cba07e8c55",
+   "source_id": "artifact:43c13e682e878ee59d14d50d270d3c8e4a8338a6fc6956bc08dca5dedefee59d",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "work-reference:b1b0c812eeb00a426eb8fe30e5b20791d4685106ab11285e1b2cfd894d2f0d3d",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:92d647dd800d7f3a4e67a7f68312faabfa08acbc709ccc8bd9c462d643b5e842",
+   "edge_type": "GOVERNED_BY",
+   "evidence_refs": [
+    "evidence:dd044c85ab498e7ffd7669863cf21e070fd372582a670fd5525481114b660786"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:3bf593cdeb307d985200146e608819558583909bc6d1b89bb4c00ef5da7708e6",
+     "line_number": 4,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/semantic_assertion_repository/AGENTS.md",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "contracts/packet_envelope_v1.yaml",
+    "assertion_predicate": "authority.canonical_contract",
+    "contract_reference": "contracts/packet_envelope_v1.yaml",
+    "endpoint_kind": "declared-contract-reference",
+    "projected_from_claim_id": "claim:cc6e2e3c0715f41c9dae83a7e9b1de10e6d5348892baf71ea37233f0f2febff7"
+   },
+   "record_sha256": "sha256:46d1b64896129cab85ae6b191e7f03b35ab2028f89a84ab0f902bb4b20f1e408",
+   "source_id": "artifact:1c847ff857dc424c112b720cfed9cf7b1bf5f06df26b8bf1481ce1426325476e",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "contract-reference:contracts/packet_envelope_v1.yaml",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:93a92ffcb6aae832c42afd74cf29a12006bbb058a15bcab5919f91dea08ed208",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:e8e8970cc75e49b8330b1209fb1eb3a151c95ca039f3d3903518a7943bc701fc"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 41,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "opentelemetry-exporter-otlp-proto-grpc",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "opentelemetry-exporter-otlp-proto-grpc",
+    "projected_from_claim_id": "claim:3de1e86992e228aaa1fdaa3ef133e15c1354adce19be49a683fb162d72bff968"
+   },
+   "record_sha256": "sha256:5ff9aa523b939613309cb909ac0a26d555e108afab02225dc7e34f0dc102e676",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:opentelemetry-exporter-otlp-proto-grpc",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:94551a2c8085815cca9a666729b80fce7e3883877ca7fb945ab2c430012ae26a",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:0d372748a869e0e7ecd9aee8a5c6257141840e0a5b370ed940c4a78d5df1ff53"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 13,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "pydantic",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "pydantic",
+    "projected_from_claim_id": "claim:1a2a5db8cc4f3272ab39b53e6fc9ec48587fcd39741b65e31aff5293587d9d99"
+   },
+   "record_sha256": "sha256:13d802d1d55e9c739f74fc8c963fdaaba22e096f58f1a11abf467741da10e8d0",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:pydantic",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:95487e630c4e13c4befd4172a0efb2ac74ca2ee64882cdcab9f53b9143b3196a",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:5bb597cdeb980ebc6c759bda4d95608eaa068d17642f4198d715b9f2a9ba51dc"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:8368fa06d87f23ac7f3c7a547afde4626efd85b81f461daa28f328cb6f33dc23",
+     "line_number": 329,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "tests/unit/test_audit_tenant_boundary.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:55c9495e03b5b039bb85b7b79cf4f573a3a385504e3d73c792e6535691258cef",
+   "source_id": "artifact:f8fc5c5a9ca2a93fd4bc0efca2cef26025748e972028e5a6d067cbaf0e0b4c38",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:f4bf075d8be7e83b682077e5f1cf7e8a243d40d268816a4bae4e9601988c49f1",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:977c10db9df75ed3d0d28a98484c124f371f13acf7fa0b1e67109b328cb4387f",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:56f5fedcb17d43bac9b837a6b88081c3ba78a704a16c248366062edaa936322b"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c52215c22a06a1ac94ee8ec4b6d178cad9ea8f611cccc3fc9cc240d5e5735dc3",
+     "line_number": 557,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/score/score_api.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:5942befa1a2d78f86a0ebbf0ed3e119ecf0b08908cdbe5b8ebcf234ef5cbe2e2",
+   "source_id": "artifact:a2b8e5bbe8e2365aeb927821558e4d916c629df20350835db845abed5f7396ec",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:07bbc87d33ebc340c74f9928b5d8e119ec2a68700a9a8f09f3045f05d956a169",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:9b3cce4c35209b8a8a4f183dc552142db8c1d32ae88135595740a63d0a9c13f7",
+   "edge_type": "REFERENCES",
+   "evidence_refs": [
+    "evidence:1571e269742c7d95e000658775f93eb9753ae48202e80f1b08ba95441ddca1db"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:f0bb02221034d4ee91e108ce97ca18e6584db10ed9f33af968825cec19fccead",
+     "line_number": 7,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "docs/decisions/053-semantic-binding-propagation.md",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "047-one-glob-dialect-and-fail-closed-repository-modes.md",
+    "assertion_predicate": "work.references",
+    "declared_by": "artifact:8db4c7d7abad0848efb047b650dd33f3306b83df189002ea31c244b373bb7d84",
+    "projected_from_claim_id": "claim:c3a57863b809af617ad329e054f34724c80ddfe43d4a8d766b7c7ff267c97646",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:2910a21eb5227b193335e57350bdf77cb02d6718ec8ff85e11e5896bcd756a6b",
+   "source_id": "artifact:8db4c7d7abad0848efb047b650dd33f3306b83df189002ea31c244b373bb7d84",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "work-reference:271051eaa060cb89c1dfaff4480ed200c697ed7190cd5b8a068d621a7192daaf",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:9ef028366b0bab7cb38e842683dc031cb0b9d63070240b489b8670742183d2a8",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:2963f6f4dc90ce023db81ef0e8e8c730d8f2d3a1ba2bb0418c300390b573996f"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:f652eef27e5d139db578bf46d81f9f76a8647fffef58c77e7fd73a6c9ce481e0",
+     "line_number": 125,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/src/constellation_gate/api/main.py",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:9bccd8f1036e2df222ab55e7ebef4404daea58a00be8d0d929506e83a7ef81fd",
+   "source_id": "artifact:77d983859d6b81e20a4615e1eedd5f9ed1d73e44a3d08bebdd95c96af5fa2b93",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "capability:http-route:63137b57241127183725d7885135b8b646670e1ddf98a949832900d92d38cc25",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:9f92b1a48537a45299472b29b2333e74882cbc96afa21851eca9bf76a7b99b42",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:ad57d768df59ced0e5e49777dacb8c2403599eae565f5acace46170339b248cf"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:ed576b0bfd41ed81730be41d33231abbfe8323e13f0dee78a3ed04d0ea48fab5",
+     "line_number": 14,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/semantic_assertion_repository/engine/main.py",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:43986ed8b90b60b9bac1d1e4ff40c0d7408d0f8217c4f9ee3bbcbae55607c986",
+   "source_id": "artifact:02e37a780a00fd861c1aa55f1b155a29a49139e109f486eda3b96f2ace3c16ec",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "capability:http-route:a1a607fa818b2bda2b7cdf219f70a5ec4ceec3b0cbac1fca3c09c845eee3d7e6",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:a3d2b3c494c21b8d164003070f1390bce1c3aae58609c717c2c55d1da7a62aa7",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:fa165b91157826739dbdee96aaf671b8a246552cfbe76c84032b71d8ee82d444"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 22,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "numpy",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "numpy",
+    "projected_from_claim_id": "claim:5c81fc9f5cc4458b94b7085403466db26ca3e88d57b3634f3f88fd420e035ad3"
+   },
+   "record_sha256": "sha256:94d3a924c1167acdd4fe61dcbcca82647a96d7df8082dcaffba82e6fa502d0b5",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:numpy",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:a48e7ca1e6fac8d9e7c3942126def88b0fd3b5dcd573920cc5f3bca9776eb5a6",
+   "edge_type": "BLOCKED_BY",
+   "evidence_refs": [
+    "evidence:2b595070023f88289e2bad7118c1aab946b2252fadadbec38c0efaead113e983"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:07f4d2d88a6461298aa8c294afc4afed4f6c2a7eb7a03425375027b323c60db0",
+     "line_number": 120,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "DEFERRED.md",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "Founder decision on fusion semantics",
+    "assertion_predicate": "work.blocked_by",
+    "declared_by": "artifact:54a6b5ef815b4c19c4b6b0bffe91fdf78ca67b19fe59651f2c56f2f3a07b3ec7",
+    "projected_from_claim_id": "claim:94ea405058b09f3720ce43cf4e6039ccb052a423b0ba77e8a82e4a133604eb71",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:3052fd839a59d9d92a5a2825e774a2ac947bd789c8e1f35e21ea078fec1fe4de",
+   "source_id": "artifact:54a6b5ef815b4c19c4b6b0bffe91fdf78ca67b19fe59651f2c56f2f3a07b3ec7",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "work-reference:cbb97d22c900919513c2e5ced084f11a2420b12c2ce39cb4dc85935ded847764",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:a49b3acb1db37dae59701813acf588f422bf0e55ba72bcfe7de415a5ef087cdc",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:efd0af8e35ee5f988086f477eeaefd64f6317e563cc97a5de80841c26aec2efd"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:f652eef27e5d139db578bf46d81f9f76a8647fffef58c77e7fd73a6c9ce481e0",
+     "line_number": 230,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/src/constellation_gate/api/main.py",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:79a13e42646645548d2e256df484cc76fd3a5a3bef5c7bdfabd2867bdd118393",
+   "source_id": "artifact:77d983859d6b81e20a4615e1eedd5f9ed1d73e44a3d08bebdd95c96af5fa2b93",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "capability:http-route:1dabf23b3f70fd6ab3cad8af9d8c32c9ea7fdead28fd3a959ab699b6bcf01eb0",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:a62dc1abaac11af2ae27dafefdababe569b497fbaae78a3eb1fb718392bb5384",
+   "edge_type": "REFERENCES",
+   "evidence_refs": [
+    "evidence:44e949a23d24132bc16ca1c56fb5889cf4266acda1534cf2cd45a925f7dff90f"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:d6f768f18ce57f926c999f43ae412fe939e30fd694f1fcaf39f8b85fed01ca1b",
+     "line_number": 6,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "docs/decisions/037-corpus-intelligence-artifact-scope-and-duplicate-topology.md",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "[ADR-030](030-repository-model-packet-egress.md),",
+    "assertion_predicate": "work.references",
+    "declared_by": "artifact:5cbaf50e473805bbc591006ceffa52e3f8315bdbb017561402956878628f8556",
+    "projected_from_claim_id": "claim:d0f4245936e4b31059f1c799f1f7cdc89dd3f5c46c12e8ef942b789bbbf8bc6f",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:81f6d41259083cc3b1bff2298507194e17be224dbb37c82b6fb8a8a55385880c",
+   "source_id": "artifact:5cbaf50e473805bbc591006ceffa52e3f8315bdbb017561402956878628f8556",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "work-reference:de58b548e3e741404b5ebeba92b6874c1d65bc8705953a75ed638466812d67dc",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:a9992bc94d67615ba82a6e73a0ab060310a44c7fd6ad13535c2d22d173936c89",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:1528de1b46337a305f9e33a5599908b939f68e732c4f89b7dee12bdae7885d8c"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:2d280f644b701a7bab5b3b36311eebc2afc4a02fde9554f137312513e8fd0b71",
+     "line_number": 8,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/sample_constellation/l9-mcp-server/pyproject.toml",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "uvicorn",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "uvicorn",
+    "projected_from_claim_id": "claim:001efd9c14b69f491bd5ce5e5923a75913aced739b181637b10da384755f9591"
+   },
+   "record_sha256": "sha256:92a5b0acdc09471271d345b987146449506ef8dc8aac66e000e5ad33db7c9d24",
+   "source_id": "artifact:8f540aae1aa5ccbd802accf1ec0a93f4d26444379888b649e85e16561cf8f0cc",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "package:uvicorn",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:a99bc656c69a7a370bab347b5fd83c82ca694debd246ee9966c955bf95b179dc",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:0e70a63c504053fe09015ab2decf6ff8a218675a31b34c267f4ca4431941066f"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b6123a98a31a54604df623ea535f74cbebbe7511cc68d736248094935b923636",
+     "line_number": 13,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/semantic_assertion_repository/pyproject.toml",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "httpx",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "httpx",
+    "projected_from_claim_id": "claim:5e7f2ef0888eaddc60f1589d04329b8c58c53076804d24d3af17bb5d9ca9c042"
+   },
+   "record_sha256": "sha256:d69c320655790fa3b0ded1982b26e23b5e5a7822f23c243ce4751757d57afd3f",
+   "source_id": "artifact:94b3d6431b520c9e2831f3d91d95ea99504737bd27cc55bf7a45fb3e45e94146",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "package:httpx",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:a9afe459ead4b52fb2b426b621d8a042ad8970add0451f006d87aa7f27376b4c",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:7fc7ac57a9fe37d6110e69f59c06f9cb28ccd7c51605e8c702b8fa80bb7430cd"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 12,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "neo4j",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "neo4j",
+    "projected_from_claim_id": "claim:d947b69e2ac127d29efdb9395a1ea34990bc31e23e62500e68d753d2e78219c8"
+   },
+   "record_sha256": "sha256:f5f6742b142e7b0fef10f65d2598c5bcafa6ae17841ab1c2575213f14e7046da",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:neo4j",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:ab7a6a73ee0ce8c50ba49e1c988c5efae020a0999f3346d6eed5f03834fd5907",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:7d667cc6112070b664b34a83774dd64c15679420f5ef24602d2a08f5afa9000e"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c52215c22a06a1ac94ee8ec4b6d178cad9ea8f611cccc3fc9cc240d5e5735dc3",
+     "line_number": 438,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/score/score_api.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:bf9a79dc48db358015cb7f0f813203230736a7428734f1cf541548fb1f8214ca",
+   "source_id": "artifact:a2b8e5bbe8e2365aeb927821558e4d916c629df20350835db845abed5f7396ec",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:41b657f4698384533350fa1567e7f6e4c07e526ae6a603864f4ec2c265e5ad2d",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:ae8d85d85964f295c5a8d72fad76a89355e1c2f95418827ae89302abb1bc3caf",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:413608a13ddf2ff5325578be1d06ae917fe0e1a504769f589713e837bcc3afe5"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 37,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "structlog",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "structlog",
+    "projected_from_claim_id": "claim:ed51aeaccc02d632d52b1ed0399145612abba62ac2c0b562dbfc7a51a774c409"
+   },
+   "record_sha256": "sha256:685327c41ccd18c26695720a80f50fdec94879ec5f7520d88d1013e0e3b51961",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:structlog",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:af5a33dbc734083d2e14b1e5b7d3559bce3f07c5c3df01ef584b86081f8b221c",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:8f4ef4174d705059391b27f2f74a72e206ce6aeeb81e2aa3761749adab4c8158"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:7ed6c36b8af8feb228532aa84ea4cce573c783aee6e0865a5c34abca8409e113",
+     "line_number": 1063,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/api/v1/converge.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:6d65195414dac6e7b652227a8f0dd1eabf813a01b47a6ec1a5c826e0358a9b98",
+   "source_id": "artifact:7141522a304634672a7c18df163f490dd34d65c92996c7570f5e2d72c5f7e0dc",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:fbdcfccc064b172c3d7f9167e55b413611bb076e180dfef4710f99867c829940",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:aff4a5c26e900156019f506d20f98c49ff863b40c19725edc44e45fe4c3578cf",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:deb6c6cc749fce11a87f6091727dcdbf407972dedef7b5146e597552a8ea260e"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c52215c22a06a1ac94ee8ec4b6d178cad9ea8f611cccc3fc9cc240d5e5735dc3",
+     "line_number": 337,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/score/score_api.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:e1b3b526a8abbaaac200eff66e7eb818d60a470bc3afe015315d031d8ed389bd",
+   "source_id": "artifact:a2b8e5bbe8e2365aeb927821558e4d916c629df20350835db845abed5f7396ec",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:fa2096b3068f3b04ba21eff4b797374f721bde645bcbb4e4f55c346a148220e8",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:b1714aa785eda658db8f2888534bf5dece712e2e088ba671f5c823422ea3240c",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:18451e6bf1685cf52068cdbcd3ec94c36784cbea5b018a4990ff7529f8c8a28e"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:239b6631e44387486f10222b7fb5e8b77ac8bb787ea256679a58499ce6852efd",
+     "line_number": 5,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "fixtures/local-source/sample-source/package.json",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "left-pad",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "left-pad",
+    "projected_from_claim_id": "claim:3a6498a03d6902700d1701651367899cf6f122086a452dd84a845943299e9c7b"
+   },
+   "record_sha256": "sha256:77a27d1a6b0f5ef3bfa3bba557783248e57e30be0f2c9d3e0598a123ed9d1c56",
+   "source_id": "artifact:acee28f00b96bb5725cee0be4f5d0599b71d70c90cd8b22ccb4df92cbd40d823",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "package:left-pad",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:b2663ad5d54dbec87f6877de1e2fa36321efdca531d07cf9eafaa2f151775ae4",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:08a35213926007bcc52c115ecf83248090eaffe482a5988a8aeaf1ed97becb17"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 24,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "fastapi",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "fastapi",
+    "projected_from_claim_id": "claim:10d4aa32745834a5af8f137248f2e64ce34eb91eb04d87954bc096464c300f75"
+   },
+   "record_sha256": "sha256:c70ef3fa3588b57666018febaafe1ccf148034d4174975dee5d410fea3ea822f",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:fastapi",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:b29799ccf961705db68317e85b5fb8a3e1013dbad87590e43b401781edd312e0",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:399b5870d04e89daa8a43868cca3f58d5c36dd8c8bf2dc1abcdc4b5d7b70217c"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:df6547b15a3a953ffb5b24457de06c9e744781009553655669bc8423d111bead",
+     "line_number": 37,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/pyproject.toml",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {
+    "assertion_object": "constellation-node-sdk",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "constellation-node-sdk",
+    "projected_from_claim_id": "claim:78961fe3e4dedaa52733094f5e085f4f2e3e06c819d132ee5ac21bb8f79bf5e9"
+   },
+   "record_sha256": "sha256:4cb48c57526f9f2ba7b5aec24ca68cba24097772affc16dd059afce0ea32c9ea",
+   "source_id": "artifact:cb95412ab1408c2a50d4d6b10fc25d917aa34258518acc48cb735987d5059a00",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "package:constellation-node-sdk",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:b400f7a1eb4f86548baa9511116df18210a72455f7296fc6b40cd06381949299",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:353d5bc7b283597162a7f8be6cabfe407e0f758c84d0c4d0470b00b6d8611095"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:ed576b0bfd41ed81730be41d33231abbfe8323e13f0dee78a3ed04d0ea48fab5",
+     "line_number": 22,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/semantic_assertion_repository/engine/main.py",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:a2bff656e7d7fa852708aa53f5b35af1db272d01fdfddbcf4193de591ac22a30",
+   "source_id": "artifact:02e37a780a00fd861c1aa55f1b155a29a49139e109f486eda3b96f2ace3c16ec",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "capability:http-route:334cd1da1c083f8241cfcb34131c0a9f92d8ebe5f04b52d71413210dc74631d3",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:b7426b6d3bc8f84d32926ec7d59aeda92a22b4683f6136f6dbc41a7d1d2d2067",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:af0c386cb48d26f9cda6c7eef14f9c170007c44d1d407556c4868b2e47e4064f"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c52215c22a06a1ac94ee8ec4b6d178cad9ea8f611cccc3fc9cc240d5e5735dc3",
+     "line_number": 216,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/score/score_api.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:d5835dcde0aef1ae82f4867711ddfd72713a72bf1809c7411ff7853dff374c0f",
+   "source_id": "artifact:a2b8e5bbe8e2365aeb927821558e4d916c629df20350835db845abed5f7396ec",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:5f63048116d82de52104422afa8378b91f9aeade21f71dcb9c4c8d9363ce8430",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:b7c6ee158e7271d95afebec52586e66d52d53abbaa247b9cb06ada3b6d07f145",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:5e6c220b921b505a15175840d02b363812b51fea81b0d890ebf8eec6a69f9914"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b2c157fb7ec2088c828c3d4b1afc03366a0924178bcf2b3142d3f982447c1d14",
+     "line_number": 22,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "pyyaml",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "pyyaml",
+    "projected_from_claim_id": "claim:ebb25fbbf62de50073047fe0d77b4039e79eb5c36c1ae3246bff2a30c8fcce3b"
+   },
+   "record_sha256": "sha256:c8e372de4bd8b98cabee437ca7d54d5a00d0475b56e372017f473822ab28b474",
+   "source_id": "repo:Quantum-L9/l9-constellation-topology",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "package:pyyaml",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:bcb1f9787f6892bfbdb75de6024084aeec282c42f1b0293587ccb40d27449260",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:3fe7b1de032a5967d5ec8601b963b481eaf6c87794105f2a96611be5987bb354"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 11,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "uvicorn",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "uvicorn",
+    "projected_from_claim_id": "claim:3343fa44b22dddd5b295a08633c45ee02a8049c63018de337ad039e2b36bae7f"
+   },
+   "record_sha256": "sha256:142bbf83f0d04de14e530ceb85545490f95111405ff83a2601d6d3ef4c719d03",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:uvicorn",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:bcdb343b963613c23de3a8555bf193794133acc74ee297cc8d5ee0f17b219941",
+   "edge_type": "BLOCKED_BY",
+   "evidence_refs": [
+    "evidence:d749cc309a3fe3320600a8f6a3adf7b235cf2391d7064c0af6580776430cbaf8"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:07f4d2d88a6461298aa8c294afc4afed4f6c2a7eb7a03425375027b323c60db0",
+     "line_number": 94,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "DEFERRED.md",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "Explicit Founder approval to delete (files marked, not removed)",
+    "assertion_predicate": "work.blocked_by",
+    "declared_by": "artifact:54a6b5ef815b4c19c4b6b0bffe91fdf78ca67b19fe59651f2c56f2f3a07b3ec7",
+    "projected_from_claim_id": "claim:23b01f1a54221f1f8218ea72f9d930d61b5c388fb6bd339fcd1ad050fdb7e84f",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:4c25fe4f801c0b861e4f7801e46076377ae1f93b74b7be8439eb1c905c32656e",
+   "source_id": "artifact:54a6b5ef815b4c19c4b6b0bffe91fdf78ca67b19fe59651f2c56f2f3a07b3ec7",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "work-reference:e11e2c3b025badc66d16bf28792214b414f1b38934c66376fc96d37032ee42c8",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:bcfebb23016ac8cbebb74cf4cc5cf5d1c3549056d9979962cfd87a1a8cc800b7",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:4a074b1ac71c4b60a706f5d33272de04db5c85f17980775542014333ac15c82c"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 27,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "pydantic",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "pydantic",
+    "projected_from_claim_id": "claim:abbd7cc8a96c1d1b9329e74bc32d15ab0fe3594c78d181fd44bed395a622c3e9"
+   },
+   "record_sha256": "sha256:06131fd3239eb3ee3577767a1721b869d45b326271388213eb556fd4dbc46526",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:pydantic",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:c03cc28379116a5f40293286f1df7aa16d43764f3f2aa70bebb4cfda9e93e1f6",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:3a8b459a36d1662e90c55ad703c4e7118ea710590836eef4d681a2ce3bc68ab9"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 24,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "asyncpg",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "asyncpg",
+    "projected_from_claim_id": "claim:c7fe882c52d72df1aecff255077be712d708a105c0b18f026133a8e13d60abc3"
+   },
+   "record_sha256": "sha256:89f3bf18001c83e79064e4baedf781b6a9d5fc8e59d4f1748fc69e1382a53f58",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:asyncpg",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:c33f957c5cb2071c032070443acedcea21d76b194f03998b3912c175c26822e2",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:d95217d1f159e6cd3083d32746946abde83d47b93a178aac3403a7eb94bdeb66"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:df6547b15a3a953ffb5b24457de06c9e744781009553655669bc8423d111bead",
+     "line_number": 39,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/pyproject.toml",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {
+    "assertion_object": "httpx",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "httpx",
+    "projected_from_claim_id": "claim:99faf25989ae1afaf8d1062e05e8c618931b9953dca893b6cf4fd8a23f15fd90"
+   },
+   "record_sha256": "sha256:fa2787fffbb684eaa3a54e14c2cb8d6fcade9767e70a281b64f1384ed6a1aad9",
+   "source_id": "artifact:cb95412ab1408c2a50d4d6b10fc25d917aa34258518acc48cb735987d5059a00",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "package:httpx",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:c4496b744cc807fe3d289d92e890bd29cd266b58d33a9d21c7b8f829263d8b5a",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:91fb9504d3afc213dacfb4cf73bde47656121ab952438126ee0afd4951e866d3"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:6082810e0846d8d98c09a9633665cbfe40a4c3f8e16dc1894bf3a237ec6b34c6",
+     "line_number": 7,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "agents/cursor/prompts/gmp_examples/GMP-Action-Add-Learning-API-Routes.md",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "GMP-92 (Wire Learning Engine)",
+    "assertion_predicate": "work.depends_on",
+    "declared_by": "artifact:babc49a02a22c3430f9d2793940b8a99c657631db19dca85b01835632e32555f",
+    "projected_from_claim_id": "claim:07a1f75b5363628e544a88b9acbf74265306d893e0b4177c9e692c250693ceb1",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:3d3a00f33a73e142cca79852fb76ddd69f75d4746902360664ae0d95422e9c66",
+   "source_id": "artifact:babc49a02a22c3430f9d2793940b8a99c657631db19dca85b01835632e32555f",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "work-reference:f7be2c06de39fceb921223d6d592ae9b19babcd3273dafc9355c97edd24b3964",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:c803388a15adfab3278b0532c5589462f9c7313dd893a225e3feb85762b7e128",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:ff92073139757409e35a3a5a11e695029b043324472f355a9d659f170cd6ce81"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:df6547b15a3a953ffb5b24457de06c9e744781009553655669bc8423d111bead",
+     "line_number": 40,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/pyproject.toml",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {
+    "assertion_object": "pydantic",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "pydantic",
+    "projected_from_claim_id": "claim:f89ec1c75aa3cba93a1da0358905afcd8673639419a409005c6edd1f23fa824d"
+   },
+   "record_sha256": "sha256:5a8e099363bfc4572d9664bf7c6c931f8202ba32edc1a8ab3d9031e7cc21b553",
+   "source_id": "artifact:cb95412ab1408c2a50d4d6b10fc25d917aa34258518acc48cb735987d5059a00",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "package:pydantic",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:c8408ce66a408ccbe57e6a47fe4ba79c2b0359fbf46fea0ce74ec94b5bd26f03",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:9481a7f49606a9d1dbb67d6c2b0a346887e0be3e0bcef5c03ecb62f2f7ccac88"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 39,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "opentelemetry-api",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "opentelemetry-api",
+    "projected_from_claim_id": "claim:3864f8a9815bb736d6d93598cedeeb4366cd0eb800da5b122f678274748cdf54"
+   },
+   "record_sha256": "sha256:ada0df9aedb9ad76fb29f84a76afe3d5d2b9b16963f56d838ff3e44653dbb8aa",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:opentelemetry-api",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:c8642eda28a6dd975371a2866d15301df6ab97becaa7f40c24eeb431ee504d7d",
+   "edge_type": "SUPERSEDES",
+   "evidence_refs": [
+    "evidence:1a2918623ce996f5b3b7389a8d7a12c512b31592d2d10d9919f95c2132320420"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:e57d81ea6d2bc93d2772666f1776f60744b02516d9bce4cb26e85bd00b74b3e5",
+     "line_number": 8,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "docs/adr/0039-core-owned-uv-and-location-independent-classification.md",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "the `uv==0.10.0` pin recorded in ADR-0032 item 2 (the version only; the install-then-verify shape is unchanged)",
+    "assertion_predicate": "work.supersedes",
+    "declared_by": "artifact:a6b9414abe893cc02e749375b7bb287fe608064799b936995ffef1f814008a73",
+    "projected_from_claim_id": "claim:5b28df3553de5189c07f02db3090c957be328a94930dd49843569f778a05f16d",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:209c7da3cc19e723499efe2a2ecfcd7e3c8e34cb7a4f2f892946f512ad0b9191",
+   "source_id": "artifact:a6b9414abe893cc02e749375b7bb287fe608064799b936995ffef1f814008a73",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "work-reference:b755f443852cff118f38e2882f963151808fc79f7ef03570e74bc721473d230f",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:cea05f6b6fa363c539efc8ec2db72f7cf29a1c52991efe14c5c5c0346b2548c9",
+   "edge_type": "REFERENCES",
+   "evidence_refs": [
+    "evidence:323bb64646350174a211af4afc2a0ad57d4da7aa9393f3f2cf057766b86efbac"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:4efa0ab6654c10a104179686a16da12fee80296fc8126e4543bc90e36dc4055e",
+     "line_number": 6,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "docs/decisions/021-read-only-check-operation.md",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "ADR-010, ADR-016, ADR-018, ADR-019, ADR-020",
+    "assertion_predicate": "work.references",
+    "declared_by": "artifact:d54943b608499f1416d9ab4128b961a6253654c8d03e661bd1eb8687296942db",
+    "projected_from_claim_id": "claim:c73baf9ce32e42ec7a313faebfcf00548b02e256de1d6e1e262b7639e228b7b9",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:005485d096a8b04478d211deca8127dd41eeac96aa2c33c387a0918e6fafd482",
+   "source_id": "artifact:d54943b608499f1416d9ab4128b961a6253654c8d03e661bd1eb8687296942db",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "work-reference:9a7659a05a5ae93bd14b86655e640a0291d4bcef942f3e311cb4becc532da333",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:cf866c361891f75657009b0d7dbc77c98cd78b4e9f7e2846e08ddaafe343977e",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:b0a7a4bb86ee027c0bd130dc580f6c2515d64e6ec4f21b531e3b6d9bb462bf4c"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 26,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "httpx",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "httpx",
+    "projected_from_claim_id": "claim:8e9fa370784caab271e1a31b4da513d5b2ddb82498a0ce6e079023ebcefb23aa"
+   },
+   "record_sha256": "sha256:2f0a332b97fc1fde4542bf04776ac8e39125d736a910730a24aa62003a3168c0",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:httpx",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:d08e14571571d557e054a5d6c95831114ddeea76078e68a7c2cb018e043ab1bf",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:10ec505daa4ca2b4045cafa22eadbd436090f2560f90ef0ba2b3b4ea7799fa90"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:7ed6c36b8af8feb228532aa84ea4cce573c783aee6e0865a5c34abca8409e113",
+     "line_number": 651,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/api/v1/converge.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:0f42b7d0d76b303e560db21650eefa7747f1537ab7bea241f22b9a8702e91cc2",
+   "source_id": "artifact:7141522a304634672a7c18df163f490dd34d65c92996c7570f5e2d72c5f7e0dc",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:137227377790ee40e1f4eeea9ad6ba0ce971db955559f4faddf6498492864162",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:d0bfae1a0fa76b8e3b98884512e33b38591ea8de4c4531656d2fd6a47e066ed8",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:9581ddf175e5ce22b388004fdce3e1482b164cb89c93884f5254287ed993f8c9"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:df6547b15a3a953ffb5b24457de06c9e744781009553655669bc8423d111bead",
+     "line_number": 42,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/pyproject.toml",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {
+    "assertion_object": "starlette",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "starlette",
+    "projected_from_claim_id": "claim:3e7beda31be561cb40b5e0477f40c15775d64e69e48412cbefaf079f97f2757a"
+   },
+   "record_sha256": "sha256:e83843cdca92da8e1c8f700c4daef04bcb8a29cd2e730ba781b6fa8a3cf8ce5d",
+   "source_id": "artifact:cb95412ab1408c2a50d4d6b10fc25d917aa34258518acc48cb735987d5059a00",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "package:starlette",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:d25cb298939710ef34a5f7adae4bf45ce276f69eaf7f4b047cbc6b1041434d99",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:1552a871e00281830383a504351ec97f6e51f232eacf6bff1bdaef68c6a4eecf"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 23,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "defusedxml",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "defusedxml",
+    "projected_from_claim_id": "claim:db6960fc5aa3c9821e8107f80d36a5107ff31f0f2f06cbb4875285e380bf62d1"
+   },
+   "record_sha256": "sha256:fbc9e538ca066637265014ac82adbb595be80064aaf6303ff6e193fbee3b8f5d",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:defusedxml",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:d2cbf27a784add857f42d0d9439a20f7d87663b0bdd0b92080d53631dbf10b44",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:9d95b3501b3f6b65769b7ecd589a52ae8f10d088be59d181757e0fe8d6391c57"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 12,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "aiofiles",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "aiofiles",
+    "projected_from_claim_id": "claim:8525b835f25c3c6055248108e583eca1d7f538d36a75790e6f8ecfd9261da9f6"
+   },
+   "record_sha256": "sha256:a42539d5373970dd7ad0adafcf64cadbd426037b509146f76f529e79e3742dae",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:aiofiles",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:d45419d897c17efba7bc1cc4d9d1a994b263ce98bf9945d92dd953deab709d2b",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:aed8a400209410b75460c5cc1ecb140c77cae5bcd32f31164ed3c1d959ca9b60"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:f652eef27e5d139db578bf46d81f9f76a8647fffef58c77e7fd73a6c9ce481e0",
+     "line_number": 146,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/src/constellation_gate/api/main.py",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:d368276c5944f5bcb9ad7c3b9339b06e1a384d60d8ab09fe6c62728171fd6786",
+   "source_id": "artifact:77d983859d6b81e20a4615e1eedd5f9ed1d73e44a3d08bebdd95c96af5fa2b93",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "capability:http-route:1db2b2dc715f8c15c119cd0c032823b20685a8caf820ca6971d0cc2007f157a7",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:d6ab0e491ea4666f31afef092964e7d30bed258374ffc7a44519205920a24c64",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:679e51151259209963bcd2c4a015a4c20478d75ad779c62315d6292060ea735a"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 17,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "python-multipart",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "python-multipart",
+    "projected_from_claim_id": "claim:1b93bdfb50d5b0df9293ad1ec98ca804ad108f02cc2a8aab120971073891f3ea"
+   },
+   "record_sha256": "sha256:fb5cb5b2b381509a3cfa9cb3f74aaa964263f7a2dca785454412861214ff0601",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:python-multipart",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:d821677076bc27ee4058400ada04f18979c635b3bae5316685a45b20fe8e6320",
+   "edge_type": "SUPERSEDES",
+   "evidence_refs": [
+    "evidence:ea62d957623094b20d8e3dc970214378b02d8cc8492e85b555e93d5caca18b52"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:036baafba68317862fc2acdbdb0d9c99fc4067c5a567ca23a258ec459c798ebd",
+     "line_number": 46,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "docs/campaigns/eie-capability-realization-ii-12-03-26/DECISIONS.md",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "D6",
+    "assertion_predicate": "work.supersedes",
+    "declared_by": "artifact:e1ecddedc441064ce11c36cc1a91e86db93fd0a388793bb26fc04dd7c860dc40",
+    "projected_from_claim_id": "claim:a7967521a829c3db87208cbb7d4aa3962058e5d5e17dc86e60f93abdb308e15b",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:0a0d192f199170306a4a83fea4cea98896cdb9608a89f006b9d2faece40c3a40",
+   "source_id": "artifact:e1ecddedc441064ce11c36cc1a91e86db93fd0a388793bb26fc04dd7c860dc40",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "work-reference:259d0d05cee2b63232397a81090d8cf47381579307531cb8fda599b9876c5b84",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:d8cabd2ef2472fc65ddce4953100d622e24c9b4350da2f222e9bcf54f9aa38de",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:8d41631a8e912f720464fd65ce2605e3ca60ed6c98bb7beb06a4a41d3bd25eef"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 30,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "redis",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "redis",
+    "projected_from_claim_id": "claim:dd71de5a6b653d23aeed5fc6383fefdf9b3b789fcaa858d501ec57a324255251"
+   },
+   "record_sha256": "sha256:dcfed654ff32a4c7c5bb4d88e7b1dc2c2f26cd8ad948060fc6af7860b49c4f16",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:redis",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:dba1782189ce141774f920eaf528876e8a13869b456e7660275bdb6ec1beec94",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:7fd1d8da6913445d50202067d4f224c03f2bbd04f36416b5b17c04b49b4990eb"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:df6547b15a3a953ffb5b24457de06c9e744781009553655669bc8423d111bead",
+     "line_number": 38,
+     "packet_id": "packet:1e29d8a7afd946141ee98085c4315fab239643c45f640b2c76dc6e4b3eccf096",
+     "source_path": "constellation-gate/pyproject.toml",
+     "source_revision": "git:1b599afb19e82d973463f85f999cd690e258bc79"
+    }
+   ],
+   "properties": {
+    "assertion_object": "fastapi",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "fastapi",
+    "projected_from_claim_id": "claim:0713ad704116f84888b39ac112d9d262225a8e03fd46f4e7c8339fc655d1db3c"
+   },
+   "record_sha256": "sha256:abb901abf303e2c8c3ea2a4871ffa02d40ec14ffe36b03077947f3662aba24a9",
+   "source_id": "artifact:cb95412ab1408c2a50d4d6b10fc25d917aa34258518acc48cb735987d5059a00",
+   "source_repository_id": "repo:Quantum-L9/Constellation.Gate",
+   "target_id": "package:fastapi",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:dc2674f6ee3c0567f60ba389e0205eda69ac6b70483abab8308e5709622f7516",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:6e90b13d36cf3b63b30df04d8062c7fcb4720d191508a7fa948231b07e1f1afd"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 36,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "alembic",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "alembic",
+    "projected_from_claim_id": "claim:3b99232245653cd28baed14b512010e4b55f7022f18e85f429ba0919c38c68db"
+   },
+   "record_sha256": "sha256:2b34954b0fe472fef055a6f67fa2923452ff778d28e9199106420dbb72d86af1",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:alembic",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:df45f063b7e592e589a2595383cda9882acb79cf898e39663952ce2336469b44",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:20f40b2fe492ad6777928d9c83505be7bd1c144b0106a03c07f476ad83abd21d"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 29,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "pyyaml",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "pyyaml",
+    "projected_from_claim_id": "claim:bf7f772e2fb291085ab0fb599c72ccedff3f6d8cf6403944fe1b118f61ec8678"
+   },
+   "record_sha256": "sha256:66e4dc2db2e26ac67e5e46c46b4383cb7f1721640a4427dcac6d1a3a48c7b506",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:pyyaml",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:e0d48bff28c13824b05bf439fee66f3561b242d7e0c600f290526833713caa5b",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:fa09b6dc2ec58dc2bc02a8989739a384310129dbd6e2474afe14303d23cc5ec2"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c52215c22a06a1ac94ee8ec4b6d178cad9ea8f611cccc3fc9cc240d5e5735dc3",
+     "line_number": 399,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/score/score_api.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:2d4d302acee47f3350bab68f4d28f0f676cef8c7f202556e088e6ae878d7f718",
+   "source_id": "artifact:a2b8e5bbe8e2365aeb927821558e4d916c629df20350835db845abed5f7396ec",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:db639a32ab2ac12102a26255acf56e83a0c7e3784a21928fd964a48a8e378c5a",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:e69a81ecebc02898cdebb38f4c3f7b0cdc4a2358aa3763d2bea17a98b54fe460",
+   "edge_type": "REFERENCES",
+   "evidence_refs": [
+    "evidence:e6c94bd202cde2bf63d1085712bddd97a2a40e7a5beb0b11563e02d352bda4e1"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:aed99921d814c807953aa6f7a93c54542f300206478d145f717ad81e135cde69",
+     "line_number": 6,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "fixtures/repository-model/phase1-semantics/docs/architecture.md",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "Quantum-L9/l9-constellation-topology.",
+    "assertion_predicate": "work.references",
+    "declared_by": "artifact:a4dd026643361a04bd9b2ee98d22085eec076f023f0a8f8e1e236dea06ef4edd",
+    "projected_from_claim_id": "claim:567ff7d8578f1b82ffc1b4d211539d527e651fb34303bb457933f060eb84dd00",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:0ece00c0b99487b9515ac2e90a5682849a4f7ca0e88f558571c804692dc95c71",
+   "source_id": "artifact:a4dd026643361a04bd9b2ee98d22085eec076f023f0a8f8e1e236dea06ef4edd",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "work-reference:a7dac392729373c72f14fd9837cf352b4ec69dff3667e09347cad2ff86a31367",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:e7b038e282110a239005d6235518fcbf436db5a244f9561974ccf073bb24e438",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:426412f7d3133b3ad97a3c5540725cec7c55cb9d9b8bc703b94bb1d179013dfb"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:7ed6c36b8af8feb228532aa84ea4cce573c783aee6e0865a5c34abca8409e113",
+     "line_number": 990,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/api/v1/converge.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:eb2efd43275a975f5d9a30992a3fb474f28b6a57a0c33e69e1a33222d8120b70",
+   "source_id": "artifact:7141522a304634672a7c18df163f490dd34d65c92996c7570f5e2d72c5f7e0dc",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:09e442005b46a6ac5484fafd55e807854a493d258f997cfe6cfa80102dc71418",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:e8b973458f180e457e3c072bd53e3812f243166f0849f6ea4dc4d93cf7ea326c",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:77d58ac979707d65e78b923d84d9ae91665c11c301f6f933e6a496339d258f9b"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:55fb1c5f44c24bc03a56d915ff37c13ce2c19dc0bbf8a617323ef0261d823208",
+     "line_number": 566,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "chassis/chassis_app.py",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:fa6f558c335d39f8b4cb999fe415bb05761f5c8f1440b7b506a46d98f853ecaf",
+   "source_id": "artifact:68ee5087a10b93daa304da66e40404e0c726d995bdfdae41b88249a49b980185",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "capability:http-route:e108523f40e4f9cf86a30a0a747cde526c4617ce21d41a32882d7d9b9fcdfdf5",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "deterministic",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:eda30b203b943718f68f91b4e053275164d022a022a2b7808aa8e1c95119ed9a",
+   "edge_type": "EXPOSES",
+   "evidence_refs": [
+    "evidence:ac4cb7084d8012b3bf04dca78d298eb2d13e0628d339b96cbbc4711d56687e9a"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c52215c22a06a1ac94ee8ec4b6d178cad9ea8f611cccc3fc9cc240d5e5735dc3",
+     "line_number": 537,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "app/score/score_api.py",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:48d9e4cd95ad322025039b97ebea64f28398bc3069887f3952753f7bfe2d8b50",
+   "source_id": "artifact:a2b8e5bbe8e2365aeb927821558e4d916c629df20350835db845abed5f7396ec",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "capability:http-route:1d15e4dab373cd4c2c74438b7120eb8e21dacd975987d501093e07d99270f664",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:ee3f085f5e851186b22fa3e50339b8dd9fb3419e57f4bf85be43f829a6381232",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:7e850d6d82ca13934f95faa2f98f0d366313b270d10bb821b2f42030c09fc4a1"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 16,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "types-pyyaml",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "types-pyyaml",
+    "projected_from_claim_id": "claim:d72741cd6ee49d583a365df3970df700e4dcfeddefaef0b5e48230dcd13bcd43"
+   },
+   "record_sha256": "sha256:2c6471d655fe26e37443b290adb50c5334d3ae2b25e190143ca47597ff19cb67",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:types-pyyaml",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:f21a1b863644221f4e74c021e7e1dc73a338e7e77b93fc65378cdd6ed94aeb6a",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:6299b7909a4f7af003c8b57eb0ebc38d7da8a5b8e39df75cec9c2112aaa05cd8"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:b0b69c4baf0f06836087d83ece7ad56f33aa0e54e426563e18110a417178084a",
+     "line_number": 23,
+     "packet_id": "packet:f9ea07385de8ea51df98f99ad159c7fadbd588668823743603f912cc8db11c6f",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:0c0a3d927df4ab923aa66e8f5cc8d70324838778"
+    }
+   ],
+   "properties": {
+    "assertion_object": "openai",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "openai",
+    "projected_from_claim_id": "claim:99a7daea492bd526977df05f994533990c61a4cf5d00929f4e07f898cb559efa"
+   },
+   "record_sha256": "sha256:cc758830f6dc30d330e33b91bd08df3a12ce99a724a7924eb89d72d99a7f7b11",
+   "source_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "source_repository_id": "repo:Quantum-L9/Cognitive.Engine.Graphs",
+   "target_id": "package:openai",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:f291d26eb9f61fa7e7be316f1be9526cf652bf7fb3e279d24ca4a89bda9beba4",
+   "edge_type": "REFERENCES",
+   "evidence_refs": [
+    "evidence:68ba44a51cb64a75ce902840f9f8e85fda8481275f23d38755b0af5909921130"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:50c756ac921d1f8f61263cbd232a5ad27775db44272f06bb428e3f95553a92c5",
+     "line_number": 75,
+     "packet_id": "packet:3ee228d8dfd6d24cc850a9500450fab6ce92463fac3dde1d9701fa88b5f4e18e",
+     "source_path": "docs/consolidation_skill.md",
+     "source_revision": "git:540e13f7d80969551b76a0e9120658d9cd09864e"
+    }
+   ],
+   "properties": {
+    "assertion_object": "references/reasoning-link.md",
+    "assertion_predicate": "work.references",
+    "declared_by": "artifact:1611e41f45bd665b3b3814699c0f5177f18ffd629d396f7318bfc92c520e176a",
+    "projected_from_claim_id": "claim:09e1c2f86b417b53951ed95303a5b6756580cf6dd13a5788124e8fb024c0f84e",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:2759b00150a5b6040c3cf0b85cd37975f378e7daf91445e05f5d927453e2904b",
+   "source_id": "artifact:1611e41f45bd665b3b3814699c0f5177f18ffd629d396f7318bfc92c520e176a",
+   "source_repository_id": "repo:Quantum-L9/l9-meta-injector",
+   "target_id": "work-reference:ed0593ba5160e5ce53f108214eeb5821848c1abbe5902e8acad26b5b4fc92ac3",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:f82e60d05010888c1c2bc8ae0415d26363225b3165062084f9c72509b6de2d27",
+   "edge_type": "SUPERSEDES",
+   "evidence_refs": [
+    "evidence:80266d979f9df4888408bf9cf2b7357895815433c1e02aa15f456d5f24b13876"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:87969ecda36bdaa7e20e0e0baf1ae320c9740f32429dd12c449d53dead426c44",
+     "line_number": 7,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "docs/adr/0021-internalize-publication-planning-and-memory-lowering.md",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "[ADR-0020](0020-delegate-publication-planning-to-the-ingestion-bridge.md) with respect to repository placement only",
+    "assertion_predicate": "work.supersedes",
+    "declared_by": "artifact:a470bf3a3436137f8d703469d37f3b93a5cb6842a99a62a15009a45f5796a5c5",
+    "projected_from_claim_id": "claim:f76cf850927e3ceb02b3850b75bdad023db5c103b51767043441ee4dca155806",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:680172a983bd623f4cb91758a399ad68a1c74289526678e8ec427e6ffa3f6adb",
+   "source_id": "artifact:a470bf3a3436137f8d703469d37f3b93a5cb6842a99a62a15009a45f5796a5c5",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "work-reference:5489bce1bf5cf67eb1c9fbd00c6112bfa4e3112f5598d1d9456704350ebccb73",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:f92fb312a68c186393f12986140b18da659f083b74410549c74e037be3c5f9ef",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:75b38ebab8f3cab2ec44a405789100b92202e9c234aed1dfbf2619efa23c34b6"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:c7bef0c5065c0a0d81b00a0459d7967fd2fd9323b559277c4cd14556eee16e1c",
+     "line_number": 13,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "pyproject.toml",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "asyncpg",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "asyncpg",
+    "projected_from_claim_id": "claim:d65a81f5593ffe3810b3cbbabb023a96d7d69bd7d46c750535a55e5432b23944"
+   },
+   "record_sha256": "sha256:39354c42f0b4f0f8cec8fe7843e4a15b7cfd19666969e75d0b74a1b55fd99e6f",
+   "source_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "package:asyncpg",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:f9345bb5df5dd348e1778ad39a038b29cc889a900cf8aa7002b656e8a78cdd6c",
+   "edge_type": "IMPLEMENTS",
+   "evidence_refs": [
+    "evidence:0de8a5a1f11960a0d79ceafc679e19b059810b19295579f9f5d2eefe10bf8771"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:4917a181626eb6beaa209d98703a4c9aabd661c4b3c5d2954fa8e63e2fd90d54",
+     "line_number": 9,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/semantic_assertion_repository/spec.yaml",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {},
+   "record_sha256": "sha256:cc319d042dcc79fd8caaeeeb2b0bf16400546e7cfc7d3261e34733fda3c31cdb",
+   "source_id": "artifact:a1b1ff300617830c3808cbf90f5b88f7c32921b33dedc8d211f65b992d088c2f",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "capability:service-action:ecd5fd6a6fd4a778984999a901417d227d3450f2079a06e1a2dcca94d0a8c7c9",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:f942a2bea521ccd5143fb4455b93225f874d51c0306e6d5850916981aa9ed3f3",
+   "edge_type": "GOVERNED_BY",
+   "evidence_refs": [
+    "evidence:4d120abbca6f6c8cfccc323fda32fc79f67acd040ada9215e757349f08b29321"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:3bf593cdeb307d985200146e608819558583909bc6d1b89bb4c00ef5da7708e6",
+     "line_number": 5,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/semantic_assertion_repository/AGENTS.md",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "contracts/conformance_checklist.md",
+    "assertion_predicate": "authority.canonical_contract",
+    "contract_reference": "contracts/conformance_checklist.md",
+    "endpoint_kind": "declared-contract-reference",
+    "projected_from_claim_id": "claim:a3a17d9e9e7d2aac049bb56dc99e25999748f5ae652b1e15747959ea580ef570"
+   },
+   "record_sha256": "sha256:644a9b85312101db073be5643ce3447ce34b31d539ed761d572c1b4ee3d07bf4",
+   "source_id": "artifact:1c847ff857dc424c112b720cfed9cf7b1bf5f06df26b8bf1481ce1426325476e",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "contract-reference:contracts/conformance_checklist.md",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "medium"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:fd20f2e9f9a8069245f6f7798953dd9494dd451bb94a1b94967dc818246670bb",
+   "edge_type": "DEPENDS_ON",
+   "evidence_refs": [
+    "evidence:191d4e120bf88563d13be3f21be4b4436936f276c3149afd5dbd38f15163d1a8"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:2d280f644b701a7bab5b3b36311eebc2afc4a02fde9554f137312513e8fd0b71",
+     "line_number": 7,
+     "packet_id": "packet:8453e247b7ae4abf566ee3e1bf38893bb909a313a3ea45e295ad40d9afbfab75",
+     "source_path": "tests/fixtures/sample_constellation/l9-mcp-server/pyproject.toml",
+     "source_revision": "git:1adca2d47572b4876c02a0d1c4efe5c7fce7848c"
+    }
+   ],
+   "properties": {
+    "assertion_object": "fastapi",
+    "assertion_predicate": "package.dependency",
+    "endpoint_kind": "external-package-reference",
+    "package_name": "fastapi",
+    "projected_from_claim_id": "claim:00115379470aa4f2c2ce4fcbf4e12af9e54590ffd6ffd00ae26e393df24c75eb"
+   },
+   "record_sha256": "sha256:adabe12ab1b97b2f9dc8fbf2a522c955da331cc2827487245e31d090da31013b",
+   "source_id": "artifact:8f540aae1aa5ccbd802accf1ec0a93f4d26444379888b649e85e16561cf8f0cc",
+   "source_repository_id": "repo:Quantum-L9/l9-constellation-topology",
+   "target_id": "package:fastapi",
+   "target_repository_id": null
+  },
+  {
+   "confidence": {
+    "authority": "source",
+    "completeness": "sufficient",
+    "conflict_status": "none",
+    "derivation_method": "declared",
+    "evidence_strength": "direct",
+    "level": "high"
+   },
+   "direction": "outbound",
+   "edge_id": "edge:ff26ca11cd49d7534a9aea5537071e8d2f0560461f68b4edb5fffab2281187e3",
+   "edge_type": "SUPERSEDES",
+   "evidence_refs": [
+    "evidence:60e41afd36641185746b65ed07f701078c90e4145ee4e88eb4da6f99afff0467"
+   ],
+   "evidence_sources": [
+    {
+     "content_hash": "sha256:036baafba68317862fc2acdbdb0d9c99fc4067c5a567ca23a258ec459c798ebd",
+     "line_number": 65,
+     "packet_id": "packet:97e1d1d1af430ba78d3962d6fa7ab47384932d20af44b81b5aa606b40b19c0c0",
+     "source_path": "docs/campaigns/eie-capability-realization-ii-12-03-26/DECISIONS.md",
+     "source_revision": "git:856901f889ea3e006e34aaee8539e0cf7445976d"
+    }
+   ],
+   "properties": {
+    "assertion_object": "D5",
+    "assertion_predicate": "work.supersedes",
+    "declared_by": "artifact:e1ecddedc441064ce11c36cc1a91e86db93fd0a388793bb26fc04dd7c860dc40",
+    "projected_from_claim_id": "claim:5f85e5c5e72d39e61ca8937488cda5ed693a980fb1299c4487e1fa5b62854844",
+    "target_resolution": "unresolved"
+   },
+   "record_sha256": "sha256:3acd353b1c82b22c188c8e0a05a54eacfbe6ca824311b8ae09ff3d194dbc3117",
+   "source_id": "artifact:e1ecddedc441064ce11c36cc1a91e86db93fd0a388793bb26fc04dd7c860dc40",
+   "source_repository_id": "repo:Quantum-L9/Enrichment.Inference.Engine",
+   "target_id": "work-reference:c71d42ff18dc3e324a0168f49087389b42c469ecf92f0570b0c370138e1c19f3",
+   "target_repository_id": null
+  }
+ ]
+}

@@ -1,0 +1,48 @@
+{
+ "_l9_meta": {
+  "l9_schema": 1,
+  "origin": "engine-specific",
+  "engine": "graph",
+  "layer": [
+   "docs"
+  ],
+  "tags": [
+   "campaign",
+   "ceg-domain-neutral-dogfood",
+   "evidence",
+   "s2c"
+  ],
+  "owner": "engine-team",
+  "status": "active"
+ },
+ "repo:Quantum-L9/Cognitive.Engine.Graphs": {
+  "count": 2530,
+  "edge_ids_sha256": "sha256:42485b2e911dab23a2abf5aea9c19e43ce154fcd84494d0bff3d942dbcfccb57",
+  "edge_type": "CONTAINS",
+  "record_sha256s_sha256": "sha256:3d90e4437d8f99c7b2ea758acd37d321b034edfd04b9e24ecfd7e12bb123d0a8"
+ },
+ "repo:Quantum-L9/Constellation.Gate": {
+  "count": 1396,
+  "edge_ids_sha256": "sha256:881187468fd62672a24fae5e3321409e7bdef226af982b0ddadb8a46cb35ed7a",
+  "edge_type": "CONTAINS",
+  "record_sha256s_sha256": "sha256:605cfbbf69c4c3f9f9d09ea5925eb78c56d8ade0e33d65345a099dd5c456af9b"
+ },
+ "repo:Quantum-L9/Enrichment.Inference.Engine": {
+  "count": 2368,
+  "edge_ids_sha256": "sha256:2aee1a56295fd9a840f616d5f7c4604255e97d8917853805ec7c626531f04ec2",
+  "edge_type": "CONTAINS",
+  "record_sha256s_sha256": "sha256:52489634e37b7f93a5616adc4fe84c569ea42779c9287020c6d9696f8ca96326"
+ },
+ "repo:Quantum-L9/l9-constellation-topology": {
+  "count": 1204,
+  "edge_ids_sha256": "sha256:ca7729b0b57a327675c9565a749faf7e9518b0a97116f5efe25a646a69217ba2",
+  "edge_type": "CONTAINS",
+  "record_sha256s_sha256": "sha256:c7029999153b1cfd4d5e72fe92effd8d984fd61cbfd0339016d43c734e303c75"
+ },
+ "repo:Quantum-L9/l9-meta-injector": {
+  "count": 2420,
+  "edge_ids_sha256": "sha256:98856c3436bd9e44b2a792b1a94e5159804ec0eebb87a6cc71b59b79ecf38a40",
+  "edge_type": "CONTAINS",
+  "record_sha256s_sha256": "sha256:88260d543d9921b0c41e9d94ac1666b869f4b2a9f66a08748ab68137c0cc24ab"
+ }
+}
