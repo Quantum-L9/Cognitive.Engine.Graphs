@@ -9,26 +9,13 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-CEG-DOMAIN-NEUTRAL-DOGFOOD lane S1: the L9 organization reference pack.
-
-Spec: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/SUCCESSOR-CAMPAIGN.md (S1).
-Evidence: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S1/EVIDENCE.md.
-
-Two claims, kept apart:
-
-* **Admission.** The exact pack bytes pass complete native admission and the
-  authoring CLI's ``--complete`` path, and the runtime loader serves the pack
-  from the design-pack root (``tests/fixtures/design_packs/l9-org``). The pack is
-  never production-published: its ``-proposed`` stage refuses publication.
-* **Materially different reasoning.** Through the existing ``match``
-  compilation (``handle_match`` with a capturing driver), the L9 pack reasons in
-  ways the commercial ``action-proof`` fixture does not: candidate-anchored
-  multi-hop dependency reach, and a gate on an organizational decision state
-  that one direction carries and the other does not. Label difference alone is
-  not the acceptance; the vocabulary check at the end is supporting only.
-
-No Neo4j here. The same mechanisms on a real graph are replayed by
-``lanes/S1/replay_real_neo4j.py`` (lane evidence, not a test).
+CEG-DOMAIN-NEUTRAL-DOGFOOD lane S1: the L9 organization reference pack (spec SUCCESSOR-CAMPAIGN.md S1;
+evidence lanes/S1/EVIDENCE.md). Admission: the exact bytes pass complete native admission, the
+``--complete`` CLI path and the runtime loader; the ``-proposed`` stage refuses publication.
+Acceptance: through the existing ``handle_match`` compilation the pack reasons in ways the
+commercial ``action-proof`` fixture does not (candidate-anchored multi-hop reach; a gate on an
+organizational decision state in one direction only). Vocabulary difference is supporting only.
+No Neo4j here; the real-graph replay is recorded in EVIDENCE.md.
 """
 
 from __future__ import annotations
@@ -65,7 +52,7 @@ EXECUTABLE_NOW = "executable_now"
 STRATEGIC_UNBLOCK = "strategic_unblock"
 
 # Recorded in docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S1/EVIDENCE.md.
-FIXTURE_SHA256 = "3903bb74514d2efc17e5b5cdd6835ce700aef4ba574287e15bfe79f6d67ef3dd"
+FIXTURE_SHA256 = "cf83c837fe2171b37f8f1b6712f60f9736f422e4f1e0e7e2d77b37eb48e4e482"
 
 REQUIRED_GUARDS = (
     "domain_strict_validation",

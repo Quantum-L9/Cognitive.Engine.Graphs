@@ -8,66 +8,22 @@
 # status: active
 # --- /L9_META ---
 #
-# CEG-DOMAIN-NEUTRAL-DOGFOOD lane S1: the L9 organization reference domain pack.
-# Spec: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/SUCCESSOR-CAMPAIGN.md (S1)
-# and FIRST-PROOF.md. Evidence: lanes/S1/EVIDENCE.md.
+# CEG-DOMAIN-NEUTRAL-DOGFOOD lane S1: the L9 organization reference domain pack. Spec:
+# docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/SUCCESSOR-CAMPAIGN.md (S1); modelling decisions
+# and evidence: lanes/S1/EVIDENCE.md. A test and design pack; "-proposed" is deliberate and must
+# not be relabelled reviewed/production.
 #
-# A test and design pack, never production-published in this campaign; the
-# "-proposed" stage is deliberate and must not be relabelled reviewed/production.
-#
-# What the domain models. L9's own repositories, the capabilities they provide,
-# the contracts that govern those capabilities, findings that block capabilities,
-# cross-owner decisions, and candidate interventions C0-C3 evaluated against an
-# organizational objective. Repositories, capabilities and contracts are
-# compiled facts (S2 lowers them from a Topology packet); findings, decisions
-# and interventions are curated facts that cite a campaign record. Each node
-# carries that class in `source_class`.
-#
-# Edge direction is chosen for meaning:
-#   (Repository)-[:PROVIDES]->(Capability)       a repository provides a capability
-#   (Repository)-[:DECLARES]->(Contract)         a repository declares a contract
-#   (Capability)-[:GOVERNED_BY]->(Contract)      a capability is governed by a contract
-#   (Capability)-[:DEPENDS_ON]->(Capability)     downstream depends on upstream
-#   (Finding)-[:BLOCKS]->(Capability)            an open finding blocks a capability
-#   (Finding)-[:CONCERNS]->(Repository)          the repository a finding is about
-#   (Decision)-[:OWNED_BY]->(Repository)         the owner of a cross-owner decision
-#   (Intervention)-[:RESOLVES]->(Finding)        an intervention resolves a finding
-#   (Intervention)-[:DELIVERS]->(Capability)     an intervention delivers a capability
-#   (Intervention)-[:REQUIRES_DECISION]->(Decision)  a decision the intervention needs
-#   (Intervention)-[:ADVANCES]->(Objective)      the objective the intervention is evaluated for
-# so every gate is an outbound one-hop edge from the candidate (CENSUS.md GR-4).
-#
-# Reach. "How much downstream capability does this intervention unlock" is
-# candidate-anchored bounded traversal: the capabilities an intervention
-# delivers or unblocks (by resolving an open finding; a closed finding blocks
-# nothing), plus every capability that depends on them within
-# three DEPENDS_ON hops (five hops in all, under max_hop_hard_cap 10). Reach is
-# a count of distinct capabilities, so it is a scoring expression over a bounded
-# pattern comprehension rather than a traversal step: a MATCH step yields one
-# row per path and match keeps a candidate's best row, which cannot count.
-#
-# Two match directions over the same candidates:
-#   executable_now     interventions whose every required decision is decided
-#                      (exclusion gate on an outbound REQUIRES_DECISION edge to
-#                      a Decision with decided = false)
-#   strategic_unblock  the same evaluation with no decision gate, so an
-#                      intervention blocked on an owner decision is still ranked
-#                      for its strategic reach
-#
-# C0 (no intervention) is a modelled candidate in both directions: it advances
-# the objective, resolves and delivers nothing (reach zero), needs no decision,
-# and has a declared zero effort (a known zero, not an unknown).
-#
-# Unknown stays unknown: a readiness or effort that is absent or out of range,
-# or a readiness behind an undecided required decision, scores null (missing
-# evidence), never zero.
+# Edges point by meaning (downstream DEPENDS_ON upstream, an open Finding BLOCKS a Capability) and
+# every gate edge is outbound one hop from the candidate (CENSUS GR-4). executable_now excludes an
+# Intervention that REQUIRES_DECISION an undecided Decision; strategic_unblock has no decision gate.
+# Reach counts distinct capabilities an intervention delivers or unblocks by resolving an open
+# finding, plus their dependents within three DEPENDS_ON hops. C0 (no intervention) is a
+# candidate. An absent or out-of-range value scores null (missing evidence), never zero.
 domain:
   id: l9-org
   name: L9 organization reference domain
   version: 0.1.0-proposed
-  description: >-
-    L9 repositories, capabilities, contracts, findings, cross-owner decisions and
-    candidate interventions, evaluated for an organizational objective (CEG-DOMAIN-NEUTRAL-DOGFOOD S1).
+  description: L9 repositories, capabilities, findings, decisions and interventions (CEG-DOMAIN-NEUTRAL-DOGFOOD S1).
 ontology:
   nodes:
     - label: Intervention
@@ -114,8 +70,7 @@ ontology:
       managedby: sync
       properties:
         - {name: finding_id, type: string, required: true, nullable: false}
-        # A finding is open (it still blocks) or closed; never unknown, so reach
-        # cannot count a closed blocker or silently drop an unrecorded one.
+        # Never unknown: reach neither counts a closed blocker nor drops an unrecorded one.
         - {name: finding_state, type: enum, values: [open, closed], required: true, nullable: false}
         - {name: source_class, type: enum, values: [compiled, curated]}
         - {name: record_ref, type: string}
@@ -123,9 +78,7 @@ ontology:
       managedby: sync
       properties:
         - {name: decision_id, type: string, required: true, nullable: false}
-        # A cross-owner decision is either recorded by its owners or it is not;
-        # an unrecorded decision is `false`, never null, so the gate cannot
-        # mistake an unknown decision for a decided one.
+        # An unrecorded decision is `false`, never null, so the gate cannot mistake it for decided.
         - {name: decided, type: bool, required: true, nullable: false}
         - {name: source_class, type: enum, values: [compiled, curated]}
         - {name: record_ref, type: string}
@@ -174,9 +127,7 @@ gates:
     nullbehavior: fail
     matchdirections: [executable_now, strategic_unblock]
   - name: required_decisions_decided
-    description: >-
-      Excludes an intervention that requires a cross-owner decision its owners
-      have not recorded as decided. Only executable_now carries it.
+    description: Excludes an intervention that requires a decision its owners have not recorded as decided.
     type: exclusion
     edgetype: REQUIRES_DECISION
     candidateprop: decided
@@ -186,11 +137,7 @@ gates:
 scoring:
   dimensions:
     - name: downstream_reach
-      description: >-
-        Distinct capabilities the intervention delivers or unblocks by resolving
-        an open finding, plus the capabilities depending on them within three
-        DEPENDS_ON hops; n / (n + 2). A closed finding no longer blocks anything,
-        so resolving it unblocks nothing.
+      description: Distinct capabilities delivered or unblocked via an open finding, plus dependents within 3 hops; n/(n+2).
       source: computed
       computation: customcypher
       expression: >-
@@ -202,9 +149,7 @@ scoring:
       weightkey: w_reach
       defaultweight: 0.5
     - name: readiness
-      description: >-
-        The intervention's declared readiness in [0, 1]. Unknown while any
-        decision it requires is undecided, or when absent or out of range.
+      description: Declared readiness in [0, 1]; unknown behind an undecided required decision or out of range.
       source: computed
       computation: customcypher
       expression: >-
@@ -214,9 +159,7 @@ scoring:
       weightkey: w_readiness
       defaultweight: 0.25
     - name: effort_efficiency
-      description: >-
-        One minus the declared effort on a 0-100 scale. A declared zero is a
-        known contribution; an absent or out-of-range effort is unknown.
+      description: One minus declared effort on 0-100; a declared zero is known, absent or out of range is unknown.
       source: computed
       computation: customcypher
       expression: >-
