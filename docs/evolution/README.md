@@ -113,3 +113,14 @@ No timelines, staffing estimates, performance thresholds or completion percentag
 **Immediate next move (updated 2026-12-03):** the M3 native Action Graph proof is done (see the M3 Outcome). The current campaign is [CEG-M2-ADAPTIVE-GRAPH-INTELLIGENCE](../campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/): its [census](../campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/CENSUS.md) and its first changed-then-withdrawn evidence proof ([FIRST-PROOF.md](../campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/FIRST-PROOF.md)). An M5 cross-business-domain case is still to be defined.
 
 *Superseded wording, kept for history:* execute the already scoped M3 native Action Graph proof. In parallel, define one M2 changed-and-withdrawn evidence witness and one M5 cross-business-domain case; neither silently becomes a prerequisite for the bounded M3 experiment.
+
+## Successor framing (proposed 2026-12-04, additive)
+
+A proposed domain-neutral successor to this roadmap is in
+[SUCCESSOR-DOMAIN-NEUTRAL.md](SUCCESSOR-DOMAIN-NEUTRAL.md). It reframes M4–M6 around generic
+decision loops, with RevOps and L9 as parallel reference applications, and points to campaign
+[CEG-DOMAIN-NEUTRAL-DOGFOOD](../campaigns/ceg-domain-neutral-dogfood-12-04-26/START_HERE.md).
+CEG-M2-ADAPTIVE-GRAPH-INTELLIGENCE closed on 2026-12-04
+([CLOSE.md](../campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/CLOSE.md)); the
+"current campaign" references above predate that close. This section adds and corrects by
+pointer only. Until the successor is admitted, the text above remains the recorded roadmap.
