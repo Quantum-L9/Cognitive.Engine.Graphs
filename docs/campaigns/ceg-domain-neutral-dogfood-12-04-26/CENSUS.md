@@ -39,7 +39,7 @@ documents are not edited.
 | A21 Odoo leg | M3:71 | open | nightly deep plan (#650) | — |
 | A22 | AG-04/EVIDENCE.md:184 | no recorded ruling found | M3 campaign CTO | record the ruling |
 | M2-L0..L7, L3-8 | CLOSE.md:36-42, :97-100 | closed | — | — |
-| **M2-L5B** conflict carrier v1 | CLOSE.md:91 says open | **closed on `main` by #664 (`576b2df`)**; EIE D16 = A (M2-L5B/EVIDENCE.md:6); EIE emitter #544 | operator (flags), joint rail | rail hand-off (M2-L5B/EVIDENCE.md:148-175) |
+| **M2-L5B** conflict carrier v1 | CLOSE.md:91 says open | **CEG side closed on `main` by #664 (`576b2df`)**: accepted by the CEG CTO, implementation verified (M2-L5B/EVIDENCE.md); joint CEG/EIE admission pending authoritative confirmation (operator D10 = B: EIE D16 was never ruled); EIE emitter #544 | operator (flags), joint rail | rail hand-off (M2-L5B/EVIDENCE.md:148-175) |
 | **M2-L8** Louvain tenant isolation | CLOSE.md:92 says open | **closed on `main` by #665 (`7e7911e`)**; tests L8-1, L8-5 | — | — |
 | **M2-L8** edgeless `communitymatch` delta | CLOSE.md:93 says open | **closed by #665**: measured, fixed behind `communitymatch_singleton_as_unknown_enabled` (M2-L8/EVIDENCE.md:60-95) | pack policy | activation decision |
 | M2-L8 leftovers | M2-L8/EVIDENCE.md:208-223 | open: nodeSimilarity tenant crossing; production GDS version unknown; singleton knownness | CEG engine team | own lanes; not on this campaign's path |
@@ -148,7 +148,7 @@ activated and not relocated by this campaign.
 |---|---|---|---|
 | GAP-4 | open (§A) | match response-contract owner | No. S3 uses a caller-side reproduction record, which A19 found sufficient (M3:99). It is recorded as a limitation. |
 | M2-L9 / DQ-3 | open (§A) | CEG and EIE jointly | No. The snapshot asserts no relationship withdrawal. It is recorded as a limitation. |
-| Conflict carrier | settled both sides; activation pending | operator | No |
+| Conflict carrier | CEG side accepted and verified; joint admission pending authoritative confirmation (operator D10 = B); activation pending | operator | No |
 | EIE knowledge-gap / specialist path | **does not exist.** EIE actions are `enrich`, `enrichbatch`, `converge`, `discover`, `writeback`, sweeps and `observed-association-ingest` (EIE `app/engines/handlers.py:2107-2114`). The only shipped spec is plasticos; the prompt is industry-framed (EIE `app/engines/field_classifier.py:387`). | EIE | No. Blocks obligation 5 only. |
 | Gate transport for a new tenant | Configuration only: Gate `config/node_registry.yaml:21-65`, `L9_KEY_ALLOWED_ACTIONS_JSON`. GATE-KEY-01 blocks staging and prod (`.claude/rules/system-state.md`). | operator | No: S1–S3 are local and test only |
 | A20 Gate leg | open | CEG plus the rail owner | No |

@@ -15,11 +15,15 @@ Spec: [SPEC.md](SPEC.md). Census row: [CENSUS.md, M2-P04 gap 2](../../CENSUS.md)
 
 ## Authority
 
-- **Contract.** Conflict carrier **contract v1**: CEG v0 plus EIE's three amendments, admitted on
-  both sides. The contract text is quoted in [SPEC.md](SPEC.md) "Contract v1"; this lane
+- **Contract.** Conflict carrier **contract v1**: CEG v0 plus EIE's three amendments. The CEG side
+  is accepted by the CEG CTO and the CEG implementation is verified by the evidence below. Joint
+  CEG/EIE contract admission is **pending authoritative confirmation (operator D10 = B,
+  2026-12-04)**. The contract text is quoted in [SPEC.md](SPEC.md) "Contract v1"; this lane
   implements it and does not restate or extend it.
 - **Rulings.**
-  - **EIE D16 = A** (2026-12-04): admits contract v1 on the EIE side.
+  - **EIE D16: never ruled** (operator D10 = B, 2026-12-04). The earlier entry here, "EIE D16 = A
+    (2026-12-04): admits contract v1 on the EIE side", had no decision record and is withdrawn. See
+    [DECISION-RECONCILIATION-D15-D19.md](../../DECISION-RECONCILIATION-D15-D19.md).
   - **Operator D5 = JOINT**: the carrier is a joint EIE/CEG contract. D1 = GO, and campaign
     CEG-M2B-EVIDENCE-INTEGRITY schedules this lane (operator 2026-12-04).
 - **What this evidence attests.** Only the observations below, on the subject and coordinates named
