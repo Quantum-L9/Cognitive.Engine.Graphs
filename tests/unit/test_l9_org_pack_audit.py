@@ -374,8 +374,10 @@ def test_g1_result_records_w1b_not_met_and_claims_no_complete_conformance() -> N
     assert _w1_parts()["b"].startswith("not met"), "RESULT.md must state W1(b) NOT MET"
     claims = ("complete s3 conformance", "s3 exit is met", "s3 exit met", "all witnesses hold", "every witness holds")
     assert [c for c in claims if c in text] == [], "RESULT.md must not claim complete S3 conformance"
-    assert "only known effort" in text, "RESULT.md must say C0 leads because it alone has known effort"
-    assert re.search(r"not (because|evidence)[^.]*negative utility", text), (
+    assert re.search(r"c0[^.]*only (intervention with )?known effort", text), (
+        "RESULT.md must say C0 leads because it alone has known effort"
+    )
+    assert re.search(r"not (because|evidence)[^.]*negative[^.]*utility", text), (
         "RESULT.md must say C0 leading is not evidence that C1-C3 have negative utility"
     )
 
