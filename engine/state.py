@@ -50,8 +50,12 @@ INFERENCE_STAGE_KEYS: dict[str, tuple[str, ...]] = {
         "entity_not_found_for_tenant",
         "superseded_by_concurrent_evaluation",
         "obligation_constraint_missing",
+        "retract",  # M2-L3: graph_inference_retraction_enabled
     ),
     "dispositions": ("accepted", "partial", "unconfirmed", "blocked", "skipped", "pending"),
+    # M2-L3 (L3-x): a committed node sync's rows written or refused stale, and under contract v1 Half B
+    # (sync_enriched_withdrawal_enabled) the fields withdrawn or left because their stored value is observed.
+    "graph_application": ("synced", "stale", "withdrawn", "withdrawal_not_applicable_observed"),
 }
 # Tenants counted when no allowlist bounds them; activity of further tenants is not counted (overflow).
 MAX_STAGE_COUNTER_TENANTS = 256

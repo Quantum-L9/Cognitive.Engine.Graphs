@@ -215,6 +215,60 @@ and with the flag off the response has no such key. Witnesses:
 `tests/integration/m2_knownness/test_knownness_real_graph.py` and
 `tests/unit/test_m2_p04_knownness.py`.
 
+### Retraction contract v1 (M2-L3, `GRAPH_INFERENCE_RETRACTION_ENABLED` / `SYNC_ENRICHED_WITHDRAWAL_ENABLED`, default off)
+
+The CEG side of the joint retraction contract v1 (operator decision D3 = JOINT; admitted by the CEG CTO
+and by the EIE operator, EIE D15 "Option A", 2026-12-03). Both flags are `False` by default.
+
+**Half A, `graph_inference_retraction_enabled` (CEG → EIE).**
+- **When.** A finding CEG had `accepted` can lose all support: its premise is superseded, or the
+  rule no longer fires. The graph-read trigger then decides `retract` and sends one element in
+  `inference_outputs`:
+  `{entity_id, field, rule, op: "retract", value: null, retracts_key: <the accepted emission's wire key>,
+  reason: "premise_superseded" | "rule_revision_changed", confidence: 1.0, provenance: "inference"}`.
+- **Supported.** The finding keeps its support while its rule runs and finds it again (a new value
+  is an assertion) or finds it already in the graph (EIE's write-back).
+- **Never retracted.** A finding never accepted is never retracted. Neither is one whose field the
+  system of record now holds (stored provenance `observed`).
+- **Mixed evaluations.** When an evaluation asserts new findings and also retracts, both go in
+  one emission. Its decision stays `emit`.
+- **What the obligation stores.** Under the flag, an accepted assertion's outputs and wire key
+  are stored (`accepted_outputs_json`, `accepted_wire_key`). A finding accepted before the flag
+  was on has neither, so it is not retracted. The obligation marks a pure retraction
+  (`pending_retraction`). Its `accepted_*` fields are cleared only when EIE's intake accepts the
+  retraction.
+- **Idempotency.** As today: the chained content key, a retry reusing its key, `partial` not
+  resent. A replay or an identical resync sends nothing more.
+- **Egress.** `build_inference_outputs` passes a retract element in exactly this shape and drops
+  any other `op: retract` element.
+
+**Half B, `sync_enriched_withdrawal_enabled` (EIE → CEG).** It requires the two-writer contract:
+`sync_provenance_precedence_enabled` and `sync_writer_scoped_line_delete_enabled`. Start-up
+(`Settings`) refuses otherwise.
+- **The row.** An enriched row (`line_provenance: "enriched"`) may carry
+  `withdrawn_fields: [<field>, ...]`. It is a row-level wire key, not a pack declaration.
+- **The write.** Under the stale-write guard (a lower enriched `sync_version` is `stale`, with
+  nothing written), each listed field's stored value is removed only where its stored provenance
+  is `enriched` and the row's `sync_version` is strictly above the enrichment writer's stored one
+  (no stored version counts as older). Its confidence companion is removed too when extension
+  capture is on. A stored `observed` value is left untouched.
+- **Equal version.** A row at the stored enriched version withdraws nothing. It is not refused, so
+  an exact replay stays idempotent.
+- **The ack.** It gains `withdrawals: {withdrawn: [{id, field}], not_applicable_observed: [{id, field}]}`.
+  - Each not-applicable field also gets a row with outcome `not_applicable` and reason
+    `withdrawal_not_applicable_observed`.
+  - Each field not withdrawn because the version is not newer gets a row with outcome `no_op` and
+    reason `withdrawal_not_newer`.
+- **Refusals.** A listed name that is not a provenance-governed field refuses the row
+  `withdrawal_field_not_governed`. So does a malformed list. A withdrawal on a row that is not
+  enriched refuses it `withdrawal_requires_enriched_row`.
+- **No null-means-clear.** Every unlisted field keeps it, and the enriched writer's version advances
+  as for any row.
+
+**Off.** Every statement, response, key and emission these touch is byte-identical to `main`
+(pinned by digest in `tests/unit/test_m2_p02_retraction.py`), and `withdrawn_fields` is an
+undeclared key, dropped. Witnesses on Neo4j: `tests/integration/m2_retraction/test_retraction_real_graph.py`.
+
 ---
 
 ## 1. KGE — CompoundE3D Embeddings

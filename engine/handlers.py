@@ -2284,8 +2284,29 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         result["unmatched_count"] = len(batch) - matched - stale
     if rejected_count > 0:
         result["rejected_count"] = rejected_count
+    _count_graph_application(tenant, result)
     await _schedule_graph_inference(graph_driver, domain_spec, endpoint_spec, batch, tenant=tenant)
     return result
+
+
+def _count_graph_application(tenant: str, result: dict[str, Any]) -> None:
+    """M2-L3 (L3-x): a committed node sync's graph application in the tenant's stage counters.
+
+    ``synced`` and ``stale`` rows, and under contract v1 Half B the fields ``withdrawn`` and those left
+    ``withdrawal_not_applicable_observed``. Nothing at all while ``graph_inference_stage_counters_enabled`` is off.
+    """
+    from engine.config.settings import settings as _counter_settings
+
+    if not _counter_settings.graph_inference_stage_counters_enabled:
+        return
+    withdrawals = result.get("withdrawals") or {}
+    counts = {
+        "synced": int(result.get("synced_count") or 0),
+        "stale": int(result.get("stale_count") or 0),
+        "withdrawn": len(withdrawals.get("withdrawn") or []),
+        "withdrawal_not_applicable_observed": len(withdrawals.get("not_applicable_observed") or []),
+    }
+    get_state().count_inference_stages(tenant, "graph_application", counts)
 
 
 # ── L10 extensions_report (FROZEN addendum A2, D20) ───────────────────────────
@@ -3842,6 +3863,14 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
                 raise
             logger.warning("Obligation constraint failed in %s: %s", db, exc)
             failed.append(f"ceg_inference_obligation_key: {type(exc).__name__}: {exc}")
+        # M2-L3 (L3-8): the obligation recovery sweep reads a tenant's obligations by status, oldest
+        # evaluation first. An index is inert for every other statement; a failure is logged, never fatal.
+        from engine.feedback.graph_inference_trigger import obligation_sweep_index_cypher
+
+        try:
+            await ensure(obligation_sweep_index_cypher())  # an index, not one of the constraints counted
+        except Exception as exc:
+            logger.warning("Obligation sweep index failed in %s: %s", db, exc)
     if strict and failed:
         msg = f"init_schema failed for {len(failed)} constraint(s) in database {db}: " + "; ".join(failed)
         raise RuntimeError(msg)

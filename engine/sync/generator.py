@@ -43,6 +43,7 @@ from engine.sync.row_contract import (
     ChildProjection,
     SyncRowContract,
     extension_promotion_enabled,
+    withdrawal_enabled,
 )
 from engine.utils.security import sanitize_label
 
@@ -316,6 +317,49 @@ def _entry_key(key: str) -> str:
                     continue
     msg = f"Invalid property key: {key!r}"
     raise ValueError(msg)
+
+
+def _withdrawal_clauses(stale_line: str, governed: frozenset[str], *, capture: bool) -> tuple[str, list[str], str]:
+    """M2-L3 (contract v1 Half B): the writer-scoped statement's withdrawal pieces.
+
+    Returns the stale-guard line followed by the classification of ``row.withdrawn`` against what is
+    stored (``withdrawn``: a non-null value whose companion is enriched; ``withdrawal_observed``: one
+    whose companion is observed), the guarded unit's opening lines with the removal of each governed
+    value the row withdraws (``row.withdraw.<name>``) while its stored companion is enriched and the row's
+    version is above the enrichment writer's stored one (and its confidence under capture), for a row
+    that is not stale, and the two columns the result rows add.
+    The admission refused any listed name that is not governed, so each one is a declared property.
+    """
+    listed = "coalesce(row.withdrawn, [])"
+    stored_companion = "n[f + '_provenance']"  # PROVENANCE_SUFFIX, read per listed name
+    # Contract v1: only a row *above* the enrichment writer's stored version withdraws. The stale guard
+    # refuses only a lower one, so an equal version (a replay, or another row at that version) removes nothing.
+    above = f"(stored_version IS NULL OR row.node.{sanitize_label(SYNC_VERSION)} > stored_version)"
+    classify = (
+        "  WITH n, row, stored_version, stale_write, "
+        f"[f IN {listed} WHERE {stored_companion} = $provenance_enriched AND n[f] IS NOT NULL AND {above}] "
+        "AS withdrawn, "
+        f"[f IN {listed} WHERE {stored_companion} = $provenance_observed] AS withdrawal_observed, "
+        f"[f IN {listed} WHERE {stored_companion} = $provenance_enriched AND NOT {above}] AS withdrawal_not_newer"
+    )
+    removals: list[str] = []
+    for name in sorted(governed):
+        prop = sanitize_label(name)
+        withdraws = (
+            f"coalesce(row.withdraw.{prop}, false) AND n.{_key(name, part='provenance')} = $provenance_enriched "
+            f"AND {above}"
+        )
+        removals.append(f"n.{prop} = CASE WHEN {withdraws} THEN null ELSE n.{prop} END")
+        if capture:
+            confidence = _key(name, part="confidence")
+            removals.append(f"n.{confidence} = CASE WHEN {withdraws} THEN null ELSE n.{confidence} END")
+    guarded = [
+        "    WITH n, row, stale_write, stored_version",
+        "    WITH n, row, stale_write, stored_version WHERE NOT stale_write",
+    ]
+    if removals:
+        guarded.append(f"    SET {', '.join(removals)}")
+    return f"{stale_line}\n{classify}", guarded, ", withdrawn, withdrawal_observed, withdrawal_not_newer"
 
 
 def _projection(variable: str, entries: list[tuple[str, str]]) -> str:
@@ -650,6 +694,15 @@ class SyncGenerator:
         stored_version = (
             f"CASE row.{writer} WHEN $provenance_observed THEN {observed_watermark} ELSE n.{enriched_version} END"
         )
+        stale_line = (
+            f"  WITH n, row, stored_version, coalesce(row.node.{version} < stored_version, false) AS stale_write"
+        )
+        guarded = ["    WITH n, row, stale_write", "    WITH n, row, stale_write WHERE NOT stale_write"]
+        withdrawal_columns = ""
+        if withdrawal_enabled():
+            # M2-L3 (contract v1 Half B): classify each listed field before anything is written, then
+            # remove only a stored enriched value; a stored observed one is reported, never removed.
+            stale_line, guarded, withdrawal_columns = _withdrawal_clauses(stale_line, governed, capture=capture)
         # Rows apply in batch position: two rows for one node id resolve as two
         # sequential writes, the later one judged against what the earlier stored.
         return "\n".join(
@@ -666,17 +719,16 @@ class SyncGenerator:
                 "CALL {",
                 "  WITH n, row",
                 f"  WITH n, row, {stored_version} AS stored_version",
-                f"  WITH n, row, stored_version, coalesce(row.node.{version} < stored_version, false) AS stale_write",
+                stale_line,
                 "  CALL {",
-                "    WITH n, row, stale_write",
-                "    WITH n, row, stale_write WHERE NOT stale_write",
+                *guarded,
                 *(f"    {line}" for line in body),
                 "  }",
-                f"  RETURN stale_write, stored_version, {stats}",
+                f"  RETURN stale_write, stored_version, {stats}{withdrawal_columns}",
                 "}",
                 (
                     f"RETURN {'row_index, ' if capture else ''}row.node.{id_property} AS id, "
-                    f"row.node.{version} AS incoming_version, stale_write, stored_version, {stats}"
+                    f"row.node.{version} AS incoming_version, stale_write, stored_version, {stats}{withdrawal_columns}"
                 ),
             ]
         )

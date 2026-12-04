@@ -172,6 +172,24 @@ STALE_SYNC_VERSION = "stale_sync_version"
 # bounds, or whose confidence companion is invalid, is refused whole.
 REFUSAL_EXTENSION_PROPERTY_REJECTED = "extension_property_rejected"
 REFUSAL_CONFIDENCE_INVALID = "confidence_invalid"
+# M2-L3 (joint retraction contract v1, Half B; sync_enriched_withdrawal_enabled): an enriched row's
+# ``withdrawn_fields`` names provenance-governed fields whose stored enriched value it removes.
+WITHDRAWN_FIELDS = "withdrawn_fields"
+# Row-level refusals: a listed name that is not a provenance-governed field (or a malformed list),
+# and a withdrawal on a row that is not the enrichment writer's (lane decision; v1 names enriched rows).
+REFUSAL_WITHDRAWAL_FIELD_NOT_GOVERNED = "withdrawal_field_not_governed"
+REFUSAL_WITHDRAWAL_NOT_ENRICHED = "withdrawal_requires_enriched_row"
+# Per field, in the ack: the stored value is observed, so it is left untouched.
+WITHDRAWAL_NOT_APPLICABLE_OBSERVED = "withdrawal_not_applicable_observed"
+# Per field, in the ack rows: the row's enriched version is not above the stored one, so nothing is removed (a
+# no-op, never a refusal: an exact replay of a withdrawal stays idempotent).
+WITHDRAWAL_NOT_NEWER = "withdrawal_not_newer"
+
+
+def withdrawal_enabled() -> bool:
+    from engine.config.settings import settings
+
+    return bool(settings.sync_enriched_withdrawal_enabled)
 
 
 @dataclass(frozen=True)
@@ -1427,7 +1445,8 @@ class SyncRowContract:
     def _declared_row_keys(self) -> frozenset[str]:
         """Row keys the pack declares: target properties and keys a childsync carries (``fromrow``)."""
         carried = {key for child in self.children for key in child.fromrow}
-        return frozenset(self.properties) | frozenset(carried)
+        withdrawn = {WITHDRAWN_FIELDS} if self.writer_scoped and withdrawal_enabled() else set()
+        return frozenset(self.properties) | frozenset(carried) | frozenset(withdrawn)
 
     def extension_plan(self, row: Any) -> RowExtensions | None:
         """The capture plan of an enriched row under A2; None for any other row or with capture off."""
@@ -1492,8 +1511,22 @@ class SyncRowContract:
                 line_id = item.get(child.identity or "")
                 if line_id is None or (isinstance(line_id, str) and not line_id.strip()):
                     return REFUSAL_LINE_ID_ABSENT
+        if WITHDRAWN_FIELDS in row and withdrawal_enabled():
+            refusal = self._withdrawal_refusal(row.get(WITHDRAWN_FIELDS), writer)
+            if refusal is not None:
+                return refusal
         plan = self.extension_plan(row)
         return plan.refusal if plan is not None else None
+
+    def _withdrawal_refusal(self, listed: Any, writer: str) -> str | None:
+        """M2-L3 Half B: only the enrichment writer withdraws, and only provenance-governed fields."""
+        if writer != PROVENANCE_ENRICHED:
+            return REFUSAL_WITHDRAWAL_NOT_ENRICHED
+        if not isinstance(listed, list) or any(
+            not isinstance(name, str) or name not in self.governed for name in listed
+        ):
+            return REFUSAL_WITHDRAWAL_FIELD_NOT_GOVERNED
+        return None
 
     def writer_refusals(self, batch: list[Any]) -> list[WriterRefusal]:
         """Rows the two-writer admission refuses whole; empty when the contract does not apply.
@@ -1522,6 +1555,8 @@ class SyncRowContract:
 
     def _walk_field(self, walk: _Walk, index: int, key: str, value: Any) -> None:
         """One top-level key of a row: undeclared, null, or a value to check."""
+        if key == WITHDRAWN_FIELDS and self.writer_scoped and withdrawal_enabled():
+            return  # M2-L3: a row-level wire key the writer admission checks, never a node value
         prop = self.properties.get(key)
         if prop is None:
             carried = self._carried(key)
@@ -1640,6 +1675,13 @@ class SyncRowContract:
         if writer_scoped:
             for projected, row in zip(rows, batch, strict=True):
                 projected[LINE_PROVENANCE] = row.get(LINE_PROVENANCE)
+            if withdrawal_enabled():
+                # M2-L3 Half B: the names the write may remove (admission already refused anything else).
+                for projected, row in zip(rows, batch, strict=True):
+                    listed = row.get(WITHDRAWN_FIELDS)
+                    names = [str(name) for name in listed] if isinstance(listed, list) else []
+                    projected["withdrawn"] = names
+                    projected["withdraw"] = dict.fromkeys(names, True)  # read per governed name by the write
         if self.captures_extensions:
             for projected, row in zip(rows, batch, strict=True):
                 self._project_extensions(projected, row)
@@ -1769,9 +1811,13 @@ def sync_ack(refusals: list[WriterRefusal], write_rows: list[Any]) -> tuple[dict
     ]
     lines = dict.fromkeys(SYNC_ACK_LINE_STATS, 0)
     stale = 0
+    # M2-L3 Half B: present only when the write returned the withdrawal columns (the flag on).
+    withdrawals: dict[str, list[dict[str, str]]] | None = None
     for record in write_rows:
         if not isinstance(record, dict):
             continue
+        if "withdrawn" in record and withdrawals is None:
+            withdrawals = {"withdrawn": [], "not_applicable_observed": []}
         if record.get("stale_write"):
             stale += 1
             rows.append(
@@ -1786,13 +1832,47 @@ def sync_ack(refusals: list[WriterRefusal], write_rows: list[Any]) -> tuple[dict
             continue
         for stat in SYNC_ACK_LINE_STATS:
             lines[stat] += int(record.get(f"lines_{stat}") or 0)
-    ack = {
+        if withdrawals is not None:
+            _ack_withdrawals(record, withdrawals, rows)
+    ack: dict[str, Any] = {
         "ack_schema": SYNC_ACK_SCHEMA,
         "rows": rows[:SYNC_ACK_MAX_ROWS],
         "rows_truncated": len(rows) > SYNC_ACK_MAX_ROWS,
         "lines": lines,
     }
+    if withdrawals is not None:
+        ack["withdrawals"] = withdrawals
     return ack, stale
+
+
+def _ack_withdrawals(record: dict[str, Any], withdrawals: dict[str, list[dict[str, str]]], rows: list[Any]) -> None:
+    """M2-L3 Half B: each withdrawn field, and each one left untouched because its stored value is observed."""
+    row_id = _ack_id(record.get("id"))
+    for name in record.get("withdrawn") or []:
+        withdrawals["withdrawn"].append({"id": row_id, "field": str(name)})
+    for name in record.get("withdrawal_not_newer") or []:
+        rows.append(
+            {
+                "id": row_id,
+                "outcome": "no_op",
+                "reason": WITHDRAWAL_NOT_NEWER,
+                "field": str(name),
+                "stored_version": _ack_version(record.get("stored_version")),
+                "incoming_version": _ack_version(record.get("incoming_version")),
+            }
+        )
+    for name in record.get("withdrawal_observed") or []:
+        withdrawals["not_applicable_observed"].append({"id": row_id, "field": str(name)})
+        rows.append(
+            {
+                "id": row_id,
+                "outcome": "not_applicable",
+                "reason": WITHDRAWAL_NOT_APPLICABLE_OBSERVED,
+                "field": str(name),
+                "stored_version": _ack_version(record.get("stored_version")),
+                "incoming_version": _ack_version(record.get("incoming_version")),
+            }
+        )
 
 
 def extensions_ack(

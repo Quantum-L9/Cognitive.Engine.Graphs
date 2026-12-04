@@ -52,6 +52,7 @@ DECISION_KEYS = (
     "entity_not_found_for_tenant",
     "superseded_by_concurrent_evaluation",
     "obligation_constraint_missing",
+    "retract",  # M2-L3: graph_inference_retraction_enabled
 )
 DISPOSITION_KEYS = ("accepted", "partial", "unconfirmed", "blocked", "skipped", "pending")
 
@@ -121,6 +122,8 @@ async def test_p05_each_obligation_transition_is_counted_by_stage(stage_gate: St
     stages = await _stages(PLASTICOS)
     assert stages["tenant"] == PLASTICOS
     assert stages["decisions"] == _zero(DECISION_KEYS, emit=3, no_findings=1, unchanged=1)
+    assert not settings.graph_inference_retraction_enabled  # M2-L3: off, nothing is ever retracted
+    assert stages["decisions"]["retract"] == 0
     assert stages["dispositions"] == _zero(DISPOSITION_KEYS, accepted=1, partial=1, pending=1)
     assert stages["boundary"] == {
         "accepted": "eie_intake_acknowledgement_only",
