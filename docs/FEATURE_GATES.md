@@ -215,6 +215,65 @@ and with the flag off the response has no such key. Witnesses:
 `tests/integration/m2_knownness/test_knownness_real_graph.py` and
 `tests/unit/test_m2_p04_knownness.py`.
 
+### Conflict carrier v1 (M2-L5B, `SYNC_CONFLICT_MARKER_ENABLED` / `MATCH_CONSUMER_CONFLICTING_EVIDENCE_ENABLED`, default off)
+
+The CEG side of conflict carrier contract v1 (CEG v0 plus EIE's three amendments; EIE D16 = A;
+campaign CEG-M2B-EVIDENCE-INTEGRITY, operator decisions D1 = GO and D5 = JOINT). Both flags are
+`False` by default.
+
+**Store, `sync_conflict_marker_enabled` (EIE → CEG).** It requires the two-writer contract:
+`sync_provenance_precedence_enabled` and `sync_writer_scoped_line_delete_enabled`. Start-up
+(`Settings`) refuses otherwise.
+- **The row.** For a provenance-governed field `F`, an enriched row (`line_provenance: "enriched"`)
+  may carry `F_state`: `known`, `conflicting` or `unknown` (absent or null means `known`), and,
+  with `conflicting` only, `F_conflict`:
+  `{candidates: [{value, source, confidence}, …], evidence_ref}`. There are 2 to 8 candidates.
+  Each `value` is a scalar of at most 256 characters, `source` is `observation`, `claim` or
+  `inference`, and `confidence` is a finite number in [0, 1]. `evidence_ref` is an optional
+  string. Both keys are row-level wire keys, not pack declarations.
+- **The write.** `F_state` and `F_conflict` are stored beside `F`. `F_conflict` is stored as
+  canonical JSON, because a node property holds no map. Only an enriched row whose `sync_version`
+  is strictly above the enrichment writer's stored one writes them. Such a row without `F_state`
+  resets the marker to `known`: both properties are removed.
+  - An equal version leaves the marker as stored.
+  - A lower version is `stale` (`stale_sync_version`), with nothing written.
+  - An observed row never writes or clears a marker.
+- **Observed `F`.** The marker never changes `F` or `F_provenance`. Precedence decides them
+  exactly as before. On an observed `F` the marker is an annotation: observed, contested by
+  enriched evidence. `unknown` never clears an observed `F`, and a null `F` never clears.
+- **Refusals** (the whole row, nothing written):
+  - `conflict_marker_field_not_governed`: `F` is not a provenance-governed field of the target.
+  - `conflict_marker_invalid`: a bad state, candidate count, value, source or confidence;
+    `F_conflict` without `conflicting`; `conflicting` without `F_conflict`; or a marker on a row
+    that is not enriched.
+  - `conflict_marker_pii_field`: `F` is declared in the pack's `compliance.pii.fields`.
+- A field whose `F_state` or `F_conflict` name the pack already declares keeps that property's
+  meaning and carries no marker. A marker key is never captured as an `xenr_` extension.
+
+**Project, `match_consumer_conflicting_evidence_enabled`.** It requires
+`match_consumer_contract_enabled`. Each ranked match row gains:
+- `conflicting_evidence`: one `{field, state: "conflicting", candidates, evidence_ref}` per stored
+  conflicting field, in field-name order. A stored conflict that cannot be read reports
+  `candidates: null`; it is never guessed.
+- in `missing_evidence`, one `{field, reason: "unknown_by_source"}` per stored `unknown` field,
+  after the existing names;
+- on each `feature_contributions` entry, `contested`:
+  - `true` when the dimension's compiled score reads a conflicting candidate property (every
+    `candidate.<property>` of the compiled expression, metadata and compiler defaults included);
+  - `null` when the candidate has a conflict but the reads cannot be resolved (`customcypher`, an
+    indirect read);
+  - `false` otherwise.
+- The fields read back are exactly those sync admits a marker for: never PII, and never a field
+  whose `F_state` / `F_conflict` the pack itself declares.
+
+Candidates, scores and order are identical with the flag on or off (no scoring change in M2).
+Rows appended by the gate-exclusion diagnostic are not annotated.
+
+**Off.** Every sync statement, projection and admission these touch is byte-identical to `main`
+(pinned by digest in `tests/unit/test_m2_p04_conflict_marker.py`), marker keys are undeclared keys,
+and match rows have no new key. Witnesses on Neo4j:
+`tests/integration/m2_conflict/test_conflict_real_graph.py`.
+
 ### Retraction contract v1 (M2-L3, `GRAPH_INFERENCE_RETRACTION_ENABLED` / `SYNC_ENRICHED_WITHDRAWAL_ENABLED`, default off)
 
 The CEG side of the joint retraction contract v1 (operator decision D3 = JOINT; admitted by the CEG CTO
@@ -3286,6 +3345,100 @@ never run, so turning it off is the prior behaviour.
 Requires the Neo4j Graph Data Science plugin. Tests:
 `tests/unit/test_gds_node_similarity.py`,
 `tests/integration/test_gds_node_similarity.py`.
+
+## GDS tenant-scoped projection and evidence filter (M2-L8)
+
+Campaign CEG-M2B-EVIDENCE-INTEGRITY, lane M2-L8 (contract C-3 tenant isolation;
+EIE P-11, P-12). All three flags default to `False`. With all three off, the Louvain
+statements and the `communitymatch` expression are byte-identical to before.
+Evidence: `docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/lanes/M2-L8/EVIDENCE.md`.
+
+| Flag (env var) | Default | Behaviour when on | Behaviour when off |
+|---|---|---|---|
+| `gds_tenant_scoped_projection_enabled` (`GDS_TENANT_SCOPED_PROJECTION_ENABLED`) | `false` | A `louvain` job (including `stability_runs`) runs once per tenant. It projects only that tenant's nodes and the relationships between them, then writes only that tenant's nodes. Community ids do not repeat across tenants. If the tenant set cannot be determined, nothing is written and the job reports `failed`. | One native `gds.graph.project` over the whole domain database. Communities can span tenants, and every tenant's nodes are written. |
+| `gds_projection_evidence_filter_enabled` (`GDS_PROJECTION_EVIDENCE_FILTER_ENABLED`) | `false` | A relationship whose `expires_at` has passed at run time is not projected. This applies to the tenant-scoped projection, or, with the flag above off, to one database-wide Cypher projection followed by `gds.louvain.write`. | Expired relationships are projected and shape communities. |
+| `communitymatch_singleton_as_unknown_enabled` (`COMMUNITYMATCH_SINGLETON_AS_UNKNOWN_ENABLED`) | `false` | A candidate whose community has no other node of a declared candidate label in its own `_tenant` scores the unknown value 0.5, not the mismatch value 0.2. | After Louvain, an edgeless candidate is a one-member community and scores 0.2 against any query community. |
+
+**How the tenant set is determined.** The scheduler takes the distinct `_tenant`
+values of the job's projected nodes (`projection.nodelabels`; sync stamps `_tenant`
+on every node and relationship it writes). When `EngineState.tenant_allowlist` is
+configured, only listed tenants are kept. Each excluded tenant is counted in
+`tenants_excluded` and none of its nodes is written. The set is undeterminable, so
+the job fails closed with no projection and no write, when:
+
+- the tenant read fails, or
+- any projected node has no string `_tenant`.
+
+The logged reason gives counts only, never node ids or properties. When no tenant
+remains after the allowlist filter, the job reports `skipped`.
+
+**Per tenant, in sorted tenant order:**
+
+1. Drop any stale projection named `<job>_graph_t<16 hex of sha256(tenant)>`. The
+   name is unique per (job, tenant).
+2. Run the Cypher aggregation projection `gds.graph.project($graph_name, source,
+   target, dataConfig)`. Every value is passed as a `$parameter`, and labels go
+   through `sanitize_label()`. The projection holds:
+   - source nodes with `_tenant = $tenant`;
+   - relationships of the job's types whose target is in the same tenant and whose
+     own `_tenant`, when set, is that tenant;
+   - only the labels the job lists;
+   - with a null target from the `OPTIONAL MATCH`, an unconnected node, as the
+     native projection projects an edgeless node.
+3. Run `gds.louvain.mutate` with `consecutiveIds: true`.
+4. Stream the in-memory community and `SET n.<writeproperty> = $offset +
+   community` on nodes with `n._tenant = $tenant`. `$offset` is the tenant's own
+   range base, `slot × 2^31`, where `slot` is in [1, 2^31 − 1] and comes from the
+   SHA-256 of the tenant id (`engine.gds.scheduler.tenant_community_base`).
+5. Drop the projection, always, including on failure.
+
+**Community id ranges.** A tenant's ids depend only on the tenant id. They never
+depend on which other tenants ran or failed, so ids a failed tenant keeps from an
+earlier run cannot be reused by another tenant. Every range starts at 2^31 or
+above, so it never meets the ids a native (flag-off) run writes, which are below
+the node count. If two tenants present in the graph fall into the same range, the
+job fails closed with nothing written. A tenant with 2^31 or more communities is
+refused, not written.
+
+A failing tenant does not undo the others: the job reports `partial` with
+`tenant_errors`. If every tenant fails, the job reports `failed`. With
+`stability_runs` > 1, a run that reports `failed` does not count as a successful
+run, any `partial` run makes the job `partial`, and `skipped` ends the job as
+`skipped`. The result reports:
+
+- `communities`: the total;
+- `modularity`: the mean across tenants;
+- `tenants` and `tenants_excluded`;
+- `tenant_results`: per tenant, its communities, modularity, nodes written and
+  range base (`community_offset`).
+
+**Evidence filter.** The relationship predicates come from
+`engine.gds.scheduler.projection_evidence_predicates`. That function returns one
+list, so a later evidence state (M2-L9 withdrawn evidence) adds an entry without
+reshaping the projection. Today the list holds `r.expires_at IS NULL OR
+datetime(r.expires_at) > datetime($as_of)`, with `$as_of` set to the run start in
+UTC. A malformed `expires_at` fails the projection, so the job writes nothing.
+
+**Singleton communities.** The member count is `COUNT { MATCH (peer:<candidate
+labels>) WHERE peer.<candidateprop> = candidate.<candidateprop> AND peer._tenant =
+candidate._tenant } = 1`. Peers are counted only within the candidate's own tenant,
+so another tenant sharing the id never makes a singleton look populated; a
+candidate without `_tenant` counts no peer and keeps the legacy branches. It ORs into
+the unknown branch of both the binary and the `soft_match` expressions, so a
+singleton scores 0.5 even when the query names its community. A domain with no
+declared candidate label gets no predicate. The count runs once per scored
+candidate. It can use an index on the candidate label's community property when
+one exists.
+
+GDS API: the Cypher aggregation projection as documented in the GDS 2.6 manual
+("Projecting graphs using Cypher"). Verified on GDS 2.6.2 with Neo4j 5.18.1
+enterprise, the image CI uses. `nodeSimilarity` keeps its own native projection
+(`engine/gds/node_similarity.py`) and is not changed by these flags.
+
+Tests: `tests/unit/test_m2_gds_tenant_projection.py`,
+`tests/integration/m2_gds/test_tenant_isolation.py`,
+`tests/integration/m2_gds/test_evidence_filter.py`,
+`tests/integration/m2_gds/test_communitymatch_measurement.py`.
 
 ## Scoring compiler defaults (CEG scoring audit L7)
 

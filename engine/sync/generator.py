@@ -42,6 +42,7 @@ from engine.sync.row_contract import (
     SYNC_VERSION_BY_WRITER,
     ChildProjection,
     SyncRowContract,
+    conflict_marker_enabled,
     extension_promotion_enabled,
     withdrawal_enabled,
 )
@@ -360,6 +361,36 @@ def _withdrawal_clauses(stale_line: str, governed: frozenset[str], *, capture: b
     if removals:
         guarded.append(f"    SET {', '.join(removals)}")
     return f"{stale_line}\n{classify}", guarded, ", withdrawn, withdrawal_observed, withdrawal_not_newer"
+
+
+def _marker_store_key(name: str, part: str) -> str:
+    """M2-L5B: the stored ``<name>_state`` / ``<name>_conflict`` key (``row_contract.marker_keys``).
+
+    The 64-character label bound applies to the base name (``sanitize_label``); the suffix is a fixed,
+    identifier-safe literal, as for the other derived keys (``_key``).
+    """
+    base = sanitize_label(name)
+    if part == "state":
+        return f"{base}_state"
+    return f"{base}_conflict"
+
+
+def _marker_clause(marked: frozenset[str]) -> str:
+    """M2-L5B (conflict carrier v1): the guarded write of each marked field's ``F_state`` / ``F_conflict``.
+
+    Only an enriched row whose version is strictly above the enrichment writer's stored one writes
+    them (``row.marker``, which names every marked field: a null is the reset to known). An equal
+    version leaves them as stored, a lower one never reaches the guarded unit (stale), and an observed
+    row never touches them, so an observed write never clears an enriched marker. The value and its
+    provenance are written by the precedence entries as before; the marker never changes them.
+    """
+    writer = sanitize_label(LINE_PROVENANCE)
+    version = sanitize_label(SYNC_VERSION)
+    applies = f"row.{writer} = $provenance_enriched AND (stored_version IS NULL OR row.node.{version} > stored_version)"
+    keys = [_marker_store_key(name, part) for name in sorted(marked) for part in ("state", "conflict")]
+    return "    SET " + ", ".join(
+        f"n.{key} = CASE WHEN {applies} THEN row.marker.{key} ELSE n.{key} END" for key in keys
+    )
 
 
 def _projection(variable: str, entries: list[tuple[str, str]]) -> str:
@@ -703,6 +734,15 @@ class SyncGenerator:
             # M2-L3 (contract v1 Half B): classify each listed field before anything is written, then
             # remove only a stored enriched value; a stored observed one is reported, never removed.
             stale_line, guarded, withdrawal_columns = _withdrawal_clauses(stale_line, governed, capture=capture)
+        marked = contract.marked if conflict_marker_enabled() else frozenset()
+        if marked:
+            # M2-L5B: the marker is judged against the stored enriched version, so the guarded unit carries it.
+            if not withdrawal_enabled():
+                guarded = [
+                    "    WITH n, row, stale_write, stored_version",
+                    "    WITH n, row, stale_write, stored_version WHERE NOT stale_write",
+                ]
+            guarded = [*guarded, _marker_clause(marked)]
         # Rows apply in batch position: two rows for one node id resolve as two
         # sequential writes, the later one judged against what the earlier stored.
         return "\n".join(

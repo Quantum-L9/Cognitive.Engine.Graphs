@@ -562,7 +562,7 @@ def test_served_packs_declare_every_structural_property_they_use() -> None:
     from engine.config.structural_vocabulary import structural_property_defects
 
     loader = DomainPackLoader(config_path=str(DESIGN_PACKS_ROOT))
-    assert loader.list_domains() == ["freight-matching", "mortgage-brokerage", "plasticos"]
+    assert loader.list_domains() == ["freight-matching", "l9-org", "mortgage-brokerage", "plasticos"]
     for domain_id in loader.list_domains():
         assert structural_property_defects(loader.load_domain(domain_id)) == [], domain_id
 
