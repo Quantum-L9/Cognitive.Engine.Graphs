@@ -16,7 +16,7 @@ recorded snapshot files and lanes/S3/REPRODUCTION.json. Engine entry points are 
 test: GraphLifecycle (boot + init_schema), handle_sync, handle_match, handle_admin get_domain.
 
 Usage (CEG checkout root, Neo4j Enterprise reachable):
-  NEO4J_URI=bolt://localhost:17687 NEO4J_PASSWORD=... uv run python <this file> <out.json> [order_seed]
+  L9_VERIFY_NEO4J_URI=bolt://localhost:17687 L9_VERIFY_NEO4J_PASSWORD=... uv run python <this file> <out.json> [order_seed]
 """
 
 from __future__ import annotations
@@ -99,7 +99,7 @@ def readback_summary(read_nodes: list[Any], read_edges: list[Any], excluded: set
         by_label.setdefault("|".join(n["labels"]), []).append(n["props"])
     by_type: dict[str, list[Any]] = {}
     for e in read_edges:
-        by_type.setdefault(e["type"], []).append(e["props"])
+        by_type.setdefault(e["type"], []).append({k: e[k] for k in ("props", "from", "to")})
     summary = {
         "excluded_keys": sorted(excluded),
         "node_counts": {k: len(v) for k, v in sorted(by_label.items())},
@@ -112,15 +112,44 @@ def readback_summary(read_nodes: list[Any], read_edges: list[Any], excluded: set
 
 
 def containment_missing(read_nodes: list[Any], read_edges: list[Any]) -> list[dict[str, Any]]:
-    """Every batch row's scalar fields must appear verbatim in some stored entity."""
-    stored = [n["props"] for n in read_nodes] + [e["props"] for e in read_edges]
+    """Every batch row must be stored verbatim; an edge row also on its exact endpoints.
+
+    A node row matches a stored node carrying all its scalar fields. An edge row matches a stored
+    edge carrying all its scalar fields whose source node carries ``from_id`` and whose target node
+    carries ``to_id`` as a property value, so a relationship wired to the wrong nodes is missing.
+    """
     missing = []
     for p in jsonl(SNAP / "batches.jsonl"):
         for row in p["batch"]:
             want = {k: v for k, v in row.items() if k not in ("from_id", "to_id") and not isinstance(v, dict)}
-            if not any(all(s.get(k) == v for k, v in want.items()) for s in stored):
+            if "from_id" in row:
+                found = any(
+                    all(e["props"].get(k) == v for k, v in want.items())
+                    and row["from_id"] in e["from"]["props"].values()
+                    and row["to_id"] in e["to"]["props"].values()
+                    for e in read_edges
+                )
+            else:
+                found = any(all(n["props"].get(k) == v for k, v in want.items()) for n in read_nodes)
+            if not found:
                 missing.append({"entity_type": p["entity_type"], "row": row})
     return missing
+
+
+EDGE_QUERY = (
+    "MATCH (a)-[r]->(b) RETURN type(r) AS t, properties(r) AS p, "
+    "labels(a) AS la, properties(a) AS a, labels(b) AS lb, properties(b) AS b"
+)
+
+
+def edge_record(r: Any, clean: Cleaner) -> dict[str, Any]:
+    """An edge with its type, its properties and both endpoints (labels and properties)."""
+    return {
+        "type": r["t"],
+        "props": clean(dict(r["p"])),
+        "from": {"labels": sorted(r["la"]), "props": clean(dict(r["a"]))},
+        "to": {"labels": sorted(r["lb"]), "props": clean(dict(r["b"]))},
+    }
 
 
 def configure(settings: Any) -> dict[str, Any]:
@@ -128,9 +157,9 @@ def configure(settings: Any) -> dict[str, Any]:
     tmp = Path(tempfile.mkdtemp(prefix="verify-root-"))
     shutil.copytree(PACK, tmp / TENANT, ignore=shutil.ignore_patterns("s2-*", "s3-*"))
     for name, value in {
-        "neo4j_uri": os.environ["NEO4J_URI"],
+        "neo4j_uri": os.environ["L9_VERIFY_NEO4J_URI"],
         "neo4j_username": "neo4j",
-        "neo4j_password": os.environ["NEO4J_PASSWORD"],
+        "neo4j_password": os.environ["L9_VERIFY_NEO4J_PASSWORD"],
         "domains_root": tmp,
         "gds_enabled": False,
         "sdk_participation_enabled": True,
@@ -181,7 +210,9 @@ async def main(seed: int | None) -> dict[str, Any]:
     payloads = jsonl(SNAP / "batches.jsonl")
     report: dict[str, Any] = {"checks": input_checks(payloads), "flags_set": configure(settings)}
 
-    drv = AsyncGraphDatabase.driver(os.environ["NEO4J_URI"], auth=("neo4j", os.environ["NEO4J_PASSWORD"]))
+    drv = AsyncGraphDatabase.driver(
+        os.environ["L9_VERIFY_NEO4J_URI"], auth=("neo4j", os.environ["L9_VERIFY_NEO4J_PASSWORD"])
+    )
     await drv.execute_query(f"CREATE OR REPLACE DATABASE `{TENANT}` WAIT", database_="system")
     get_state().reset()
     life = GraphLifecycle()
@@ -197,11 +228,11 @@ async def main(seed: int | None) -> dict[str, Any]:
         clean = Cleaner()
         nodes, _, _ = await drv.execute_query("MATCH (n) RETURN labels(n) AS l, properties(n) AS p", database_=TENANT)
         edges, _, _ = await drv.execute_query(
-            "MATCH (a)-[r]->(b) RETURN type(r) AS t, properties(r) AS p, properties(a) AS a, properties(b) AS b",
+            EDGE_QUERY,
             database_=TENANT,
         )
         read_nodes = sorted([{"labels": sorted(r["l"]), "props": clean(dict(r["p"]))} for r in nodes], key=canon)
-        read_edges = sorted([{"type": r["t"], "props": clean(dict(r["p"]))} for r in edges], key=canon)
+        read_edges = sorted([edge_record(r, clean) for r in edges], key=canon)
         report["readback"] = readback_summary(read_nodes, read_edges, clean.excluded)
         report["row_containment_missing"] = containment_missing(read_nodes, read_edges)
 
@@ -216,10 +247,8 @@ async def main(seed: int | None) -> dict[str, Any]:
         # Idempotence: replay every edge batch; the read-back must be identical.
         for i in edge_idx:
             await handle_sync(TENANT, payloads[i])
-        edges2, _, _ = await drv.execute_query(
-            "MATCH ()-[r]->() RETURN type(r) AS t, properties(r) AS p", database_=TENANT
-        )
-        again = sorted([{"type": r["t"], "props": clean(dict(r["p"]))} for r in edges2], key=canon)
+        edges2, _, _ = await drv.execute_query(EDGE_QUERY, database_=TENANT)
+        again = sorted([edge_record(r, clean) for r in edges2], key=canon)
         report["idempotent_edges"] = {"equal": sha(again) == sha(read_edges), "count": [len(again), len(read_edges)]}
     finally:
         await life.shutdown()

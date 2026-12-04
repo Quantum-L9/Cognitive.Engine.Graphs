@@ -59,8 +59,8 @@ These are the SHAs S2c compiled.
 | Extract | `extract.py` on the recompiled packet. `repository-records`, `edge-records`, `contains-summary` and `MANIFEST.jsonl` are **byte-identical** to `lanes/S2/extract/`. |
 | 2.2 Re-lower | `lower.py` on the verifier's extract gives 12 batches, **equal** to the committed `batches.jsonl`. Every batch matches its manifest digest (the form is `sha256(canonical JSON of the payload)`), and the row counts match. |
 | 2.2 Independent accounting | The packet has 123 non-CONTAINS edges. 27 EXPOSES edges are lowered as compiled capabilities, each `evidence_ref` resolving to one packet edge id. The other 96 are exactly the manifest's `not_lowered` counts (59 + 2 + 4 + 8 + 2 + 2 + 8 + 11). 27 + 96 = 123. Compiled node rows are 32 (5 repositories, 27 capabilities) and curated node rows are 21 (9 capabilities, 5 findings, 4 interventions, 2 decisions, 1 objective). No row is mislabelled. |
-| 2.3–2.4 Materialize and read back | A fresh database on the verifier's own `neo4j@sha256:745cfda6…87b5f37`, then `init_schema`, node `sync` and relationship `sync`. Read-back by content: 53 nodes (Capability 36, Decision 2, Finding 5, Intervention 4, Objective 1, Repository 5) and 56 edges (ADVANCES 4, BLOCKS 2, CONCERNS 6, OWNED_BY 4, PROVIDES 36, REQUIRES_DECISION 2, RESOLVES 2). These equal the manifest counts. **Every batch row's fields are present verbatim in a stored entity (0 missing).** The overall read-back digest is `sha256:d6ca2b44…5d520b21`. The excluded bookkeeping keys are `_evidence_schema`, `_object_ref`, `_subject_ref` and `_tenant`. |
-| 2.5 Idempotence | Replaying every edge batch leaves 56 edges with an **identical** edge digest. |
+| 2.3–2.4 Materialize and read back | A fresh database on the verifier's own `neo4j@sha256:745cfda6…87b5f37`, then `init_schema`, node `sync` and relationship `sync`. Read-back by content: 53 nodes (Capability 36, Decision 2, Finding 5, Intervention 4, Objective 1, Repository 5) and 56 edges (ADVANCES 4, BLOCKS 2, CONCERNS 6, OWNED_BY 4, PROVIDES 36, REQUIRES_DECISION 2, RESOLVES 2). These equal the manifest counts. **Every batch row is present verbatim in a stored entity, and every edge row on its exact source and target endpoints (0 missing).** A negative check confirms one reversed edge is reported missing. The overall read-back digest, with each edge's endpoints included, is `sha256:451821dc…68c36753`. The excluded bookkeeping keys are `_evidence_schema`, `_object_ref`, `_subject_ref` and `_tenant`. |
+| 2.5 Idempotence | Replaying every edge batch leaves 56 edges with an **identical** edge digest, endpoints included. |
 | Insertion order | A permuted, reversed-row insertion order (seed 7) gives an identical read-back digest. |
 
 The manifest's own per-entity `content` digests were not recomputed in their form. The
@@ -225,12 +225,14 @@ The pre-registration is not amended. These are reported as found.
 
 5. **The evidence scripts were edited for lint after the runs.** The repository's Ruff gate required it.
    - `replay_s3.py`: `main` was split into helpers, and the output file is written outside the async function.
-     Re-run on the same database, it produces output **identical** to the committed
-     base line of [`replay.jsonl`](S4/replay.jsonl) (`_l9_meta` and `name` aside).
+   - After review (PR #674), the edge read-back also records each edge's endpoints. A relationship
+     wired to the wrong nodes would otherwise go undetected.
+   - The replay was re-run with both changes, and the committed [`replay.jsonl`](S4/replay.jsonl) is
+     that run. Both S3 digests still MATCH, row containment is 0 missing, and idempotence holds.
    - `score.py` and `tools/arm_ceg_match.py`: `print` became `sys.stdout.write`, and the open file is a
      context-managed `Path`. The scores and the match output are unchanged.
-   - `tools/arm_ceg_match.py` also reads the throwaway local container's `NEO4J_URI` and
-     `NEO4J_PASSWORD` from the environment. The secret scan rejected the literal the arms ran with,
+   - `tools/arm_ceg_match.py` also reads the throwaway local container's `L9_VERIFY_NEO4J_URI` and
+     `L9_VERIFY_NEO4J_PASSWORD` from the environment. The secret scan rejected the literal the arms ran with,
      and it is not committed.
    - The arms ran the pre-edit bytes of `arm_ceg_match.py`.
 

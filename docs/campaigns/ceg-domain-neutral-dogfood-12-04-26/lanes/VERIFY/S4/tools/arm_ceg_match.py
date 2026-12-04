@@ -44,9 +44,9 @@ async def main():
     (root / "l9-org").mkdir()
     shutil.copy(RT / "tests/fixtures/design_packs/l9-org/spec.yaml", root / "l9-org/spec.yaml")
     for k, v in {
-        "neo4j_uri": os.environ.get("NEO4J_URI", "bolt://localhost:17687"),
+        "neo4j_uri": os.environ.get("L9_VERIFY_NEO4J_URI", "bolt://localhost:17687"),
         "neo4j_username": "neo4j",
-        "neo4j_password": os.environ["NEO4J_PASSWORD"],
+        "neo4j_password": os.environ["L9_VERIFY_NEO4J_PASSWORD"],
         "domains_root": root,
         "gds_enabled": False,
         "sdk_participation_enabled": True,
