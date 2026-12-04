@@ -101,8 +101,11 @@ scoring.
      - if the source does not support it, it is **unsupported**.
 2. **Per question:**
    - recall = matched items / key items;
-   - precision = matched / (matched + unsupported);
-   - F1 is 0 when both are 0.
+   - precision = matched / (matched + unsupported). If matched + unsupported = 0 (the question
+     is unanswered, or the answer holds only extra-correct claims), precision is defined as 0;
+   - F1 = 2 × precision × recall / (precision + recall), defined as 0 when precision + recall = 0.
+     So an unanswered question, or one answered with no key item, scores F1 = 0 and still counts
+     in the macro average.
 3. **Correctness score** = mean F1 over Q1–Q15 (macro average).
 4. **Unsupported claims** = total unsupported claims over Q.
 5. **Order agreement** = share of the six candidate pairs on which the arm's stated order agrees
