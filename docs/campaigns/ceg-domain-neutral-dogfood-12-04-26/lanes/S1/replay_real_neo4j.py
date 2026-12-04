@@ -33,7 +33,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-PACK = Path("tests/fixtures/design_packs/l9_org/l9-org/spec.yaml")
+PACK = Path("tests/fixtures/design_packs/l9-org/spec.yaml")
 TENANT = "l9-org"
 FLAGS = ("match_consumer_knownness_missing_evidence_enabled", "match_gate_exclusion_diagnostics_enabled")
 

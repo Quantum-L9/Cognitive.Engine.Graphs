@@ -18,7 +18,7 @@ Two claims, kept apart:
 
 * **Admission.** The exact pack bytes pass complete native admission and the
   authoring CLI's ``--complete`` path, and the runtime loader serves the pack
-  from its test pack root (``tests/fixtures/design_packs/l9_org``). The pack is
+  from the design-pack root (``tests/fixtures/design_packs/l9-org``). The pack is
   never production-published: its ``-proposed`` stage refuses publication.
 * **Materially different reasoning.** Through the existing ``match``
   compilation (``handle_match`` with a capturing driver), the L9 pack reasons in
@@ -58,7 +58,7 @@ from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
 
 pytestmark = pytest.mark.unit
 
-PACK_ROOT = DESIGN_PACKS_ROOT / "l9_org"
+PACK_ROOT = DESIGN_PACKS_ROOT
 DOMAIN_ID = "l9-org"
 SPEC_PATH = PACK_ROOT / DOMAIN_ID / "spec.yaml"
 EXECUTABLE_NOW = "executable_now"
@@ -148,9 +148,9 @@ def test_validate_domain_complete_cli_path_admits_the_pack() -> None:
     ]
 
 
-def test_runtime_loader_serves_the_pack_from_its_test_pack_root() -> None:
+def test_runtime_loader_serves_the_pack_from_the_design_pack_root() -> None:
     loader = DomainPackLoader(config_path=str(PACK_ROOT))
-    assert loader.list_domains() == [DOMAIN_ID]
+    assert DOMAIN_ID in loader.list_domains()
     spec = loader.load_domain(DOMAIN_ID)
     assert spec.domain.id == DOMAIN_ID
     assert {(c.label, c.matchdirection) for c in spec.matchentities.candidate} == {

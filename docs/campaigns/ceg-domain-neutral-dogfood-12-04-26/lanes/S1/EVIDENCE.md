@@ -31,22 +31,19 @@ The lane observed these source classes:
 
 | Path | What |
 |---|---|
-| `tests/fixtures/design_packs/l9_org/l9-org/spec.yaml` | The pack, `domain.id: l9-org`, `0.1.0-proposed`. SHA-256 `d1dda2d332c45c01a2697660d233b9b0c05e03169aec7b57050b6097ab112844` |
+| `tests/fixtures/design_packs/l9-org/spec.yaml` | The pack, `domain.id: l9-org`, `0.1.0-proposed`. SHA-256 `d1dda2d332c45c01a2697660d233b9b0c05e03169aec7b57050b6097ab112844` |
 | `tests/unit/test_l9_org_pack.py` | 13 unit tests: admission, plus reasoning through the existing `match` compilation |
 | `lanes/S1/replay_real_neo4j.py` | Replay on a disposable real Neo4j through native `sync` and `match`. Evidence only, not a test. |
 
-**Layout.** The pack is at `l9_org/l9-org/spec.yaml`, not `l9_org/spec.yaml`. Two rules force
-this:
+**Layout.** The brief first named `tests/fixtures/design_packs/l9_org/`. Two rules refuse that:
 - `l9_org` is not a legal tenant id: underscores are refused by `engine/utils/security.py`
-  `validate_tenant_id`.
-- The directory name is the tenant lookup key (A05).
+  `validate_tenant_id`, and native admission refuses `domain.id: l9_org`.
+- `tests/unit/test_domain_pack_shape.py` (CEG-009) requires each child of `design_packs/` to
+  be `<legal-tenant-id>/spec.yaml`, and the directory name is the tenant lookup key (A05).
 
-So `l9_org/` is the test pack root, and the pack inside it is `l9-org`.
-
-**Open:** `tests/unit/test_domain_pack_shape.py` (CEG-009) requires each child of
-`design_packs/` to be `<legal-tenant-id>/spec.yaml`. Seven of its tests fail on the nested
-layout. This is raised to the CTO as a CTO-QUESTION, with the recommended path
-`tests/fixtures/design_packs/l9-org/`. This record is updated when it is answered.
+An interim nested layout (`l9_org/l9-org/spec.yaml`) passed admission but failed 7 shape tests.
+The CTO approved the write path `tests/fixtures/design_packs/l9-org/` (CTO answer 2026-12-04),
+and the pack now lives there.
 
 ## Modelling (lane-local decisions)
 
@@ -67,11 +64,12 @@ layout. This is raised to the CTO as a CTO-QUESTION, with the recommended path
 
 | Check | Command | Result |
 |---|---|---|
-| Complete native admission | `.venv/bin/python tools/validate_domain.py --complete tests/fixtures/design_packs/l9_org/l9-org/spec.yaml` | `[PASS] native-admission: Domain 'l9-org' admitted (0.1.0-proposed)` |
-| Strict scoring dry run | `.venv/bin/python tools/validate_domain.py --dry-run tests/fixtures/design_packs/l9_org` | `NO PACK REFUSED` |
+| Complete native admission | `.venv/bin/python tools/validate_domain.py --complete tests/fixtures/design_packs/l9-org/spec.yaml` | `[PASS] native-admission: Domain 'l9-org' admitted (0.1.0-proposed)` |
+| Strict scoring dry run | `.venv/bin/python tools/validate_domain.py --dry-run tests/fixtures/design_packs/l9-org/spec.yaml` | `NO PACK REFUSED` |
 | Lane tests | `.venv/bin/python -m pytest tests/unit/test_l9_org_pack.py -q` | 13 passed |
 | Neighbouring groups | `pytest` over `test_observed_association_schema`, `test_wave1_invariants`, `test_native_strict_compatibility`, `test_declared_node_identity`, `test_domain_neutrality_acceptance`, `action_graph/test_action_proof_admission`, `test_spec_extract_scope` | all passed |
-| Design-pack shape | `pytest tests/unit/test_domain_pack_shape.py` | **7 failed** on the nested layout. Open CTO-QUESTION; see Layout above. |
+| Design-pack shape | `pytest tests/unit/test_domain_pack_shape.py` | passed at `tests/fixtures/design_packs/l9-org/` |
+| Served design-pack inventories | `pytest tests/unit/test_graphonly_field.py tests/unit/test_domain_neutrality_acceptance.py` | **2 failed**, both pinned inventories of every served design pack: the `MAIN_GATE_SCORING_SHA256` digest (`test_graphonly_field.py:33`, `:99-105`) and the served list `["freight-matching", "mortgage-brokerage", "plasticos"]` (`test_domain_neutrality_acceptance.py:565`). Adding any admitted pack changes both by construction. The files are outside the lane's write paths, so this went to the CTO as a CTO-QUESTION. `structural_property_defects` on `l9-org` returns `[]`. |
 | `make validate` | | exit 0 |
 | `make check` | ruff, ruff format, mypy, cypher-lint | exit 0 |
 | Full suite | | **NOT RUN** (refused by the local execution gate; CI owns it) |
