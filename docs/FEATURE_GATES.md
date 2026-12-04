@@ -215,6 +215,65 @@ and with the flag off the response has no such key. Witnesses:
 `tests/integration/m2_knownness/test_knownness_real_graph.py` and
 `tests/unit/test_m2_p04_knownness.py`.
 
+### Conflict carrier v1 (M2-L5B, `SYNC_CONFLICT_MARKER_ENABLED` / `MATCH_CONSUMER_CONFLICTING_EVIDENCE_ENABLED`, default off)
+
+The CEG side of conflict carrier contract v1 (CEG v0 plus EIE's three amendments; EIE D16 = A;
+campaign CEG-M2B-EVIDENCE-INTEGRITY, operator decisions D1 = GO and D5 = JOINT). Both flags are
+`False` by default.
+
+**Store, `sync_conflict_marker_enabled` (EIE → CEG).** It requires the two-writer contract:
+`sync_provenance_precedence_enabled` and `sync_writer_scoped_line_delete_enabled`. Start-up
+(`Settings`) refuses otherwise.
+- **The row.** For a provenance-governed field `F`, an enriched row (`line_provenance: "enriched"`)
+  may carry `F_state`: `known`, `conflicting` or `unknown` (absent or null means `known`), and,
+  with `conflicting` only, `F_conflict`:
+  `{candidates: [{value, source, confidence}, …], evidence_ref}`. There are 2 to 8 candidates.
+  Each `value` is a scalar of at most 256 characters, `source` is `observation`, `claim` or
+  `inference`, and `confidence` is a finite number in [0, 1]. `evidence_ref` is an optional
+  string. Both keys are row-level wire keys, not pack declarations.
+- **The write.** `F_state` and `F_conflict` are stored beside `F`. `F_conflict` is stored as
+  canonical JSON, because a node property holds no map. Only an enriched row whose `sync_version`
+  is strictly above the enrichment writer's stored one writes them. Such a row without `F_state`
+  resets the marker to `known`: both properties are removed.
+  - An equal version leaves the marker as stored.
+  - A lower version is `stale` (`stale_sync_version`), with nothing written.
+  - An observed row never writes or clears a marker.
+- **Observed `F`.** The marker never changes `F` or `F_provenance`. Precedence decides them
+  exactly as before. On an observed `F` the marker is an annotation: observed, contested by
+  enriched evidence. `unknown` never clears an observed `F`, and a null `F` never clears.
+- **Refusals** (the whole row, nothing written):
+  - `conflict_marker_field_not_governed`: `F` is not a provenance-governed field of the target.
+  - `conflict_marker_invalid`: a bad state, candidate count, value, source or confidence;
+    `F_conflict` without `conflicting`; `conflicting` without `F_conflict`; or a marker on a row
+    that is not enriched.
+  - `conflict_marker_pii_field`: `F` is declared in the pack's `compliance.pii.fields`.
+- A field whose `F_state` or `F_conflict` name the pack already declares keeps that property's
+  meaning and carries no marker. A marker key is never captured as an `xenr_` extension.
+
+**Project, `match_consumer_conflicting_evidence_enabled`.** It requires
+`match_consumer_contract_enabled`. Each ranked match row gains:
+- `conflicting_evidence`: one `{field, state: "conflicting", candidates, evidence_ref}` per stored
+  conflicting field, in field-name order. A stored conflict that cannot be read reports
+  `candidates: null`; it is never guessed.
+- in `missing_evidence`, one `{field, reason: "unknown_by_source"}` per stored `unknown` field,
+  after the existing names;
+- on each `feature_contributions` entry, `contested`:
+  - `true` when the dimension's compiled score reads a conflicting candidate property (every
+    `candidate.<property>` of the compiled expression, metadata and compiler defaults included);
+  - `null` when the candidate has a conflict but the reads cannot be resolved (`customcypher`, an
+    indirect read);
+  - `false` otherwise.
+- The fields read back are exactly those sync admits a marker for: never PII, and never a field
+  whose `F_state` / `F_conflict` the pack itself declares.
+
+Candidates, scores and order are identical with the flag on or off (no scoring change in M2).
+Rows appended by the gate-exclusion diagnostic are not annotated.
+
+**Off.** Every sync statement, projection and admission these touch is byte-identical to `main`
+(pinned by digest in `tests/unit/test_m2_p04_conflict_marker.py`), marker keys are undeclared keys,
+and match rows have no new key. Witnesses on Neo4j:
+`tests/integration/m2_conflict/test_conflict_real_graph.py`.
+
 ### Retraction contract v1 (M2-L3, `GRAPH_INFERENCE_RETRACTION_ENABLED` / `SYNC_ENRICHED_WITHDRAWAL_ENABLED`, default off)
 
 The CEG side of the joint retraction contract v1 (operator decision D3 = JOINT; admitted by the CEG CTO

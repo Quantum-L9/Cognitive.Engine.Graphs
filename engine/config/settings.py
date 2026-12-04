@@ -1341,6 +1341,21 @@ class Settings(BaseSettings):
     # two-writer contract (precedence and the writer-scoped line contract);
     # start-up refuses otherwise. Off: `withdrawn_fields` is an undeclared key.
     sync_enriched_withdrawal_enabled: bool = False
+    # M2-L5B (CEG-M2B-EVIDENCE-INTEGRITY, M2-P04 gap 2, conflict carrier contract v1, EIE D16 = A):
+    # an enriched row's `F_state` (known | conflicting | unknown) and, with conflicting,
+    # `F_conflict` (2..8 candidates) for a provenance-governed F are stored beside F as an
+    # annotation, never over an observed F; only a strictly newer enriched row replaces or resets
+    # them, and an observed write never clears them. Refused whole: conflict_marker_field_not_governed,
+    # conflict_marker_invalid, conflict_marker_pii_field. Requires the two-writer contract
+    # (precedence and the writer-scoped line contract); start-up refuses otherwise.
+    # Off: marker keys are undeclared keys, byte-identical statements, projection and acks.
+    # FEATURE_GATES "Conflict carrier v1".
+    sync_conflict_marker_enabled: bool = False
+    # M2-L5B: each match row lists its stored conflicting fields in `conflicting_evidence`, its
+    # stored unknown fields in `missing_evidence` (reason unknown_by_source), and marks each
+    # feature contribution `contested`. Candidates, scores and order are unchanged. Requires
+    # match_consumer_contract_enabled. Off: rows are byte-identical.
+    match_consumer_conflicting_evidence_enabled: bool = False
     # M2-L6 (M2-P05): count, per tenant and in process, each obligation decision
     # and each delivery disposition of the graph-read trigger, and report them
     # under `graph_inference_stages` in the `health` action. Bounded (fixed keys;
@@ -1424,6 +1439,23 @@ class Settings(BaseSettings):
             if missing:
                 msg = f"sync_enriched_withdrawal_enabled requires {', '.join(missing)}"
                 raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _validate_conflict_marker(self) -> "Settings":
+        """M2-L5B (conflict carrier v1): the marker is judged by the two-writer provenance and version."""
+        if self.sync_conflict_marker_enabled:
+            missing = [
+                name
+                for name in ("sync_provenance_precedence_enabled", "sync_writer_scoped_line_delete_enabled")
+                if not getattr(self, name)
+            ]
+            if missing:
+                msg = f"sync_conflict_marker_enabled requires {', '.join(missing)}"
+                raise ValueError(msg)
+        if self.match_consumer_conflicting_evidence_enabled and not self.match_consumer_contract_enabled:
+            msg = "match_consumer_conflicting_evidence_enabled requires match_consumer_contract_enabled"
+            raise ValueError(msg)
         return self
 
     @property
