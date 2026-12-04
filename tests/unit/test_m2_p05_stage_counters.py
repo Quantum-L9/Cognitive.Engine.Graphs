@@ -89,6 +89,7 @@ async def test_flag_on_only_adds_the_stage_key_for_the_requested_tenant(monkeypa
         "tracked": False,
         "decisions": dict.fromkeys(INFERENCE_STAGE_KEYS["decisions"], 0),
         "dispositions": dict.fromkeys(INFERENCE_STAGE_KEYS["dispositions"], 0),
+        "graph_application": dict.fromkeys(INFERENCE_STAGE_KEYS["graph_application"], 0),  # M2-L3 (L3-x)
         "boundary": {
             "accepted": "eie_intake_acknowledgement_only",
             "consumption": "not_observed_by_ceg",
@@ -145,7 +146,7 @@ def test_counters_are_tenant_isolated_and_keep_only_fixed_keys() -> None:
     assert store.inference_stage_snapshot("tenant-a") == a_before
     assert a_before["decisions"] == {**dict.fromkeys(INFERENCE_STAGE_KEYS["decisions"], 0), "emit": 2, "no_findings": 1}
     assert a_before["dispositions"] == {**dict.fromkeys(INFERENCE_STAGE_KEYS["dispositions"], 0), "accepted": 1}
-    assert set(a_before) == {"tenant", "tracked", "decisions", "dispositions", "boundary"}
+    assert set(a_before) == {"tenant", "tracked", "decisions", "dispositions", "graph_application", "boundary"}
     assert a_before["boundary"] == INFERENCE_STAGE_BOUNDARY
     assert store.inference_stage_snapshot("tenant-b")["decisions"]["emit"] == 7
 
