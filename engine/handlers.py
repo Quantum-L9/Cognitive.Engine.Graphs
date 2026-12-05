@@ -4728,10 +4728,9 @@ def _resulted_in_permitted(domain_spec: DomainSpec, record: dict[str, Any]) -> b
     return True
 
 
-# OUTCOME-UNATTACHED: ``resulted_in_edges`` is the number of candidate RESULTED_IN edges
+# OUTCOME-UNATTACHED: ``resulted_in_edges`` is the number of candidate-to-outcome edges
 # the write that created the outcome made, summed over the matched candidate rows. Other
-# RESULTED_IN edges into the outcome (a query entity's preference history) are not
-# counted. The keyed writer stores that count (``resulted_in_candidate_edges``) and the
+# edges into the outcome (a query entity's preference history) are not counted. The keyed writer stores that count (``resulted_in_candidate_edges``) and the
 # causal decision (``resulted_in_permitted``) on the outcome, and a replay returns the
 # stored values: its own causal inputs are not part of the outcome's identity.
 _RESULTED_IN_PERMITTED_FIELD = "resulted_in_permitted"
@@ -4766,7 +4765,7 @@ def _with_resulted_in_count(cypher: str, *, keyed: bool) -> str:
 
 
 def _outcome_not_attached(rows: list[dict[str, Any]], create_resulted_in: bool, *, replayed: bool) -> bool:
-    """True when the causal gate allowed RESULTED_IN and the outcome has none.
+    """True when the causal gate allowed the candidate edge and the outcome has none.
 
     Only a returned count of 0 is evidence; a row without the count claims nothing. A replay
     uses the decision stored by the first write; an outcome stored without one claims nothing.

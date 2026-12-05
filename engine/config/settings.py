@@ -663,7 +663,7 @@ class Settings(BaseSettings):
     # byte-identical and the keys are ignored. FEATURE_GATES "Outcome evaluation binding".
     outcome_evaluation_binding_enabled: bool = False
     # OUTCOME-UNATTACHED: both outcome writes also return `resulted_in_edges` (the
-    # candidate RESULTED_IN edges the creating write made), and `outcomes` adds
+    # candidate-to-outcome edges the creating write made), and `outcomes` adds
     # `outcome_not_attached: true` when the causal gate allowed the edge but the
     # outcome has none (a candidate_id that matched no node). A keyed write stores the
     # count and its causal decision on the outcome and a replay is judged by them, so it keeps
