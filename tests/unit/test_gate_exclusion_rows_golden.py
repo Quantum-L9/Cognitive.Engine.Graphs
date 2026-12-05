@@ -44,13 +44,23 @@ GATEDIAG = "match_gate_blocking_nodes_enabled"
 EVREF = "match_edge_evidence_refs_enabled"
 VOLATILE = ("query_id", "execution_time_ms")
 
-# sha256 of the canonical JSON transcript (every query and parameter map, then the response),
-# taken on main d1a08fb before the refactor.
+# sha256 of the canonical JSON transcript (every query and parameter map, then the response).
+# Taken on main d1a08fb before the refactor; re-taken for DIAG-BOUND (CTO ruling), whose bounded
+# diagnostic query changes the Cypher text of these configurations (all run with the diagnostics
+# on) and nothing else: parameter maps and the response are unchanged, as RESPONSE_GOLDEN pins.
 GOLDEN = {
-    (False, False): "f2938589957bfdc88739ae8f6755a9c22c8764cf39436ddb189413f98bde2b52",
-    (False, True): "555d6c041ac8e6d7ad3e80c840185b491e5545ac38d5a9d5641b12d9666609df",
-    (True, False): "76297ca2344a430c11896152b52f5fd2fc385c8366c76eef67af8f4243c68845",
-    (True, True): "b71d413389a93e650bf104f02aa19aec8a7fdbce5caa7faa306898f357c034ba",
+    (False, False): "69aaa9b06b3ba7d2441731ff4f7c903eed5308cfe4fd59630733cc3e0933809e",
+    (False, True): "243d81831aa47a71b40149548cf8e63c5e73b104820a05e0d8cf1a139b386c21",
+    (True, False): "d02e2ff745bafb74b34a72b968be0c64ebf9276311cf2e021fee15aba9c0bf2b",
+    (True, True): "196875218f368959830b58f486b9d3da706df97704de4e999d71712b193ff742",
+}
+# sha256 of the canonical JSON response alone, taken on main 91ac5024 before DIAG-BOUND: the
+# response is the invariant a query restructure must keep byte-for-byte.
+RESPONSE_GOLDEN = {
+    (False, False): "0392ef79e123e1ad8a5ad817caca4cf2ed64b77509bb5e1686f693550d7d4ff5",
+    (False, True): "b41a45ef5abfe5ae0d82ad4c7085053adf383653612edf8233535b2b48f48a76",
+    (True, False): "0b818622d7d90e65af14fac4974e375a1bf42446731fe0c157648acf2660ef03",
+    (True, True): "db0e51fcdb36c1512e77046c28c65c1e2f930ac2c78ed8109f09fea85f404893",
 }
 
 
@@ -130,6 +140,14 @@ async def test_gate_exclusion_rows_are_byte_identical(
 ) -> None:
     transcript = await _transcript(tmp_path, monkeypatch, gatediag=gatediag, evref=evref)
     assert hashlib.sha256(transcript).hexdigest() == GOLDEN[(gatediag, evref)]
+
+
+@pytest.mark.parametrize(("gatediag", "evref"), sorted(RESPONSE_GOLDEN))
+async def test_the_response_is_byte_identical_to_main_before_diag_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gatediag: bool, evref: bool
+) -> None:
+    transcript = json.loads(await _transcript(tmp_path, monkeypatch, gatediag=gatediag, evref=evref))
+    assert hashlib.sha256(_canonical(transcript["response"])).hexdigest() == RESPONSE_GOLDEN[(gatediag, evref)]
 
 
 async def test_fixture_exercises_blocking_nodes_and_their_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
