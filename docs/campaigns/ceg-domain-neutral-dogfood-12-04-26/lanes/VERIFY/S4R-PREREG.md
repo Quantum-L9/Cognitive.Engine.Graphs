@@ -92,7 +92,7 @@ Each repair must be generic. It is specified by an outcome on the S2 snapshot an
 **Thresholds.** These come from PREREG.md §4, verbatim in effect:
 - **Equal:** correctness within 0.05, and unsupported claims not higher.
 - **Beats:** correctness at least 0.10 higher, unsupported claims not higher, and no cost greater beyond the 5 % tolerance.
-- **Cost-reduction branch:** marginal tokens ≤ 0.70 ×, and tool calls and wall time not greater.
+- **Cost-reduction branch:** marginal tokens ≤ 0.70 ×, and tool calls and wall time not greater, both with the 5 % tolerance.
 
 **Comparisons and verdicts.** These come from QUESTIONS.md §4:
 - **Claim rule:** iii vs i **and** iii vs ii.
