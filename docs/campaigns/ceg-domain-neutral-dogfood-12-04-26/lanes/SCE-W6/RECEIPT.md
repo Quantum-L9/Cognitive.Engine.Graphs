@@ -21,7 +21,7 @@ This is work order item W6: the CEG analogs of the State specimen's `invariants.
 | File | Purpose |
 |---|---|
 | [`invariants.yaml`](../../../../../invariants.yaml) | 56 asserted laws and 1 excluded (`l9.ceg.invariants/v1`, revision `l9.ceg.root/invariants@v1`) |
-| [`contracts/CEG_HARNESS_SURFACE.yaml`](../../../../../contracts/CEG_HARNESS_SURFACE.yaml) | `l9.harness-surface/v1`: 1 control, 1 observation |
+| [`contracts/CEG_HARNESS_SURFACE.yaml`](../../../../../contracts/CEG_HARNESS_SURFACE.yaml) | `l9.harness-surface/v1`: 1 control, 5 observations |
 | [`contracts/CEG_HARNESS_CONTRACTS.yaml`](../../../../../contracts/CEG_HARNESS_CONTRACTS.yaml) | Request and result shapes for those entries |
 | [`tests/conformance/harness.py`](../../../../../tests/conformance/harness.py) | The code the harness `implementation_ref`s name, under the D-8 root |
 | [`tests/unit/test_ceg_invariant_catalog.py`](../../../../../tests/unit/test_ceg_invariant_catalog.py) | The acceptance check |
@@ -56,7 +56,7 @@ The layout follows the specimen: the catalog sits at the repository root, and th
 | `law_index` entries verified (`_verify_law`, `product_invariant`) | **56 / 56**, 0 refused |
 | `invariants.yaml` raw-bytes digest | `sha256:58311e34e7bd7775808b23a95ee983cfb2bff997607e2f600bb0f2a018ee6ca9` |
 | Harness surface violations (every declared semantic rule, code existence included) | **0** |
-| `contracts/CEG_HARNESS_SURFACE.yaml` raw-bytes digest (for W3 `conformance.harness_surface_ref`) | `sha256:536919757d32ab15f52e226355d1c134f3736b8b58804b9b8e13535e1975178a` |
+| `contracts/CEG_HARNESS_SURFACE.yaml` raw-bytes digest (for W3 `conformance.harness_surface_ref`) | `sha256:fccdc91b8f7c60a14de334577b78b61312b16ac6899fb0feeaaa3f3a5d913dbe` |
 
 **Limit.** W4's RepositorySpec is not in CEG yet. So the compiler check resolved the catalog through a scratch RepositorySpec stand-in with one authoritative source: coordinate `l9.ceg/invariants.yaml` → `invariants.yaml`. That stand-in is not committed. A full `birth-closure` run waits on W2–W5 and W7–W8 (work order §5).
 
@@ -66,11 +66,15 @@ The layout follows the specimen: the catalog sits at the repository root, and th
 |---|---|---|
 | `urn:l9:ceg:harness:observation:GateRegistration:1.0` | observation | It reads the 6 advertised actions (`engine/spec.yaml`, D-4) and every registered action (`ACTION_HANDLERS`). |
 | `urn:l9:ceg:harness:control:FeatureFlag:1.0` | `internal_setup` | It sets `remote_score_enabled`, the one flag a subject action's declared outcome depends on: `score` refuses while it is off (D-4, D-5). |
+| `urn:l9:ceg:harness:observation:WriteEffect:sync:1.0` | observation | It reads node counts by label and relationship counts by type in the tenant graph: the D-5 `sync` write (graph upsert). |
+| `urn:l9:ceg:harness:observation:WriteEffect:outcomes:1.0` | observation | It reads `RESULTED_IN` edges and their outcome nodes: the D-5 `outcomes` write. |
+| `urn:l9:ceg:harness:observation:WriteEffect:resolve:1.0` | observation | It reads `RESOLVED_FROM` edges: the D-5 `resolve` write. |
+| `urn:l9:ceg:harness:observation:PacketPair:1.0` | observation | It reads the packets the registration wrapper persisted for a trace (D-5). It needs `PACKET_STORE_DSN`. |
 
 **Typed Unknowns:**
 - **`product_ref: unknown:D-1`** in both files. The canonical product id is operator-pending (D-1). The URNs use the Gate owner label `ceg` (`engine/spec.yaml`), not a product id.
-- **U-W6-1:** an observation of the request/response packet pair the registration wrapper persists (D-5). It needs a packet-store read, and that store has no port (D-6).
-- **U-W6-2:** a `fault_injection` control for that best-effort persistence. It needs a `target_port_ref`, and CEG declares none (D-6).
+- **U-W6-2:** a `fault_injection` control for the best-effort packet-pair persistence. A fault-injection control needs a `target_port_ref`, and CEG declares no port (D-6).
+- **Audit W6-1 and W6-2 (fe9356f1), resolved.** The D-5 write effects were first neither observed nor recorded as Unknowns. The packet-pair observation was first withheld for want of a port, which an observation does not need. Both are now declared observations (above).
 - **D-3:** `final_conformance_required` is not touched here. That belongs to W3.
 
 **Lane decision:** the harness code lives in `tests/conformance/harness.py` under the D-8 root, because the schema requires each `implementation_ref` to name existing code. The file is not named `test_*`. The W8 driver is still separate.

@@ -32,3 +32,31 @@ contracts:
   properties:
     advertised: {type: array, items: {type: string}}
     registered: {type: array, items: {type: string}}
+# Observation requests: {tenant} for the three WriteEffect observations, {trace_id} for PacketPair.
+- contract_ref: urn:l9:ceg:harness:contract:SyncEffect:1.0
+  type: object
+  required: [tenant, nodes, relationships]
+  properties:
+    tenant: {type: string}
+    nodes: {type: object, additionalProperties: {type: integer}}
+    relationships: {type: object, additionalProperties: {type: integer}}
+- contract_ref: urn:l9:ceg:harness:contract:OutcomesEffect:1.0
+  type: object
+  required: [tenant, resulted_in_edges, outcome_nodes]
+  properties:
+    tenant: {type: string}
+    resulted_in_edges: {type: integer}
+    outcome_nodes: {type: integer}
+- contract_ref: urn:l9:ceg:harness:contract:ResolveEffect:1.0
+  type: object
+  required: [tenant, resolved_from_edges]
+  properties:
+    tenant: {type: string}
+    resolved_from_edges: {type: integer}
+- contract_ref: urn:l9:ceg:harness:contract:PacketPair:1.0
+  type: object
+  required: [trace_id, packets]
+  properties:
+    trace_id: {type: string}
+    packets: {type: integer}
+
