@@ -4728,29 +4728,41 @@ def _resulted_in_permitted(domain_spec: DomainSpec, record: dict[str, Any]) -> b
     return True
 
 
-# OUTCOME-UNATTACHED: the RESULTED_IN edges into the outcome, counted after the edge
-# write. For a first write that is the number it created; a keyed replay creates none,
-# so it reads the stored outcome's. The keyed writer also stores the first write's
-# causal decision (``resulted_in_permitted``): a replay is judged by it, because the
-# replay's own causal inputs are not part of the outcome's identity.
+# OUTCOME-UNATTACHED: ``resulted_in_edges`` is the number of candidate RESULTED_IN edges
+# the write that created the outcome made, summed over the matched candidate rows. Other
+# RESULTED_IN edges into the outcome (a query entity's preference history) are not
+# counted. The keyed writer stores that count (``resulted_in_candidate_edges``) and the
+# causal decision (``resulted_in_permitted``) on the outcome, and a replay returns the
+# stored values: its own causal inputs are not part of the outcome's identity.
 _RESULTED_IN_PERMITTED_FIELD = "resulted_in_permitted"
-_RESULTED_IN_COUNT_COLUMN = "size([(source)-[:RESULTED_IN]->(o) | source]) AS resulted_in_edges"
-_OUTCOME_ID_COLUMN = "o.outcome_id AS outcome_id"
+_RESULTED_IN_EDGES_FIELD = "resulted_in_candidate_edges"
+_PLAIN_RETURN = "RETURN o.outcome_id AS outcome_id"
+_KEYED_RETURN = "RETURN DISTINCT o.outcome_id AS outcome_id, created,"
 _KEYED_CREATED_AT = "o.created_at = datetime(),"
 
 
 def _with_resulted_in_count(cypher: str, *, keyed: bool) -> str:
-    """Add ``resulted_in_edges`` to an outcome write's RETURN; the keyed writer also stores the decision."""
-    anchors = (_OUTCOME_ID_COLUMN, _KEYED_CREATED_AT) if keyed else (_OUTCOME_ID_COLUMN,)
+    """Return the candidate edges a write created as ``resulted_in_edges`` (stored on keyed outcomes)."""
+    anchors = (_KEYED_RETURN, _KEYED_CREATED_AT) if keyed else (_PLAIN_RETURN,)
     if any(cypher.count(anchor) != 1 for anchor in anchors):
         msg = "outcome write has no single anchor to extend"
         raise RuntimeError(msg)
-    columns = _RESULTED_IN_COUNT_COLUMN
-    if keyed:
-        field = sanitize_label(_RESULTED_IN_PERMITTED_FIELD)
-        cypher = cypher.replace(_KEYED_CREATED_AT, f"o.{field} = $create_resulted_in,\n        {_KEYED_CREATED_AT}")
-        columns += f", o.{field} AS stored_{field}"
-    return cypher.replace(_OUTCOME_ID_COLUMN, f"{_OUTCOME_ID_COLUMN}, {columns}")
+    if not keyed:
+        created = "sum(CASE WHEN c IS NOT NULL AND $create_resulted_in THEN 1 ELSE 0 END)"
+        return cypher.replace(
+            _PLAIN_RETURN, f"WITH o, {created} AS resulted_in_edges\n    {_PLAIN_RETURN}, resulted_in_edges"
+        )
+    permitted = sanitize_label(_RESULTED_IN_PERMITTED_FIELD)
+    edges = sanitize_label(_RESULTED_IN_EDGES_FIELD)
+    created = "sum(CASE WHEN created AND c IS NOT NULL AND $create_resulted_in THEN 1 ELSE 0 END)"
+    cypher = cypher.replace(_KEYED_CREATED_AT, f"o.{permitted} = $create_resulted_in,\n        {_KEYED_CREATED_AT}")
+    return cypher.replace(
+        _KEYED_RETURN,
+        f"WITH o, created, {created} AS created_edges\n"
+        f"    FOREACH (_ IN CASE WHEN created THEN [1] ELSE [] END | SET o.{edges} = created_edges)\n"
+        f"    RETURN DISTINCT o.outcome_id AS outcome_id, o.{edges} AS resulted_in_edges, "
+        f"o.{permitted} AS stored_{permitted}, created,",
+    )
 
 
 def _outcome_not_attached(rows: list[dict[str, Any]], create_resulted_in: bool, *, replayed: bool) -> bool:
@@ -4960,6 +4972,7 @@ _PREFERENCE_RESERVED_OUTCOME_FIELDS = frozenset(
         *_OUTCOME_STORED_FIELDS,
         *_OUTCOME_BINDING_FIELDS,
         _RESULTED_IN_PERMITTED_FIELD,
+        _RESULTED_IN_EDGES_FIELD,
         "outcome_id",
         "value",
         "created_at",

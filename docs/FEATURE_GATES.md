@@ -407,23 +407,23 @@ outcome: the link was dropped silently.
 
 With the flag on:
 - Both outcome writes (the new and the keyed `outcome_id` form) also return `resulted_in_edges`:
-  the `RESULTED_IN` edges into the outcome, counted after the edge is written. For a first write
-  that is the number of edges it created.
+  the number of candidate `RESULTED_IN` edges the write that created the outcome made. A query
+  entity's preference-history `RESULTED_IN` edge into the same outcome is not counted.
 - `outcomes` adds `outcome_not_attached: true` when the causal gate allowed the edge and the
   outcome has none. The outcome itself is still recorded.
 - A causal rejection is unchanged: `rejected_count: 1`, no `outcome_not_attached`.
-- A keyed write also stores the first write's causal decision on the outcome node
-  (`resulted_in_permitted`, a reserved outcome property). A keyed replay creates nothing; it counts
-  the stored outcome's edges and is judged by that stored decision, not by its own `confidence` /
-  `source_ts` / `target_ts`, which are not part of the outcome's identity. So it reports the same
-  signal as the first write. An outcome first written with the flag off has no stored decision, and
-  its replay claims nothing.
+- A keyed write also stores that count and its causal decision on the outcome node
+  (`resulted_in_candidate_edges`, `resulted_in_permitted`; both reserved outcome properties). A
+  keyed replay creates nothing and returns the stored values, so it is judged by the first write,
+  not by its own `confidence` / `source_ts` / `target_ts`, which are not part of the outcome's
+  identity. It reports the same signal as the first write. An outcome first written with the flag
+  off has neither, and its replay claims nothing.
 - The sync `outcome` path shares the writer and returns the count, but its result does not report
   the signal.
 
 Off, `outcomes` is byte-identical: the write stores and returns nothing new and the response has
-no new key. Keyed outcomes written while the flag was on keep `resulted_in_permitted`; no reader
-depends on it with the flag off.
+no new key. Keyed outcomes written while the flag was on keep `resulted_in_permitted` and
+`resulted_in_candidate_edges`; no reader depends on them with the flag off.
 Witness: `tests/unit/test_outcome_unattached_signal.py` (goldens taken before the change) and
 `tests/integration/test_outcome_unattached_signal_real_graph.py`.
 

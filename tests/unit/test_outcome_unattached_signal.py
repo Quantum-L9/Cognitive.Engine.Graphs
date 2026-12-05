@@ -14,10 +14,10 @@ OUTCOME-UNATTACHED: ``outcomes`` records the outcome node and links it to the ca
 was recorded with no edge and a response identical to an attached one.
 
 Under ``outcome_unattached_signal_enabled`` both outcome writes (plain and keyed) also return
-``resulted_in_edges``, the ``RESULTED_IN`` edges into the outcome after the write, and the response
+``resulted_in_edges``, the candidate ``RESULTED_IN`` edges the creating write made, and the response
 adds ``outcome_not_attached: true`` when the causal gate allowed the edge and the outcome has none.
-A causal rejection keeps its ``rejected_count`` and gets no signal. A keyed write also stores its
-causal decision (``resulted_in_permitted``); a keyed replay creates nothing and is judged by the
+A causal rejection keeps its ``rejected_count`` and gets no signal. A keyed write also stores the
+count and its causal decision on the outcome; a keyed replay creates nothing and is judged by the
 stored edges and decision, so it keeps the first write's signal whatever causal inputs it sends.
 
 Off, the handler is byte-identical to before: goldens taken on main b8b2e98, before the change, pin
@@ -178,7 +178,9 @@ def test_keyed_write_stores_the_causal_decision(monkeypatch: pytest.MonkeyPatch)
     assert params["create_resulted_in"] is True
     plain, _ = _build_outcome_write(spec, TENANT, **kwargs)
     assert "resulted_in_permitted" not in plain  # a plain outcome is never replayed
-    assert "resulted_in_permitted" in _PREFERENCE_RESERVED_OUTCOME_FIELDS
+    assert "o.resulted_in_candidate_edges = created_edges" in keyed
+    assert "resulted_in_candidate_edges" not in plain
+    assert {"resulted_in_permitted", "resulted_in_candidate_edges"} <= _PREFERENCE_RESERVED_OUTCOME_FIELDS
 
 
 @pytest.mark.parametrize(

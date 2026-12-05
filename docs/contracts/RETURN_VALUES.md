@@ -33,7 +33,7 @@ return without the flag, and no existing key changes meaning.
 | Action | Key | Flag | Value |
 |---|---|---|---|
 | `match` | `match_id` | `OUTCOME_EVALUATION_BINDING_ENABLED` | The per-call `query_id`, under the name `outcomes` takes |
-| `outcomes` | `outcome_not_attached` | `OUTCOME_UNATTACHED_SIGNAL_ENABLED` | `true` when the causal gate allowed `RESULTED_IN` but the recorded outcome has no such edge (its `candidate_id` matched no candidate). Absent otherwise, including on a causal rejection (`rejected_count`). A keyed replay reports the first write's value, judged by the causal decision stored with the outcome |
+| `outcomes` | `outcome_not_attached` | `OUTCOME_UNATTACHED_SIGNAL_ENABLED` | `true` when the causal gate allowed `RESULTED_IN` but the recorded outcome has no such edge (its `candidate_id` matched no candidate). Absent otherwise, including on a causal rejection (`rejected_count`). A keyed replay reports the first write's value, judged by the candidate edge count and causal decision stored with the outcome. A preference-history edge is not an attachment |
 
 `outcomes` under `OUTCOME_EVALUATION_BINDING_ENABLED` adds no return key. A binding it refuses
 is raised, never returned: `ValidationError` for a partial or malformed pair, and
