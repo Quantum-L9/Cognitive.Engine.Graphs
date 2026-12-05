@@ -426,6 +426,80 @@ def test_s4r_1_cost_reduction_branch_keeps_the_prereg_tolerance() -> None:
     )
 
 
+# ── S4-R blind scores (PR #701): the S4 citation rule must carry over ──────────────────────
+#
+# S4R-PREREG §3 (Scoring): "The same consistent scoring rules recorded in S4 apply", and S4 and
+# S4-R are compared on the same 14 questions. QUESTIONS.md §3.1 checks claims "at the PREREG
+# SHAs", and S4R-PREREG §3 has every arm read "the repositories at the same SHAs as S4".
+# BS1 (precedent, expected to pass). The S4 blind scores forgave a wrong line number. Claims whose
+#     citation points past the end of DEPENDENCY-ORDER.md (68 lines at 0c0a3d9) were counted as
+#     matched, with no unsupported claim on that question (for example S4 blind B10 Q15, ":142").
+# BS2. S4-R's committed scores.jsonl applies the opposite, strict reading to the same pattern
+#     (SCORING-NOTES "Sensitivity": B04, B07, B08 and B10 lose 0.08-0.14). The reading that is
+#     consistent with S4 is the one SCORING-NOTES reports as "lenient"; scores.jsonl must carry it.
+# BS3. Citation checks were made at CEG 0345b074, not at the S4 SHA 0c0a3d9. DEPENDENCY-ORDER.md
+#     and DECISION-WORLD-MODEL-OWNERSHIP.md differ between the two (68 vs 69 and 117 vs 121
+#     lines; the realization gate reads "S3" at 0c0a3d9 and "S4" at 0345b074).
+
+VERIFY_S4R = CAMPAIGN / "lanes/VERIFY/S4R"
+_S4_DEPENDENCY_ORDER_LINES = 68  # DEPENDENCY-ORDER.md at CEG 0c0a3d9, the S4 evidence SHA
+
+
+def _s4_answers_by_blind_id() -> dict[str, dict[int, str]]:
+    out: dict[str, dict[int, str]] = {}
+    for rec in _jsonl_records(VERIFY_S4 / "blind.jsonl"):
+        if "blind_id" not in rec:
+            continue
+        parts = re.split(r"(?m)^Q(\d+)\s*$", rec["answer"])
+        out[rec["blind_id"]] = {int(parts[i]): parts[i + 1] for i in range(1, len(parts) - 1, 2)}
+    return out
+
+
+@pytest.mark.unit
+def test_bs1_s4_counted_out_of_range_line_citations_as_matched() -> None:
+    scores = {r["run"]: r for r in _jsonl_records(VERIFY_S4 / "scores.jsonl") if "run" in r}
+    forgiven: list[str] = []
+    for bid, sections in _s4_answers_by_blind_id().items():
+        for q, text in sections.items():
+            lines = [int(n) for n in re.findall(r"DEPENDENCY-ORDER\.md:(\d+)", text)]
+            if any(n > _S4_DEPENDENCY_ORDER_LINES for n in lines):
+                row = scores[bid]
+                if row["matched"][q - 1] > 0 and row["unsupported"].get(str(q), 0) == 0:
+                    forgiven.append(f"{bid} Q{q}")
+    assert "B10 Q15" in forgiven, f"BS1: S4 B10 Q15 (DEPENDENCY-ORDER.md:142) not matched: {forgiven}"
+    assert len(forgiven) >= 10, f"BS1: expected S4 to match claims citing past the file's end: {forgiven}"
+
+
+@pytest.mark.unit
+def test_bs2_s4r_scores_apply_the_s4_citation_rule() -> None:
+    import json
+
+    notes = (VERIFY_S4R / "SCORING-NOTES.md").read_text(encoding="utf-8")
+    row = next(line for line in notes.splitlines() if line.startswith("| lenient |"))
+    consistent = [float(x) for x in row.strip("| ").split("|")[1:]]
+    committed = [
+        json.loads(line)["correctness"]
+        for line in (VERIFY_S4R / "scores.jsonl").read_text(encoding="utf-8").splitlines()
+        if '"run"' in line
+    ]
+    assert committed == consistent, (
+        "BS2: S4R-PREREG §3 applies the scoring rules recorded in S4, and S4 matched claims whose "
+        "only defect was the line number (BS1). scores.jsonl holds the strict reading instead: "
+        f"committed {committed}, S4-consistent {consistent}"
+    )
+
+
+@pytest.mark.unit
+def test_bs3_citations_are_checked_at_the_s4_evidence_sha() -> None:
+    notes = (VERIFY_S4R / "SCORING-NOTES.md").read_text(encoding="utf-8")
+    method = notes.split("**Source reference.**", 1)[1].split("\n- **", 1)[0]
+    assert "0c0a3d9" in method, (
+        "BS3: QUESTIONS.md §3.1 checks claims at the PREREG SHAs and S4R-PREREG §3 keeps every arm "
+        "on the S4 SHAs (CEG 0c0a3d9). The citation checks name a different reference: "
+        f"{' '.join(method.split())[:200]}"
+    )
+
+
 # ── S3 evaluation (PR #672) ────────────────────────────────────────────────────
 #
 # G1. FIRST-PROOF §5 W1 requires that, once DQ-3 is decided, "C1 passes the executable_now gate,
