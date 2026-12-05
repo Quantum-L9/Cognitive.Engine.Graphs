@@ -230,3 +230,64 @@ regeneration and at least a patch bump.
 validators (cross-references, weight ceiling), the tenant-id grammar and loader
 admission (`withholding_reason`, `admission_defects`) are not expressed, so a
 spec that validates against the schema can still be refused by the loader.
+
+## 2026-12-05 correction: how a spec is produced and delivered today (issue #400 A8)
+
+*Additive and append-only. Where this section and "Stages (in order)" or
+"Example Progression" above disagree, this section is current. Code facts are
+at CEG `main` `dd752ce`.*
+
+**Nothing generates a spec today.** The "Who/What Creates It" column above
+describes an intended pipeline, not running code:
+
+- `seed`, `discovered` and `inferred` have no producer that reaches a CEG
+  runtime. CEG's own CRM-to-YAML code, `engine/intake/`, is unreachable at
+  runtime: `register_intake_handlers` (`engine/intake/api.py:188`) is never
+  called, and `init_intake` is called only from `tests/unit/test_intake.py`.
+- Its output is a proposal document, not a loadable spec.
+- The EIE paths that emit a `-seed` YAML or a `-discovered` revision feed no
+  spec to CEG. Issue #400 "Verified state" lists them (EIE `main` `3099f3b`).
+- CEG has no handler or action that writes, registers or promotes a spec.
+- The loader still accepts every stage suffix as version grammar
+  (`engine/config/loader.py:140`). Accepting a suffix does not imply a producer.
+
+**Lifecycle today:**
+
+1. **Author.** A CEG domain owner writes the spec by hand. The semantic
+   compiler's CEG target (issue #400 WS-C) does not exist yet. When it lands,
+   it emits `-proposed` only.
+2. **Validate.** Run
+   `python tools/validate_domain.py <spec.yaml> --complete --require-reviewed`,
+   adding `--receipt` for a published revision. This applies the full loader
+   admission path and the rule catalogue
+   `docs/contracts/data/models/domain-admission-rules.json`. Without
+   `--complete`, the command runs authoring checks only.
+3. **Review.** A named human reviews the spec. A stage suffix is a claim in
+   the file, not an approval record.
+4. **Publish.** `tools/publish_domain_pack.py` requires a named reviewer, an
+   external approval reference and the reviewed-input SHA-256. It writes an
+   immutable revision and receipt into the operator's pack root (see "Native
+   operator publication and revision identity" above and
+   `docs/runbooks/domain-pack-publish.md`).
+5. **Deliver.** Delivery uses a mounted read-only volume (#400 D1). Production
+   serves only the operator-owned pack root mounted at `/app/domains`
+   (`docker-compose.prod.yml`, `CEG_DOMAINS_DIR`, required and read-only).
+   No image ships a repository pack; `tests/architecture/` guards both.
+   Under `L9_ENV=prod`, `DOMAINS_ROOT_REQUIRED_IN_PROD` (default `True`,
+   `docs/FEATURE_GATES.md` §35) makes startup fail when `DOMAINS_ROOT` is unset
+   or unreadable.
+
+**Stage enforcement today:**
+
+- Publisher and receipt mode always enforce the stage.
+- Legacy-layout admission requires `-reviewed` or `-production` only when
+  `DOMAIN_PRODUCTION_STAGE_REQUIRED` is on (default `False`).
+- `evidencerelevance` reaches scoring only from a `-reviewed` or `-production`
+  spec.
+
+**Identity paths above.** In "Identity", `domains/<tenant_id>/spec.yaml` means
+`<DOMAINS_ROOT>/<tenant_id>/spec.yaml` (the legacy layout). A published
+revision is selected by `<root>/<tenant_id>/current.json`. The repository has no
+top-level `domains/` directory: design packs live under
+`tests/fixtures/design_packs/` and are never loaded in production (`AGENTS.md`,
+2026-11-13 correction).
