@@ -57,6 +57,9 @@ MAIN_DIGEST_PACKS = ("freight-matching", "mortgage-brokerage", "plasticos")
 ADMITTED_SINCE_SHA256 = {
     # CEG-DOMAIN-NEUTRAL-DOGFOOD S1 (tests/fixtures/design_packs/l9-org).
     "l9-org": "910b8764628b486adcfea4e4caaa36aab9ba2f0679bf1bb6e0bfbe0a5ea3a348",
+    # CEG-DOMAIN-NEUTRAL-DOGFOOD S2R / S4R-PREREG R2 (tests/fixtures/design_packs/l9-org-r): the
+    # l9-org revision whose Intervention also carries reach_modelled / reach_modelled_ref.
+    "l9-org-r": "f02c5a060ac1d1669813eadaaf8b88929a8505ebaa5ca49d1794a60a244ac21d",
 }
 
 

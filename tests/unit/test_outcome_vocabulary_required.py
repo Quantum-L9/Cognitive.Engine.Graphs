@@ -78,6 +78,8 @@ def test_every_served_pack_declares_its_outcome_label() -> None:
         "freight-matching": "TransactionOutcome",
         # CEG-DOMAIN-NEUTRAL-DOGFOOD S1: feedback loop off, so it declares no outcome label.
         "l9-org": None,
+        # CEG-DOMAIN-NEUTRAL-DOGFOOD S2R / S4R-PREREG R2: the l9-org revision, same feedback loop (off).
+        "l9-org-r": None,
         "mortgage-brokerage": "TransactionOutcome",
         "plasticos": "TransactionOutcome",
     }

@@ -1,0 +1,214 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [test]
+# tags: [test, fixtures, design-pack, l9-org-r, ceg-domain-neutral-dogfood]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# CEG-DOMAIN-NEUTRAL-DOGFOOD lane S2-LOWER-R (S4R-PREREG repair R2): revision of the frozen S1 pack
+# tests/fixtures/design_packs/l9-org/spec.yaml, which stays byte-for-byte unchanged because the S3
+# and S4 records bind its digest. The only semantic change: downstream_reach is unknown (null) for
+# an Intervention whose reach facts the snapshot does not carry (`reach_modelled` absent), instead
+# of a known 0 computed over edges that were never modelled (S4-RESULT F-S4-3). Evidence:
+# docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S2R/LOWER-RECEIPT.md.
+#
+# Lane S1 original header follows. Spec:
+# docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/SUCCESSOR-CAMPAIGN.md (S1); modelling decisions
+# and evidence: lanes/S1/EVIDENCE.md. A test and design pack; "-proposed" is deliberate and must
+# not be relabelled reviewed/production.
+#
+# Edges point by meaning (downstream DEPENDS_ON upstream, an open Finding BLOCKS a Capability) and
+# every gate edge is outbound one hop from the candidate (CENSUS GR-4). executable_now excludes an
+# Intervention that REQUIRES_DECISION an undecided Decision; strategic_unblock has no decision gate.
+# Reach counts distinct capabilities an intervention delivers or unblocks by resolving an open
+# finding, plus their dependents within three DEPENDS_ON hops. C0 (no intervention) is a
+# candidate. An absent or out-of-range value scores null (missing evidence), never zero.
+domain:
+  id: l9-org-r
+  name: L9 organization reference domain (S2R reach-knownness revision)
+  version: 0.2.0-proposed
+  description: L9 repositories, capabilities, findings, decisions and interventions (CEG-DOMAIN-NEUTRAL-DOGFOOD S1).
+ontology:
+  nodes:
+    - label: Intervention
+      managedby: sync
+      candidate: true
+      properties:
+        - {name: intervention_id, type: string, required: true, nullable: false}
+        - {name: objective_id, type: string, required: true, nullable: false}
+        - {name: intervention_kind, type: enum, values: [no_intervention, change]}
+        - {name: readiness, type: float}
+        - {name: estimated_effort, type: float}
+        # S2R (R2): true only where a campaign record fixes every reach fact of this candidate;
+        # absent otherwise, and reach is then unknown. reach_modelled_ref cites that record.
+        - {name: reach_modelled, type: bool}
+        - {name: reach_modelled_ref, type: string}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+    - label: Objective
+      managedby: sync
+      queryentity: true
+      properties:
+        - {name: objective_id, type: string, required: true, nullable: false}
+        - {name: statement, type: string}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+    - label: Repository
+      managedby: sync
+      properties:
+        - {name: repository_id, type: string, required: true, nullable: false}
+        - {name: revision, type: string}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+    - label: Capability
+      managedby: sync
+      properties:
+        - {name: capability_id, type: string, required: true, nullable: false}
+        - {name: readiness_state, type: enum, values: [ready, ready_by_configuration, not_ready]}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+    - label: Contract
+      managedby: sync
+      properties:
+        - {name: contract_id, type: string, required: true, nullable: false}
+        - {name: contract_version, type: string}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+    - label: Finding
+      managedby: sync
+      properties:
+        - {name: finding_id, type: string, required: true, nullable: false}
+        # Never unknown: reach neither counts a closed blocker nor drops an unrecorded one.
+        - {name: finding_state, type: enum, values: [open, closed], required: true, nullable: false}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+    - label: Decision
+      managedby: sync
+      properties:
+        - {name: decision_id, type: string, required: true, nullable: false}
+        # An unrecorded decision is `false`, never null, so the gate cannot mistake it for decided.
+        - {name: decided, type: bool, required: true, nullable: false}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
+  edges:
+    - {type: PROVIDES, from: Repository, to: Capability, direction: DIRECTED, category: capability, managedby: sync}
+    - {type: DECLARES, from: Repository, to: Contract, direction: DIRECTED, category: capability, managedby: sync}
+    - {type: GOVERNED_BY, from: Capability, to: Contract, direction: DIRECTED, category: context, managedby: sync}
+    - {type: DEPENDS_ON, from: Capability, to: Capability, direction: DIRECTED, category: context, managedby: sync}
+    - {type: BLOCKS, from: Finding, to: Capability, direction: DIRECTED, category: context, managedby: sync}
+    - {type: CONCERNS, from: Finding, to: Repository, direction: DIRECTED, category: context, managedby: sync}
+    - {type: OWNED_BY, from: Decision, to: Repository, direction: DIRECTED, category: context, managedby: sync}
+    - {type: RESOLVES, from: Intervention, to: Finding, direction: DIRECTED, category: intent, managedby: sync}
+    - {type: DELIVERS, from: Intervention, to: Capability, direction: DIRECTED, category: intent, managedby: sync}
+    - {type: REQUIRES_DECISION, from: Intervention, to: Decision, direction: DIRECTED, category: context, managedby: sync}
+    - {type: ADVANCES, from: Intervention, to: Objective, direction: DIRECTED, category: intent, managedby: sync}
+matchentities:
+  candidate:
+    - {label: Intervention, matchdirection: executable_now}
+    - {label: Intervention, matchdirection: strategic_unblock}
+  queryentity:
+    - {label: Objective, matchdirection: executable_now}
+    - {label: Objective, matchdirection: strategic_unblock}
+queryschema:
+  matchdirections: [executable_now, strategic_unblock]
+  fields:
+    - {name: objective_id, type: string, required: true}
+traversal:
+  steps:
+    - name: intervention_objective
+      pattern: '(candidate:Intervention)-[:ADVANCES]->(objective:Objective)'
+      required: true
+      matchdirections: [executable_now, strategic_unblock]
+gates:
+  - name: advances_objective
+    type: traversal
+    edgetype: ADVANCES
+    tonode: Objective
+    candidateprop: objective_id
+    queryparam: objective_id
+    nullbehavior: fail
+    matchdirections: [executable_now, strategic_unblock]
+  - name: objective_property
+    type: boolean
+    candidateprop: objective_id
+    queryparam: objective_id
+    nullbehavior: fail
+    matchdirections: [executable_now, strategic_unblock]
+  - name: required_decisions_decided
+    description: Excludes an intervention that requires a decision its owners have not recorded as decided.
+    type: exclusion
+    edgetype: REQUIRES_DECISION
+    candidateprop: decided
+    queryparam: false
+    nullbehavior: fail
+    matchdirections: [executable_now]
+scoring:
+  dimensions:
+    - name: downstream_reach
+      description: >-
+        Distinct capabilities delivered or unblocked via an open finding, plus dependents within 3 hops; n/(n+2).
+        Unknown when the candidate's reach facts are not modelled (reach_modelled absent).
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN candidate.reach_modelled IS NULL THEN null ELSE
+        1.0 - 1.0 / (1.0 + 0.5 * toFloat(size(reduce(seen = [], cid IN
+        [(candidate)-[:RESOLVES]->(blocker:Finding)-[:BLOCKS]->(:Capability)<-[:DEPENDS_ON*0..3]-(down:Capability)
+        WHERE blocker.finding_state = 'open' | down.capability_id]
+        + [(candidate)-[:DELIVERS]->(:Capability)<-[:DEPENDS_ON*0..3]-(down:Capability) | down.capability_id]
+        | CASE WHEN cid IN seen THEN seen ELSE seen + cid END)))) END
+      weightkey: w_reach
+      defaultweight: 0.5
+    - name: readiness
+      description: Declared readiness in [0, 1]; unknown behind an undecided required decision or out of range.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN candidate.readiness IS NULL OR candidate.readiness < 0.0 OR candidate.readiness > 1.0 THEN null
+          WHEN any(pending IN [(candidate)-[:REQUIRES_DECISION]->(req:Decision) | req.decided] WHERE pending = false) THEN null
+          ELSE candidate.readiness END
+      weightkey: w_readiness
+      defaultweight: 0.25
+    - name: effort_efficiency
+      description: One minus declared effort on 0-100; a declared zero is known, absent or out of range is unknown.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN candidate.estimated_effort IS NULL OR candidate.estimated_effort < 0.0
+          OR candidate.estimated_effort > 100.0 THEN null
+          ELSE 1.0 - candidate.estimated_effort / 100.0 END
+      weightkey: w_effort
+      defaultweight: 0.25
+sync:
+  endpoints:
+    - path: /v1/sync/interventions
+      targetnode: Intervention
+      idproperty: intervention_id
+      batchstrategy: UNWINDMERGE
+      taxonomyedges:
+        - {field: objective_id, edgetype: ADVANCES, targetlabel: Objective, targetid: objective_id}
+    - {path: /v1/sync/objectives, targetnode: Objective, idproperty: objective_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/repositories, targetnode: Repository, idproperty: repository_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/capabilities, targetnode: Capability, idproperty: capability_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/contracts, targetnode: Contract, idproperty: contract_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/findings, targetnode: Finding, idproperty: finding_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/decisions, targetnode: Decision, idproperty: decision_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/provides, targetedge: PROVIDES, fromnode: Repository, tonode: Capability, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/declares, targetedge: DECLARES, fromnode: Repository, tonode: Contract, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/governed-by, targetedge: GOVERNED_BY, fromnode: Capability, tonode: Contract, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/depends-on, targetedge: DEPENDS_ON, fromnode: Capability, tonode: Capability, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/blocks, targetedge: BLOCKS, fromnode: Finding, tonode: Capability, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/concerns, targetedge: CONCERNS, fromnode: Finding, tonode: Repository, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/owned-by, targetedge: OWNED_BY, fromnode: Decision, tonode: Repository, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/resolves, targetedge: RESOLVES, fromnode: Intervention, tonode: Finding, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/delivers, targetedge: DELIVERS, fromnode: Intervention, tonode: Capability, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/requires-decision, targetedge: REQUIRES_DECISION, fromnode: Intervention, tonode: Decision, batchstrategy: UNWINDMERGE}
+capabilities:
+  - {name: l9_org_match, actions: ['match:read'], allowed_subjects: [l9-org-r]}
+  - {name: l9_org_sync, actions: ['sync:write'], allowed_subjects: [l9-org-r]}
+feedbackloop: {enabled: false}
+causal: {enabled: false}
+counterfactual: {enabled: false}
