@@ -1927,6 +1927,16 @@ def _match_request_as_legacy(tenant: str, payload: dict[str, Any], domain_loader
     return {"query": dict(request.query.facts), "match_direction": request.direction, "top_n": request.top_n}
 
 
+def _admitted_contract_version(payload: Any) -> str | None:
+    """CONTRACT-ENVELOPE: the request's ``contract_version`` when it is admitted as ``MatchRequest``, else None."""
+    from engine.config.settings import settings as _contract_settings
+
+    if not _contract_settings.match_request_contract_admission or not isinstance(payload, dict):
+        return None
+    version = payload.get("contract_version")
+    return version if isinstance(version, str) else None
+
+
 def _match_response_envelope(contract_version: str, domain_spec: DomainSpec) -> dict[str, str]:
     """CONTRACT-ENVELOPE: the draft envelope's identity fields for a contract-form request's response.
 
@@ -1970,8 +1980,11 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     _validate_tenant_access(tenant, "match")
     start_time = time.monotonic()
 
-    # CONTRACT-ENVELOPE: the form the request arrived in, before it is mapped onto the legacy keys.
-    request_contract_version = payload.get("contract_version") if isinstance(payload, dict) else None
+    # CONTRACT-ENVELOPE: whether the request is admitted as a contract-form MatchRequest, read before
+    # it is mapped onto the legacy keys. Only an admitted request counts: with admission off, a stray
+    # contract_version is not validated and the payload runs as legacy (audit CV1). With it on, an
+    # invalid contract payload raises in _match_request_as_legacy, so a value kept here is validated.
+    request_contract_version = _admitted_contract_version(payload)
     payload = _match_request_as_legacy(tenant, payload, domain_loader)
     query = _require_key(payload, "query", "match", tenant)
     match_direction = _require_key(payload, "match_direction", "match", tenant)
