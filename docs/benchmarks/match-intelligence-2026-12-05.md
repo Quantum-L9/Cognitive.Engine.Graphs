@@ -94,3 +94,55 @@ Loading through `handle_sync` took 5 s, 17 s and 76 s for the three sizes.
    - Neither grows with tenant size here. The three-hop cost does grow with fan-out per hop,
      which this graph holds fixed at about 50 tasks per resource; a hub node with high fan-out
      would cost more.
+
+## 2026-12-05 (later) — DIAG-BOUND: diagnostics bounded by the returned rows
+
+`_gate_exclusion_cypher` (`engine/handlers.py`) now walks candidates in id order and judges each
+candidate's traversal rows in its own `CALL {}` subquery, so `ORDER BY id LIMIT` stops the walk at
+the first excluded candidates. The rows are unchanged. The randomized differential test
+[`tests/integration/test_gate_exclusion_bound.py`](../../tests/integration/test_gate_exclusion_bound.py)
+compares every response with the pre-change query.
+
+Before and after were measured back to back, on the same host, with the same harness. "Before" is
+`origin/main` 91ac5024 and "after" is the DIAG-BOUND branch. The worst-case rows ("most pass") use
+`--worst-sizes`: every task serves the queried goal and only ten are excluded, which is fewer than
+the diagnostics limit of 20, so the walk still reads every candidate. Same caveat as above: one run
+on a shared 4-CPU container.
+
+| Tasks | Configuration | p95 ms before | p95 ms after | p95 / baseline before | after |
+|------:|---------------|--------------:|-------------:|----------------------:|------:|
+| 1,000 | diagnostics | 48.0 | 31.2 | 1.47x | 1.26x |
+| 1,000 | diagnostics+blocking_nodes | 68.0 | 42.4 | 2.08x | 1.71x |
+| 10,000 | diagnostics | 135.3 | 36.3 | 4.70x | 1.32x |
+| 10,000 | diagnostics+blocking_nodes | 138.5 | 47.9 | 4.81x | 1.74x |
+| 50,000 | diagnostics | 507.9 | 56.6 | 6.18x | 1.02x |
+| 50,000 | diagnostics+blocking_nodes | 531.7 | 66.3 | 6.47x | 1.19x |
+| 10,000 (most pass) | diagnostics | 278.8 | 277.7 | 1.14x | 1.27x |
+| 10,000 (most pass) | diagnostics+blocking_nodes | 326.8 | 292.3 | 1.34x | 1.33x |
+| 50,000 (most pass) | diagnostics | 1590.4 | 1408.3 | 1.29x | 1.14x |
+| 50,000 (most pass) | diagnostics+blocking_nodes | 1484.9 | 1354.5 | 1.21x | 1.10x |
+
+Baseline p95 in the after run was 24.8, 27.5 and 55.5 ms for the typical graph, and 219 and 1235
+ms for most pass. In the most-pass graph the ranked match itself scores every task, which is why
+the baseline is slow there. The other configurations were unchanged within noise.
+
+PROFILE of the diagnostic query alone, Neo4j 5.18, with a uniqueness constraint and an existence
+constraint on `Task.task_id`:
+
+| Graph | db hits before | db hits after | Rows | Plan after |
+|-------|---------------:|--------------:|-----:|------------|
+| 50,000 typical | 1,422,995 | 1,034 | 20 | `NodeIndexScan` (ordered) → `Apply` → `Limit`; reads 30 candidates |
+| 50,000 most pass | 1,385,183 | 1,759,014 | 10 | same plan; reads every candidate |
+
+Findings:
+
+1. **The typical diagnostics cost no longer grows with the tenant.** At 50k it is within noise of
+   the baseline (1.02x, down from 6.18x).
+2. **Worst case, when fewer candidates are excluded than the limit:** the walk reads every
+   candidate, as before. Per-candidate subqueries cost about 27 % more db hits there, but wall
+   time is the same or lower (1,408 ms against 1,590 ms at 50k), because blocking nodes are now
+   computed for the returned rows only. The scan cap (option B) stays parked unless this case
+   shows up in a real tenant.
+3. **Without an existence constraint on the id property**, the planner uses a label scan and a
+   sort instead of the ordered index scan. The rows are the same, and the walk past the sort still
+   stops at the limit.
