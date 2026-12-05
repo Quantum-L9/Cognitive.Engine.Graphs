@@ -18,7 +18,7 @@ Two claims, kept apart:
 - **Not yet admitted:** joint CEG/EIE admission of contract v1. It needs a recorded
   cross-owner decision by the EIE owner; none is recorded, and nothing here claims one.
 - **Admission (2026-12-05, appended):** the EIE owner recorded ACCEPT-WITH-CHANGES on contract
-  v1 against #666 head `bb053e1c` (EIE `docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/N21_CONTRACT_V1_ACCEPTANCE.md` at `079566f7` as merged by EIE #558 (EIE main `eae69ce`; revisions as cited by the #666 audit, finding M1)). D-1 and D-5
+  v1 against #666 head `bb053e1c` (EIE `docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/N21_CONTRACT_V1_ACCEPTANCE.md` at `079566f7` as merged by EIE #558 (EIE main merge `eae69ce6bb1b5cdbb13c29fff8f54d112e6f8ce4`; revisions as cited by the #666 audit, finding M1)). D-1 and D-5
   accepted as implemented; D-2, D-3 and D-4 are EIE-side changes; the §4.2 activation order is
   acknowledged. No CEG code changes. Details: `CONTRACT-V1-RECONCILIATION.md` §8.
 
