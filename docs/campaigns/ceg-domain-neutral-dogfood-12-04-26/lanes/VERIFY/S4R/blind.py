@@ -76,6 +76,8 @@ _S2R_ONLY_TOKENS = (
     "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/FIRST-PROOF.md#2-candidates",
     "ceg:relationship-evidence-withdrawal",
     "ceg:contextual-views",
+    "relationship-evidence-withdrawal",
+    "contextual-views",
     "required_decisions_decided",
     "REQUIRES_DECISION",
     "downstream_reach",
