@@ -123,6 +123,46 @@ chassis section above (C1, C2; `handler_registration.py` C2 is now at line 95).
 | C9 | `chassis/handler_registration.py:172` | `_persist` | Persisting a packet pair | The packet store; documented as never fatal | log, continue |
 | C10 | `chassis/health.py:132` | `HealthAggregator._run_probe` | One registered health probe, after `TimeoutError` | Probes are registered functions; any failure is that probe's unhealthy result | convert to an unhealthy `ProbeResult` |
 
+## 2026-12-05: EXCEPTS-REST slice D (23 sites)
+
+Line numbers are of the `except` line on the branch that adds the markers
+(base `main` `3af69c6`; each marker adds one line above its `except`). No site
+in this slice could be narrowed with identical behaviour. Every
+`engine/gds/scheduler.py` site wraps `GraphDriver.execute_query` or a whole job
+run, whose failure set is open (B1: driver, network, breaker and translated
+errors). `engine/boot.py` (Ask-First lifecycle) and the parked modules
+`engine/hoprag/`, `engine/kge/` carry markers only, with no logic change.
+`engine/graph/circuit_breaker.py` `CircuitBreaker.call` stays undecided.
+
+| # | File:line | Function | What the catch isolates | Why the reaching exceptions can't be enumerated | Handler |
+|---|---|---|---|---|---|
+| D1 | `engine/gds/scheduler.py:776` | `GDSScheduler._execute_effect` | One GDS job run (any algorithm) | The job's algorithm runner and every driver call it makes | log, record the job `failed` |
+| D2 | `engine/gds/scheduler.py:891` | `GDSScheduler._run_louvain` | The pre-run projection drop | `execute_query`'s open set; only an absent graph is expected | ignore an absent graph, else log and reraise |
+| D3 | `engine/gds/scheduler.py:936` | `GDSScheduler._run_louvain` | The post-run projection drop | `execute_query`'s open set; the result is already written | log |
+| D4 | `engine/gds/scheduler.py:952` | `GDSScheduler._drop_projection` | A stale-projection drop | `execute_query`'s open set; only an absent graph is expected | ignore an absent graph, else log and reraise |
+| D5 | `engine/gds/scheduler.py:977` | `GDSScheduler._louvain_tenants` | The tenant-set read | `execute_query`'s open set; any failure leaves the tenant set unknown | convert to `TenantSetUndeterminableError`, reraise |
+| D6 | `engine/gds/scheduler.py:1052` | `GDSScheduler._run_projected_louvain` | One tenant's Louvain run | The per-tenant run and its driver calls; other tenants must still run | log, record the tenant's error, continue |
+| D7 | `engine/gds/scheduler.py:1157` | `GDSScheduler._run_node_similarity` | The pre-run projection drop | `execute_query`'s open set; only an absent graph is expected | ignore an absent graph, else log and reraise |
+| D8 | `engine/gds/scheduler.py:1176` | `GDSScheduler._run_node_similarity` | The post-run projection drop | `execute_query`'s open set; the result is already written | log |
+| D9 | `engine/gds/scheduler.py:1250` | `GDSScheduler._run_cooccurrence` | The prune after co-occurrence edges are written (F05) | `execute_query`'s open set | log and report `partial` when `gds_prune_failure_partial_enabled`, else log and continue with nothing pruned |
+| D10 | `engine/gds/scheduler.py:1463` | `GDSScheduler._run_reinforcement` | The stale-edge prunes after reinforcement edges are written (F05) | `execute_query`'s open set | log and report `partial` when `gds_prune_failure_partial_enabled`, else log and continue with nothing pruned |
+| D11 | `engine/gds/scheduler.py:1837` | `GDSScheduler._run_stable_louvain` | One of several stability runs | A whole `_run_louvain` run (D2, D3 and its driver calls) | log, skip that run |
+| D12 | `engine/boot.py:96` | `GraphLifecycle.startup` | Neo4j connect at startup | The neo4j driver's connect (network, auth, server); the container must come up anyway | log, continue unconnected |
+| D13 | `engine/boot.py:115` | `GraphLifecycle.startup` | Creating the Postgres audit pool | asyncpg import and `create_pool` (DSN, network, auth) | log, leave the pool unset |
+| D14 | `engine/boot.py:156` | `GraphLifecycle.startup` | Starting one domain's GDS scheduler | Domain loading and APScheduler start; one domain must not stop startup | log, continue |
+| D15 | `engine/boot.py:201` | `GraphLifecycle._check_line_provenance_configuration` | Loading one listed domain (D37) | The domain loader's parse and validation | log, skip that domain |
+| D16 | `engine/boot.py:242` | `GraphLifecycle._init_domain_schemas` | One domain's `init_schema` (D8) | Domain loading and the schema statements' driver calls | log, record the domain's failure, continue |
+| D17 | `engine/boot.py:410` | `GraphLifecycle.shutdown` | One domain's final compliance flush | The audit pool and its store | log, continue |
+| D18 | `engine/boot.py:433` | `GraphLifecycle._compliance_flush_loop` | One domain's periodic flush | The audit pool and its store | log, continue |
+| D19 | `engine/boot.py:441` | `GraphLifecycle._compliance_flush_loop` | One loop iteration | State access and the flushes; the loop must survive | log, continue |
+| D20 | `engine/hoprag/indexer.py:287` | `GraphIndexBuilder.build` | An index build (parked module) | The injected vertex store | log, record the error on the result |
+| D21 | `engine/kge/beam_search.py:284` | `BeamSearchEngine._score_candidate` | A caller-supplied constraint validator (parked module) | Validators are caller code | lower the score |
+| D22 | `engine/kge/ensemble.py:494` | `EnsembleController.predict` | A fusion strategy implementation (parked module) | Strategy plug-ins | log, fall back to the mean |
+| D23 | `engine/kge/pareto_ensemble.py:143` | `ParetoEnsembleController.predict_pareto` | One ensemble strategy (parked module) | `predict` with that strategy's plug-in | log, skip that strategy |
+
+`tests/unit/test_broad_except_retained_engine.py` keeps D1-D23's markers and
+per-file counts true.
+
 ## 2026-12-05: EXCEPTS-HANDLERS slice C: handlers.py (37 sites)
 
 Every `except Exception` in `engine/handlers.py`. Line numbers are of the `except` line on the

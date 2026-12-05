@@ -772,6 +772,7 @@ class GDSScheduler:
             result["status"] = result.get("status", "success")
             result["aggregation_strategy"] = resolved_agg
 
+        # broad-except retained (#642): one failed GDS job is recorded failed; others still run
         except Exception as e:
             logger.exception(f"Job {job_spec.name} failed")
             result = {"status": "failed", "error": str(e)}
@@ -886,6 +887,7 @@ class GDSScheduler:
         """
         try:
             await self.graph_driver.execute_query(pre_drop, parameters=gds_params, database=db)
+        # broad-except retained (#642): pre-drop via execute_query (open set); only absent-graph is ignored
         except Exception as exc:
             exc_msg = str(exc).lower()
             if "not found" in exc_msg or "does not exist" in exc_msg:
@@ -930,6 +932,7 @@ class GDSScheduler:
             drop_cypher = "CALL gds.graph.drop($graph_name) YIELD graphName RETURN graphName"
             try:
                 await self.graph_driver.execute_query(drop_cypher, parameters=gds_params, database=db)
+            # broad-except retained (#642): cleanup drop after the run; any driver failure is logged only
             except Exception:
                 logger.exception(f"Failed to drop projected graph '{graph_name}'")
 
@@ -945,6 +948,7 @@ class GDSScheduler:
             )
             try:
                 await self.graph_driver.execute_query(pre_drop, parameters=params, database=db)
+            # broad-except retained (#642): stale-projection drop via execute_query; only absent-graph ignored
             except Exception as exc:
                 if not any(marker in str(exc).lower() for marker in _GRAPH_ABSENT_MARKERS):
                     logger.exception("GDS stale-projection drop failed for %s", graph_name)
@@ -969,6 +973,7 @@ class GDSScheduler:
 
         try:
             found = await self.graph_driver.execute_query(louvain_tenant_cypher(job_spec), parameters={}, database=db)
+        # broad-except retained (#642): any tenant-read failure becomes TenantSetUndeterminableError
         except Exception as exc:
             msg = f"tenant set undeterminable for job {job_spec.name}: tenant read failed ({type(exc).__name__})"
             logger.warning(msg)
@@ -1043,6 +1048,7 @@ class GDSScheduler:
             run = {**params, "tenant": tenant, "offset": tenant_community_base(tenant)}
             try:
                 outcome = await self._run_tenant_louvain(job_spec, project_cypher, write_prop, run, db)
+            # broad-except retained (#642): one tenant's Louvain failure is recorded; other tenants still run
             except Exception as exc:
                 logger.exception("Louvain %s: tenant run failed", job_spec.name)
                 errors[tenant] = str(exc)
@@ -1147,6 +1153,7 @@ class GDSScheduler:
         db = self.domain_spec.domain.id
         try:
             await self.graph_driver.execute_query(plan.pre_drop_cypher, parameters=plan.params, database=db)
+        # broad-except retained (#642): pre-drop via execute_query (open set); only absent-graph is ignored
         except Exception as exc:
             exc_msg = str(exc).lower()
             if "not found" not in exc_msg and "does not exist" not in exc_msg:
@@ -1165,6 +1172,7 @@ class GDSScheduler:
         finally:
             try:
                 await self.graph_driver.execute_query(plan.drop_cypher, parameters=plan.params, database=db)
+            # broad-except retained (#642): cleanup drop after the run; any driver failure is logged only
             except Exception:
                 logger.exception("Failed to drop projected graph '%s'", plan.graph_name)
 
@@ -1238,6 +1246,7 @@ class GDSScheduler:
         try:
             prune_result = await self.graph_driver.execute_query(prune_cypher, parameters=params, database=db)
             pruned = prune_result[0]["pruned_edges"] if prune_result else 0
+        # broad-except retained (#642): F05: any prune failure after edges are written may report partial
         except Exception as e:
             if settings.gds_prune_failure_partial_enabled:
                 # F05: the edges are written but the declared bound is not applied.
@@ -1450,6 +1459,7 @@ class GDSScheduler:
         try:
             await self.graph_driver.execute_query(prune_positive_cypher, parameters=params, database=db)
             await self.graph_driver.execute_query(prune_negative_cypher, parameters=params, database=db)
+        # broad-except retained (#642): F05: any prune failure after edges are written may report partial
         except Exception as e:
             if settings.gds_prune_failure_partial_enabled:
                 # F05: edges are written, the stale-edge prune is not applied.
@@ -1823,6 +1833,7 @@ class GDSScheduler:
         for i in range(runs):
             try:
                 result = await self._run_louvain(job_spec)
+            # broad-except retained (#642): one failed stability run is skipped; the others still decide
             except Exception as e:
                 logger.warning(f"Stability run {i + 1}/{runs} failed: {e}")
                 continue
