@@ -119,6 +119,20 @@ properties:
           items:
             type: string
           uniqueItems: true
+        evidence_refs:
+          description: >-
+            Only with match_edge_evidence_refs_enabled: the evidence_ref of the traversal-step and
+            traversal-gate edges that admitted the candidate, deduplicated, ordered and capped.
+          type: array
+          items:
+            $ref: ./common.schema.yaml#/$defs/entity_ref
+          uniqueItems: true
+        evidence_refs_dropped:
+          description: >-
+            Only with match_edge_evidence_refs_enabled: how many stored evidence_ref values of
+            those edges were not a namespaced ref and were dropped (never rewritten).
+          type: integer
+          minimum: 0
         explanation:
           type:
           - string

@@ -120,6 +120,7 @@ independently of the code default.
 | Match Consumer Evidence Refs (AG-04R GAP-2) | `MATCH_CONSUMER_EVIDENCE_REFS_ENABLED` (`match_consumer_evidence_refs_enabled`) | `False` | unset | inactive; on, `feature_contributions[].evidence_refs` carry the candidate's reference from the property the feature catalog entry names (`evidence_ref_property`), validated against `ENTITY_REF_PATTERN`; a missing or invalid reference is never emitted, and a feature with `evidence_required` and no valid reference is listed in `missing_evidence`. Off, or no property declared: `evidence_refs` stay `[]` |
 | Match Gate Exclusion Diagnostics (AG-04R GAP-3) | `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` (`match_gate_exclusion_diagnostics_enabled`) | `False` | unset | inactive; on, one bounded diagnostic query reports candidates every traversal row of which fails a gate, appended to `candidates` after every ranked row with `eligible: false`, `rank: null`, `score: null`, `failed_gates` (`gate_id`, `reason`, `evidence_refs`) and only the candidate's identity (id, `entity_ref`), never its other properties; a candidate already ranked is never re-reported. Ranked rows, their order, rank, score, `top_n` and `total_candidates` are unchanged. Bounded by `MATCH_GATE_EXCLUSION_DIAGNOSTICS_LIMIT` (`match_gate_exclusion_diagnostics_limit`, default `20`, 1–1000; ordered by candidate id). Off: no diagnostic query runs |
 | Match Gate Blocking Nodes (GR-GATEDIAG, F-S4-4) | `MATCH_GATE_BLOCKING_NODES_ENABLED` (`match_gate_blocking_nodes_enabled`) | `False` | unset | inactive; on, together with `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`, each failed **exclusion** gate on a diagnostic row also carries `blocking_nodes` (`node_id`, `label`, `edge_type` of each node the gate's own predicate found, ordered by `node_id`) and `blocking_nodes_truncated`, computed in the diagnostic Cypher. Bounded by `MATCH_GATE_BLOCKING_NODES_LIMIT` (`match_gate_blocking_nodes_limit`, default `10`, 1–100). A traversal-gate failure is a missing path, so it names no node. Off: failed-gate entries carry neither key — see "Gate blocking nodes" |
+| Match Edge Evidence Refs (GR-EVREF, F-S4-5) | `MATCH_EDGE_EVIDENCE_REFS_ENABLED` (`match_edge_evidence_refs_enabled`) | `False` | unset | inactive; on, each returned match row carries `evidence_refs` (the `evidence_ref` of the traversal-step and traversal-gate edges that admitted the candidate, deduplicated, ordered by value) and `evidence_refs_dropped` (stored values that are not a namespaced ref, dropped and never rewritten), computed in the match Cypher after the ranking `LIMIT`. Bounded by `MATCH_EDGE_EVIDENCE_REFS_LIMIT` (`match_edge_evidence_refs_limit`, default `10`, 1–100). Scored-dimension refs are out of scope. Off: rows carry neither key and the query is unchanged — see "Edge evidence refs" |
 | Sync Row Type Validation | `SYNC_ROW_TYPE_VALIDATION_ENABLED` (`sync_row_type_validation_enabled`) | `True` | unset | active; every node-sync row is validated against the spec's declared types before compliance logging or Cypher; any defect refuses the batch (`SyncRowRejectedError`, nothing written) listing every `row <i> <field>: expected <declared>, got <actual>` — see §31 |
 | Sync Undeclared Property Refusal | `SYNC_UNDECLARED_PROPERTY_REFUSAL_ENABLED` (`sync_undeclared_property_refusal_enabled`) | `False` | unset | staged; off, undeclared row keys are dropped by the projection and counted in `undeclared_properties`; on, they are row defects that refuse the batch — see §31 |
 | Match Dimension Projection | `MATCH_DIMENSION_PROJECTION` (`match_dimension_projection`) | `True` | unset | active (correctness, RU-001); match RETURNs the active dimension scores as `dimension_scores` so Pareto, arbitration and confidence checks see real values; off restores `RETURN candidate, score` |
@@ -215,6 +216,40 @@ With the flag off, failed-gate entries are byte-identical to before. The keys ar
 `contracts/payloads/match-response.schema.yaml` and `engine/models/payloads.py::FailedGate`.
 Witnesses: `tests/integration/test_gate_blocking_nodes.py` (S2 l9-org snapshot: C1 is blocked by
 `DQ-3`, C3 by `DN-D1`) and `tests/unit/test_gate_blocking_nodes.py`.
+
+### Edge evidence refs (GR-EVREF, `MATCH_EDGE_EVIDENCE_REFS_ENABLED`, default off)
+
+`match_edge_evidence_refs_enabled` is `False` by default. A ranked match row named no evidence an
+agent could follow (finding F-S4-5: every `evidence_refs` was `[]`; ACCEPTANCE-MATRIX row 10,
+PREREG B6), although relationship sync stores an `evidence_ref` on every edge it writes.
+
+With the flag on, every returned (ranked) row carries:
+- `evidence_refs`: the `evidence_ref` of the edges that admitted the candidate, deduplicated,
+  ordered by value and capped at `match_edge_evidence_refs_limit` (default `10`, 1–100):
+  - every traversal step, re-bound under a path variable and filtered by the very gate `WHERE`
+    the match applies, so an edge counts when it lies on a traversal row of the candidate that
+    passes every gate. A candidate admitted by several traversal rows reports the edges of each
+    of them, not only those of the row it was ranked by;
+  - every top-level traversal gate of the direction, mirrored with a relationship variable and
+    the gate's own bound operand, so an edge counts when it is one the gate's `EXISTS` found.
+- `evidence_refs_dropped`: how many stored values of those edges are not a namespaced ref
+  (`ENTITY_REF_PATTERN`). They are dropped, never rewritten. A capped valid ref is not counted.
+
+Both are computed in the match Cypher (a `COLLECT {}` subquery over a `UNION`), after the
+ranking `ORDER BY ... LIMIT $top_n`, so only kept rows pay for it; the pattern and the cap are
+parameters and every identifier passes `sanitize_label`. No Python filter runs: the handler only
+lifts the result onto the row. Gate-then-score is unchanged.
+
+Out of scope: scored-dimension refs (`feature_contributions[].evidence_refs` stays as
+`MATCH_CONSUMER_EVIDENCE_REFS_ENABLED` sets it), exclusion-gate and property-gate edges, and
+gate-excluded diagnostic rows. An edge written by node sync as a taxonomy edge carries no
+`evidence_ref`, so it contributes nothing: on the S2 l9-org snapshot, whose `ADVANCES` is a
+taxonomy edge, every row reports `[]`. With the flag off, rows carry neither key and the query is
+byte-identical to before. The keys are optional in
+`contracts/payloads/match-response.schema.yaml` and `engine/models/payloads.py::MatchCandidate`.
+Witnesses: `tests/integration/test_match_edge_evidence_refs.py` (l9-org pack shape with
+`ADVANCES` by relationship sync; S2 snapshot byte-identity) and
+`tests/unit/test_match_edge_evidence_refs.py`.
 
 ### Null-pass gate marker (M2-L5A, `MATCH_NULL_PASS_GATE_MARKER_ENABLED`, default off)
 

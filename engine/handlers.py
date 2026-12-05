@@ -949,6 +949,80 @@ def _blocking_node_expressions(
     return result
 
 
+def _edge_evidence_summary_expression(
+    domain_spec: DomainSpec,
+    compiler: GateCompiler,
+    match_direction: str,
+    traversal_clauses: list[str],
+    where_clause: str,
+) -> str | None:
+    """GR-EVREF (F-S4-5): the Cypher map ``{refs, dropped}`` for one returned match row.
+
+    ``refs`` are the ``evidence_ref`` values of the edges that admitted ``candidate``:
+
+    * every traversal step, re-bound under a path variable (``ev_p<i>``) and filtered by the very
+      ``where_clause`` the match applies, so an edge counts exactly when it lies on a traversal row
+      of the candidate that passes every gate;
+    * every top-level traversal gate of the direction, mirrored from ``GateCompiler`` with a
+      relationship variable and the same bound operand, so an edge counts exactly when it is one
+      the gate's ``EXISTS`` found.
+
+    The values are deduplicated and ordered, only namespaced refs (``${ev_pattern}``, bound by the
+    caller to ``ENTITY_REF_PATTERN``) are kept, never rewritten, and the list is capped at
+    ``${ev_cap}``; ``dropped`` counts the stored values that are not namespaced refs. Edge types,
+    labels and properties pass ``sanitize_label``; every value is a parameter. None when the
+    direction has neither a traversal step nor a traversal gate (no edge admits a candidate).
+    """
+    from engine.config.schema import GateType
+    from engine.config.settings import settings as _ev_settings
+
+    branches: list[str] = []
+    if traversal_clauses:
+        matches: list[str] = []
+        relationships: list[str] = []
+        for index, clause in enumerate(traversal_clauses):
+            keyword, pattern = (
+                ("OPTIONAL MATCH", clause[len("OPTIONAL MATCH ") :])
+                if clause.startswith("OPTIONAL MATCH ")
+                else ("MATCH", clause[len("MATCH ") :])
+            )
+            matches.append(f"{keyword} ev_p{index} = {pattern}")
+            relationships.append(f"coalesce(relationships(ev_p{index}), [])")
+        branches.append(
+            "WITH candidate "
+            + " ".join(matches)
+            + f" WITH * WHERE {where_clause}"
+            + f" UNWIND {' + '.join(relationships)} AS rel RETURN rel.evidence_ref AS ref"
+        )
+    if _ev_settings.traversal_gate_exists_subquery:
+        for gate in _excluded_gate_list(domain_spec, match_direction):
+            if gate.type != GateType.TRAVERSAL:
+                continue
+            edge_type = sanitize_label(gate.edgetype) if gate.edgetype else "RELATES_TO"
+            label_clause = f":{sanitize_label(gate.tonode)}" if gate.tonode else ""
+            target_filter = ""
+            if gate.candidateprop and gate.queryparam is not None:
+                target_filter = f" WHERE t.{sanitize_label(gate.candidateprop)} = {compiler._operand(gate)}"
+            edgepredicates = getattr(gate, "edgepredicates", None)
+            if _ev_settings.buyer_line_identity_enabled and isinstance(edgepredicates, list) and edgepredicates:
+                edge_filter = compiler._edge_predicate_filter(gate)
+                target_filter = f"{target_filter} AND {edge_filter}" if target_filter else f" WHERE {edge_filter}"
+            branches.append(
+                f"WITH candidate MATCH (candidate)-[rel:{edge_type}]->(t{label_clause}){target_filter} "
+                "RETURN rel.evidence_ref AS ref"
+            )
+    if not branches:
+        return None
+    valid = "coalesce(ref =~ ${ev_pattern}, false)"
+    return (
+        "head([raw IN [COLLECT { CALL { "
+        + " UNION ".join(branches)
+        + " } WITH DISTINCT ref WHERE ref IS NOT NULL RETURN ref ORDER BY ref }] | "
+        + f"{{refs: [ref IN raw WHERE {valid}][..${{ev_cap}}], "
+        + f"dropped: size([ref IN raw WHERE NOT {valid}])}}])"
+    )
+
+
 async def _gate_exclusion_rows(
     graph_driver: GraphDriver,
     domain_spec: DomainSpec,
@@ -1787,6 +1861,17 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 # SCR-04: a penalty never raises a score (a negative one, clamp off).
                 penalised = f"CASE WHEN {penalised} < score THEN {penalised} ELSE score END"
             arbitration_clause += f"WITH candidate{passthrough}, {penalised} AS score\n"
+    # GR-EVREF (F-S4-5): rank and cut first, then read the admitting edges' refs per kept row.
+    edge_evidence = (
+        _edge_evidence_summary_expression(domain_spec, gate_compiler, match_direction, traversal_clauses, where_clause)
+        if _match_settings.match_edge_evidence_refs_enabled
+        else None
+    )
+    tail = f"{final_order}\n" + "LIMIT $top_n"
+    if edge_evidence is not None:
+        head, _, projected = return_line.rpartition("RETURN ")
+        return_line = f"{head}WITH {projected}"
+        tail += f"\nRETURN *, {edge_evidence} AS evidence_ref_summary\n{final_order}"
     cypher = (
         f"MATCH (candidate:{sanitize_label(candidate_labels[0])})\n"
         + "\n".join(traversal_clauses)
@@ -1796,8 +1881,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         + f"{scoring_clause}\n"
         + arbitration_clause
         + return_line
-        + f"{final_order}\n"
-        + "LIMIT $top_n"
+        + tail
     )
 
     try:
@@ -1810,6 +1894,14 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             **scoring_assembler.last_query_params,
             **arbitration_params,
         }
+        if edge_evidence is not None:
+            from engine.models.payloads import ENTITY_REF_PATTERN
+
+            pattern_param = _unbound_param_name("ev_pattern", set(parameters))
+            parameters[pattern_param] = ENTITY_REF_PATTERN
+            cap_param = _unbound_param_name("ev_cap", set(parameters) | {pattern_param})
+            parameters[cap_param] = int(_match_settings.match_edge_evidence_refs_limit)
+            cypher = cypher.replace("{ev_pattern}", pattern_param).replace("{ev_cap}", cap_param)
         results = await graph_driver.execute_query(
             cypher=cypher,
             parameters=parameters,
@@ -2028,6 +2120,14 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                     )
                     c["match_explanation"] = explanation
 
+    if edge_evidence is not None:
+        # GR-EVREF: the Cypher selected, validated and capped the refs; this only lifts them onto the row.
+        for row in candidates_out:
+            if isinstance(row, dict):
+                summary = row.pop("evidence_ref_summary", None)
+                summary = summary if isinstance(summary, dict) else {}
+                row["evidence_refs"] = list(summary.get("refs") or [])
+                row["evidence_refs_dropped"] = int(summary.get("dropped") or 0)
     if candidates_out and _w2_settings.match_consumer_contract_enabled:
         _attach_match_consumer_fields(
             candidates_out,
