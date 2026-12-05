@@ -1161,6 +1161,20 @@ FILE_REGISTRY: list[FileMeta] = [
         ["test", "unit", "native-domain", "integrity"],
         "engine-team",
     ),
+    FileMeta(
+        "docs/benchmarks/match-intelligence-2026-12-05.md",
+        "engine-specific",
+        ["docs", "benchmarks"],
+        ["benchmark", "match", "feature-gates", "diag-bench"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tools/bench/match_intelligence_bench.py",
+        "engine-specific",
+        ["tools"],
+        ["benchmark", "match", "feature-gates", "diag-bench", "manual"],
+        "engine-team",
+    ),
 ]
 
 
