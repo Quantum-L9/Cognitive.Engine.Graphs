@@ -18,6 +18,9 @@ OPS-PROFILE on real Neo4j: the match intelligence profile in
   diagnostics on, and dimension evidence refs only with the consumer contract on.
 * Rollback, every profile flag back at its default, returns a response byte-identical (but for
   the per-call ``query_id`` and ``execution_time_ms``) to a run that never enabled it.
+* OUTCOME-BIND (#10): ``match`` names its ``match_id``, and an ``outcomes`` call carrying that
+  response's ``evaluation_id`` / ``spec_digest`` stores the binding on the outcome node; a stale
+  digest is refused and writes nothing.
 
 Fixture: the neutral synthetic pack ``tests/fixtures/match_profile/match-profile`` (not l9-org,
 l9-org-r or plasticos). T1 is ranked with both dimensions known, T2 needs an approval not yet
@@ -54,6 +57,7 @@ PROFILE: dict[str, bool] = {
     "match_gate_blocking_nodes_enabled": True,
     "match_explanation_catalog_enabled": True,
     "sync_taxonomy_unlinked_report_enabled": True,
+    "outcome_evaluation_binding_enabled": True,
 }
 # Prerequisites the runbook names, which ship on.
 PREREQUISITES = (
@@ -240,3 +244,36 @@ async def test_rollback_is_byte_identical_to_a_run_that_never_enabled_it(
     for row in rolled_back["candidates"]:
         for key in ("evidence_refs", "known_weight_fraction", "abstained", "recommended_actions"):
             assert key not in row, (key, row["candidate"])
+    assert "match_id" not in rolled_back
+
+
+async def test_an_outcome_binds_to_the_match_evaluation(booted: dict[str, Any], graph_driver: Any) -> None:
+    from engine.handlers import OutcomeEvaluationMismatchError, handle_outcomes
+
+    response = await _match()
+    assert response["match_id"] == response["query_id"]
+    evaluation = response["evaluation"]
+    outcome = {"match_id": response["match_id"], "candidate_id": "T1", "outcome": "success"}
+
+    with pytest.raises(OutcomeEvaluationMismatchError):  # a stale digest writes nothing
+        await handle_outcomes(
+            TENANT, {**outcome, "evaluation_id": evaluation["evaluation_id"], "spec_digest": "sha256:" + "0" * 64}
+        )
+    recorded = await handle_outcomes(
+        TENANT, {**outcome, "evaluation_id": evaluation["evaluation_id"], "spec_digest": evaluation["spec_digest"]}
+    )
+    assert recorded["status"] == "recorded"
+    rows = await graph_driver.execute_query(
+        cypher="MATCH (o:TaskOutcome) RETURN o.outcome_id AS outcome_id, o.match_id AS match_id, "
+        "o.evaluation_id AS evaluation_id, o.spec_digest AS spec_digest",
+        parameters={},
+        database=TENANT,
+    )
+    assert [dict(row) for row in rows] == [
+        {
+            "outcome_id": recorded["outcome_id"],
+            "match_id": response["match_id"],
+            "evaluation_id": evaluation["evaluation_id"],
+            "spec_digest": evaluation["spec_digest"],
+        }
+    ]

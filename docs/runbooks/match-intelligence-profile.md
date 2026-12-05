@@ -23,7 +23,8 @@ which declares one of everything this profile reads. It shows that:
 - the engine boots with the whole profile on;
 - one `handle_match` returns every field listed below;
 - the dependencies listed below hold;
-- rollback is byte-identical to a run that never enabled the profile.
+- rollback is byte-identical to a run that never enabled the profile;
+- an `outcomes` call carrying the match's evaluation coordinates is bound to that evaluation (#10).
 
 ## The profile
 
@@ -41,6 +42,7 @@ upper case. The process builds its settings from the environment at start-up, so
 | 7 | `MATCH_GATE_BLOCKING_NODES_ENABLED` (+ `MATCH_GATE_BLOCKING_NODES_LIMIT`, default `10`, 1–100) | `False` | **#6** (computed inside its diagnostic query) | `type: exclusion` gates |
 | 8 | `MATCH_EXPLANATION_CATALOG_ENABLED` | `False` | `MATCH_CONSUMER_CONTRACT_ENABLED` (its triggers read `missing_evidence`, `failed_gates`, `eligible`) | top-level `explanations` |
 | 9 | `SYNC_TAXONOMY_UNLINKED_REPORT_ENABLED` | **`True`** | none | `sync.endpoints[].taxonomyedges` |
+| 10 | `OUTCOME_EVALUATION_BINDING_ENABLED` | `False` | **#1** for the `evaluation_id` / `spec_digest` a caller passes to `outcomes` (`match_id` alone needs nothing) | `feedbackloop.outcome_node_label`, for `outcomes` to write at all |
 
 Out of the profile: `SYNC_TAXONOMY_MISSING_TARGET_REFUSED_ENABLED` (default `False`). It changes what a sync
 writes: it refuses a batch whose taxonomy target is missing. Turn it on separately, as a write policy,
@@ -63,6 +65,7 @@ to the flag being off. For example, #8 on a pack without `explanations`, or #5 w
 | 7 | `failed_gates[]` of an exclusion gate | `blocking_nodes` (`node_id`, `label`, `edge_type`), `blocking_nodes_truncated` | "Gate blocking nodes" |
 | 8 | every row | `recommended_actions` (`action_id`, `when`, `message`). `feature_contributions` follow `contribution_ordering`. | "Explanation catalog" |
 | 9 | sync result | `taxonomy_unlinked: {<EDGE_TYPE>: <count>}` when non-zero; `taxonomy_unlinked_unavailable: true` if the check failed | §39d |
+| 10 | `match` response; `outcomes` | `match` adds `match_id` (= `query_id`). `outcomes` accepts `evaluation_id` + `spec_digest` from #1's `evaluation` as a pair and stores both on the outcome node. A `spec_digest` that is not the served revision raises `OutcomeEvaluationMismatchError` (detail `outcome_evaluation_spec_mismatch`); a partial or malformed pair, or a keyed replay that changes or adds a pair, raises `ValidationError`. Nothing is written on a refusal. | "Outcome evaluation binding" |
 
 With the whole profile on, a response lists rows in this order: ranked rows, then abstained rows, then
 gate-excluded diagnostic rows. The witness shows how the flags interact on those rows:
@@ -87,6 +90,10 @@ ranked set, so watch consumers that read `rank` or `total_candidates`.
 4. **Explanation:** #8, on a pack that declares `explanations`.
 5. **Ranking:** #3, with `MATCH_KNOWNNESS_MAX_UNKNOWN_WEIGHT` chosen for the pack. Review it with #2's
    `known_weight_fraction` values first.
+6. **Outcome binding:** #10, after #1, on a pack that declares `feedbackloop.outcome_node_label`.
+   `match` only gains a field. `outcomes` changes only for callers that send the pair: they now
+   receive a refusal for a stale digest. Point callers at `match_id` and `evaluation` before
+   they rely on the binding.
 
 #9 already ships on. Leave it on.
 
@@ -101,8 +108,11 @@ whole profile, run the witness:
 
 ## Rollback
 
-Set each flag back to its default from the profile table: `False` for #1–#8, `True` for #9, and restart
-the process. With every flag back at its default, a match response is byte-identical
+Set each flag back to its default from the profile table: `False` for #1–#8 and #10, `True` for #9, and
+restart the process. With every flag back at its default, a match response is byte-identical
 to a process that never enabled the profile, except for the per-call `query_id` and `execution_time_ms`.
 This is asserted by `test_rollback_is_byte_identical_to_a_run_that_never_enabled_it`. No data is written by
-any match flag, so nothing in the graph needs undoing. #9 only reads.
+any match flag, so nothing in the graph needs undoing. #9 only reads. #10 does write: outcomes recorded
+while it was on keep their `evaluation_id` and `spec_digest` properties. That is harmless, because no
+reader depends on them with the flag off. With #10 off, `outcomes` ignores the two keys and writes
+exactly as before, and `match` no longer returns `match_id`.
