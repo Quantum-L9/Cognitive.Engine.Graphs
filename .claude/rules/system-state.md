@@ -4,15 +4,19 @@
 Update this file when merging PRs.
 
 ## Open PRs
-Live state from `gh api repos/Quantum-L9/Cognitive.Engine.Graphs/pulls?state=open` on 2026-12-05 (main 925dff389).
+Live state from `gh api repos/Quantum-L9/Cognitive.Engine.Graphs/pulls?state=open` on 2026-12-05 (main 2b69f9a68).
 
 | PR | Title | Status |
 |----|-------|--------|
-| #695 | docs(campaign): VERIFY S4-R run (GO d1a08fb8) — entry checks, contamination, harness; arms pending CTO answers | OPEN — CEG-DOMAIN-NEUTRAL-DOGFOOD S4-R run, in progress |
+| #703 | test(campaign): l9-org-s5 overlay so S5 can record a bound outcome on the L9 domain (S5-OUT) | OPEN — **PARKED** |
 
-The dependabot PRs #589 and #590 listed here on 2026-12-01 were closed unmerged on 2026-12-02. The
-campaign PRs since then are merged, among them #666 (M2-L9, `2760b2fb`), #686, #690, #692 (evidence
-refs), #693 and #694 (explanation catalog), #696 (GR-4 close), #697 (gate-exclusion refactor) and #698 (match intelligence profile).
+#695 merged: CEG-DOMAIN-NEUTRAL-DOGFOOD S4-R closed as **"no demonstrated leverage"** on the L9
+dogfood. Merged since the 2026-12-05 reconcile (#699): #700 (OUTCOME-BIND), #701 (S4-R blind scores),
+#702 (profile: outcome binding), #704 (CONTRACT-EVALUATION), #705 (OUTCOME-UNATTACHED), #706
+(`subgraph`, GR-1/GR-2), #707 (CONTRACT-ENVELOPE), #708 (DIAG-BENCH) and #709 (activation plan).
+Earlier: #666 (M2-L9, `2760b2fb`), #686, #690, #692 (evidence refs), #693 and #694 (explanation
+catalog), #696 (GR-4 close), #697 (gate-exclusion refactor) and #698 (match intelligence profile).
+The dependabot PRs #589 and #590 were closed unmerged on 2026-12-02.
 
 The seL4 upgrade PRs #57, #58, #59, #60, #64 (Waves 1-5), #63 (Wave 6), #65 and #66 were all merged on 2026-03-23 to 2026-03-25 (GitHub `merged: true`).
 
@@ -25,7 +29,8 @@ The seL4 upgrade PRs #57, #58, #59, #60, #64 (Waves 1-5), #63 (Wave 6), #65 and 
 | PostgreSQL persistence | Engine default `POSTGRES_DSN` unset (no audit-flush pool) and PacketStore off (`PACKET_STORE_ENABLED=false`); both docker-compose files provision `postgres` and set `POSTGRES_DSN` | Set `POSTGRES_DSN` (pool created in `engine/boot.py`); for PacketStore also `PACKET_STORE_ENABLED=true` + `PACKET_STORE_DSN` |
 | LLM security | FeatureNotEnabled: the helpers in `engine/security/llm.py` are called only by `ValidatedLLMClient` (`engine/security/P2_9_llm_schemas.py`), which no engine or chassis code instantiates (tests only); without `OPENAI_API_KEY` its `_call()` raises `FeatureNotEnabled` | Wire `ValidatedLLMClient` into an engine or chassis entrypoint and set `OPENAI_API_KEY` (`LLM_PROVIDER` defaults to `openai`) |
 | `l9-harness` (Quantum-L9 constellation) | Not adopted — only `l9-ci-core` (`Analyze (central Core)`) and `l9-ci-sdk` (PacketEnvelope ledger) are wired; see `docs/CI_CONSTELLATION_BOUNDARY.md` | Explicit human decision; must layer above `audit.yml`, never replace it |
-| Match intelligence profile (CEG-DOMAIN-NEUTRAL-DOGFOOD) | Default off: `MATCH_EVALUATION_COORDINATES_ENABLED`, `MATCH_KNOWNNESS_COVERAGE_ENABLED`, `MATCH_KNOWNNESS_ABSTAIN_ENABLED`, `MATCH_EDGE_EVIDENCE_REFS_ENABLED`, `MATCH_DIMENSION_EVIDENCE_EDGES_ENABLED`, `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`, `MATCH_GATE_BLOCKING_NODES_ENABLED`, `MATCH_EXPLANATION_CATALOG_ENABLED` (`SYNC_TAXONOMY_UNLINKED_REPORT_ENABLED` ships on) | Operator, in the order, with the dependencies and the byte-identical rollback in `docs/runbooks/match-intelligence-profile.md` |
+| Match intelligence profile (CEG-DOMAIN-NEUTRAL-DOGFOOD) | Default off: `MATCH_EVALUATION_COORDINATES_ENABLED`, `MATCH_RESPONSE_CONTRACT_ENVELOPE_ENABLED` (#707), `MATCH_KNOWNNESS_COVERAGE_ENABLED`, `MATCH_KNOWNNESS_ABSTAIN_ENABLED`, `MATCH_EDGE_EVIDENCE_REFS_ENABLED`, `MATCH_DIMENSION_EVIDENCE_EDGES_ENABLED`, `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`, `MATCH_GATE_BLOCKING_NODES_ENABLED`, `MATCH_EXPLANATION_CATALOG_ENABLED`, `OUTCOME_EVALUATION_BINDING_ENABLED` (#700), `OUTCOME_UNATTACHED_SIGNAL_ENABLED` (#705) (`SYNC_TAXONOMY_UNLINKED_REPORT_ENABLED` ships on). Gate exclusion diagnostics and `blocking_nodes` are **on hold**: their cost is linear in tenant size (DIAG-BENCH #708: p95 7.88× at 50k) until the DIAG-BOUND fix lands | Operator, per the activation plan in `docs/runbooks/match-intelligence-profile.md` (#709): Set 1 ready now, Set 2 conditional, Hold |
+| `subgraph` read (GR-1, GR-2; #706) | Registered, not deployed: `SUBGRAPH_READ_ENABLED` default off; needs an explicit `subgraph:read` grant outside dev/local/test, and is unreachable through a deployed SDK | `L9_ALLOWED_ACTIONS` includes `subgraph` and Gate advertisement is approved, then the flag per the runbook's Hold table |
 | `l9-assurance` (Quantum-L9 constellation) | Not adopted — verdict/fan-in role currently played by `ci.yml` CI Gate + `ci-quality.yml` quality-gate | Explicit human decision; see `docs/CI_CONSTELLATION_BOUNDARY.md` |
 
 ## Pending Operator Actions
@@ -36,3 +41,4 @@ The seL4 upgrade PRs #57, #58, #59, #60, #64 (Waves 1-5), #63 (Wave 6), #65 and 
 | Enable remote score for a specific approved tenant | `REMOTE_SCORE_ENABLED` is off everywhere; needs a reviewed spec with `score:read`, a Gate consumer policy naming `score` and the tenant, Neo4j Enterprise | Gate-routed `score` | 2026-10-31, SCORING-GATE-01 |
 | Two-writer production go-live (M16) | Option A: deploy EIE #455 + L5-GUARD on a CEG already running l-unlive-contract-refusal (#639), then set CEG's four two-writer flags + `SYNC_WRITER_NODE_PROVENANCE`, then run the Odoo sync in shadow, then live. Option B (CEG flags first) costs the enrichments dropped before #455 and needs re-convergence. Residual until done: unmarked pre-#455 EIE rows on a flags-off CEG are still last-write-wins. Steps and exact refusal texts: `docs/campaigns/last-mile-11-30-26/deploy-checklist-two-writer.md` | Two-writer production go-live | 2026-12-01, M16 (#639) |
 | Activate relationship-evidence withdrawal contract v1: CEG #666 (`2760b2fb`, `RELATIONSHIP_WITHDRAWAL_ENABLED`, default off) paired with EIE #548 (`9e6562f3`) | M2-L9 CEG side merged; EIE ACCEPT-WITH-CHANGES recorded (EIE #558, EIE main `eae69ce6`). A withdrawal marks one edge `_withdrawn` (nothing deleted) and scoring skips it | Relationship withdrawal end to end. **Activation order: CEG's flag before EIE's**, so CEG accepts withdrawal rows before EIE sends any; with CEG's flag off they are unknown keys and refuse the batch | 2026-12-05, M2-L9 (#666); see `docs/FEATURE_GATES.md` "Relationship-evidence withdrawal" |
+| Lift the hold on gate exclusion diagnostics and `blocking_nodes` | Their diagnostic query aggregates every candidate before its `LIMIT`, so p95 grows linearly with tenant size (DIAG-BENCH #708: 2.11× / 3.74× / 7.88× at 1k / 10k / 50k) | Turning on `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` / `MATCH_GATE_BLOCKING_NODES_ENABLED` in production | 2026-12-05, DIAG-BENCH (#708); release when DIAG-BOUND lands and is re-measured (runbook Hold table) |
