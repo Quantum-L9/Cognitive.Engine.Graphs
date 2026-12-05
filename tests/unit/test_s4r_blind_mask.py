@@ -82,3 +82,28 @@ def test_relabel_masks_fields_and_s4_blinding_is_unchanged(tmp_path: Path) -> No
     s4 = _load(VERIFY / "S4/blind.py", "s4_blind_untouched")
     assert s4.SEED == "ceg-dn-dogfood-s4-v1-blind"
     assert not hasattr(s4, "mask")
+
+
+@pytest.mark.unit
+def test_scorer_reader_needs_only_the_blinded_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The scorer's reader works with runs.jsonl and sealed_map.jsonl gone (audit note, #689)."""
+    blind = _load(VERIFY / "S4R/blind.py", "s4r_blind_show")
+    head = json.dumps({"_l9_meta": {"status": "active"}})
+    runs = [json.dumps({"run": r, "answer": f"Q1\n- answer {n}"}) for n, r in enumerate(("i-1", "iii-1"))]
+    (tmp_path / "runs.jsonl").write_text("\n".join([head, *runs]) + "\n", encoding="utf-8")
+    original = blind.s4.HERE
+    blind.s4.HERE = tmp_path
+    try:
+        blind.s4.relabel()
+        (tmp_path / "runs.jsonl").unlink()
+        (tmp_path / "sealed_map.jsonl").unlink()
+        blind.show()
+        ids = capsys.readouterr().out.split()
+        assert ids == ["B01", "B02"]
+        blind.show("B01")
+        out = capsys.readouterr().out
+    finally:
+        blind.s4.HERE = original
+    assert out.startswith("Q1\n- answer ")
+    assert "i-1" not in out
+    assert "iii-1" not in out

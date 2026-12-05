@@ -85,7 +85,20 @@ def unblind() -> None:
         sys.stdout.write(json.dumps({**r, "blind_id": r["run"], "run": sealed[r["run"]]}, sort_keys=True) + "\n")
 
 
+def show(blind_id: str | None = None) -> None:
+    """The scorer's only reader: blind ids, or one blind answer, from blind.jsonl alone.
+
+    It never opens runs.jsonl or sealed_map.jsonl. The seed is public and the shuffle is
+    deterministic, so reading runs.jsonl would undo the blinding (audit note, #689).
+    """
+    answers = {r["blind_id"]: r["answer"] for r in s4.rows(s4.HERE / "blind.jsonl") if "blind_id" in r}
+    sys.stdout.write((answers[blind_id] if blind_id else "\n".join(sorted(answers))) + "\n")
+
+
 s4.relabel, s4.unblind = relabel, unblind
 
 if __name__ == "__main__":
-    {"relabel": s4.relabel, "unblind": s4.unblind}[sys.argv[1]]()
+    if sys.argv[1] == "show":
+        show(sys.argv[2] if len(sys.argv) > 2 else None)
+    else:
+        {"relabel": s4.relabel, "unblind": s4.unblind}[sys.argv[1]]()
