@@ -863,6 +863,104 @@ def _feature_evidence_sources(domain_spec: DomainSpec) -> dict[str, tuple[str, b
     return sources
 
 
+def _dimension_evidence_query(
+    domain_spec: DomainSpec,
+    candidate_label: str,
+    id_property: str,
+    dimension_names: list[str],
+) -> tuple[str, dict[str, Any]] | None:
+    """GR-EVREF B: one Cypher reading, per returned candidate, each declaring dimension's edge evidence.
+
+    For every active dimension that declares ``evidence_edges``, the ``evidence_ref`` of each edge on
+    a walk from the candidate of at most ``max_hops`` hops whose every hop is a declared edge type in
+    its declared direction (``out`` leaves the node reached so far, ``in`` arrives at it). The refs
+    are deduplicated, ordered, kept only when they match ``$ev_pattern`` (bound by the caller to
+    ``ENTITY_REF_PATTERN``), never rewritten, and capped at ``$ev_cap``; ``dropped`` counts the
+    values that do not match. Edge types, the label and the id property pass ``sanitize_label``;
+    the hop bound is a validated integer; every value is a parameter. None when no active dimension
+    declares evidence edges. The caller binds ``$ev_ids``, ``$ev_pattern`` and ``$ev_cap``.
+    """
+    dims = {d.name: d for d in domain_spec.scoring.dimensions}
+    entries: list[str] = []
+    params: dict[str, Any] = {"ev_out": "out"}
+    for name in dimension_names:
+        dim = dims.get(name)
+        declared = getattr(dim, "evidence_edges", None)
+        if declared is None:
+            continue
+        index = len(entries)
+        edge_types = list(dict.fromkeys(edge.type for edge in declared.edges))
+        params[f"ev_pairs_{index}"] = [[edge.type, edge.direction] for edge in declared.edges]
+        hop = "relationships(p)[i]"
+        directed = (
+            f"any(pair IN $ev_pairs_{index} WHERE type({hop}) = pair[0] AND "
+            f"((pair[1] = $ev_out AND startNode({hop}) = nodes(p)[i]) "
+            f"OR (pair[1] <> $ev_out AND endNode({hop}) = nodes(p)[i])))"
+        )
+        valid = "coalesce(ref =~ $ev_pattern, false)"
+        entries.append(
+            f"{sanitize_label(name)}: head([raw IN [COLLECT {{ "
+            f"MATCH p = (candidate)-[:{'|'.join(sanitize_label(edge_type) for edge_type in edge_types)}"
+            f"*1..{int(declared.max_hops)}]-() "
+            f"WHERE all(i IN range(0, size(relationships(p)) - 1) WHERE {directed}) "
+            "UNWIND relationships(p) AS rel WITH DISTINCT rel.evidence_ref AS ref "
+            "WHERE ref IS NOT NULL RETURN ref ORDER BY ref }] | "
+            f"{{refs: [ref IN raw WHERE {valid}][..$ev_cap], dropped: size([ref IN raw WHERE NOT {valid}])}}])"
+        )
+    if not entries:
+        return None
+    cypher = (
+        "UNWIND $ev_ids AS cid\n"
+        f"MATCH (candidate:{sanitize_label(candidate_label)} {{{sanitize_label(id_property)}: cid}})\n"
+        "RETURN cid AS candidate_id, {" + ", ".join(entries) + "} AS evidence"
+    )
+    return cypher, params
+
+
+async def _dimension_evidence(
+    graph_driver: GraphDriver,
+    domain_spec: DomainSpec,
+    candidate_label: str,
+    dimension_names: list[str],
+    rows: list[Any],
+    *,
+    tenant: str,
+) -> dict[str, dict[str, Any]]:
+    """GR-EVREF B: ``{candidate id: {dimension: {refs, dropped}}}`` for the returned rows (one query)."""
+    from engine.config.settings import settings as _ev_settings
+    from engine.models.payloads import ENTITY_REF_PATTERN
+
+    id_property = _candidate_id_property(domain_spec, candidate_label)
+    built = _dimension_evidence_query(domain_spec, candidate_label, id_property, dimension_names)
+    # The stored id values (an integer id stays an integer, so the MATCH finds it), first seen first.
+    seen: dict[str, Any] = {}
+    for row in rows:
+        node = row.get("candidate") if isinstance(row, dict) else None
+        value = node.get(id_property) if isinstance(node, dict) else None
+        if value is not None and str(value) not in seen:
+            seen[str(value)] = value
+    ids = list(seen.values())
+    if built is None or not ids:
+        return {}
+    cypher, params = built
+    params.update(
+        ev_ids=ids,
+        ev_pattern=ENTITY_REF_PATTERN,
+        ev_cap=int(_ev_settings.match_dimension_evidence_edges_limit),
+    )
+    try:
+        records = await graph_driver.execute_query(cypher=cypher, parameters=params, database=domain_spec.domain.id)
+    except Exception as exc:
+        raise ExecutionError(
+            "Match dimension evidence query failed", action="match", tenant=tenant, detail=str(exc)
+        ) from exc
+    return {
+        str(record["candidate_id"]): dict(record["evidence"] or {})
+        for record in records
+        if isinstance(record.get("evidence"), dict)
+    }
+
+
 def _valid_evidence_refs(value: Any) -> list[str]:
     """The namespaced references in ``value`` (one ref or a list); anything else is not evidence."""
     from engine.models.payloads import ENTITY_REF_PATTERN
@@ -1223,6 +1321,7 @@ def _attach_match_consumer_fields(
     query: dict[str, Any],
     candidate_label: str,
     effective_weights: dict[str, float] | None = None,
+    dimension_evidence: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """Lift the fields a match consumer reads onto each returned row.
 
@@ -1308,9 +1407,16 @@ def _attach_match_consumer_fields(
             source = evidence_sources.get(str(name))
             if source is not None:
                 refs = _valid_evidence_refs(node.get(source[0]))
-                if not refs and source[1]:
-                    present.discard(str(name))  # a required feature without a valid reference
-            contributions.append({"feature_id": str(name), "contribution": number, "evidence_refs": refs})
+            edge_evidence = (dimension_evidence or {}).get(_candidate_id(node, id_property, ""), {}).get(str(name))
+            if isinstance(edge_evidence, dict):
+                # GR-EVREF B: the Cypher selected, validated and capped these; they join the property refs.
+                refs = list(dict.fromkeys([*refs, *(edge_evidence.get("refs") or [])]))
+            if source is not None and not refs and source[1]:
+                present.discard(str(name))  # a required feature without a valid reference
+            contribution: dict[str, Any] = {"feature_id": str(name), "contribution": number, "evidence_refs": refs}
+            if isinstance(edge_evidence, dict):
+                contribution["evidence_refs_dropped"] = int(edge_evidence.get("dropped") or 0)
+            contributions.append(contribution)
         if weighted:
             _reconcile_weighted_contributions(contributions, score, weighted_total)
         row["feature_contributions"] = contributions
@@ -1931,6 +2037,16 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     from engine.config.settings import settings as _w2_settings
 
     candidates_out = list(results)
+    dimension_evidence: dict[str, dict[str, Any]] = {}
+    if candidates_out and _w2_settings.match_dimension_evidence_edges_enabled:
+        dimension_evidence = await _dimension_evidence(
+            graph_driver,
+            domain_spec,
+            candidate_labels[0],
+            list(scoring_assembler.last_active_dimension_names),
+            candidates_out,
+            tenant=tenant,
+        )
     scoring_meta: dict[str, Any] = {
         "weights_used": applied_weights if served_revision is not None else weights,
         "normalization_applied": False,
@@ -2038,6 +2154,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             query=resolved_query,
             candidate_label=candidate_labels[0],
             effective_weights=scoring_assembler.last_effective_weights,
+            dimension_evidence=dimension_evidence,
         )
     if (
         candidates_out

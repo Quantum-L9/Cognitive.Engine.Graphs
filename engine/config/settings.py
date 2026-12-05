@@ -590,6 +590,16 @@ class Settings(BaseSettings):
     # missing reference is never emitted, and a required feature without one is
     # listed in missing_evidence. Off, or no property declared: evidence_refs stay [].
     match_consumer_evidence_refs_enabled: bool = False
+    # GR-EVREF B (F-S4-5, S4-R R3): feature_contributions[].evidence_refs also carry the
+    # evidence_ref of the edges a dimension declares in `evidence_edges` (typed, directed hops from
+    # the candidate within max_hops), read by one bounded Cypher query over the returned rows,
+    # deduplicated, ordered and capped; `evidence_refs_dropped` counts stored values that are not
+    # a namespaced ref (never rewritten). Needs the match consumer contract (it fills the
+    # contributions). Off, or no dimension declares evidence_edges: contributions are unchanged
+    # (FEATURE_GATES "Dimension evidence edges").
+    match_dimension_evidence_edges_enabled: bool = False
+    # Most edge evidence refs one feature contribution reports (bounded).
+    match_dimension_evidence_edges_limit: int = Field(default=10, ge=1, le=100)
     # AG-04R GAP-3: candidates excluded by gates are appended to `candidates` after
     # every ranked row, as ineligible rows (eligible false, rank and score null)
     # carrying their failed gates as FailedGate entries. Ranked rows, their order,

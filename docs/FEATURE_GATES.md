@@ -118,6 +118,7 @@ independently of the code default.
 | Match Consumer Knownness Missing Evidence (AG-04R GAP-1) | `MATCH_CONSUMER_KNOWNNESS_MISSING_EVIDENCE_ENABLED` (`match_consumer_knownness_missing_evidence_enabled`) | `False` | unset | inactive; on, a dimension whose `dimension_known` is `False` gets no `feature_contributions` entry and is listed in `missing_evidence`. Off: contributions and missing evidence come from `absent_sources` alone |
 | Match Consumer Weighted Contribution (AG-04R GAP-5) | `MATCH_CONSUMER_WEIGHTED_CONTRIBUTION_ENABLED` (`match_consumer_weighted_contribution_enabled`) | `False` | unset | inactive; on, `feature_contributions[].contribution` is effective weight × dimension value (the amount that enters `score`); `dimension_scores` keeps the raw value. Off: the raw dimension value |
 | Match Consumer Evidence Refs (AG-04R GAP-2) | `MATCH_CONSUMER_EVIDENCE_REFS_ENABLED` (`match_consumer_evidence_refs_enabled`) | `False` | unset | inactive; on, `feature_contributions[].evidence_refs` carry the candidate's reference from the property the feature catalog entry names (`evidence_ref_property`), validated against `ENTITY_REF_PATTERN`; a missing or invalid reference is never emitted, and a feature with `evidence_required` and no valid reference is listed in `missing_evidence`. Off, or no property declared: `evidence_refs` stay `[]` |
+| Match Dimension Evidence Edges (GR-EVREF B, F-S4-5, S4-R R3) | `MATCH_DIMENSION_EVIDENCE_EDGES_ENABLED` (`match_dimension_evidence_edges_enabled`) | `False` | unset | inactive; on, with the match consumer contract, a feature contribution of a dimension that declares `evidence_edges` also carries the `evidence_ref` of the declared edges walked from the candidate (each hop a declared type in its declared direction, at most `max_hops`), deduplicated, ordered and validated against `ENTITY_REF_PATTERN`, plus `evidence_refs_dropped` (non-namespaced values, dropped and never rewritten), read by one bounded Cypher query over the returned rows. Bounded by `MATCH_DIMENSION_EVIDENCE_EDGES_LIMIT` (`match_dimension_evidence_edges_limit`, default `10`, 1–100). Off, or no dimension declares `evidence_edges`: contributions are unchanged — see "Dimension evidence edges" |
 | Match Gate Exclusion Diagnostics (AG-04R GAP-3) | `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` (`match_gate_exclusion_diagnostics_enabled`) | `False` | unset | inactive; on, one bounded diagnostic query reports candidates every traversal row of which fails a gate, appended to `candidates` after every ranked row with `eligible: false`, `rank: null`, `score: null`, `failed_gates` (`gate_id`, `reason`, `evidence_refs`) and only the candidate's identity (id, `entity_ref`), never its other properties; a candidate already ranked is never re-reported. Ranked rows, their order, rank, score, `top_n` and `total_candidates` are unchanged. Bounded by `MATCH_GATE_EXCLUSION_DIAGNOSTICS_LIMIT` (`match_gate_exclusion_diagnostics_limit`, default `20`, 1–1000; ordered by candidate id). Off: no diagnostic query runs |
 | Match Gate Blocking Nodes (GR-GATEDIAG, F-S4-4) | `MATCH_GATE_BLOCKING_NODES_ENABLED` (`match_gate_blocking_nodes_enabled`) | `False` | unset | inactive; on, together with `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`, each failed **exclusion** gate on a diagnostic row also carries `blocking_nodes` (`node_id`, `label`, `edge_type` of each node the gate's own predicate found, ordered by `node_id`) and `blocking_nodes_truncated`, computed in the diagnostic Cypher. Bounded by `MATCH_GATE_BLOCKING_NODES_LIMIT` (`match_gate_blocking_nodes_limit`, default `10`, 1–100). A traversal-gate failure is a missing path, so it names no node. Off: failed-gate entries carry neither key — see "Gate blocking nodes" |
 | Sync Row Type Validation | `SYNC_ROW_TYPE_VALIDATION_ENABLED` (`sync_row_type_validation_enabled`) | `True` | unset | active; every node-sync row is validated against the spec's declared types before compliance logging or Cypher; any defect refuses the batch (`SyncRowRejectedError`, nothing written) listing every `row <i> <field>: expected <declared>, got <actual>` — see §31 |
@@ -189,6 +190,52 @@ independently of the code default.
 | Health Priority Staleness | `HEALTH_PRIORITY_STALENESS_ENABLED` (`health_priority_staleness_enabled`) | — | — | **retired 2026-11-15** with the enrichment priority it tuned (the trigger moved to EIE) — see §15 |
 | Legacy Chassis Auth | `LEGACY_CHASSIS_AUTH_ENABLED` (`legacy_chassis_auth_enabled`) | `True` | unset | active (hardening, dev/test-only legacy chassis); with `L9_API_KEY` set, `chassis_app.create_app` registers `BearerAuthMiddleware` (`/v1/health` public) and POST `/v1/execute` returns 403 for a tenant outside the token's `allowed_tenants` while `TENANT_AUTH_ENABLED`; the factory also refuses to build outside dev/local/test while `REQUIRE_SDK_CHASSIS_IN_PROD` (RU-082 / CEG-COR-039); off restores the unauthenticated factory — see §11 |
 | Legacy Chassis Status Mapping | `LEGACY_CHASSIS_STATUS_MAPPING_ENABLED` (`legacy_chassis_status_mapping_enabled`) | `True` | unset | active (correctness, dev/test-only legacy chassis); `chassis.actions.execute_action` attaches an HTTP status hint that POST `/v1/execute` honours: circuit open → 503 + `Retry-After`, `ChassisError` (e.g. `FeatureNotEnabled`) → its `status_code`, engine `ValidationError` → 422, other `EngineError` → 500 with its message, anything else → 500 `Internal server error` (the exception text stays in logs and the persisted response packet) (RU-083 / CEG-COR-087 / CEG-COR-088); off restores 200 for circuit open and the keyword mapping with the raw exception text — see §11 |
+
+### Dimension evidence edges (GR-EVREF B, `MATCH_DIMENSION_EVIDENCE_EDGES_ENABLED`, default off)
+
+`match_dimension_evidence_edges_enabled` is `False` by default. A feature contribution could cite
+only a candidate property (`feature_catalog[].evidence_ref_property`, AG-04R GAP-2), so a
+dimension computed over the graph (for example a reach expression over `RESOLVES`, `BLOCKS`,
+`DEPENDS_ON`) cited nothing, although relationship sync stores an `evidence_ref` on every edge it
+writes (finding F-S4-5; S4-R pre-registration R3).
+
+A scoring dimension may declare, optionally:
+
+```yaml
+evidence_edges:
+  edges:                       # the edge types the dimension rests on, each with a direction
+    - {type: RESOLVES, direction: out}
+    - {type: BLOCKS, direction: out}
+    - {type: DEPENDS_ON, direction: in}
+  max_hops: 5                  # 1..10, and at most max_hop_hard_cap
+```
+
+Each type must be a declared ontology edge. `direction` is relative to the walk: `out` leaves the
+node reached so far, `in` arrives at it, so an edge reached against its declared direction (for
+example another candidate's `RESOLVES` into the same finding) is never cited.
+
+With the flag on and the match consumer contract on, a contribution of such a dimension carries:
+- `evidence_refs`: its property refs (if any) followed by the `evidence_ref` of every edge on a walk
+  from the candidate of at most `max_hops` hops, each hop a declared type in its declared
+  direction, deduplicated, ordered and capped at `match_dimension_evidence_edges_limit`
+  (default `10`, 1–100). An edge ref counts as evidence for a required feature.
+- `evidence_refs_dropped`: how many stored values of those edges are not a namespaced ref
+  (`ENTITY_REF_PATTERN`). They are dropped, never rewritten. A capped valid ref is not counted.
+
+The declaration names the edges the dimension may rest on; it does not restate the dimension's
+expression, so a filter inside it (such as `finding_state = 'open'`) is not re-applied: the refs
+are evidence of the paths the dimension can walk, not of its count. The refs are read by one
+bounded Cypher query over the returned rows, after the match query; edge types and identifiers
+pass `sanitize_label`, every value (ids, the declared type/direction pairs, the pattern, the cap)
+is a parameter, and no Python filter runs. A dimension computed from candidate properties alone
+declares no `evidence_edges`; `evidence_ref_property` stays its evidence.
+
+With the flag off, or when no active dimension declares `evidence_edges`, contributions are
+byte-identical to before: the frozen `l9-org` pack declares none. The keys are optional in
+`engine/config/schema.py::ScoringDimensionSpec`, `contracts/payloads/match-response.schema.yaml` and
+`engine/models/payloads.py::FeatureContribution`. Witnesses:
+`tests/integration/test_dimension_evidence_edges.py` (a synthetic copy of the l9-org pack shape;
+S2 snapshot byte-identity) and `tests/unit/test_dimension_evidence_edges.py`.
 
 ### Gate blocking nodes (GR-GATEDIAG, `MATCH_GATE_BLOCKING_NODES_ENABLED`, default off)
 

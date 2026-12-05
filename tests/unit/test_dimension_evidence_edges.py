@@ -140,7 +140,7 @@ def test_the_query_walks_only_the_declared_typed_directed_edges() -> None:
     assert "$ev_pairs_0" in cypher
     assert params["ev_pairs_0"] == [["RESOLVES", "out"], ["BLOCKS", "out"], ["DEPENDS_ON", "in"], ["DELIVERS", "out"]]
     # Deduplicated, ordered, validated against a bound pattern, capped by a bound limit.
-    assert "WITH DISTINCT ref" in cypher
+    assert "WITH DISTINCT rel.evidence_ref AS ref" in cypher
     assert "ORDER BY ref" in cypher
     assert "=~ $ev_pattern" in cypher
     assert "[..$ev_cap]" in cypher

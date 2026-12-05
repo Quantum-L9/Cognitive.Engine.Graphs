@@ -779,6 +779,31 @@ def dimension_metadata(dim: Any) -> Any:
     return raw
 
 
+class EvidenceEdgeSpec(BaseModel):
+    """GR-EVREF B: one edge type a dimension's evidence walk may take, in one direction."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    type: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    # Relative to the walk: ``out`` leaves the node reached so far, ``in`` arrives at it.
+    direction: Literal["out", "in"]
+
+
+class DimensionEvidenceEdgesSpec(BaseModel):
+    """GR-EVREF B: the edges whose ``evidence_ref`` a scoring dimension cites as its evidence.
+
+    Read only when ``match_dimension_evidence_edges_enabled`` is on. A walk starts at the
+    candidate, takes at most ``max_hops`` hops, and every hop is one of ``edges`` in its declared
+    direction. It names the edges the dimension may rest on; it does not restate the dimension's
+    expression (filters such as a node state are not re-applied).
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    edges: list[EvidenceEdgeSpec] = Field(min_length=1)
+    max_hops: int = Field(ge=1, le=10)
+
+
 class ScoringDimensionSpec(BaseModel):
     """Scoring dimension definition."""
 
@@ -814,6 +839,8 @@ class ScoringDimensionSpec(BaseModel):
     soft_match: bool = False  # S2-17: graduated community scoring (communitymatch only)
     # Computation-specific declarations (preference_attention, community_bridge).
     metadata: ScoringDimensionMetadata | None = None
+    # GR-EVREF B: edges whose evidence_ref this dimension cites (match_dimension_evidence_edges_enabled).
+    evidence_edges: DimensionEvidenceEdgesSpec | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -1829,6 +1856,26 @@ def _no_producer(spec: DomainSpec, dim: ScoringDimensionSpec) -> str | None:
     return None
 
 
+def _validate_evidence_edges(spec: DomainSpec) -> None:
+    """GR-EVREF B: a dimension's evidence walk names declared edge types within the hop cap."""
+    from engine.config.settings import settings
+
+    edge_types = {e.type for e in spec.ontology.edges}
+    for dim in spec.scoring.dimensions:
+        if dim.evidence_edges is None:
+            continue
+        undeclared = sorted({e.type for e in dim.evidence_edges.edges} - edge_types)
+        if undeclared:
+            msg = f"Scoring dimension '{dim.name}': evidence_edges names undeclared edge type(s) {undeclared}"
+            raise ValueError(msg)
+        if dim.evidence_edges.max_hops > settings.max_hop_hard_cap:
+            msg = (
+                f"Scoring dimension '{dim.name}': evidence_edges max_hops {dim.evidence_edges.max_hops} "
+                f"exceeds max_hop_hard_cap {settings.max_hop_hard_cap}"
+            )
+            raise ValueError(msg)
+
+
 class DomainSpec(BaseModel):
     """Complete domain pack specification."""
 
@@ -2042,6 +2089,7 @@ class DomainSpec(BaseModel):
         if not _scoring_strict():
             return self
         declared = {dim.name for dim in self.scoring.dimensions}
+        _validate_evidence_edges(self)
         unknown = sorted({c.dimension for c in self.decision_arbitration.constraints if c.dimension not in declared})
         if unknown:
             msg = f"decision_arbitration constraint(s) name undeclared scoring dimension(s): {unknown}"
