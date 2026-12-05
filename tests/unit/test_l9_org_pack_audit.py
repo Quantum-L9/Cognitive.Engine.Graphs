@@ -741,6 +741,49 @@ def test_s4r_b4_every_s2r_only_response_token_is_masked(token: str) -> None:
     assert token not in masked, f"B4: the S2R-only response token {token!r} survives masking: {masked!r}"
 
 
+# ── VERIFY S4-R RESULT (PR #695): reproducible, and every deviation disclosed ───────────────────
+#
+# R1 (confirmation, expected to pass). S4R/result.py reproduces S4R/result.jsonl from the merged
+#    scores, the ledger and the revealed map, and the verdict is "no demonstrated leverage".
+# R2. S4R-PREREG §3 (Scoring): the relabel seed "is committed with the sealed map before any scoring,
+#    as in S4". S4 committed the map itself inside S4/blind.jsonl. S4-R committed only the map's
+#    sha256 (CTO answer on #689, recorded in protocol.jsonl) and revealed the map after scoring.
+#    That is a deviation from the pre-registered text, and S4R-RESULT §8 must list it.
+
+S4R_DIR = CAMPAIGN / "lanes/VERIFY/S4R"
+S4R_RESULT = CAMPAIGN / "lanes/VERIFY/S4R-RESULT.md"
+
+
+@pytest.mark.unit
+def test_r1_result_py_reproduces_result_jsonl() -> None:
+    import contextlib
+    import importlib.util
+    import io
+
+    spec = importlib.util.spec_from_file_location("s4r_result", S4R_DIR / "result.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        module.main()
+    out = buffer.getvalue()
+    committed = (S4R_DIR / "result.jsonl").read_text(encoding="utf-8").split("\n", 1)[1]
+    assert out == committed, "R1: S4R/result.py output differs from the committed S4R/result.jsonl"
+    assert out.splitlines()[-1] == '{"kind": "verdict", "claim_rule": "no demonstrated leverage"}'
+
+
+@pytest.mark.unit
+def test_r2_result_discloses_the_digest_only_seal() -> None:
+    text = S4R_RESULT.read_text(encoding="utf-8")
+    deviations = text.split("## 8. Deviations from the pre-registration", 1)[1]
+    assert re.search(r"digest|sha256", deviations, re.IGNORECASE), (
+        "R2: S4R-PREREG §3 commits the seed 'with the sealed map before any scoring, as in S4'; S4-R committed "
+        "only the map's digest before scoring (CTO answer on #689). S4R-RESULT §8 does not list that deviation."
+    )
+
+
 # ── SCE-W5 (PR #682): workflow-spec.yaml against the admitted l9.workflow-spec/v1 schema ────────
 #
 # The auditor re-ran Stage 1 (passes.validate.validate_seed) at SCE main e0f9e67 and 6bc49d8. It
