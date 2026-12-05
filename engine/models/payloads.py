@@ -327,6 +327,15 @@ class FeatureContribution(BaseModel):
         return data
 
 
+class RecommendedAction(BaseModel):
+    """GR-3: one explanation-catalog action whose trigger matched the row."""
+
+    model_config = ConfigDict(extra="forbid")
+    action_id: str
+    when: Literal["missing_evidence", "failed_gate", "ineligible"]
+    message: str
+
+
 class MatchCandidate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     entity_ref: str = Field(pattern=ENTITY_REF_PATTERN)
@@ -342,6 +351,8 @@ class MatchCandidate(BaseModel):
     # reason a row is reported but not ranked.
     known_weight_fraction: float | None = Field(default=None, ge=0.0, le=1.0)
     abstained: Literal["insufficient_evidence"] | None = None
+    # GR-3, only with match_explanation_catalog_enabled and a pack-declared explanation catalog.
+    recommended_actions: list[RecommendedAction] | None = None
     # SCR-13 / CEG-11 / CEG-16: W2-03 flags in check order when the confidence
     # stage ran ([] = ran, nothing found); None (absent on the wire) when it did not.
     confidence_flag: list[str] | None = None
@@ -377,7 +388,7 @@ class MatchCandidate(BaseModel):
     def _omit_unrun_confidence(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         """CEG-16: a stage that did not run serializes no ``confidence_flag`` (never [])."""
         data: dict[str, Any] = handler(self)
-        for key in ("known_weight_fraction", "abstained"):  # GR-KNOWN: absent unless its flag is on
+        for key in ("known_weight_fraction", "abstained", "recommended_actions"):  # absent unless flagged on
             if getattr(self, key) is None:
                 data.pop(key, None)
         if self.confidence_flag is None:

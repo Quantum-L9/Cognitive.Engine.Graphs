@@ -171,6 +171,28 @@ properties:
           type: string
           enum:
           - insufficient_evidence
+        recommended_actions:
+          description: GR-3 (match_explanation_catalog_enabled) - the pack explanation catalog's
+            actions whose trigger matches this row, in catalog order.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - action_id
+            - when
+            - message
+            properties:
+              action_id:
+                type: string
+              when:
+                type: string
+                enum:
+                - missing_evidence
+                - failed_gate
+                - ineligible
+              message:
+                type: string
   total_candidates:
     type: integer
     minimum: 0

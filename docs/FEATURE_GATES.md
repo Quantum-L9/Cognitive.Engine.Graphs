@@ -123,6 +123,7 @@ independently of the code default.
 | Match Gate Exclusion Diagnostics (AG-04R GAP-3) | `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` (`match_gate_exclusion_diagnostics_enabled`) | `False` | unset | inactive; on, one bounded diagnostic query reports candidates every traversal row of which fails a gate, appended to `candidates` after every ranked row with `eligible: false`, `rank: null`, `score: null`, `failed_gates` (`gate_id`, `reason`, `evidence_refs`) and only the candidate's identity (id, `entity_ref`), never its other properties; a candidate already ranked is never re-reported. Ranked rows, their order, rank, score, `top_n` and `total_candidates` are unchanged. Bounded by `MATCH_GATE_EXCLUSION_DIAGNOSTICS_LIMIT` (`match_gate_exclusion_diagnostics_limit`, default `20`, 1–1000; ordered by candidate id). Off: no diagnostic query runs |
 | Match Gate Blocking Nodes (GR-GATEDIAG, F-S4-4) | `MATCH_GATE_BLOCKING_NODES_ENABLED` (`match_gate_blocking_nodes_enabled`) | `False` | unset | inactive; on, together with `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`, each failed **exclusion** gate on a diagnostic row also carries `blocking_nodes` (`node_id`, `label`, `edge_type` of each node the gate's own predicate found, ordered by `node_id`) and `blocking_nodes_truncated`, computed in the diagnostic Cypher. Bounded by `MATCH_GATE_BLOCKING_NODES_LIMIT` (`match_gate_blocking_nodes_limit`, default `10`, 1–100). A traversal-gate failure is a missing path, so it names no node. Off: failed-gate entries carry neither key — see "Gate blocking nodes" |
 | Match Edge Evidence Refs (GR-EVREF, F-S4-5) | `MATCH_EDGE_EVIDENCE_REFS_ENABLED` (`match_edge_evidence_refs_enabled`) | `False` | unset | inactive; on, each returned match row carries `evidence_refs` (the `evidence_ref` of the traversal-step and traversal-gate edges that admitted the candidate, deduplicated, ordered by value) and `evidence_refs_dropped` (stored values that are not a namespaced ref, dropped and never rewritten), computed in the match Cypher after the ranking `LIMIT`. Bounded by `MATCH_EDGE_EVIDENCE_REFS_LIMIT` (`match_edge_evidence_refs_limit`, default `10`, 1–100). Scored-dimension refs are out of scope. Off: rows carry neither key and the query is unchanged — see "Edge evidence refs" |
+| Match Explanation Catalog (GR-3) | `MATCH_EXPLANATION_CATALOG_ENABLED` (`match_explanation_catalog_enabled`) | `False` | unset | inactive; on, and only for a pack that declares `explanations`, every match row (ranked, abstained, gate-excluded) carries `recommended_actions`: the catalog actions whose trigger matches the row, in catalog order, once each, and its `feature_contributions` follow the catalog's `contribution_ordering`. Off, or no catalog: unchanged — see "Explanation catalog" |
 | Sync Row Type Validation | `SYNC_ROW_TYPE_VALIDATION_ENABLED` (`sync_row_type_validation_enabled`) | `True` | unset | active; every node-sync row is validated against the spec's declared types before compliance logging or Cypher; any defect refuses the batch (`SyncRowRejectedError`, nothing written) listing every `row <i> <field>: expected <declared>, got <actual>` — see §31 |
 | Sync Undeclared Property Refusal | `SYNC_UNDECLARED_PROPERTY_REFUSAL_ENABLED` (`sync_undeclared_property_refusal_enabled`) | `False` | unset | staged; off, undeclared row keys are dropped by the projection and counted in `undeclared_properties`; on, they are row defects that refuse the batch — see §31 |
 | Match Dimension Projection | `MATCH_DIMENSION_PROJECTION` (`match_dimension_projection`) | `True` | unset | active (correctness, RU-001); match RETURNs the active dimension scores as `dimension_scores` so Pareto, arbitration and confidence checks see real values; off restores `RETURN candidate, score` |
@@ -218,6 +219,22 @@ in `contracts/payloads/match-response.schema.yaml` and `engine/models/payloads.p
 Witnesses: `tests/integration/test_knownness_abstention.py` (S2 l9-org snapshot: C0 0.75, C1–C3 0.5;
 with a 0.4 bound C1–C3 abstain and C0 is the only ranked row) and
 `tests/unit/test_knownness_abstention.py`.
+
+### Explanation catalog (GR-3, `MATCH_EXPLANATION_CATALOG_ENABLED`, default off)
+
+A pack may declare an explanation catalog (`explanations` in its spec: `contribution_ordering` and
+`recommended_actions`, each `{action_id, when, message}`). With the flag on, the match handler renders
+it onto every row of a pack that declares one:
+
+- `recommended_actions` lists the catalog actions whose trigger matches the row, in catalog order and
+  once per `action_id`: `missing_evidence` fires when the row's `missing_evidence` is non-empty,
+  `failed_gate` when its `failed_gates` is non-empty, `ineligible` when `eligible` is `false`. A row
+  with no matching trigger gets `[]`. `low_score` never fires: no score threshold is defined.
+- `feature_contributions` is ordered by `contribution_ordering` (`deterministic_feature_id`, or
+  `score_desc` with `feature_id` as the tie-break).
+
+The `explanation` string, scores, ranks and order are unchanged. A pack without `explanations`, or
+the flag off, returns byte-identical output (tests/integration/test_explanation_catalog_wiring.py).
 
 ### Gate blocking nodes (GR-GATEDIAG, `MATCH_GATE_BLOCKING_NODES_ENABLED`, default off)
 

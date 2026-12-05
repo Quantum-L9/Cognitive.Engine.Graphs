@@ -1347,6 +1347,40 @@ def _apply_knownness(candidates: list[Any], *, coverage: bool, abstain: bool) ->
             next_rank += 1
 
 
+def _apply_explanation_catalog(candidates: list[Any], domain_spec: DomainSpec) -> None:
+    """GR-3: render the pack's explanation catalog onto every row (ranked, abstained, gate-excluded).
+
+    Only a pack that declares ``explanations`` is touched. Each row gets ``recommended_actions``: the
+    catalog's actions, in catalog order and once each, whose trigger matches the row - ``missing_evidence``
+    (non-empty ``missing_evidence``), ``failed_gate`` (non-empty ``failed_gates``), ``ineligible``
+    (``eligible`` false). ``low_score`` has no threshold anywhere, so it never fires. Its
+    ``feature_contributions`` are ordered by the catalog's ``contribution_ordering``.
+    """
+    from engine.config.explanations import order_feature_contributions
+
+    if "explanations" not in domain_spec.model_fields_set:
+        return
+    catalog = domain_spec.explanations
+    for row in candidates:
+        if not isinstance(row, dict):
+            continue
+        fired = {
+            "missing_evidence": bool(row.get("missing_evidence")),
+            "failed_gate": bool(row.get("failed_gates")),
+            "ineligible": row.get("eligible") is False,
+        }
+        seen: set[str] = set()
+        actions: list[dict[str, str]] = []
+        for action in catalog.recommended_actions:
+            if fired.get(action.when) and action.action_id not in seen:
+                seen.add(action.action_id)
+                actions.append({"action_id": action.action_id, "when": action.when, "message": action.message})
+        row["recommended_actions"] = actions
+        contributions = row.get("feature_contributions")
+        if isinstance(contributions, list):
+            row["feature_contributions"] = order_feature_contributions(contributions, catalog)
+
+
 def _attach_null_passed_gates(candidates: list[Any], props_by_gate: dict[str, tuple[str, ...]]) -> None:
     """M2-L5A (``match_null_pass_gate_marker_enabled``): name, on each ranked row, the PASS gates it passed on a null.
 
@@ -2456,6 +2490,9 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             *candidates_out,
             *(row for row in excluded_rows if row["candidate"].get(id_property) not in ranked_ids),
         ]
+
+    if _w2_settings.match_explanation_catalog_enabled:
+        _apply_explanation_catalog(candidates_out, domain_spec)
 
     response = {
         "status": "success",  # RU-014 / CEG-COR-075 (RETURN_VALUES.md)
