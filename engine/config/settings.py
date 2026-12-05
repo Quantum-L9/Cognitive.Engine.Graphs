@@ -606,6 +606,18 @@ class Settings(BaseSettings):
     match_gate_blocking_nodes_enabled: bool = False
     # Most blocking nodes one failed gate reports (bounded).
     match_gate_blocking_nodes_limit: int = Field(default=10, ge=1, le=100)
+    # GR-KNOWN (F-S4-2): each match row reports `known_weight_fraction`, the share of the effective
+    # score weight whose dimensions are known for that row (sum of |weight| over known dimensions /
+    # sum over all weighted dimensions, in [0, 1]), computed in the match Cypher from the projected
+    # `dimension_known`. Off: no such key (FEATURE_GATES "Knownness coverage and abstention").
+    match_knownness_coverage_enabled: bool = False
+    # GR-KNOWN: a row whose unknown weight (1 - known_weight_fraction) exceeds
+    # `match_knownness_max_unknown_weight` is not ranked: unknown dimensions contribute nothing, so its
+    # order against known rows would rank unknown utility as lower utility. It is ordered after every
+    # ranked row in the Cypher, keeps its partial score, and is reported with eligible false, rank null
+    # and abstained "insufficient_evidence"; total_candidates counts ranked rows only. Off: unchanged.
+    match_knownness_abstain_enabled: bool = False
+    match_knownness_max_unknown_weight: float = Field(default=0.4, ge=0.0, le=1.0)
     # M2-L5A (M2-P04 gap 3): each ranked match row lists, in `null_passed_gates`,
     # the gates with null behaviour PASS that it passed because a candidate
     # property the gate tests is null. Off: no such key; which candidates pass,

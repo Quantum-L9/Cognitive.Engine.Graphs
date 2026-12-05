@@ -1095,6 +1095,32 @@ def _reconcile_weighted_contributions(
         item["contribution"] = float(item["contribution"]) * factor
 
 
+def _apply_knownness(candidates: list[Any], *, coverage: bool, abstain: bool) -> None:
+    """GR-KNOWN: report the Cypher's knownness columns on each row and take abstained rows out of the ranking.
+
+    ``known_weight_fraction`` stays on the row only with ``coverage`` (and only when the Cypher could
+    compute it). A row the Cypher marked ``knownness_abstained`` (its unknown weight exceeds the bound)
+    keeps its partial score and is reported with ``eligible`` false, ``rank`` null and ``abstained``
+    ``"insufficient_evidence"``; the Cypher already ordered those rows after every ranked row, so the
+    ranked rows keep their relative order and are renumbered from 1.
+    """
+    next_rank = 1
+    for row in candidates:
+        if not isinstance(row, dict):
+            continue
+        fraction = row.pop("known_weight_fraction", None)
+        abstained = bool(row.pop("knownness_abstained", False))
+        if coverage and isinstance(fraction, (int, float)):
+            row["known_weight_fraction"] = float(fraction)
+        if abstain and abstained:
+            row["eligible"] = False
+            row["rank"] = None
+            row["abstained"] = "insufficient_evidence"
+        elif abstain and row.get("rank") is not None:
+            row["rank"] = next_rank
+            next_rank += 1
+
+
 def _attach_null_passed_gates(candidates: list[Any], props_by_gate: dict[str, tuple[str, ...]]) -> None:
     """M2-L5A (``match_null_pass_gate_marker_enabled``): name, on each ranked row, the PASS gates it passed on a null.
 
@@ -1742,6 +1768,35 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         return_line = f"RETURN candidate, score, {dim_projection}{known_projection}, {absent_expr} AS absent_sources\n"
     else:
         return_line = "RETURN candidate, score\n"
+    # GR-KNOWN (F-S4-2): the known share of the effective score weight, and (abstention) whether
+    # too much of it is unknown for the row to be ranked; both computed here from the projected
+    # `dimension_known`, the abstained rows ordered after every ranked row before LIMIT.
+    knownness_params: dict[str, Any] = {}
+    knownness_on = bool(
+        _match_settings.match_knownness_coverage_enabled or _match_settings.match_knownness_abstain_enabled
+    )
+    if knownness_on and project_dimensions and known_map is not None:
+        known_ref = "best.dimension_known" if _match_settings.match_collapse_traversal_rows else known_map
+        taken = {*resolved_query, *gate_compiler.last_query_params, *scoring_assembler.last_query_params, "top_n"}
+        weights_param = _unbound_param_name("knownness_weights", taken)
+        knownness_params[weights_param] = [
+            [name, abs(float(weight))]
+            for name, weight in sorted(scoring_assembler.last_effective_weights.items())
+            if float(weight) != 0.0
+        ]
+        total = f"reduce(t = 0.0, p IN ${weights_param} | t + p[1])"
+        known = (
+            f"reduce(k = 0.0, p IN ${weights_param} | "
+            f"k + CASE WHEN coalesce({known_ref}[p[0]], false) THEN p[1] ELSE 0.0 END)"
+        )
+        fraction = f"CASE WHEN {total} > 0 THEN {known} / {total} ELSE null END"
+        columns = f", {fraction} AS known_weight_fraction"
+        if _match_settings.match_knownness_abstain_enabled:
+            max_param = _unbound_param_name("knownness_max_unknown", taken | {weights_param})
+            knownness_params[max_param] = float(_match_settings.match_knownness_max_unknown_weight)
+            columns += f", coalesce(1.0 - ({fraction}) > ${max_param}, false) AS knownness_abstained"
+            final_order = final_order.replace("ORDER BY ", "ORDER BY knownness_abstained ASC, ", 1)
+        return_line = return_line.rstrip("\n") + columns + "\n"
     # RU-011 / CEG-COR-033: a WHERE directly after OPTIONAL MATCH belongs to it
     # and never removes a row; `WITH *` makes the gates a row filter while every
     # traversal variable stays in scope.
@@ -1809,6 +1864,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             **gate_compiler.last_query_params,
             **scoring_assembler.last_query_params,
             **arbitration_params,
+            **knownness_params,
         }
         results = await graph_driver.execute_query(
             cypher=cypher,
@@ -2048,7 +2104,15 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     if candidates_out and _w2_settings.match_null_pass_gate_marker_enabled:
         _attach_null_passed_gates(candidates_out, gate_compiler.last_null_pass_candidate_props)
 
+    if knownness_on:
+        _apply_knownness(
+            candidates_out,
+            coverage=bool(_w2_settings.match_knownness_coverage_enabled),
+            abstain=bool(_w2_settings.match_knownness_abstain_enabled),
+        )
     ranked_count = len(candidates_out)
+    if _w2_settings.match_knownness_abstain_enabled:
+        ranked_count = sum(1 for row in candidates_out if not (isinstance(row, dict) and row.get("abstained")))
     if _w2_settings.match_gate_exclusion_diagnostics_enabled:
         try:
             excluded_rows = await _gate_exclusion_rows(

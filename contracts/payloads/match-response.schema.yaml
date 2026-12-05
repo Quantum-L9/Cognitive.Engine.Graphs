@@ -138,6 +138,18 @@ properties:
             - low_dimensional_agreement
             - ensemble_divergence
           uniqueItems: true
+        known_weight_fraction:
+          description: GR-KNOWN (match_knownness_coverage_enabled) - the share of the effective
+            score weight whose dimensions are known for this row.
+          type: number
+          minimum: 0
+          maximum: 1
+        abstained:
+          description: GR-KNOWN (match_knownness_abstain_enabled) - the row is reported but not
+            ranked because too much of its score weight is unknown; it keeps its partial score.
+          type: string
+          enum:
+          - insufficient_evidence
   total_candidates:
     type: integer
     minimum: 0

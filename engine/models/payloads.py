@@ -332,6 +332,10 @@ class MatchCandidate(BaseModel):
     # SCR-13 / CEG-11 / CEG-16: W2-03 flags in check order when the confidence
     # stage ran ([] = ran, nothing found); None (absent on the wire) when it did not.
     confidence_flag: list[str] | None = None
+    # GR-KNOWN, each only with its flag: the known share of the effective score weight, and the
+    # reason a row is reported but not ranked.
+    known_weight_fraction: float | None = Field(default=None, ge=0.0, le=1.0)
+    abstained: Literal["insufficient_evidence"] | None = None
 
     @field_validator("confidence_flag")
     @classmethod
