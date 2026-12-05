@@ -139,6 +139,7 @@ class ParetoEnsembleController(EnsembleController):
             try:
                 result = self.predict(scores, strategy=strategy)
                 all_results.append(result)
+            # broad-except retained (#642): a failing strategy is skipped (parked module)
             except Exception:
                 logger.warning(
                     "Strategy %s failed during Pareto ensemble; skipping",
