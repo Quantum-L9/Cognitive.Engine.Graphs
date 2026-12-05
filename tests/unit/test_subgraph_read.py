@@ -267,7 +267,7 @@ async def test_a_hop_is_capped_deduped_and_reports_truncation() -> None:
     from engine.handlers import handle_subgraph
 
     rows = [_row("r1", "D2", ref="ev-1"), _row("r2", "D3", forward=False), _row("r2", "D3"), _row("r3", "D4")]
-    sent, _ = _bind(_spec(), [[{"eid": "e-D1"}], [{"withdrawn": 2}], rows])
+    sent, _ = _bind(_spec(), [[{"eid": "e-D1"}], [{"withdrawn": ["w1", "w2"]}], rows])
     result = await handle_subgraph(TENANT, {**REQUEST, "max_hops": 1, "limit": 2})
     assert sent[-1]["parameters"]["row_cap"] == 5
     assert [n["id"] for n in result["nodes"]] == ["D2", "D3"]
@@ -288,7 +288,7 @@ async def test_a_hop_that_fills_its_row_cap_reports_a_cut_frontier() -> None:
     from engine.handlers import handle_subgraph
 
     rows = [_row(f"r{i}", f"D{i}") for i in range(2, 6)]  # limit 1 -> row_cap 3: three rows mean "more exist"
-    _bind(_spec(), [[{"eid": "e-D1"}], [{"withdrawn": 0}], rows[:3]])
+    _bind(_spec(), [[{"eid": "e-D1"}], [{"withdrawn": []}], rows[:3]])
     result = await handle_subgraph(TENANT, {**REQUEST, "max_hops": 1, "limit": 1})
     assert result["truncated"]["frontier"] is True
     assert [n["id"] for n in result["nodes"]] == ["D2"]
@@ -310,7 +310,7 @@ async def test_request_and_response_match_their_contracts() -> None:
     assert not list(request.iter_errors(REQUEST))
     assert list(request.iter_errors({**REQUEST, "extra": 1}))
     rows = [_row("r1", "D2", ref="ev-1")]
-    _bind(_spec(), [[{"eid": "e-D1"}], [{"withdrawn": 0}], rows])
+    _bind(_spec(), [[{"eid": "e-D1"}], [{"withdrawn": []}], rows])
     result = await handle_subgraph(TENANT, {**REQUEST, "max_hops": 1})
     response = _validator("subgraph-response.schema.yaml")
     assert not list(response.iter_errors(result))

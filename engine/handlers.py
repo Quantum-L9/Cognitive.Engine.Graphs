@@ -6346,7 +6346,7 @@ def _subgraph_hop_cypher(edge_types: list[str], direction: str, withdrawn: bool)
         "WHERE b._tenant = $tenant AND coalesce(r._tenant, $tenant) = $tenant "
     )
     if withdrawn:
-        return head + "AND r._withdrawn = true RETURN count(DISTINCT r) AS withdrawn"
+        return head + "AND r._withdrawn = true RETURN collect(DISTINCT elementId(r)) AS withdrawn"
     return head + (
         "AND coalesce(r._withdrawn, false) = false "
         "WITH a, r, b, "
@@ -6444,6 +6444,7 @@ async def handle_subgraph(tenant: str, payload: dict[str, Any]) -> dict[str, Any
         return result
     seen = {anchor[0]["eid"]}
     edges_seen: set[str] = set()
+    withdrawn: set[str] = set()
     frontier = [anchor[0]["eid"]]
     ids = _subgraph_identities(domain_spec)
     cypher = _subgraph_hop_cypher(request["edge_types"], request["direction"], withdrawn=False)
@@ -6454,7 +6455,8 @@ async def handle_subgraph(tenant: str, payload: dict[str, Any]) -> dict[str, Any
         result["hops_reached"] = hop
         params = {"frontier": frontier, "tenant": tenant, "ids": ids}
         skipped = await graph_driver.execute_query(cypher=count_cypher, parameters=params, database=database)
-        result["withdrawn_skipped"] += int(skipped[0]["withdrawn"]) if skipped else 0
+        withdrawn.update(skipped[0]["withdrawn"] if skipped else [])  # counted once across hops (SG1)
+        result["withdrawn_skipped"] = len(withdrawn)
         row_cap = 2 * limit - len(result["nodes"]) - len(result["edges"]) + 1
         rows = await graph_driver.execute_query(
             cypher=cypher, parameters={**params, "row_cap": row_cap}, database=database
