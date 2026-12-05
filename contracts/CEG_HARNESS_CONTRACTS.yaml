@@ -1,0 +1,34 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [contracts]
+# tags: [contracts, conformance]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+# Request and result shapes for contracts/CEG_HARNESS_SURFACE.yaml (SCE work order W6).
+# Implementations: tests/conformance/harness.py. These shapes describe harness controls and
+# observations only. They add no law and no Gate action.
+schema: l9.ceg.harness-contracts/v1
+revision: urn:l9:ceg:harness:Contracts:1.0
+contracts:
+- contract_ref: urn:l9:ceg:harness:contract:FeatureFlagSet:1.0
+  type: object
+  required: [flag, value]
+  properties:
+    flag: {enum: [remote_score_enabled]}
+    value: {type: boolean}
+- contract_ref: urn:l9:ceg:harness:contract:FeatureFlagResult:1.0
+  type: object
+  required: [flag, previous, value]
+  properties:
+    flag: {enum: [remote_score_enabled]}
+    previous: {type: boolean}
+    value: {type: boolean}
+- contract_ref: urn:l9:ceg:harness:contract:GateRegistration:1.0
+  type: object
+  required: [advertised, registered]
+  properties:
+    advertised: {type: array, items: {type: string}}
+    registered: {type: array, items: {type: string}}

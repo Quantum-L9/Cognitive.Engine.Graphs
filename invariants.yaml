@@ -1,0 +1,377 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [contracts]
+# tags: [contracts, conformance]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+# CEG invariant catalog (SCE work order W6; CEG analog of the State specimen's invariants.yaml).
+#
+# Every statement is copied verbatim from the CEG source named in its `source` block. Nothing here
+# is inferred from behaviour. tests/unit/test_ceg_invariant_catalog.py checks each entry:
+#   - YAML sources: the file's raw-bytes digest equals `digest`, and the parsed value at `pointer`
+#     equals `statement`.
+#   - Other sources: the digest matches, and the raw bytes of `line` contain `statement`.
+# Laws come only from MUST contracts. CONTRACT-18 is SHOULD, so it is omitted. Each postcondition
+# is one law: CEG-C<nn>-<k> is postcondition k of CONTRACT-<nn>. The audit-log law is CEG-AUDIT-001.
+#
+# verification_class follows the declared verification. A law whose `verified_by` test inspects
+# source or declared artifacts without running the engine is static_inspection. CEG-C17-3
+# (latency) is external_runtime_evidence, because its contract test only checks that test files
+# exist. No law here is fixture_replay yet: no CEG fixture case cites one (W7).
+#
+# `class` is the contract's own `layer`. A source edit changes its digest and fails the check, so
+# the catalog is re-derived and its revision bumped.
+# Typed Unknown: the canonical product id is operator decision D-1 (SCE-W1). product_ref is
+# therefore unknown:D-1, and `revision` uses the Gate owner label `ceg` (engine/spec.yaml), not a
+# product id.
+schema: l9.ceg.invariants/v1
+revision: l9.ceg.root/invariants@v1
+owner: Quantum-L9/Cognitive.Engine.Graphs
+product_ref: unknown:D-1
+status: DRAFT
+invariants:
+  - id: CEG-C01-1
+    class: chassis
+    statement: "No FastAPI, Starlette, or uvicorn imports present"
+    verification_class: static_inspection
+    source: {path: contracts/contract_01.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:77536bd7805f8ccc2e30d605a792ea8d7053c977bc939142815577022f069713"}
+    verified_by: tests/contracts/test_contracts.py::TestContract01SingleIngress
+  - id: CEG-C02-1
+    class: chassis
+    statement: "Signature is async def handle_*(tenant: str, payload: dict) -> dict"
+    verification_class: static_inspection
+    source: {path: contracts/contract_02.yaml, pointer: "postconditions[0]", line: 13, digest: "sha256:33135f68aeff9925793b4ed0bc1337af0dd12eabea74a1ca38dc122ef45d9c18"}
+    verified_by: tests/contracts/test_contracts.py::TestContract02HandlerInterface
+  - id: CEG-C02-2
+    class: chassis
+    statement: "engine.handlers.ACTION_HANDLERS is the single action->handler map; no chassis may hand-maintain a parallel list"
+    verification_class: static_inspection
+    source: {path: contracts/contract_02.yaml, pointer: "postconditions[1]", line: 14, digest: "sha256:33135f68aeff9925793b4ed0bc1337af0dd12eabea74a1ca38dc122ef45d9c18"}
+    verified_by: tests/contracts/test_contracts.py::TestContract02HandlerInterface
+  - id: CEG-C02-3
+    class: chassis
+    statement: "Legacy chassis: registered via chassis.router.register_handler() driven by ACTION_HANDLERS (engine/handlers.py:register_all)"
+    verification_class: static_inspection
+    source: {path: contracts/contract_02.yaml, pointer: "postconditions[2]", line: 16, digest: "sha256:33135f68aeff9925793b4ed0bc1337af0dd12eabea74a1ca38dc122ef45d9c18"}
+    verified_by: tests/contracts/test_contracts.py::TestContract02HandlerInterface
+  - id: CEG-C02-4
+    class: chassis
+    statement: "SDK chassis: registered via constellation_node_sdk.register_handler() driven by ACTION_HANDLERS (chassis/handler_registration.py:register_engine_handlers)"
+    verification_class: static_inspection
+    source: {path: contracts/contract_02.yaml, pointer: "postconditions[3]", line: 18, digest: "sha256:33135f68aeff9925793b4ed0bc1337af0dd12eabea74a1ca38dc122ef45d9c18"}
+    verified_by: tests/contracts/test_contracts.py::TestContract02HandlerInterface
+  - id: CEG-C02-5
+    class: chassis
+    statement: "SDK handler wrappers keep an explicit two-parameter signature — the SDK dispatches on parameter count, so *args reroutes to the one-arg packet form"
+    verification_class: static_inspection
+    source: {path: contracts/contract_02.yaml, pointer: "postconditions[4]", line: 20, digest: "sha256:33135f68aeff9925793b4ed0bc1337af0dd12eabea74a1ca38dc122ef45d9c18"}
+    verified_by: tests/contracts/test_contracts.py::TestContract02HandlerInterface
+  - id: CEG-C03-1
+    class: chassis
+    statement: "Query scoped to tenant database"
+    verification_class: static_inspection
+    source: {path: contracts/contract_03.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:a532b7fcd9a56eb683a2d86b8cd37fa937ae173cef5ab3d2f6ef261bbbf86660"}
+    verified_by: tests/contracts/test_contracts.py::TestContract03TenantIsolation
+  - id: CEG-C03-2
+    class: chassis
+    statement: "No cross-tenant reads"
+    verification_class: static_inspection
+    source: {path: contracts/contract_03.yaml, pointer: "postconditions[1]", line: 12, digest: "sha256:a532b7fcd9a56eb683a2d86b8cd37fa937ae173cef5ab3d2f6ef261bbbf86660"}
+    verified_by: tests/contracts/test_contracts.py::TestContract03TenantIsolation
+  - id: CEG-C04-1
+    class: chassis
+    statement: "Logger obtained via logging.getLogger(__name__) or structlog.get_logger(__name__)"
+    verification_class: static_inspection
+    source: {path: contracts/contract_04.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:64f1b198ea8848c664a32c4d99c61ba3445ac98b86219a325a3d3456a3b8e673"}
+    verified_by: tests/contracts/test_contracts.py::TestContract04ObservabilityInherited
+  - id: CEG-C04-2
+    class: chassis
+    statement: "No structlog.configure() or logging.basicConfig()"
+    verification_class: static_inspection
+    source: {path: contracts/contract_04.yaml, pointer: "postconditions[1]", line: 12, digest: "sha256:64f1b198ea8848c664a32c4d99c61ba3445ac98b86219a325a3d3456a3b8e673"}
+    verified_by: tests/contracts/test_contracts.py::TestContract04ObservabilityInherited
+  - id: CEG-C05-1
+    class: chassis
+    statement: "No Dockerfile, docker-compose, CI pipeline, or Terraform in engine/"
+    verification_class: static_inspection
+    source: {path: contracts/contract_05.yaml, pointer: "postconditions[0]", line: 12, digest: "sha256:b97351e15c79590d50bd877ed98ec5b29de29685811e56e9f88c2bf63f413530"}
+    verified_by: tests/contracts/test_contracts.py::TestContract05InfrastructureIsTemplate
+  - id: CEG-C06-1
+    class: packet
+    statement: "Wrapped via inflate_ingress() at entry"
+    verification_class: static_inspection
+    source: {path: contracts/contract_06.yaml, pointer: "postconditions[0]", line: 12, digest: "sha256:c0cfa3f45faf906866a4b666588ca708b20b043605eb8e60e99910f8250185c3"}
+    verified_by: tests/contracts/test_contracts.py::TestContract06TransportPacket
+  - id: CEG-C06-2
+    class: packet
+    statement: "Wrapped via deflate_egress() at exit"
+    verification_class: static_inspection
+    source: {path: contracts/contract_06.yaml, pointer: "postconditions[1]", line: 13, digest: "sha256:c0cfa3f45faf906866a4b666588ca708b20b043605eb8e60e99910f8250185c3"}
+    verified_by: tests/contracts/test_contracts.py::TestContract06TransportPacket
+  - id: CEG-C07-1
+    class: packet
+    statement: "Mutations via .derive() only"
+    verification_class: static_inspection
+    source: {path: contracts/contract_07.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:a51f3180d70265ce9d1b53443097be633ac121da654ca255eabf4e0812a97f75"}
+    verified_by: tests/contracts/test_contracts.py::TestContract07ImmutabilityPayloadHash
+  - id: CEG-C07-2
+    class: packet
+    statement: "content_hash SHA-256 UNIQUE constraint"
+    verification_class: static_inspection
+    source: {path: contracts/contract_07.yaml, pointer: "postconditions[1]", line: 12, digest: "sha256:a51f3180d70265ce9d1b53443097be633ac121da654ca255eabf4e0812a97f75"}
+    verified_by: tests/contracts/test_contracts.py::TestContract07ImmutabilityPayloadHash
+  - id: CEG-C08-1
+    class: packet
+    statement: "parent_id, root_id set"
+    verification_class: static_inspection
+    source: {path: contracts/contract_08.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:a920667cee852b1d7cb3fb154f87b70e4a60ef934ebe99ce3505eb51c4a43a57"}
+    verified_by: tests/contracts/test_contracts.py::TestContract08LineageAudit
+  - id: CEG-C08-2
+    class: packet
+    statement: "generation incremented"
+    verification_class: static_inspection
+    source: {path: contracts/contract_08.yaml, pointer: "postconditions[1]", line: 12, digest: "sha256:a920667cee852b1d7cb3fb154f87b70e4a60ef934ebe99ce3505eb51c4a43a57"}
+    verified_by: tests/contracts/test_contracts.py::TestContract08LineageAudit
+  - id: CEG-C08-3
+    class: packet
+    statement: "hop_trace append-only"
+    verification_class: static_inspection
+    source: {path: contracts/contract_08.yaml, pointer: "postconditions[2]", line: 13, digest: "sha256:a920667cee852b1d7cb3fb154f87b70e4a60ef934ebe99ce3505eb51c4a43a57"}
+    verified_by: tests/contracts/test_contracts.py::TestContract08LineageAudit
+  - id: CEG-C09-1
+    class: security
+    statement: "Labels/types pass sanitize_label() regex ^[A-Za-z_][A-Za-z0-9_]*$"
+    verification_class: static_inspection
+    source: {path: contracts/contract_09.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:3e33020dc157c69b255e3c174901e7e5b702b9f0d2c607935d68f1f6bdffe1b0"}
+    verified_by: tests/contracts/test_contracts.py::TestContract09CypherInjectionPrevention
+  - id: CEG-C09-2
+    class: security
+    statement: "Values always parameterized ($batch, $query)"
+    verification_class: static_inspection
+    source: {path: contracts/contract_09.yaml, pointer: "postconditions[1]", line: 12, digest: "sha256:3e33020dc157c69b255e3c174901e7e5b702b9f0d2c607935d68f1f6bdffe1b0"}
+    verified_by: tests/contracts/test_contracts.py::TestContract09CypherInjectionPrevention
+  - id: CEG-C10-1
+    class: security
+    statement: "Protected fields blocked at compile-time"
+    verification_class: static_inspection
+    source: {path: contracts/contract_10.yaml, pointer: "postconditions[0]", line: 12, digest: "sha256:ea2fee867f18c336145b4df2c1f392759d075f6b95e98cdf6e37ab303641910b"}
+    verified_by: tests/contracts/test_contracts.py::TestContract10ProhibitedFactors
+  - id: CEG-C10-2
+    class: security
+    statement: "Violation logged via audit_on_violation"
+    verification_class: static_inspection
+    source: {path: contracts/contract_10.yaml, pointer: "postconditions[1]", line: 13, digest: "sha256:ea2fee867f18c336145b4df2c1f392759d075f6b95e98cdf6e37ab303641910b"}
+    verified_by: tests/contracts/test_contracts.py::TestContract10ProhibitedFactors
+  - id: CEG-C11-1
+    class: security
+    statement: "Handling per spec: hash|encrypt|redact|tokenize"
+    verification_class: static_inspection
+    source: {path: contracts/contract_11.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:51522d6643fc8b5112f63c071836f57f09eef97e1fc93385cb7facf7787b4050"}
+    verified_by: tests/contracts/test_contracts.py::TestContract11PIIHandling
+  - id: CEG-C11-2
+    class: security
+    statement: "Engine never logs PII values"
+    verification_class: static_inspection
+    source: {path: contracts/contract_11.yaml, pointer: "postconditions[1]", line: 12, digest: "sha256:51522d6643fc8b5112f63c071836f57f09eef97e1fc93385cb7facf7787b4050"}
+    verified_by: tests/contracts/test_contracts.py::TestContract11PIIHandling
+  - id: CEG-C12-1
+    class: engine
+    statement: "All behavior from domain_spec.yaml via DomainConfig Pydantic"
+    verification_class: static_inspection
+    source: {path: contracts/contract_12.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:c41af92ec7e1ec743654d36c791a51f427ab6e78edeafc4409c7b913d846e96b"}
+    verified_by: tests/contracts/test_contracts.py::TestContract12DomainSpecSourceOfTruth
+  - id: CEG-C12-2
+    class: engine
+    statement: "Never raw YAML or dicts"
+    verification_class: static_inspection
+    source: {path: contracts/contract_12.yaml, pointer: "postconditions[1]", line: 12, digest: "sha256:c41af92ec7e1ec743654d36c791a51f427ab6e78edeafc4409c7b913d846e96b"}
+    verified_by: tests/contracts/test_contracts.py::TestContract12DomainSpecSourceOfTruth
+  - id: CEG-C13-1
+    class: engine
+    statement: "Gates compile to Cypher WHERE"
+    verification_class: static_inspection
+    source: {path: contracts/contract_13.yaml, pointer: "postconditions[0]", line: 12, digest: "sha256:a189f6e172cb559e831708d11250e6fa516e17597cb11644881f474df115f227"}
+    verified_by: tests/contracts/test_contracts.py::TestContract13GateThenScore
+  - id: CEG-C13-2
+    class: engine
+    statement: "Scoring compiles to WITH/ORDER BY"
+    verification_class: static_inspection
+    source: {path: contracts/contract_13.yaml, pointer: "postconditions[1]", line: 13, digest: "sha256:a189f6e172cb559e831708d11250e6fa516e17597cb11644881f474df115f227"}
+    verified_by: tests/contracts/test_contracts.py::TestContract13GateThenScore
+  - id: CEG-C13-3
+    class: engine
+    statement: "10 gate types, 13 scoring computations"
+    verification_class: static_inspection
+    source: {path: contracts/contract_13.yaml, pointer: "postconditions[2]", line: 14, digest: "sha256:a189f6e172cb559e831708d11250e6fa516e17597cb11644881f474df115f227"}
+    verified_by: tests/contracts/test_contracts.py::TestContract13GateThenScore
+  - id: CEG-C14-1
+    class: engine
+    statement: "null_behavior: pass wraps in IS NULL OR predicate"
+    verification_class: static_inspection
+    source: {path: contracts/contract_14.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:28f408ec82ab8e070561d7ce1bb93007c01f4e43672cd05747f4bb0103cd9858"}
+    verified_by: tests/contracts/test_contracts.py::TestContract14NullSemantics
+  - id: CEG-C14-2
+    class: engine
+    statement: "null_behavior: fail rejects NULL"
+    verification_class: static_inspection
+    source: {path: contracts/contract_14.yaml, pointer: "postconditions[1]", line: 12, digest: "sha256:28f408ec82ab8e070561d7ce1bb93007c01f4e43672cd05747f4bb0103cd9858"}
+    verified_by: tests/contracts/test_contracts.py::TestContract14NullSemantics
+  - id: CEG-C15-1
+    class: engine
+    statement: "candidate_prop and query_param swapped when direction reverses"
+    verification_class: static_inspection
+    source: {path: contracts/contract_15.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:438e585e16ee59a22d5ffd92d269a21dd4a07c96397b48ec782759a192c0e5f7"}
+    verified_by: tests/contracts/test_contracts.py::TestContract15BidirectionalMatching
+  - id: CEG-C16-1
+    class: engine
+    statement: "No new top-level directories without architectural approval"
+    verification_class: static_inspection
+    source: {path: contracts/contract_16.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:db74ca1c2476833fc3c7aa26811878334a2579eb134cbf0689110fbe37d087eb"}
+    verified_by: tests/contracts/test_contracts.py::TestContract16FileStructure
+  - id: CEG-C17-1
+    class: testing
+    statement: "Unit tests for pure functions"
+    verification_class: static_inspection
+    source: {path: contracts/contract_17.yaml, pointer: "postconditions[0]", line: 12, digest: "sha256:1f91907292f4dde9f2ed2bb557f13f05a3962d6cff2a2c3701e5ac853a8dcfd0"}
+    verified_by: tests/contracts/test_contracts.py::TestContract17TestRequirements
+  - id: CEG-C17-2
+    class: testing
+    statement: "Integration with testcontainers-neo4j"
+    verification_class: static_inspection
+    source: {path: contracts/contract_17.yaml, pointer: "postconditions[1]", line: 13, digest: "sha256:1f91907292f4dde9f2ed2bb557f13f05a3962d6cff2a2c3701e5ac853a8dcfd0"}
+    verified_by: tests/contracts/test_contracts.py::TestContract17TestRequirements
+  - id: CEG-C17-3
+    class: testing
+    statement: "Performance <200ms p95"
+    verification_class: external_runtime_evidence
+    source: {path: contracts/contract_17.yaml, pointer: "postconditions[2]", line: 14, digest: "sha256:1f91907292f4dde9f2ed2bb557f13f05a3962d6cff2a2c3701e5ac853a8dcfd0"}
+    verified_by: tests/contracts/test_contracts.py::TestContract17TestRequirements
+  - id: CEG-C17-4
+    class: testing
+    statement: "No stubs in engine/ - a NotImplementedError, TODO, or PLACEHOLDER is an untestable path; ship the code or record it in DEFERRED.md"
+    verification_class: static_inspection
+    source: {path: contracts/contract_17.yaml, pointer: "postconditions[3]", line: 15, digest: "sha256:1f91907292f4dde9f2ed2bb557f13f05a3962d6cff2a2c3701e5ac853a8dcfd0"}
+    verified_by: tests/contracts/test_contracts.py::TestContract17TestRequirements
+  - id: CEG-C19-1
+    class: intelligence
+    statement: "Declared in spec.gds_jobs"
+    verification_class: static_inspection
+    source: {path: contracts/contract_19.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:328ee93720b675edfb1dc6f0755e0e9563c7468994964007c12b420964461912"}
+    verified_by: tests/contracts/test_contracts.py::TestContract19GDSDeclarative
+  - id: CEG-C19-2
+    class: intelligence
+    statement: "Schedule type: cron|manual"
+    verification_class: static_inspection
+    source: {path: contracts/contract_19.yaml, pointer: "postconditions[1]", line: 12, digest: "sha256:328ee93720b675edfb1dc6f0755e0e9563c7468994964007c12b420964461912"}
+    verified_by: tests/contracts/test_contracts.py::TestContract19GDSDeclarative
+  - id: CEG-C19-3
+    class: intelligence
+    statement: "Projections spec-driven"
+    verification_class: static_inspection
+    source: {path: contracts/contract_19.yaml, pointer: "postconditions[2]", line: 13, digest: "sha256:328ee93720b675edfb1dc6f0755e0e9563c7468994964007c12b420964461912"}
+    verified_by: tests/contracts/test_contracts.py::TestContract19GDSDeclarative
+  - id: CEG-C20-1
+    class: intelligence
+    statement: "CompoundE3D 256-dim"
+    verification_class: static_inspection
+    source: {path: contracts/contract_20.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:bc2db6c6438ca1e843cce12e800863706ab72599baaaff06ebaea9cedea3c31c"}
+    verified_by: tests/contracts/test_contracts.py::TestContract20KGEEmbeddings
+  - id: CEG-C20-2
+    class: intelligence
+    statement: "Domain-specific, never cross-tenant"
+    verification_class: static_inspection
+    source: {path: contracts/contract_20.yaml, pointer: "postconditions[1]", line: 12, digest: "sha256:bc2db6c6438ca1e843cce12e800863706ab72599baaaff06ebaea9cedea3c31c"}
+    verified_by: tests/contracts/test_contracts.py::TestContract20KGEEmbeddings
+  - id: CEG-C21-1
+    class: hardening
+    statement: "Gated by bool flag in settings.py"
+    verification_class: static_inspection
+    source: {path: contracts/contract_21.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:9efcb882062ffad4f996ae95ef4c5fe74511e756c66a2e134adf00442bd00f93"}
+    verified_by: tests/contracts/test_contracts.py::TestContract21FeatureFlagDiscipline
+  - id: CEG-C21-2
+    class: hardening
+    statement: "True for safety, False for experimental"
+    verification_class: static_inspection
+    source: {path: contracts/contract_21.yaml, pointer: "postconditions[1]", line: 12, digest: "sha256:9efcb882062ffad4f996ae95ef4c5fe74511e756c66a2e134adf00442bd00f93"}
+    verified_by: tests/contracts/test_contracts.py::TestContract21FeatureFlagDiscipline
+  - id: CEG-C21-3
+    class: hardening
+    statement: "Documented in FEATURE_GATES.md"
+    verification_class: static_inspection
+    source: {path: contracts/contract_21.yaml, pointer: "postconditions[2]", line: 13, digest: "sha256:9efcb882062ffad4f996ae95ef4c5fe74511e756c66a2e134adf00442bd00f93"}
+    verified_by: tests/contracts/test_contracts.py::TestContract21FeatureFlagDiscipline
+  - id: CEG-C22-1
+    class: hardening
+    statement: "Per match direction, the domain's default dimension weights sum to <= 1.0"
+    verification_class: static_inspection
+    source: {path: contracts/contract_22.yaml, pointer: "postconditions[0]", line: 13, digest: "sha256:5581171ee19d6d2d6ea07f0792841da5901648480204a1ff00b6f7e8bf54714b"}
+    verified_by: tests/contracts/test_contracts.py::TestContract22ScoringWeightCeiling
+  - id: CEG-C22-2
+    class: hardening
+    statement: "Enforced at spec load by DomainSpec cross-reference validation (domain_strict_validation)"
+    verification_class: static_inspection
+    source: {path: contracts/contract_22.yaml, pointer: "postconditions[1]", line: 14, digest: "sha256:5581171ee19d6d2d6ea07f0792841da5901648480204a1ff00b6f7e8bf54714b"}
+    verified_by: tests/contracts/test_contracts.py::TestContract22ScoringWeightCeiling
+  - id: CEG-C22-3
+    class: hardening
+    statement: "The engine declares no engine-wide scoring weights"
+    verification_class: static_inspection
+    source: {path: contracts/contract_22.yaml, pointer: "postconditions[2]", line: 15, digest: "sha256:5581171ee19d6d2d6ea07f0792841da5901648480204a1ff00b6f7e8bf54714b"}
+    verified_by: tests/contracts/test_contracts.py::TestContract22ScoringWeightCeiling
+  - id: CEG-C23-1
+    class: hardening
+    statement: "snake_case name"
+    verification_class: static_inspection
+    source: {path: contracts/contract_23.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:6357beffab8ecbfa74c8211ccd28667fa9627027b28f13d918fe8b9cb5a51540"}
+    verified_by: tests/contracts/test_contracts.py::TestContract23AdminSubactionRegistration
+  - id: CEG-C23-2
+    class: hardening
+    statement: "Returns {status, subaction}"
+    verification_class: static_inspection
+    source: {path: contracts/contract_23.yaml, pointer: "postconditions[1]", line: 12, digest: "sha256:6357beffab8ecbfa74c8211ccd28667fa9627027b28f13d918fe8b9cb5a51540"}
+    verified_by: tests/contracts/test_contracts.py::TestContract23AdminSubactionRegistration
+  - id: CEG-C23-3
+    class: hardening
+    statement: "Logs with tenant/trace_id"
+    verification_class: static_inspection
+    source: {path: contracts/contract_23.yaml, pointer: "postconditions[2]", line: 13, digest: "sha256:6357beffab8ecbfa74c8211ccd28667fa9627027b28f13d918fe8b9cb5a51540"}
+    verified_by: tests/contracts/test_contracts.py::TestContract23AdminSubactionRegistration
+  - id: CEG-C23-4
+    class: hardening
+    statement: "Validates with _require_key()"
+    verification_class: static_inspection
+    source: {path: contracts/contract_23.yaml, pointer: "postconditions[3]", line: 14, digest: "sha256:6357beffab8ecbfa74c8211ccd28667fa9627027b28f13d918fe8b9cb5a51540"}
+    verified_by: tests/contracts/test_contracts.py::TestContract23AdminSubactionRegistration
+  - id: CEG-C24-1
+    class: hardening
+    statement: "Queries via GraphDriver.execute_query()"
+    verification_class: static_inspection
+    source: {path: contracts/contract_24.yaml, pointer: "postconditions[0]", line: 11, digest: "sha256:eb6f705791fcc4a857bba0de54b81e54b69f5c7f53e7917ae1c81e788ec49613"}
+    verified_by: tests/contracts/test_contracts.py::TestContract24ResiliencePatterns
+  - id: CEG-C24-2
+    class: hardening
+    statement: "Circuit breaker 3/30s"
+    verification_class: static_inspection
+    source: {path: contracts/contract_24.yaml, pointer: "postconditions[1]", line: 12, digest: "sha256:eb6f705791fcc4a857bba0de54b81e54b69f5c7f53e7917ae1c81e788ec49613"}
+    verified_by: tests/contracts/test_contracts.py::TestContract24ResiliencePatterns
+  - id: CEG-C24-3
+    class: hardening
+    statement: "Caches bounded + TTL"
+    verification_class: static_inspection
+    source: {path: contracts/contract_24.yaml, pointer: "postconditions[2]", line: 13, digest: "sha256:eb6f705791fcc4a857bba0de54b81e54b69f5c7f53e7917ae1c81e788ec49613"}
+    verified_by: tests/contracts/test_contracts.py::TestContract24ResiliencePatterns
+  - id: CEG-C24-4
+    class: hardening
+    statement: "No module-level globals"
+    verification_class: static_inspection
+    source: {path: contracts/contract_24.yaml, pointer: "postconditions[3]", line: 14, digest: "sha256:eb6f705791fcc4a857bba0de54b81e54b69f5c7f53e7917ae1c81e788ec49613"}
+    verified_by: tests/contracts/test_contracts.py::TestContract24ResiliencePatterns
+  - id: CEG-AUDIT-001
+    class: packet
+    statement: "AUDIT LOG (append-only, immutable)"
+    verification_class: static_inspection
+    source: {path: engine/packet/packet_store.sql, line: 135, digest: "sha256:0472376c3ba04a204d554b00351d1852ffbfc6b14c539ec669c5695e1ef6739e"}
+    verified_by: tests/unit/test_packet_store_ddl.py::TestPacketStoreDdlFreshSchemaUnchanged::test_audit_log_stays_append_only

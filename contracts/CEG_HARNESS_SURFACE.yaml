@@ -1,0 +1,38 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [contracts]
+# tags: [contracts, conformance]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+# CEG harness surface: l9.harness-surface/v1 (SCE work order W6; CEG analog of the State
+# specimen's contracts/STATE_HARNESS_SURFACE.yaml). Shape: l9-semantic-compiler-engine
+# src/l9_semantic_compiler/resources/conformance/harness_surface.schema.yaml.
+#
+# Derived from the conformance subject: the 6 Gate-advertised actions (SCE-W1 D-4) and their effect
+# classes (D-5). No entry is a Gate action, and none grants one. Each implementation_ref names
+# code under the D-8 harness root, tests/conformance/. Request and result shapes are in
+# contracts/CEG_HARNESS_CONTRACTS.yaml.
+#
+# Typed Unknowns (not declared here):
+# - product_ref: the canonical product id is operator decision D-1.
+# - U-W6-1: an observation of the request/response packet pair the registration wrapper persists
+#   (D-5) needs a packet-store read. That store has no port (D-6), so nothing is declared for it.
+# - U-W6-2: a fault_injection control for that best-effort persistence (D-5) needs a
+#   target_port_ref. CEG declares no port (D-6), so the control is not declared.
+schema: l9.harness-surface/v1
+product_ref: unknown:D-1
+owner: Quantum-L9/Cognitive.Engine.Graphs
+revision: urn:l9:ceg:harness:Surface:1.0
+harness_controls:
+- control_ref: urn:l9:ceg:harness:control:FeatureFlag:1.0
+  kind: internal_setup
+  contract_ref: urn:l9:ceg:harness:contract:FeatureFlagSet:1.0
+  result_contract_ref: urn:l9:ceg:harness:contract:FeatureFlagResult:1.0
+  implementation_ref: tests/conformance/harness.py::set_feature_flag
+harness_observations:
+- observation_ref: urn:l9:ceg:harness:observation:GateRegistration:1.0
+  result_contract_ref: urn:l9:ceg:harness:contract:GateRegistration:1.0
+  implementation_ref: tests/conformance/harness.py::gate_registration
