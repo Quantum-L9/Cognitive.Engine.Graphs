@@ -169,6 +169,38 @@ async def test_report_flag_off_runs_no_check_and_restores_the_previous_path(
     assert await _advances(l9_org) == 0
 
 
+@pytest.mark.asyncio
+async def test_a_failed_check_reports_unavailable_and_still_writes(
+    l9_org: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Report only: a failed check is surfaced as unknown, never as zero, and never blocks the write."""
+    from engine.config.settings import settings
+    from engine.handlers import ExecutionError
+    from engine.sync.generator import SyncGenerator
+
+    def _broken_probe(*_args: Any, **_kwargs: Any) -> list[tuple[str, str]]:
+        return [("ADVANCES", "RETURN this_is_not_cypher(")]
+
+    monkeypatch.setattr(SyncGenerator, "taxonomy_target_probes", _broken_probe)
+    result = await _sync("interventions", INTERVENTIONS)
+    assert result["status"] == "success"
+    assert result["taxonomy_unlinked_unavailable"] is True
+    assert "taxonomy_unlinked" not in result
+    rows = await l9_org.execute_query(
+        cypher="MATCH (n:Intervention) RETURN count(n) AS nodes", parameters={}, database=TENANT
+    )
+    assert rows[0]["nodes"] == 2
+
+    # Refusal depends on the check, so with refusal on a failed check fails closed.
+    monkeypatch.setattr(settings, "sync_taxonomy_missing_target_refused_enabled", True)
+    with pytest.raises(ExecutionError, match="taxonomy target check failed"):
+        await _sync("interventions", [{**INTERVENTIONS[0], "intervention_id": "C7"}])
+    rows = await l9_org.execute_query(
+        cypher="MATCH (n:Intervention {intervention_id: 'C7'}) RETURN count(n) AS nodes", parameters={}, database=TENANT
+    )
+    assert rows[0]["nodes"] == 0
+
+
 def test_flag_defaults() -> None:
     from engine.config.settings import Settings
 

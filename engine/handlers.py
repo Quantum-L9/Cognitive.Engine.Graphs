@@ -2345,10 +2345,18 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     report_unlinked = _projection_settings.sync_taxonomy_unlinked_report_enabled
     refuse_unlinked = _projection_settings.sync_taxonomy_missing_target_refused_enabled
     taxonomy_unlinked: dict[str, int] = {}
+    taxonomy_check_failed = False
     if report_unlinked or refuse_unlinked:
-        taxonomy_unlinked = await _taxonomy_unlinked_counts(
-            graph_driver, generator, endpoint_spec, write_batch, domain_spec.domain.id, tenant=tenant
-        )
+        try:
+            taxonomy_unlinked = await _taxonomy_unlinked_counts(
+                graph_driver, generator, endpoint_spec, write_batch, domain_spec.domain.id, tenant=tenant
+            )
+        except ExecutionError:
+            # Refusal depends on the check, so it fails closed; a report alone never blocks the write.
+            if refuse_unlinked:
+                raise
+            taxonomy_check_failed = True
+            logger.warning("sync %s: taxonomy target check failed; writing without the report", entity_type)
     if taxonomy_unlinked and refuse_unlinked:
         missing = ", ".join(f"{edge_type}={count}" for edge_type, count in taxonomy_unlinked.items())
         raise ValidationError(
@@ -2382,6 +2390,8 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         result["undeclared_properties"] = undeclared
     if taxonomy_unlinked and report_unlinked:
         result["taxonomy_unlinked"] = taxonomy_unlinked
+    if taxonomy_check_failed:
+        result["taxonomy_unlinked_unavailable"] = True
     from engine.config.schema import SyncStrategy
     from engine.config.settings import settings as _sync_settings
 

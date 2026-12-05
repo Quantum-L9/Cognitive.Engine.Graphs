@@ -3842,7 +3842,9 @@ and looks the target up exactly as the write does. The result gains
 non-zero. A row whose taxonomy field is null or absent names no target and is not counted. The
 count is of what the row sends: a provenance-governed field that keeps its stored value, or a row
 refused as stale, may link differently. An endpoint without taxonomy edges sends no extra query.
-A failure of the check is an `ExecutionError`, and nothing is written.
+A failed check never blocks the write while refusal is off: the batch is written and the result
+gains `taxonomy_unlinked_unavailable: true` (the report is unknown, not zero). With refusal on, a
+failed check is an `ExecutionError`, and nothing is written.
 
 **Refusal (flag on).** When any count is non-zero, the batch is refused before anything is
 written, with `ValidationError`
