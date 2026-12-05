@@ -4,7 +4,7 @@
 Update this file when merging PRs.
 
 ## Open PRs
-Live state from `gh api repos/Quantum-L9/Cognitive.Engine.Graphs/pulls?state=open` on 2026-12-05 (main 2b69f9a68).
+Live state from `gh api repos/Quantum-L9/Cognitive.Engine.Graphs/pulls?state=open` on 2026-12-05 14:45 UTC (main d5493ec).
 
 | PR | Title | Status |
 |----|-------|--------|
@@ -17,6 +17,29 @@ dogfood. Merged since the 2026-12-05 reconcile (#699): #700 (OUTCOME-BIND), #701
 Earlier: #666 (M2-L9, `2760b2fb`), #686, #690, #692 (evidence refs), #693 and #694 (explanation
 catalog), #696 (GR-4 close), #697 (gate-exclusion refactor) and #698 (match intelligence profile).
 The dependabot PRs #589 and #590 were closed unmerged on 2026-12-02.
+
+Merged since #709, all on 2026-12-05:
+
+| Area | PRs |
+|---|---|
+| State reconcile | #710 |
+| DomainSpec schema ledger (#400 B2) | #711, #714 |
+| Withdrawn-edge readers | #712, #713 |
+| DIAG-BOUND | #715 |
+| Activation docs | #716, #717, #720 |
+| Spec lifecycle docs (#400 A8) | #718 |
+| SERVED-SPEC-ID (#400 F4) | #719 |
+| Eval contract docs (#440) | #721 |
+| #642 hygiene | #722–#734 |
+
+- **#642 hygiene** covers:
+  - broad excepts narrowed or retained, with the retained ones listed in `docs/contracts/BROAD_EXCEPT_BOUNDARIES.md`. Only `engine/graph/circuit_breaker.py:255` is still undecided;
+  - the secrets-scan classifier;
+  - auth log redaction;
+  - owner-only tool outputs;
+  - contract-example placeholders.
+- **Issues closed as completed** on 2026-12-05, with evidence comments: #462, #503, #504, #513, #536, #537, #550 and #624. #624 was fixed by #631.
+- **Campaign handoff:** `docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/HANDOFF.md`.
 
 The seL4 upgrade PRs #57, #58, #59, #60, #64 (Waves 1-5), #63 (Wave 6), #65 and #66 were all merged on 2026-03-23 to 2026-03-25 (GitHub `merged: true`).
 
