@@ -507,6 +507,13 @@ class Settings(BaseSettings):
     # line with a form, and that two lines are not one directionless edge.
     # Off: the relationship is unkeyed and edgepredicates are not compiled.
     buyer_line_identity_enabled: bool = True
+    # F-S4-6 (CEG-DOMAIN-NEUTRAL-DOGFOOD S4 finding): a node sync's taxonomy
+    # edge whose target node does not exist links nothing (the OPTIONAL MATCH
+    # finds no target). Every node sync with taxonomy edges now reports those
+    # edges per type in `taxonomy_unlinked`, whatever this flag says. On: such a
+    # batch is refused before anything is written, so the caller syncs the
+    # targets first. Off: the write is unchanged and only the report is added.
+    sync_taxonomy_missing_target_refused_enabled: bool = False
     # Value provenance precedence (#351 revision, operator-approved 2026-11-24).
     # EIE syncs consumer-observed and enriched values; a pack declares each
     # governed property X beside X_provenance: enum[observed|enriched]. On: the

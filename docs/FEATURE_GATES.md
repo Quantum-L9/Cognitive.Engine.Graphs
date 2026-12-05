@@ -3821,6 +3821,36 @@ the flag-off witnesses `test_precedence_off_and_refusal_off_keeps_last_write_win
 (`tests/integration/test_sync_provenance_precedence.py`) and
 `test_flag_off_keeps_todays_delete_and_ack` (`tests/integration/test_two_writer_lines.py`).
 
+## 39d. Taxonomy edges to an absent target (F-S4-6, CEG-DOMAIN-NEUTRAL-DOGFOOD)
+
+`sync_taxonomy_missing_target_refused_enabled` (env
+`SYNC_TAXONOMY_MISSING_TARGET_REFUSED_ENABLED`, default **`False`**).
+
+**Why.** A node sync links each declared taxonomy edge with an `OPTIONAL MATCH` on the target node
+(`engine/sync/generator.py`, `_taxonomy_clauses`). When the target does not exist yet, the edge is
+not written, and nothing said so: the batch still reported plain success. The S4 verification
+found interventions synced before their objective, with no `ADVANCES` edge written and `match`
+returning no row
+(`docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/VERIFY/S4-RESULT.md:189`). A later sync
+of the target does not repair the link.
+
+**Reporting (always on).** Before the write, `handle_sync` runs one read-only statement per
+taxonomy edge (`SyncGenerator.taxonomy_target_probes`) over the exact `$batch` the write reads,
+and looks the target up exactly as the write does. The result gains
+`taxonomy_unlinked: {<EDGE_TYPE>: <count>}`, naming the edges not written, only when a count is
+non-zero. A row whose taxonomy field is null or absent names no target and is not counted. The
+count is of what the row sends: a provenance-governed field that keeps its stored value, or a row
+refused as stale, may link differently. An endpoint without taxonomy edges sends no extra query.
+A failure of the check is an `ExecutionError`, and nothing is written.
+
+**Refusal (flag on).** When any count is non-zero, the batch is refused before anything is
+written, with `ValidationError`
+`Sync refused, nothing written: taxonomy edge targets do not exist (<EDGE>=<n>, ...); sync the target nodes first`.
+Sync the targets first, then the batch.
+
+**Off.** The write and its Cypher are unchanged; only the `taxonomy_unlinked` report is added.
+Witness: `tests/integration/test_sync_taxonomy_target_missing.py` (l9-org pack, real Neo4j).
+
 ## Resolution on the declared identity (CEG-NATIVE-CLOSURE-001, A1 / L-RES)
 
 | Flag (env var) | Default | Origin | Behaviour when on | Behaviour when off |

@@ -423,6 +423,43 @@ class SyncGenerator:
             return self._generate_unwind_match_set(endpoint_spec)
         raise ValueError(f"Unknown sync strategy: {endpoint_spec.batchstrategy}")
 
+    def taxonomy_target_probes(self, spec: SyncEndpointSpec) -> list[tuple[str, str]]:
+        """One read-only ``(edge type, Cypher)`` per taxonomy edge, counting the targets the write will not find.
+
+        Each statement reads the same ``$batch`` the sync writes and looks the
+        target up exactly as the taxonomy clause does (same label, id property
+        and field), returning ``missing``: the edges the write would not link
+        because no target node exists. A row whose field is null or absent names
+        no target and is not counted. The count is of what the row sends; a
+        provenance-governed field that keeps its stored value, or a row refused
+        as stale, may link differently.
+        """
+        from engine.config.settings import settings
+
+        declared = settings.sync_declared_projection_enabled
+        lists = self.row_contract(spec).taxonomy_lists if declared else frozenset()
+        source = "row.node" if declared else "row"
+        probes: list[tuple[str, str]] = []
+        for tax_edge in spec.taxonomyedges or []:
+            edge_type = sanitize_label(tax_edge.edgetype)
+            tax_label = sanitize_label(tax_edge.targetlabel)
+            tax_id = sanitize_label(tax_edge.targetid)
+            tax_field = sanitize_label(tax_edge.field)
+            if tax_edge.field in lists:
+                read = [f"UNWIND coalesce({source}.{tax_field}, []) AS target_id", "WITH target_id"]
+            else:
+                read = [f"WITH {source}.{tax_field} AS target_id"]
+            cypher = [
+                "UNWIND $batch AS row",
+                *read[:-1],
+                f"{read[-1]} WHERE target_id IS NOT NULL",
+                f"OPTIONAL MATCH (tax:{tax_label} {{{tax_id}: target_id}})",
+                "WITH target_id, tax WHERE tax IS NULL",
+                "RETURN count(target_id) AS missing",
+            ]
+            probes.append((edge_type, "\n".join(cypher)))
+        return probes
+
     def query_parameters(self) -> dict[str, Any]:
         """Parameters the sync Cypher reads besides ``$batch`` and ``$tenant``."""
         from engine.config.settings import settings

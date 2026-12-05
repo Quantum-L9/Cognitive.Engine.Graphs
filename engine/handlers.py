@@ -2341,6 +2341,19 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 ", ".join(f"{name}={count}" for name, count in undeclared.items()),
             )
 
+    # F-S4-6: taxonomy edges whose target node does not exist link nothing; say so.
+    taxonomy_unlinked = await _taxonomy_unlinked_counts(
+        graph_driver, generator, endpoint_spec, write_batch, domain_spec.domain.id, tenant=tenant
+    )
+    if taxonomy_unlinked and _projection_settings.sync_taxonomy_missing_target_refused_enabled:
+        missing = ", ".join(f"{edge_type}={count}" for edge_type, count in taxonomy_unlinked.items())
+        raise ValidationError(
+            f"Sync refused, nothing written: taxonomy edge targets do not exist ({missing}); "
+            "sync the target nodes first",
+            action="sync",
+            tenant=tenant,
+        )
+
     try:
         write_rows = await graph_driver.execute_query(
             cypher=cypher,
@@ -2363,6 +2376,8 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     }
     if undeclared:
         result["undeclared_properties"] = undeclared
+    if taxonomy_unlinked:
+        result["taxonomy_unlinked"] = taxonomy_unlinked
     from engine.config.schema import SyncStrategy
     from engine.config.settings import settings as _sync_settings
 
@@ -2394,6 +2409,35 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     _count_graph_application(tenant, result)
     await _schedule_graph_inference(graph_driver, domain_spec, endpoint_spec, batch, tenant=tenant)
     return result
+
+
+async def _taxonomy_unlinked_counts(
+    graph_driver: GraphDriver,
+    generator: SyncGenerator,
+    endpoint_spec: SyncEndpointSpec,
+    batch: list[Any],
+    database: str,
+    *,
+    tenant: str | None = None,
+) -> dict[str, int]:
+    """F-S4-6: per taxonomy edge type, the edges a node sync will not write because the target is absent.
+
+    Read-only, before the write, over the exact ``$batch`` the write reads. Only
+    non-zero counts are returned; an endpoint without taxonomy edges sends no query.
+    """
+    counts: dict[str, int] = {}
+    for edge_type, cypher in generator.taxonomy_target_probes(endpoint_spec):
+        try:
+            rows = await graph_driver.execute_query(cypher=cypher, parameters={"batch": batch}, database=database)
+        except Exception as exc:
+            raise ExecutionError(
+                "Sync taxonomy target check failed", action="sync", tenant=tenant or database, detail=str(exc)
+            ) from exc
+        first = rows[0] if isinstance(rows, list) and rows else None
+        missing = first.get("missing") if isinstance(first, dict) else None
+        if isinstance(missing, int) and not isinstance(missing, bool) and missing > 0:
+            counts[edge_type] = counts.get(edge_type, 0) + missing
+    return counts
 
 
 def _count_graph_application(tenant: str, result: dict[str, Any]) -> None:
