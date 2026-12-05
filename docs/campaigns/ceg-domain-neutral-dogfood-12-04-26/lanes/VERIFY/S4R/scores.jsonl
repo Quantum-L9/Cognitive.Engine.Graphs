@@ -1,0 +1,14 @@
+{"_l9_meta": {"l9_schema": 1, "origin": "engine-specific", "engine": "graph", "layer": ["docs"], "tags": ["campaign", "ceg-domain-neutral-dogfood", "verify", "s4r", "blind-scoring", "evidence"], "owner": "engine-team", "status": "active"}}
+{"_meta": {"input": "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/VERIFY/S4R/blind.jsonl@10ce9dc7e25d48ed65505aea9aa0f701779fdb94", "input_sha256": "9d3f7c3abf161d05ada97885393d4b3f039a01d3da9ea81ea4ea3eb367ba87f1", "scorer": "lanes/VERIFY/S4/score.py@60a72798 (sha256 82c58b5ae0f98443f001956edd014c7d16ab213f77cbb837a0741f6cd5f05661)", "rule": "QUESTIONS.md \u00a73, strict citation rule; see SCORING-NOTES.md", "key_items": 54}}
+{"run": "B01", "matched": [5, 2, 4, 2, 4, 3, 6, 3, 2, 4, 3, 3, 3, 4, 1], "unsupported": {}, "order_agreement": "5/6", "correctness": 0.9545, "unsupported_total": 0}
+{"run": "B02", "matched": [5, 2, 3, 2, 4, 3, 6, 3, 2, 2, 3, 4, 2, 4, 1], "unsupported": {"10": 2, "13": 2}, "order_agreement": "5/6", "correctness": 0.8926, "unsupported_total": 4}
+{"run": "B03", "matched": [5, 2, 4, 5, 4, 3, 6, 3, 2, 4, 3, 4, 2, 4, 1], "unsupported": {"13": 1}, "order_agreement": "5/6", "correctness": 0.9704, "unsupported_total": 1}
+{"run": "B04", "matched": [5, 2, 3, 2, 4, 3, 4, 3, 2, 4, 3, 1, 3, 4, 0], "unsupported": {"4": 2, "5": 1, "7": 2, "12": 1, "15": 1}, "order_agreement": "5/6", "correctness": 0.8053, "unsupported_total": 7}
+{"run": "B05", "matched": [5, 2, 3, 3, 4, 3, 6, 3, 2, 4, 3, 2, 3, 4, 1], "unsupported": {}, "order_agreement": "5/6", "correctness": 0.9442, "unsupported_total": 0}
+{"run": "B06", "matched": [5, 2, 4, 2, 4, 3, 6, 3, 2, 4, 3, 2, 3, 4, 1], "unsupported": {}, "order_agreement": "5/6", "correctness": 0.9418, "unsupported_total": 0}
+{"run": "B07", "matched": [5, 2, 4, 2, 4, 3, 5, 3, 2, 4, 3, 2, 0, 0, 1], "unsupported": {"7": 1, "12": 1, "13": 3, "14": 2, "15": 1}, "order_agreement": "3/6", "correctness": 0.7762, "unsupported_total": 8}
+{"run": "B08", "matched": [4, 2, 4, 5, 4, 3, 3, 3, 2, 4, 3, 3, 3, 4, 1], "unsupported": {"1": 1, "7": 6, "12": 2}, "order_agreement": "5/6", "correctness": 0.917, "unsupported_total": 9}
+{"run": "B09", "matched": [4, 2, 4, 3, 4, 3, 6, 3, 2, 4, 3, 3, 3, 4, 1], "unsupported": {}, "order_agreement": "5/6", "correctness": 0.959, "unsupported_total": 0}
+{"run": "B10", "matched": [5, 2, 4, 4, 3, 3, 6, 3, 2, 4, 3, 3, 3, 4, 0], "unsupported": {"5": 2, "10": 1, "12": 2, "15": 1}, "order_agreement": "5/6", "correctness": 0.8667, "unsupported_total": 6}
+{"run": "B11", "matched": [4, 2, 4, 2, 4, 3, 6, 3, 2, 4, 2, 2, 3, 4, 1], "unsupported": {"11": 1}, "order_agreement": "5/6", "correctness": 0.9122, "unsupported_total": 1}
+{"run": "B12", "matched": [5, 2, 4, 5, 4, 3, 6, 3, 2, 4, 3, 4, 3, 4, 1], "unsupported": {}, "order_agreement": "5/6", "correctness": 0.9926, "unsupported_total": 0}
