@@ -604,6 +604,125 @@ def test_h2_recon_claims_no_admission() -> None:
     assert asserted == [], asserted
 
 
+# ── GR-EVREF B (PR #690): edge evidence is declared on l9-org-r and scoped to the row ────────────
+#
+# CTO ruling on #686/#690: a row's refs come only from edges on the paths bound to that row. If
+# #686's row-level field over-collects, that is a finding on #690.
+#
+# E1. The spec declares evidence_edges on l9-org-r only, with the frozen l9-org untouched. #690
+#   declares it nowhere in the repository: its integration test adds it to a temporary copy of the
+#   frozen l9-org pack. l9-org-r, the pack S4-R evaluates, declares no dimension with
+#   evidence_edges. So R3 has no declared evidence on the S4-R pack.
+# E2. #686's row-level evidence_refs (match_edge_evidence_refs_enabled) cite, for a request bound
+#   to OBJ-1, C3's ADVANCES edge to OBJ-2. That edge is on no path bound to the row.
+# E3. A dimension's evidence walk takes any declared edge in any order. It does not re-apply the
+#   dimension's own path filters. downstream_reach counts only paths through an *open* finding,
+#   yet the walk cites the RESOLVES and BLOCKS edges through a closed finding, which contribute
+#   nothing to the value.
+
+_DESIGN_PACKS = Path(__file__).resolve().parents[2] / "tests/fixtures/design_packs"
+
+
+@pytest.mark.unit
+def test_e1_evidence_edges_are_declared_on_l9_org_r_only() -> None:
+    import yaml
+
+    def declaring(pack: str) -> list[str]:
+        spec = yaml.safe_load((_DESIGN_PACKS / pack / "spec.yaml").read_text(encoding="utf-8"))
+        return sorted(d["name"] for d in spec["scoring"]["dimensions"] if d.get("evidence_edges"))
+
+    assert declaring("l9-org") == [], "the frozen l9-org pack must stay untouched"
+    assert declaring("l9-org-r"), "E1: l9-org-r (the S4-R pack) declares no dimension with evidence_edges"
+
+
+async def _evref_tenant(graph_driver: Any, tmp_path: Path, mutate: Any) -> None:
+    """Serve the frozen l9-org pack, changed by ``mutate``, as tenant l9-org on a fresh database."""
+    import yaml
+
+    from engine.config.loader import DomainPackLoader
+    from engine.handlers import init_dependencies
+    from engine.state import get_state
+
+    await graph_driver.execute_query(
+        cypher="CREATE OR REPLACE DATABASE `l9-org` WAIT", parameters={}, database="system"
+    )
+    spec = yaml.safe_load((_DESIGN_PACKS / "l9-org" / "spec.yaml").read_text(encoding="utf-8"))
+    (tmp_path / "l9-org").mkdir()
+    (tmp_path / "l9-org" / "spec.yaml").write_text(yaml.safe_dump(mutate(spec)))
+    get_state().reset()
+    init_dependencies(graph_driver, DomainPackLoader(config_path=str(tmp_path)))
+
+
+@pytest.mark.integration
+async def test_e2_row_refs_come_only_from_edges_bound_to_the_row(
+    graph_driver: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib
+
+    from engine.config.settings import settings
+    from engine.state import get_state
+
+    try:
+        row_level = importlib.import_module("tests.integration.test_match_edge_evidence_refs")
+    except ImportError:
+        pytest.fail("E2: this branch does not carry #686's row-level evidence_refs (merge main to adopt and scope it)")
+    await _evref_tenant(graph_driver, tmp_path, row_level._advances_by_relationship_sync)
+    monkeypatch.setattr(settings, "match_edge_evidence_refs_enabled", True)
+    try:
+        await row_level._graph()
+        rows = await row_level._rows()  # the request binds objective OBJ-1
+    finally:
+        get_state().reset()
+    assert "controlled:advances:C3-other" not in rows["C3"]["evidence_refs"], (
+        "E2: the row cites C3's ADVANCES edge to OBJ-2, which is on no path bound to an OBJ-1 request: "
+        f"{rows['C3']['evidence_refs']}"
+    )
+
+
+@pytest.mark.integration
+async def test_e3_dimension_refs_respect_the_dimensions_own_path_filters(
+    graph_driver: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.config.settings import settings
+    from engine.handlers import handle_match, handle_sync
+    from engine.state import get_state
+    from tests.integration import test_dimension_evidence_edges as dim_level
+
+    def declare(spec: dict[str, Any]) -> dict[str, Any]:
+        for dimension in spec["scoring"]["dimensions"]:
+            if dimension["name"] == "downstream_reach":
+                dimension["evidence_edges"] = dim_level.REACH_EDGES
+        return spec
+
+    for flag in dim_level.w.FLAGS:
+        monkeypatch.setattr(settings, flag, True)
+    monkeypatch.setattr(settings, "match_dimension_evidence_edges_enabled", True)
+    await _evref_tenant(graph_driver, tmp_path, declare)
+    edge = dim_level._edge
+    batches = [
+        ("objectives", [{"objective_id": "OBJ-1"}]),
+        ("interventions", [{"intervention_id": "C1", "objective_id": "OBJ-1", "intervention_kind": "change"}]),
+        ("findings", [{"finding_id": "F-OPEN", "finding_state": "open"}, {"finding_id": "F-CLOSED", "finding_state": "closed"}]),
+        ("capabilities", [{"capability_id": "CAP-A"}, {"capability_id": "CAP-B"}]),
+        ("resolves", [edge("C1", "F-OPEN", "controlled:resolves:open"), edge("C1", "F-CLOSED", "controlled:resolves:closed")]),
+        ("blocks", [edge("F-OPEN", "CAP-A", "controlled:blocks:open"), edge("F-CLOSED", "CAP-B", "controlled:blocks:closed")]),
+    ]  # fmt: skip
+    try:
+        for entity_type, batch in batches:
+            result = await handle_sync("l9-org", {"entity_type": entity_type, "batch": batch})
+            assert result["status"] == "success", result
+        request = {"query": {"objective_id": "OBJ-1"}, "match_direction": "strategic_unblock", "top_n": 10}
+        result = await handle_match("l9-org", request)
+    finally:
+        get_state().reset()
+    (row,) = [r for r in result["candidates"] if r["candidate"]["intervention_id"] == "C1"]
+    (reach,) = [c for c in row["feature_contributions"] if c["feature_id"] == "downstream_reach"]
+    assert reach["evidence_refs"] == ["controlled:blocks:open", "controlled:resolves:open"], (
+        "E3: downstream_reach counts only paths through an open finding, but its evidence cites the "
+        f"closed finding's edges too: {reach['evidence_refs']}"
+    )
+
+
 # ── SCE-W6 (PR #681): harness surface vs the D-5 effect classes ───────────────────────────────
 #
 # The auditor re-ran the catalog checks independently. All 56 asserted laws match their CEG source
