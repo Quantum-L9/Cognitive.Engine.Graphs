@@ -341,6 +341,19 @@ class MatchCandidate(BaseModel):
     # SCR-13 / CEG-11 / CEG-16: W2-03 flags in check order when the confidence
     # stage ran ([] = ran, nothing found); None (absent on the wire) when it did not.
     confidence_flag: list[str] | None = None
+    # GR-EVREF: only with match_edge_evidence_refs_enabled (absent on the wire otherwise).
+    evidence_refs: list[str] | None = None
+    evidence_refs_dropped: int | None = Field(default=None, ge=0)
+
+    @field_validator("evidence_refs")
+    @classmethod
+    def _edge_refs(cls, values: list[str] | None) -> list[str] | None:
+        if values is None:
+            return None
+        if len(set(values)) != len(values):
+            msg = "evidence_refs must be unique"
+            raise ValueError(msg)
+        return _require_entity_refs(values)
 
     @field_validator("confidence_flag")
     @classmethod
@@ -362,6 +375,9 @@ class MatchCandidate(BaseModel):
         data: dict[str, Any] = handler(self)
         if self.confidence_flag is None:
             data.pop("confidence_flag", None)
+        for key in ("evidence_refs", "evidence_refs_dropped"):  # GR-EVREF: absent unless its flag is on
+            if getattr(self, key) is None:
+                data.pop(key, None)
         return data
 
     @model_validator(mode="after")

@@ -616,6 +616,15 @@ class Settings(BaseSettings):
     match_gate_blocking_nodes_enabled: bool = False
     # Most blocking nodes one failed gate reports (bounded).
     match_gate_blocking_nodes_limit: int = Field(default=10, ge=1, le=100)
+    # GR-EVREF (F-S4-5): each returned match row carries `evidence_refs`, the `evidence_ref` of the
+    # traversal-step and traversal-gate edges that admitted the candidate (every traversal row of it
+    # that passes the match's gates, and the edges a traversal gate itself binds), deduplicated,
+    # ordered and capped, plus `evidence_refs_dropped`, the count of stored values that are not a
+    # namespaced ref (never rewritten). Computed in the match Cypher after the ranking LIMIT.
+    # Off: rows carry neither key and the query is unchanged (FEATURE_GATES "Edge evidence refs").
+    match_edge_evidence_refs_enabled: bool = False
+    # Most evidence refs one match row reports (bounded).
+    match_edge_evidence_refs_limit: int = Field(default=10, ge=1, le=100)
     # M2-L5A (M2-P04 gap 3): each ranked match row lists, in `null_passed_gates`,
     # the gates with null behaviour PASS that it passed because a candidate
     # property the gate tests is null. Off: no such key; which candidates pass,
