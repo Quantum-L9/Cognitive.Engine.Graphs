@@ -148,6 +148,7 @@ independently of the code default.
 | Health Probe Domain Count Only | `HEALTH_PROBE_DOMAIN_COUNT_ONLY` (`health_probe_domain_count_only`) | `True` | unset | active (hardening, RU-013); `health` for a tenant without a pack reports `<N> domain packs`, not the loaded domain ids; off restores the id list |
 | Sync Count From Write Result | `SYNC_COUNT_FROM_WRITE_RESULT` (`sync_count_from_write_result`) | `True` | unset | active (correctness, RU-060); `UNWINDMATCHSET` sync returns `count(n) AS synced_count` and the response adds `unmatched_count`; `UNWINDMERGE` unchanged; off restores `synced_count = len(batch)` |
 | Admin Tenant-bound Domain | `ADMIN_TENANT_BOUND_DOMAIN` (`admin_tenant_bound_domain`) | `True` | unset | active (hardening, RU-003); every domain-bearing admin subaction rejects a `domain_id` other than the packet tenant before any load or query; `evaluate` matches as the tenant; off restores the caller-chosen `domain_id` |
+| Admin Served Revision Schema Version | `ADMIN_SERVED_REVISION_SCHEMA_VERSION_ENABLED` (`admin_served_revision_schema_version_enabled`) | `False` | unset | opt-in (SERVED-SPEC-ID, #400 F4); admin `get_domain` / `list_domains` served revisions add `schema_version` (`DOMAIN_SPEC_SCHEMA_VERSION`); admin only, off is byte-identical — see "Served spec identity" |
 | Pricealignment Float Division | `PRICEALIGNMENT_FLOAT_DIVISION` (`pricealignment_float_division`) | `True` | unset | active (correctness); both ratio operands are cast with `toFloat()` so INTEGER-stored prices are not truncated (450/500 scored 0.0); `false` restores the legacy expression (RU-017 / CEG-COR-006) |
 | Arbitration Zero Score Present | `ARBITRATION_ZERO_SCORE_PRESENT` (`arbitration_zero_score_present`) | `True` | unset | active (correctness); a dimension value of 0.0 is evaluated by hard/soft constraints and Pareto dominance instead of being skipped or replaced by `<d>_score`; `false` restores legacy truthiness (RU-018 / CEG-COR-025) |
 | Arbitration Objective Direction | `ARBITRATION_OBJECTIVE_DIRECTION` (`arbitration_objective_direction`) | `True` | unset | active (correctness); the arbitration front honours `direction: minimize` (unknown strings maximise with a warning) and keeps at most `front_size_limit` ids, highest composite `score` first, reporting the rest as `trimmed` (`pareto.arbitration.trimmed_ids` in the match response); a missing or non-numeric minimised value ranks as the worst cost (`inf`), not `0.0`; `false` restores maximise-all, unbounded (RU-019 / CEG-COR-026) |
@@ -4257,3 +4258,30 @@ community and is not in the nodeSimilarity projection until reinstated).
 
 Tests: `tests/unit/test_m2_relationship_withdrawal_contract.py`,
 `tests/integration/m2_relationship_withdrawal/test_withdrawal_real_graph.py`.
+
+## Served spec identity (SERVED-SPEC-ID, CEG #400 F4, 2026-12-05)
+
+`ADMIN_SERVED_REVISION_SCHEMA_VERSION_ENABLED` (default `False`).
+
+Each tenant's served DomainSpec is identified in admin by four values:
+- `sha256`: the loaded `spec.yaml` bytes, or the receipt-verified revision;
+- `version`: `domain.version`;
+- `stage`: its suffix;
+- `schema_version`: the DomainSpec contract version the spec was validated against.
+
+The first three shipped with #484 and are always reported. The flag adds `schema_version`, which
+comes from `DOMAIN_SPEC_SCHEMA_VERSION` in `engine/config/domain_spec_schema_version.py`. It is
+engine-wide: a spec file declares no schema version, and every spec is validated against the one
+contract. With all four values, an operator can confirm that CEG and EIE serve the same revision
+under the same contract.
+
+Exposure: admin `get_domain` (`served_revision`) and `list_domains` (`served_revisions`). No handler
+signature changes. The loader's `ServedRevision` record is unchanged, and so are match
+`evaluation.served_revision`, the OUTCOME-BIND `spec_digest` and every `contracts/payloads` file.
+Off, the admin responses are byte-identical.
+
+Witness: `tests/unit/test_served_revision.py`. It covers four cases:
+- off is byte-identical for both subactions;
+- on names the contract version in both subactions;
+- a one-byte change moves `sha256` but not `schema_version`;
+- the flag never reaches the match evaluation.

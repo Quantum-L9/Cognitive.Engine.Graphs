@@ -851,6 +851,12 @@ class Settings(BaseSettings):
     # value is rejected before any load or query, and evaluate matches as the
     # tenant. Off: the caller-chosen domain_id.
     admin_tenant_bound_domain: bool = True
+    # SERVED-SPEC-ID (#400 F4): admin get_domain / list_domains add `schema_version` (the
+    # DomainSpec contract version, DOMAIN_SPEC_SCHEMA_VERSION, every spec is validated against) to
+    # each served_revision, beside its digest, version and stage. Admin responses only: the
+    # ServedRevision record, match `evaluation.served_revision` and OUTCOME-BIND are unchanged.
+    # Off: the responses are byte-identical.
+    admin_served_revision_schema_version_enabled: bool = False
     # Correctness remediation lane B (plan 0d84ec8, RU-017..RU-031)
     # RU-017 / CEG-COR-006: pricealignment divided candidate.<p> / $<q>, which
     # Cypher evaluates as INTEGER division when both are integer-stored
