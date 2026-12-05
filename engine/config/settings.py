@@ -750,6 +750,13 @@ class Settings(BaseSettings):
     # gets an outcome in `relationship_rows`; graph-evidence scoring skips withdrawn
     # edges. Off (default): the new keys stay unknown keys, byte-identical to before.
     relationship_withdrawal_enabled: bool = False
+    # WITHDRAWN-READERS (contract v1, CEG readers): with relationship_withdrawal_enabled
+    # also on, every reader that traverses a declared edge skips one marked `_withdrawn`,
+    # in Cypher (`coalesce(r._withdrawn, false) = false`): traversal and exclusion
+    # gates, traversal steps, the evidence mirrors, preference_attention and the causal
+    # serializer. A reinstated edge counts again. Requires relationship_withdrawal_enabled.
+    # Off: every query is byte-identical. FEATURE_GATES "Withdrawn edges excluded".
+    withdrawn_edges_excluded_enabled: bool = False
     # GATE-KEY-01: SDK /v1/execute accepts a Gate-claiming packet only when it is
     # signed under a key id in L9_GATE_SIGNING_KEY_IDS (required in staging/prod,
     # where hmac-sha256 is refused). Off: the claim-only gate-only check, under
@@ -1507,6 +1514,14 @@ class Settings(BaseSettings):
             if self.api_secret_key in _DEFAULT_SECRETS:
                 msg = "api_secret_key must be changed from default in production"
                 raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def _validate_withdrawn_edges_excluded(self) -> "Settings":
+        """WITHDRAWN-READERS: readers can only skip withdrawn edges the withdrawal contract marks."""
+        if self.withdrawn_edges_excluded_enabled and not self.relationship_withdrawal_enabled:
+            msg = "withdrawn_edges_excluded_enabled requires relationship_withdrawal_enabled"
+            raise ValueError(msg)
         return self
 
     @model_validator(mode="after")

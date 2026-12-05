@@ -33,6 +33,7 @@ from engine.config.schema import (
 )
 from engine.gates.null_semantics import NullHandler
 from engine.utils.security import sanitize_label
+from engine.utils.withdrawn_edges import WITHDRAWN_REL, live_edge, withdrawn_edges_excluded
 
 logger = logging.getLogger(__name__)
 
@@ -609,7 +610,9 @@ class GateCompiler:
             self._check_exclusion_endpoints(gate, edge_type)
         # edge_type and target_prop are sanitized via sanitize_label() above;
         # values only ever flow through $ parameters.
-        exclusion_edge = "(candidate)-[:" + edge_type + "]->"
+        # WITHDRAWN-READERS: a withdrawn edge no longer excludes (the edge is bound only then).
+        live = withdrawn_edges_excluded()
+        exclusion_edge = "(candidate)-[" + (WITHDRAWN_REL if live else "") + ":" + edge_type + "]->"
         if gate.queryparam is not None:
             target_prop = sanitize_label(
                 declared(
@@ -627,9 +630,12 @@ class GateCompiler:
                 + "(excluded) WHERE excluded."
                 + target_prop
                 + f" = {param} "
+                + (f"AND {live_edge()} " if live else "")
                 + "}",
                 self._param_operands(gate),
             )
+        if live:
+            return _Predicate("NOT EXISTS { MATCH " + exclusion_edge + "() WHERE " + live_edge() + " }", [])
         return _Predicate("NOT EXISTS { MATCH " + exclusion_edge + "() }", [])
 
     def _check_exclusion_endpoints(self, gate: GateSpec, edge_type: str) -> None:
@@ -923,6 +929,11 @@ class GateCompiler:
             edge_filter = self._edge_predicate_filter(gate)
             target_filter = f"{target_filter} AND {edge_filter}" if target_filter else f" WHERE {edge_filter}"
 
+        if withdrawn_edges_excluded():
+            # WITHDRAWN-READERS: a withdrawn edge no longer admits the candidate.
+            rel = rel or WITHDRAWN_REL
+            live = live_edge(rel)
+            target_filter = f"{target_filter} AND {live}" if target_filter else f" WHERE {live}"
         hop = f"-[{rel}:{edge_type}]->" if rel else f"-[:{edge_type}]->"
         # Concatenated like the exclusion gate above: edge_type / target_label /
         # prop are sanitize_label()-validated and values only ever flow through

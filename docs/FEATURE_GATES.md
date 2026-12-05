@@ -4197,10 +4197,50 @@ beyond its version still refuses the whole batch. An edge recorded without a
 version orders before every version. `expires_at` is unchanged: expiry is not
 withdrawal.
 
-Not covered: match-path readers that traverse spec-declared edge types without
-reading the evidence schema (gates, traversal steps, `preference_attention`,
-causal serializer and attribution, resolve degree); see the lane's
-`EVIDENCE.md`. The GDS projection filter is M2-L9 step 4.
+Readers that traverse spec-declared edge types without reading the evidence schema
+skip a withdrawn edge only under `withdrawn_edges_excluded_enabled` (below). Not yet
+covered by it: causal attribution, resolve degree and structural similarity, and the
+GDS projections and jobs (M2-L9 step 4); they are the second WITHDRAWN-READERS change.
+
+### Withdrawn edges excluded (WITHDRAWN-READERS, `WITHDRAWN_EDGES_EXCLUDED_ENABLED`, default off)
+
+`withdrawn_edges_excluded_enabled` is `False` by default, and the settings refuse it without
+`relationship_withdrawal_enabled`: only the withdrawal contract marks an edge `_withdrawn`.
+Without it, the match readers below traverse a withdrawn edge as if it were live, so an edge the
+source withdrew still admits, excludes, binds and is cited.
+
+With both on, each of these readers skips an edge whose `_withdrawn` is true, in Cypher
+(`coalesce(r._withdrawn, false) = false`, or `all(...)` over every relationship of a bound path):
+
+| Reader | Effect of a withdrawn edge |
+|---|---|
+| `type: traversal` gate (`EXISTS` subquery form) | no longer admits the candidate |
+| `type: exclusion` gate | no longer excludes the candidate |
+| traversal step (`traversal.steps`) | not matched: a required step drops the row, an optional step binds nulls and keeps it |
+| gate blocking nodes (GATEDIAG) | a node reached only over it is not a blocking node |
+| edge evidence refs (GR-EVREF), step and gate branches | its `evidence_ref` is not cited |
+| dimension evidence paths (`evidence_edges.paths`) | a path over it cites nothing |
+| `preference_attention` outcome history | takes no sample slot (filtered before `LIMIT`) |
+| causal serializer (`match_explanation`) | a path over it is dropped before the `max_nodes` cut |
+
+A strictly newer re-assertion removes the mark (`reinstated`), and the edge counts again. An edge
+never withdrawn has no `_withdrawn` property and always passes.
+
+Mechanics: the readers bind reserved variables (`_wd` for a relationship, `_tp<i>` for a
+traversal step's path, `_wx` inside `all(...)`). Each traversal step's filter is attached to its
+own `MATCH` / `OPTIONAL MATCH`. When the C-21 rollback of row-scoped gates
+(`gate_where_row_scope=false`) is on, a `WITH *` still separates the steps from the gate `WHERE`.
+
+Not filtered:
+- a `customcypher` scoring expression: it is pack-authored Cypher;
+- the legacy `exists(...)` traversal predicate (`traversal_gate_exists_subquery=false`, the C-21
+  rollback that Neo4j 5 cannot run);
+- engine-written edges (outcome `RESULTED_IN`, preference history): they never carry the mark;
+- `subgraph`, which already skips withdrawn edges;
+- graph-evidence scoring, which already reads `_withdrawn`.
+
+Off (either flag), every query is byte-identical. Witness: `tests/unit/test_withdrawn_edges_excluded.py`
+(goldens taken before the change) and `tests/integration/test_withdrawn_edges_excluded_real_graph.py`.
 
 Tests: `tests/unit/test_m2_relationship_withdrawal_contract.py`,
 `tests/integration/m2_relationship_withdrawal/test_withdrawal_real_graph.py`.

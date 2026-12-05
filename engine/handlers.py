@@ -86,6 +86,7 @@ from engine.sync.generator import (
 from engine.traversal.assembler import TraversalAssembler
 from engine.traversal.resolver import ParameterResolutionError, ParameterResolver
 from engine.utils.security import sanitize_label, tenant_id_defect
+from engine.utils.withdrawn_edges import WITHDRAWN_REL, live_edge, live_path, withdrawn_edges_excluded
 
 __all_chassis_reexports__ = ["FeatureNotEnabled"]
 
@@ -903,6 +904,8 @@ def _evidence_path_branch(path: list[Any], prefix: str, params: dict[str, Any]) 
             param = f"{prefix}_s{step_index}_{key_index}"
             params[param] = value
             conditions.append(f"n{step_index}.{sanitize_label(prop)} = ${sanitize_label(param)}")
+    if withdrawn_edges_excluded():
+        conditions.append(live_path("p"))  # WITHDRAWN-READERS: no ref from a path over a withdrawn edge
     where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     return f"WITH candidate MATCH p = {pattern}{where} UNWIND relationships(p) AS rel RETURN rel.evidence_ref AS ref"
 
@@ -1076,9 +1079,14 @@ def _blocking_node_expressions(
         where = ""
         if gate.queryparam is not None and gate.candidateprop:
             where = f" WHERE excluded.{sanitize_label(gate.candidateprop)} = {compiler._operand(gate)}"
+        blocking_rel = ""
+        if withdrawn_edges_excluded():
+            # WITHDRAWN-READERS: a node reached only over a withdrawn edge blocks nothing (as the gate).
+            blocking_rel = WITHDRAWN_REL
+            where = f"{where} AND {live_edge()}" if where else f" WHERE {live_edge()}"
         expression = (
             f"CASE WHEN {index} IN failed THEN COLLECT {{ "
-            f"MATCH (candidate)-[:{edge_type}]->(excluded){where} "
+            f"MATCH (candidate)-[{blocking_rel}:{edge_type}]->(excluded){where} "
             f"WITH DISTINCT head([pair IN ${{blocking_ids_{index}}} WHERE pair[0] IN labels(excluded) "
             "| [pair[0], toString(excluded[pair[1]])]]) AS hit "
             "WHERE hit IS NOT NULL AND hit[1] IS NOT NULL "
@@ -1144,13 +1152,20 @@ def _step_evidence_branch(traversal_clauses: list[str], where_clause: str, step_
     """GR-EVREF: the traversal steps re-bound under path variables, filtered by the match's own gates."""
     matches: list[str] = []
     relationships: list[str] = []
+    live = withdrawn_edges_excluded()
     for index, clause in enumerate(traversal_clauses):
         keyword, pattern = (
             ("OPTIONAL MATCH", clause[len("OPTIONAL MATCH ") :])
             if clause.startswith("OPTIONAL MATCH ")
             else ("MATCH", clause[len("MATCH ") :])
         )
-        matches.append(f"{keyword} ev_p{index} = {pattern}")
+        if live:
+            # WITHDRAWN-READERS: the assembler's `_tp<i> = <pattern> WHERE <filter>`; spec patterns carry no
+            # WHERE, so the step pattern is the text between the path binding and the filter.
+            pattern = pattern.split(" = ", 1)[1].split(" WHERE ", 1)[0]
+            matches.append(f"{keyword} ev_p{index} = {pattern} WHERE {live_path(f'ev_p{index}')}")
+        else:
+            matches.append(f"{keyword} ev_p{index} = {pattern}")
         relationships.append(f"coalesce(relationships(ev_p{index}), [])")
     bound = "".join(
         f" AND all(rel IN {rels} WHERE {condition})" for rels in relationships for condition in step_filters
@@ -1192,7 +1207,8 @@ def _edge_evidence_summary_expression(
     if traversal_clauses:
         branches.append(_step_evidence_branch(traversal_clauses, where_clause, step_filters))
     for edge_type, label_clause, target_filter in gate_edges:
-        where = f" WHERE {target_filter}" if target_filter else ""
+        conditions = [c for c in (target_filter, live_edge("rel") if withdrawn_edges_excluded() else "") if c]
+        where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
         branches.append(
             f"WITH candidate MATCH (candidate)-[rel:{sanitize_label(edge_type)}]->(t{label_clause}){where} "
             "RETURN rel.evidence_ref AS ref"
@@ -2229,6 +2245,10 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     # and never removes a row; `WITH *` makes the gates a row filter while every
     # traversal variable stays in scope.
     gate_row_boundary = "WITH *\n" if _match_settings.gate_where_row_scope else ""
+    if not gate_row_boundary and traversal_clauses and withdrawn_edges_excluded():
+        # WITHDRAWN-READERS: each traversal step then ends in its own WHERE, so the gates need `WITH *`
+        # to follow it (the RU-011 row-scoped form; only the C-21 rollback of it omits the boundary).
+        gate_row_boundary = "WITH *\n"
     # SI-06: with pareto_precut_enabled and declared arbitration objectives the
     # same `LIMIT $top_n` binds a bounded pool larger than top_n; arbitration
     # orders that pool by Pareto front and the cut to top_n happens after it.
