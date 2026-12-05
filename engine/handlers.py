@@ -4730,25 +4730,40 @@ def _resulted_in_permitted(domain_spec: DomainSpec, record: dict[str, Any]) -> b
 
 # OUTCOME-UNATTACHED: the RESULTED_IN edges into the outcome, counted after the edge
 # write. For a first write that is the number it created; a keyed replay creates none,
-# so it reads the stored outcome's.
+# so it reads the stored outcome's. The keyed writer also stores the first write's
+# causal decision (``resulted_in_permitted``): a replay is judged by it, because the
+# replay's own causal inputs are not part of the outcome's identity.
+_RESULTED_IN_PERMITTED_FIELD = "resulted_in_permitted"
 _RESULTED_IN_COUNT_COLUMN = "size([(source)-[:RESULTED_IN]->(o) | source]) AS resulted_in_edges"
 _OUTCOME_ID_COLUMN = "o.outcome_id AS outcome_id"
+_KEYED_CREATED_AT = "o.created_at = datetime(),"
 
 
-def _with_resulted_in_count(cypher: str) -> str:
-    """Add ``resulted_in_edges`` to an outcome write's RETURN (plain and keyed writers)."""
-    if cypher.count(_OUTCOME_ID_COLUMN) != 1:
-        msg = "outcome write has no single outcome_id column to extend"
+def _with_resulted_in_count(cypher: str, *, keyed: bool) -> str:
+    """Add ``resulted_in_edges`` to an outcome write's RETURN; the keyed writer also stores the decision."""
+    anchors = (_OUTCOME_ID_COLUMN, _KEYED_CREATED_AT) if keyed else (_OUTCOME_ID_COLUMN,)
+    if any(cypher.count(anchor) != 1 for anchor in anchors):
+        msg = "outcome write has no single anchor to extend"
         raise RuntimeError(msg)
-    return cypher.replace(_OUTCOME_ID_COLUMN, f"{_OUTCOME_ID_COLUMN}, {_RESULTED_IN_COUNT_COLUMN}")
+    columns = _RESULTED_IN_COUNT_COLUMN
+    if keyed:
+        field = sanitize_label(_RESULTED_IN_PERMITTED_FIELD)
+        cypher = cypher.replace(_KEYED_CREATED_AT, f"o.{field} = $create_resulted_in,\n        {_KEYED_CREATED_AT}")
+        columns += f", o.{field} AS stored_{field}"
+    return cypher.replace(_OUTCOME_ID_COLUMN, f"{_OUTCOME_ID_COLUMN}, {columns}")
 
 
-def _outcome_not_attached(rows: list[dict[str, Any]], create_resulted_in: bool) -> bool:
+def _outcome_not_attached(rows: list[dict[str, Any]], create_resulted_in: bool, *, replayed: bool) -> bool:
     """True when the causal gate allowed RESULTED_IN and the outcome has none.
 
-    Only a returned count of 0 is evidence; a row without the count claims nothing.
+    Only a returned count of 0 is evidence; a row without the count claims nothing. A replay
+    uses the decision stored by the first write; an outcome stored without one claims nothing.
     """
-    return create_resulted_in and bool(rows) and rows[0].get("resulted_in_edges") == 0
+    if not rows or rows[0].get("resulted_in_edges") != 0:
+        return False
+    if replayed:
+        return rows[0].get(f"stored_{_RESULTED_IN_PERMITTED_FIELD}") is True
+    return create_resulted_in
 
 
 def _outcome_feedback_fields(fingerprint: dict[str, Any]) -> tuple[str | None, bool | None]:
@@ -4869,7 +4884,7 @@ def _build_outcome_write(
             f"OPTIONAL MATCH (c) WHERE {outcome_candidate_predicate}",
         )
     if _outcome_settings.outcome_unattached_signal_enabled:
-        cypher = _with_resulted_in_count(cypher)
+        cypher = _with_resulted_in_count(cypher, keyed=keyed)
     parameters: dict[str, Any] = {
         "outcome_id": outcome_id,
         "match_id": match_id,
@@ -4944,6 +4959,7 @@ _PREFERENCE_RESERVED_OUTCOME_FIELDS = frozenset(
     (
         *_OUTCOME_STORED_FIELDS,
         *_OUTCOME_BINDING_FIELDS,
+        _RESULTED_IN_PERMITTED_FIELD,
         "outcome_id",
         "value",
         "created_at",
@@ -5587,7 +5603,7 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
     elif not create_resulted_in:
         response["rejected_count"] = 1
     if _idempotency_settings.outcome_unattached_signal_enabled and _outcome_not_attached(
-        write_rows, create_resulted_in
+        write_rows, create_resulted_in, replayed=replayed
     ):
         response["outcome_not_attached"] = True
 

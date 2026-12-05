@@ -665,8 +665,9 @@ class Settings(BaseSettings):
     # OUTCOME-UNATTACHED: both outcome writes also return `resulted_in_edges`
     # (RESULTED_IN edges into the outcome after the write), and `outcomes` adds
     # `outcome_not_attached: true` when the causal gate allowed the edge but the
-    # outcome has none (a candidate_id that matched no node). A keyed replay reports
-    # the stored outcome, so it keeps the first write's signal. Off: byte-identical.
+    # outcome has none (a candidate_id that matched no node). A keyed write stores its
+    # causal decision (`resulted_in_permitted`) and a replay is judged by it, so it keeps
+    # the first write's signal. Off: byte-identical.
     # FEATURE_GATES "Outcome unattached signal".
     outcome_unattached_signal_enabled: bool = False
     # Sync ingress validation: every node-endpoint row is checked against the

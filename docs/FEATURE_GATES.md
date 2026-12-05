@@ -412,12 +412,18 @@ With the flag on:
 - `outcomes` adds `outcome_not_attached: true` when the causal gate allowed the edge and the
   outcome has none. The outcome itself is still recorded.
 - A causal rejection is unchanged: `rejected_count: 1`, no `outcome_not_attached`.
-- A keyed replay creates nothing and counts the stored outcome's edges, so it reports the same
-  signal as the first write.
+- A keyed write also stores the first write's causal decision on the outcome node
+  (`resulted_in_permitted`, a reserved outcome property). A keyed replay creates nothing; it counts
+  the stored outcome's edges and is judged by that stored decision, not by its own `confidence` /
+  `source_ts` / `target_ts`, which are not part of the outcome's identity. So it reports the same
+  signal as the first write. An outcome first written with the flag off has no stored decision, and
+  its replay claims nothing.
 - The sync `outcome` path shares the writer and returns the count, but its result does not report
   the signal.
 
-Off, `outcomes` is byte-identical: the write returns no count and the response has no new key.
+Off, `outcomes` is byte-identical: the write stores and returns nothing new and the response has
+no new key. Keyed outcomes written while the flag was on keep `resulted_in_permitted`; no reader
+depends on it with the flag off.
 Witness: `tests/unit/test_outcome_unattached_signal.py` (goldens taken before the change) and
 `tests/integration/test_outcome_unattached_signal_real_graph.py`.
 

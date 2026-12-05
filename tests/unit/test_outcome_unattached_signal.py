@@ -16,8 +16,9 @@ was recorded with no edge and a response identical to an attached one.
 Under ``outcome_unattached_signal_enabled`` both outcome writes (plain and keyed) also return
 ``resulted_in_edges``, the ``RESULTED_IN`` edges into the outcome after the write, and the response
 adds ``outcome_not_attached: true`` when the causal gate allowed the edge and the outcome has none.
-A causal rejection keeps its ``rejected_count`` and gets no signal. A keyed replay creates nothing
-and reports the stored outcome's state, so it keeps the first write's signal.
+A causal rejection keeps its ``rejected_count`` and gets no signal. A keyed write also stores its
+causal decision (``resulted_in_permitted``); a keyed replay creates nothing and is judged by the
+stored edges and decision, so it keeps the first write's signal whatever causal inputs it sends.
 
 Off, the handler is byte-identical to before: goldens taken on main b8b2e98, before the change, pin
 every query, parameter map and response. Fixture: the synthetic ``orbital-logistics`` pack.
@@ -165,12 +166,39 @@ async def test_flag_on_leaves_a_causal_rejection_unchanged(monkeypatch: pytest.M
     assert "outcome_not_attached" not in response
 
 
-@pytest.mark.parametrize(("edges", "signalled"), [(0, True), (1, False)])
-async def test_keyed_replay_keeps_the_first_writes_signal(
-    monkeypatch: pytest.MonkeyPatch, edges: int, signalled: bool
-) -> None:
+def test_keyed_write_stores_the_causal_decision(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.handlers import _PREFERENCE_RESERVED_OUTCOME_FIELDS, _build_outcome_write
+
     monkeypatch.setattr(settings, FLAG, True)
-    _driver(keyed=True, created=False, resulted_in_edges=edges)
+    spec = synthetic_loader().load_domain(TENANT)
+    kwargs = dict(OUTCOME, outcome_id="outcome-1", create_resulted_in=True)
+    keyed, params = _build_outcome_write(spec, TENANT, **kwargs, keyed=True)
+    assert "o.resulted_in_permitted = $create_resulted_in" in keyed
+    assert "o.resulted_in_permitted AS stored_resulted_in_permitted" in keyed
+    assert params["create_resulted_in"] is True
+    plain, _ = _build_outcome_write(spec, TENANT, **kwargs)
+    assert "resulted_in_permitted" not in plain  # a plain outcome is never replayed
+    assert "resulted_in_permitted" in _PREFERENCE_RESERVED_OUTCOME_FIELDS
+
+
+@pytest.mark.parametrize(
+    ("stored_permitted", "edges", "rejected_now", "signalled"),
+    [
+        (True, 0, False, True),  # first write unattached
+        (True, 0, True, True),  # ... and the replay's own causal inputs are rejected
+        (True, 1, False, False),  # first write attached
+        (False, 0, False, False),  # first write causally rejected, replayed with accepted inputs
+        (None, 0, False, False),  # first written with the flag off: nothing stored, nothing claimed
+    ],
+)
+async def test_keyed_replay_keeps_the_first_writes_signal(
+    monkeypatch: pytest.MonkeyPatch, stored_permitted: bool | None, edges: int, rejected_now: bool, signalled: bool
+) -> None:
+    """A replay signals from the first write's stored causal decision, not its own inputs (Codex, #705)."""
+    monkeypatch.setattr(settings, FLAG, True)
+    if rejected_now:
+        _reject_edges(monkeypatch)
+    _driver(keyed=True, created=False, resulted_in_edges=edges, stored_resulted_in_permitted=stored_permitted)
     response = await handle_outcomes(TENANT, _payload(keyed=True))
     assert response["replayed"] is True
     assert response.get("outcome_not_attached", False) is signalled

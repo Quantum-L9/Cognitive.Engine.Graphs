@@ -68,7 +68,7 @@ to the flag being off. For example, #8 on a pack without `explanations`, or #5 w
 | 8 | every row | `recommended_actions` (`action_id`, `when`, `message`). `feature_contributions` follow `contribution_ordering`. | "Explanation catalog" |
 | 9 | sync result | `taxonomy_unlinked: {<EDGE_TYPE>: <count>}` when non-zero; `taxonomy_unlinked_unavailable: true` if the check failed | §39d |
 | 10 | `match` response; `outcomes` | `match` adds `match_id` (= `query_id`). `outcomes` accepts `evaluation_id` + `spec_digest` from #1's `evaluation` as a pair and stores both on the outcome node. A `spec_digest` that is not the served revision raises `OutcomeEvaluationMismatchError` (detail `outcome_evaluation_spec_mismatch`); a partial or malformed pair, or a keyed replay that changes or adds a pair, raises `ValidationError`. Nothing is written on a refusal. | "Outcome evaluation binding" |
-| 11 | `outcomes` | `outcome_not_attached: true` when the causal gate allowed `RESULTED_IN` but the outcome has none (its `candidate_id` matched no candidate by the declared id). The outcome is still recorded. A causal rejection keeps `rejected_count` and gets no signal; a keyed replay reports the first write's state. | "Outcome unattached signal" |
+| 11 | `outcomes` | `outcome_not_attached: true` when the causal gate allowed `RESULTED_IN` but the outcome has none (its `candidate_id` matched no candidate by the declared id). The outcome is still recorded. A causal rejection keeps `rejected_count` and gets no signal; a keyed replay reports the first write's state, from the causal decision a keyed write stores (`resulted_in_permitted`). | "Outcome unattached signal" |
 
 With the whole profile on, a response lists rows in this order: ranked rows, then abstained rows, then
 gate-excluded diagnostic rows. The witness shows how the flags interact on those rows:
@@ -121,5 +121,6 @@ This is asserted by `test_rollback_is_byte_identical_to_a_run_that_never_enabled
 any match flag, so nothing in the graph needs undoing. #9 only reads. #10 does write: outcomes recorded
 while it was on keep their `evaluation_id` and `spec_digest` properties. That is harmless, because no
 reader depends on them with the flag off. With #10 off, `outcomes` ignores the two keys and writes
-exactly as before, and `match` no longer returns `match_id`. #11 writes nothing of its own; off,
+exactly as before, and `match` no longer returns `match_id`. #11 writes one property: keyed
+outcomes recorded while it was on keep `resulted_in_permitted`, which nothing reads with it off. Off,
 `outcomes` returns no `outcome_not_attached` key and its Cypher is byte-identical.

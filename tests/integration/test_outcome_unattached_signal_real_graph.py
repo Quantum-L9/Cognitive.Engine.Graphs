@@ -153,6 +153,31 @@ async def test_keyed_replay_keeps_the_first_writes_signal(
 
 
 @pytest.mark.asyncio
+async def test_keyed_replay_is_judged_by_the_first_writes_causal_decision(
+    tag: str, graph_driver: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The replay's own causal inputs are not part of the outcome's identity (Codex, #705)."""
+    from engine.config.settings import settings
+    from engine.handlers import handle_outcomes
+
+    monkeypatch.setattr(settings, FLAG, True)
+    monkeypatch.setattr(settings, "outcome_idempotency_enabled", True)
+    # First write causally rejected; a replay with accepted inputs is not "unattached".
+    rejected = _payload(tag, f"{tag}_cand", outcome_id=f"{tag}-rejected", **INVALID_EDGE)
+    assert (await handle_outcomes(_DB, rejected))["rejected_count"] == 1
+    replay = await handle_outcomes(_DB, {**rejected, **VALID_EDGE})
+    assert replay["replayed"] is True
+    assert "outcome_not_attached" not in replay
+    assert await _edges(graph_driver, rejected["outcome_id"]) == 0
+    # First write unattached; a replay with rejected inputs keeps the signal.
+    unattached = _payload(tag, f"{tag}_no_such_candidate", outcome_id=f"{tag}-unattached")
+    assert (await handle_outcomes(_DB, unattached))["outcome_not_attached"] is True
+    replay = await handle_outcomes(_DB, {**unattached, **INVALID_EDGE})
+    assert replay["replayed"] is True
+    assert replay["outcome_not_attached"] is True
+
+
+@pytest.mark.asyncio
 async def test_flag_off_an_unattached_outcome_looks_as_before(
     tag: str, graph_driver: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

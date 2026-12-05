@@ -197,8 +197,10 @@ keys are ignored and the write is byte-identical.
 Response (`OUTCOME_UNATTACHED_SIGNAL_ENABLED`, default off): the outcome is linked with
 `RESULTED_IN` from the candidate whose declared id equals `candidate_id`. When the causal gate
 allows that edge but no candidate matches, the outcome is still recorded and the response adds
-`outcome_not_attached: true`. A causal rejection keeps `rejected_count: 1` and no signal; a keyed
-replay reports the first write's signal. Flag off: no key, and the write is byte-identical.
+`outcome_not_attached: true`. A causal rejection keeps `rejected_count: 1` and no signal. A keyed
+write stores its causal decision on the outcome (`resulted_in_permitted`), and a keyed replay is
+judged by it, so it reports the first write's signal whatever causal inputs the replay sends.
+Flag off: no key, and the write is byte-identical.
 
 ```python
 # candidate_id names no node: recorded, not linked
