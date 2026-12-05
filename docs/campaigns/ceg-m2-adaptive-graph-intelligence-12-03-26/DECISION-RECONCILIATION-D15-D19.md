@@ -176,4 +176,3 @@ Append-only. The sections above keep the class each one had when it was written.
 | `9c40f4f76070adf57d223aca4e43e05550f33f5b` (#545, 2026-12-03 23:49 −05:00) | "N17b: a retraction names the asserting packet's idempotency key (CEG wire key), not an output member" | 6 files, +163/−45, all of them files #541 created or changed | A follow-up correction to Half B's retraction key |
 
 The attestation's "#545 / `9c40f4f7`" therefore names the follow-up. Half B is #541 / `fbe46a6`, and #545 amends it.
-
