@@ -1,0 +1,136 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [test]
+# tags: [test, fixtures, match-profile, ops-profile]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# OPS-PROFILE: a neutral synthetic pack for the match intelligence profile
+# (docs/runbooks/match-intelligence-profile.md). It declares one of everything the profile reads:
+# a traversal step and gate over a relationship-synced edge (SERVES, edge evidence refs), an
+# exclusion gate (NEEDS_APPROVAL, blocking nodes), dimensions declaring evidence_edges by path and
+# by property, an explanation catalog, and a taxonomy edge (sync taxonomy probe). It lives outside
+# tests/fixtures/design_packs, so it is never served by the design-pack root.
+domain:
+  id: match-profile
+  name: Match intelligence profile fixture
+  version: 0.1.0-proposed
+  description: Tasks that serve goals, need approvals and use resources (OPS-PROFILE test fixture).
+ontology:
+  nodes:
+    - label: Task
+      managedby: sync
+      candidate: true
+      properties:
+        - {name: task_id, type: string, required: true, nullable: false}
+        - {name: category_id, type: string}
+        - {name: effort, type: float}
+        - {name: record_evidence_ref, type: string}
+    - label: Goal
+      managedby: sync
+      queryentity: true
+      properties:
+        - {name: goal_id, type: string, required: true, nullable: false}
+    - label: Approval
+      managedby: sync
+      properties:
+        - {name: approval_id, type: string, required: true, nullable: false}
+        - {name: granted, type: bool, required: true, nullable: false}
+    - label: Resource
+      managedby: sync
+      properties:
+        - {name: resource_id, type: string, required: true, nullable: false}
+    - label: Category
+      managedby: sync
+      properties:
+        - {name: category_id, type: string, required: true, nullable: false}
+  edges:
+    - {type: SERVES, from: Task, to: Goal, direction: DIRECTED, category: intent, managedby: sync}
+    - {type: NEEDS_APPROVAL, from: Task, to: Approval, direction: DIRECTED, category: context, managedby: sync}
+    - {type: USES, from: Task, to: Resource, direction: DIRECTED, category: capability, managedby: sync}
+    - {type: IN_CATEGORY, from: Task, to: Category, direction: DIRECTED, category: context, managedby: sync}
+matchentities:
+  candidate:
+    - {label: Task, matchdirection: ready_work}
+  queryentity:
+    - {label: Goal, matchdirection: ready_work}
+queryschema:
+  matchdirections: [ready_work]
+  fields:
+    - {name: goal_id, type: string, required: true}
+traversal:
+  steps:
+    - name: task_goal
+      pattern: '(candidate:Task)-[:SERVES]->(goal:Goal)'
+      required: true
+      matchdirections: [ready_work]
+gates:
+  - name: serves_goal
+    type: traversal
+    edgetype: SERVES
+    tonode: Goal
+    candidateprop: goal_id
+    queryparam: goal_id
+    nullbehavior: fail
+    matchdirections: [ready_work]
+  - name: approvals_granted
+    description: Excludes a task that needs an approval not yet granted.
+    type: exclusion
+    edgetype: NEEDS_APPROVAL
+    candidateprop: granted
+    queryparam: false
+    nullbehavior: fail
+    matchdirections: [ready_work]
+scoring:
+  dimensions:
+    - name: resource_use
+      description: Resources the task uses; n/(n+1).
+      source: computed
+      computation: customcypher
+      expression: >-
+        1.0 - 1.0 / (1.0 + toFloat(size([(candidate)-[:USES]->(r:Resource) | r.resource_id])))
+      weightkey: w_resources
+      defaultweight: 0.5
+      evidence_edges:
+        paths:
+          - - {type: USES, direction: out, to_label: Resource}
+    - name: effort_efficiency
+      description: One minus declared effort on 0-100; absent or out of range is unknown.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN candidate.effort IS NULL OR candidate.effort < 0.0 OR candidate.effort > 100.0 THEN null
+          ELSE 1.0 - candidate.effort / 100.0 END
+      weightkey: w_effort
+      defaultweight: 0.5
+      evidence_edges: {properties: [record_evidence_ref]}
+explanations:
+  contribution_ordering: deterministic_feature_id
+  recommended_actions:
+    - {action_id: supply_evidence, when: missing_evidence, message: "Supply the missing evidence before acting."}
+    - {action_id: clear_gate, when: failed_gate, message: "Clear the failed gate, or choose another task."}
+    - {action_id: do_not_rank, when: ineligible, message: "An ineligible task is never ranked."}
+sync:
+  endpoints:
+    - path: /v1/sync/tasks
+      targetnode: Task
+      idproperty: task_id
+      batchstrategy: UNWINDMERGE
+      taxonomyedges:
+        - {field: category_id, edgetype: IN_CATEGORY, targetlabel: Category, targetid: category_id}
+    - {path: /v1/sync/goals, targetnode: Goal, idproperty: goal_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/approvals, targetnode: Approval, idproperty: approval_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/resources, targetnode: Resource, idproperty: resource_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/categories, targetnode: Category, idproperty: category_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/serves, targetedge: SERVES, fromnode: Task, tonode: Goal, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/needs-approval, targetedge: NEEDS_APPROVAL, fromnode: Task, tonode: Approval, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/uses, targetedge: USES, fromnode: Task, tonode: Resource, batchstrategy: UNWINDMERGE}
+capabilities:
+  - {name: match_profile_match, actions: ['match:read'], allowed_subjects: [match-profile]}
+  - {name: match_profile_sync, actions: ['sync:write'], allowed_subjects: [match-profile]}
+feedbackloop: {enabled: false}
+causal: {enabled: false}
+counterfactual: {enabled: false}
