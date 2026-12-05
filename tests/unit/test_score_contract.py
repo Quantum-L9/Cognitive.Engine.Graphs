@@ -149,7 +149,8 @@ def _assert_draft_stays_unpublished(messages: list[str]) -> None:
     # CONTRACT-EVALUATION (#704): every key the runtime emits is declared, so the only gaps left are
     # the draft envelope's required fields the runtime does not emit (above and below).
     assert not [message for message in messages if message.startswith("Additional properties are not allowed")]
-    assert "'entity_ref' is a required property" in messages
+    # CONTRACT-ENVELOPE: row entity_ref is optional, present only where a namespaced ref is stored.
+    assert "'entity_ref' is a required property" not in messages
 
 
 @pytest.mark.asyncio

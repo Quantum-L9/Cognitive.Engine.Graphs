@@ -113,10 +113,61 @@ async def test_a_default_response_declares_every_key_it_emits(
     assert "pareto" in response  # pareto_enabled ships on: a multi-candidate match carries it
     assert {"candidate", "dimension_scores", "dimension_known", "absent_sources"} <= set(response["candidates"][0])
 
-    expected = {f"'{name}' is a required property" for name in (*ENVELOPE_ONLY, "entity_ref")}
+    # A legacy-form request's response keeps its documented gap: the envelope's identity fields only.
+    # entity_ref is optional (CONTRACT-ENVELOPE): present only where a namespaced ref is stored.
+    expected = {f"'{name}' is a required property" for name in ENVELOPE_ONLY}
     assert set(schema_messages(response)) == expected
-    # entity_ref is the only row-level gap, and only on the row whose candidate stores none.
     unreferenced = [row["candidate"]["depot_id"] for row in response["candidates"] if "entity_ref" not in row]
     assert unreferenced == ["bare"]
     for name in ("pareto", "scoring_meta"):
         assert list(_property_validator(name).iter_errors(response[name])) == [], name
+
+
+def _contract_request() -> dict[str, Any]:
+    """The same match, sent in contract form (admitted as MatchRequest)."""
+    return {
+        "contract_version": "1.0.0-draft",
+        "domain": ORBITAL,
+        "query_id": "contract-envelope-1",
+        "direction": DIRECTION,
+        "query_entity_ref": "orbital.request:1",
+        "query": {"facts": dict(REQUEST["query"]), "evidence_summary": [], "governed_filters": {}},
+        "top_n": REQUEST["top_n"],
+        "projection_version": "1.0.0",
+        "policy_ref": {"id": "orbital.match-policy", "version": "1.0.0"},
+    }
+
+
+async def _match_contract_form() -> dict[str, Any]:
+    from engine.handlers import handle_match
+
+    return _wire(await handle_match(ORBITAL, _contract_request()))
+
+
+@pytest.mark.asyncio
+async def test_a_contract_form_response_carries_the_envelope_and_validates(
+    engine_deps: Any, graph_driver: Any, clean_db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine import __version__
+    from engine.config.settings import settings
+
+    await graph_driver.execute_write(cypher=SEED, parameters={"batch": DEPOTS}, database=ORBITAL)
+    off = await _match_contract_form()
+    assert not set(ENVELOPE_ONLY) & set(off)  # flag off: the response is today's
+
+    monkeypatch.setattr(settings, "match_response_contract_envelope_enabled", True)
+    on = await _match_contract_form()
+    assert {name: on[name] for name in ENVELOPE_ONLY} == {
+        "contract_version": "1.0.0-draft",
+        "domain": ORBITAL,
+        "domain_spec_version": on["domain_spec_version"],
+        "model_version": f"ceg-{__version__}",
+    }
+    assert on["domain_spec_version"]
+    assert schema_messages(on) == []  # zero strict violations, with an unreferenced row present
+    stable = {"query_id", "execution_time_ms"}
+    assert {k: v for k, v in on.items() if k not in {*stable, *ENVELOPE_ONLY}} == {
+        k: v for k, v in off.items() if k not in stable
+    }
+    # A legacy-form request is unchanged with the flag on.
+    assert not set(ENVELOPE_ONLY) & set(await _match())

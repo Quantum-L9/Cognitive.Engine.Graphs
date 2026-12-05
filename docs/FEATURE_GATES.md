@@ -459,6 +459,25 @@ no new key. Keyed outcomes written while the flag was on keep `resulted_in_permi
 Witness: `tests/unit/test_outcome_unattached_signal.py` (goldens taken before the change) and
 `tests/integration/test_outcome_unattached_signal_real_graph.py`.
 
+### Match response contract envelope (CONTRACT-ENVELOPE, `MATCH_RESPONSE_CONTRACT_ENVELOPE_ENABLED`, default off)
+
+`match_response_contract_envelope_enabled` is `False` by default. The draft
+`contracts/payloads/match-response.schema.yaml` requires the envelope's identity fields
+(`contract_version`, `domain`, `domain_spec_version`, `model_version`), which `handle_match` never
+emitted. The request side already admits both forms (`match_request_contract_admission`): a request
+carrying `contract_version` is admitted as `MatchRequest` and mapped onto the legacy keys.
+
+With the flag on, the response to a **contract-form** request adds:
+- `contract_version`: the admitted request's;
+- `domain` and `domain_spec_version`: the served spec's `domain.id` and `domain.version`;
+- `model_version`: `"ceg-" + engine.__version__`, the one versioned scoring source.
+
+Such a response validates against the draft schema with no violation. A **legacy-form** request's
+response is unchanged and keeps the documented gap (no envelope fields). With the flag off, every
+response is byte-identical to before. A row's `entity_ref` is optional in the schema and in
+`MatchCandidate`: present only when a namespaced ref is stored, never derived or invented.
+Witness: `tests/integration/test_match_response_contract_flags.py` (real Neo4j, strict validator).
+
 ### Match evaluation coordinates (GAP-4, `MATCH_EVALUATION_COORDINATES_ENABLED`, default off)
 
 `match_evaluation_coordinates_enabled` is `False` by default. Without it a match result cannot be

@@ -1149,6 +1149,33 @@ async def test_e3_dimension_refs_respect_the_dimensions_own_path_filters(
     )
 
 
+# ── CONTRACT-ENVELOPE (PR #707): only an admitted contract-form request gets the envelope ─────────
+#
+# CV1. The flag's contract (settings.py, FEATURE_GATES): the envelope is added to "a match answering a
+#      contract-form request (one admitted as MatchRequest)". handle_match keys it on the raw payload
+#      having a string `contract_version`. With match_request_contract_admission off, such a payload
+#      is not admitted as MatchRequest: _match_request_as_legacy returns it unchanged, and a legacy
+#      payload carrying a stray `contract_version` runs as legacy, yet the response echoes that
+#      unvalidated value as `contract_version` and gains the other envelope fields.
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_cv1_an_unadmitted_payload_gets_no_envelope(
+    engine_deps: Any, graph_driver: Any, clean_db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.config.settings import settings
+    from engine.handlers import handle_match
+    from tests.integration.test_match_response_contract_flags import DEPOTS, ORBITAL, REQUEST, SEED
+
+    await graph_driver.execute_write(cypher=SEED, parameters={"batch": DEPOTS}, database=ORBITAL)
+    monkeypatch.setattr(settings, "match_response_contract_envelope_enabled", True)
+    monkeypatch.setattr(settings, "match_request_contract_admission", False)
+    response = await handle_match(ORBITAL, {**REQUEST, "contract_version": "not-a-contract"})
+    leaked = {k: response[k] for k in ("contract_version", "domain", "model_version") if k in response}
+    assert leaked == {}, f"CV1: a request not admitted as MatchRequest got the contract envelope: {leaked}"
+
+
 # ── OUTCOME-BIND (PR #700): a keyed replay cannot silently change the binding ──────────────────
 #
 # OB1. With a caller-supplied outcome_id (FEEDBACK-IDEMP-01) the outcome write is a MERGE whose

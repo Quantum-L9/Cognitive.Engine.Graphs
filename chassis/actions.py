@@ -28,6 +28,13 @@ _inflate_ingress: Any = None
 _deflate_egress: Any = None
 
 
+def _engine_version() -> str:
+    """The engine version (``engine.__version__``), the one source the response metadata reports."""
+    from engine import __version__
+
+    return __version__
+
+
 def _init_engine() -> None:
     """Lazy-initialize engine handlers and packet functions."""
     global _engine_handlers, _inflate_ingress, _deflate_egress
@@ -124,7 +131,7 @@ async def execute_action(
         engine_data=engine_data,
         status=status,
         processing_ms=processing_ms,
-        engine_version="1.1.0",
+        engine_version=_engine_version(),
         responding_node="graph-engine",
     )
 
@@ -145,7 +152,7 @@ async def execute_action(
         "meta": {
             "trace_id": trace_id,
             "execution_ms": processing_ms,
-            "version": "1.1.0",
+            "version": _engine_version(),
             "timestamp": datetime.now(UTC).isoformat(),
         },
     }

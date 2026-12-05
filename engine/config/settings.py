@@ -1327,6 +1327,12 @@ class Settings(BaseSettings):
     # -> match_direction, query.facts -> query, top_n). Legacy MatchPayload is
     # unchanged. Off: such a payload is rejected (no match_direction).
     match_request_contract_admission: bool = True
+    # CONTRACT-ENVELOPE (draft match-response envelope, CTO-approved): a match answering a
+    # contract-form request (one admitted as MatchRequest, so carrying contract_version) echoes
+    # `contract_version` and adds `domain` (the served spec's domain.id), `domain_spec_version`
+    # (its domain.version) and `model_version` ("ceg-" + engine.__version__). A legacy-form request's
+    # response is unchanged. Off: no such keys (FEATURE_GATES "Match response contract envelope").
+    match_response_contract_envelope_enabled: bool = False
     # RU-015 / CEG-COR-080 (R1a-DEC-05 "withhold"): a gate's roleexempt and
     # relaxedpenalty are accepted by the schema and ignored by the match path, so
     # engine.config.loader.admission_defects reports a pack declaring either and
