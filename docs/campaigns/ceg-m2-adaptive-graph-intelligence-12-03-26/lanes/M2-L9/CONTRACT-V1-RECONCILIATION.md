@@ -104,8 +104,9 @@ EIE `app/services/relationship_evidence_ledger.py`.
 
 Appended after the EIE decision; §1-§7 are unchanged.
 
-- **Record:** EIE `docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/N21_CONTRACT_V1_ACCEPTANCE.md` at `d912ea48a485237b1558d34fd2da75dc81e86e16` (EIE #558; not yet on EIE main when recorded here). Decision: **ACCEPT-WITH-CHANGES**, recorded by the EIE CTO under the
-  operator's ownership statement (ruling D17 = B names EIE as the owner of this acceptance).
+- **Record:** EIE `docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/N21_CONTRACT_V1_ACCEPTANCE.md` at `079566f7` as merged by EIE #558 (EIE main `eae69ce`; revisions as cited by the #666 audit, finding M1). Decision: **ACCEPT-WITH-CHANGES**, recorded by the EIE CTO under the
+  operator's ownership instruction alone. The admitted record states that no D17 ruling is recorded
+  in EIE or CEG, and CEG's `DECISION-RECONCILIATION-D15-D19.md` records D17 as never asked.
 - **Revisions it binds:** this file at #666 head `bb053e1c0b3243c68cbdcfc11c865922a6161b5b`, file
   sha256 `2946959ff933fb2a2d87729e11fd7581c4d5c673e84f8db6f7d46588cd160248`; EIE #548 head `5b9e1fd2`.
 
