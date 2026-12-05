@@ -87,8 +87,16 @@ def test_row_keys_are_optional_in_the_model_and_the_contract() -> None:
     item = schema["properties"]["candidates"]["items"]
     assert "evidence_refs" not in item["required"]
     assert "evidence_refs_dropped" not in item["required"]
+    common = yaml.safe_load((SCHEMA.parent / "common.schema.yaml").read_text(encoding="utf-8"))
+    entity_ref = common["$defs"]["entity_ref"]
     props = item["properties"]
-    props = {**props, "entity_ref": {"type": "string"}, "failed_gates": {"type": "array"}}
+    assert props["evidence_refs"]["items"] == {"$ref": "./common.schema.yaml#/$defs/entity_ref"}
+    props = {
+        **props,
+        "entity_ref": entity_ref,
+        "failed_gates": {"type": "array"},
+        "evidence_refs": {**props["evidence_refs"], "items": entity_ref},
+    }
     item = {**item, "properties": {**props, "feature_contributions": {"type": "array"}}}
     jsonschema.validate(full, item)
     with pytest.raises(jsonschema.ValidationError):
