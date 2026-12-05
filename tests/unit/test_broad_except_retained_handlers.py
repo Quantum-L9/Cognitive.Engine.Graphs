@@ -76,10 +76,14 @@ class _Failing:
         raise self.exc
 
 
+def _driver(exc: Exception) -> GraphDriver:
+    return cast("GraphDriver", _Failing(exc))
+
+
 async def test_any_driver_error_still_becomes_the_execution_error_contract() -> None:
     spec = DomainSpec.model_validate(yaml.safe_load(PROFILE.read_text(encoding="utf-8")))
     bug = RuntimeError("not a neo4j error")
-    driver = cast("GraphDriver", _Failing(bug))
+    driver = _driver(bug)
     rows = [{"candidate": {"task_id": "T1"}}]
     with pytest.raises(ExecutionError, match="dimension evidence query failed") as excinfo:
         await _dimension_evidence(driver, spec, "Task", ["resource_use"], rows, tenant="match-profile")
@@ -93,7 +97,7 @@ async def test_any_ping_error_still_answers_the_health_check(tmp_path: Path, mon
     monkeypatch.setattr(loader_module.settings, "l9_env", "dev")
     (tmp_path / "match-profile").mkdir()
     shutil.copy(PROFILE, tmp_path / "match-profile" / "spec.yaml")
-    driver = cast("GraphDriver", _Failing(RuntimeError("not a neo4j error")))
+    driver = _driver(RuntimeError("not a neo4j error"))
     init_dependencies(driver, DomainPackLoader(str(tmp_path)))
     result = await handle_health("match-profile", {})
     assert result["checks"]["neo4j"] == "error: connection_failed"
