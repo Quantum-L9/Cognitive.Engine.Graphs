@@ -90,6 +90,7 @@ def _with_packet_audit(
                 except Exception as audit_exc:
                     logger.warning("Cancelled-handler audit failed (non-fatal): %s", audit_exc)
             raise
+        # broad-except retained (#642): any engine handler failure; persists the failed audit pair, then re-raises
         except Exception:
             # Re-raise so the SDK builds a failure TransportPacket, but record
             # the failed pair first so the audit trail is not lossy.
