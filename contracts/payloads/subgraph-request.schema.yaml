@@ -16,11 +16,7 @@ description: Payload of the `subgraph` action (GR-1, SUBGRAPH_READ_ENABLED, defa
 x-publication-status: draft-unpublished
 type: object
 additionalProperties: false
-required:
-- subject_label
-- subject_id
-- edge_types
-- max_hops
+required: [subject_label, subject_id, edge_types, max_hops]
 properties:
   subject_label:
     type: string

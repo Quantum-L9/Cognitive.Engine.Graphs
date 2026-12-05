@@ -15,22 +15,12 @@ description: Success return of the `subgraph` action (GR-1). Nodes and edges are
 x-publication-status: draft-unpublished
 type: object
 additionalProperties: false
-required:
-- status
-- subject
-- nodes
-- edges
-- truncated
-- hops_reached
-- withdrawn_skipped
-- limits
+required: [status, subject, nodes, edges, truncated, hops_reached, withdrawn_skipped, limits]
 $defs:
   node_ref:
     type: object
     additionalProperties: false
-    required:
-    - label
-    - id
+    required: [label, id]
     properties:
       label:
         type: string
@@ -43,10 +33,7 @@ properties:
   subject:
     type: object
     additionalProperties: false
-    required:
-    - label
-    - id
-    - found
+    required: [label, id, found]
     properties:
       label:
         type: string
@@ -59,11 +46,7 @@ properties:
     items:
       type: object
       additionalProperties: false
-      required:
-      - label
-      - id
-      - hop
-      - properties
+      required: [label, id, hop, properties]
       properties:
         label:
           type: string
@@ -80,12 +63,7 @@ properties:
     items:
       type: object
       additionalProperties: false
-      required:
-      - type
-      - from
-      - to
-      - hop
-      - evidence_ref
+      required: [type, from, to, hop, evidence_ref]
       properties:
         type:
           type: string
@@ -103,10 +81,7 @@ properties:
   truncated:
     type: object
     additionalProperties: false
-    required:
-    - nodes
-    - edges
-    - frontier
+    required: [nodes, edges, frontier]
     properties:
       nodes:
         type: boolean
@@ -124,9 +99,7 @@ properties:
   limits:
     type: object
     additionalProperties: false
-    required:
-    - max_hops
-    - limit
+    required: [max_hops, limit]
     properties:
       max_hops:
         type: integer

@@ -6309,7 +6309,7 @@ def _subgraph_request(payload: dict[str, Any], domain_spec: DomainSpec, tenant: 
             f"edge_types must be 1 to {_SUBGRAPH_MAX_EDGE_TYPES} distinct edge types the pack's ontology declares"
         )
     direction = payload.get("direction", "out")
-    if direction not in _SUBGRAPH_ARROWS:
+    if not isinstance(direction, str) or direction not in _SUBGRAPH_ARROWS:
         raise refuse("direction must be one of out, in, both")
     hop_cap = min(_sg.subgraph_max_hops, _sg.max_hop_hard_cap)
     return {
@@ -6355,7 +6355,7 @@ def _subgraph_hop_cypher(edge_types: list[str], direction: str, withdrawn: bool)
         "WHERE aid IS NOT NULL AND aid[1] IS NOT NULL AND bid IS NOT NULL AND bid[1] IS NOT NULL "
         "RETURN elementId(r) AS rid, type(r) AS type, startNode(r) = a AS forward, r.evidence_ref AS evidence_ref, "
         "elementId(b) AS bid_element, aid, bid, properties(b) AS props "
-        "ORDER BY bid[0], bid[1], type, aid[0], aid[1], coalesce(evidence_ref, '') "
+        "ORDER BY bid[0], bid[1], type, aid[0], aid[1], coalesce(evidence_ref, ''), forward DESC, rid "
         "LIMIT $row_cap"
     )
 

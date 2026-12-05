@@ -109,6 +109,8 @@ _DEFECTS = [
     {"edge_types": ["RESUPPLIED_BY", "RESUPPLIED_BY"]},
     {"edge_types": "RESUPPLIED_BY"},
     {"direction": "sideways"},
+    {"direction": ["out"]},
+    {"direction": {"out": 1}},
     {"max_hops": 0},
     {"max_hops": 4},  # above SUBGRAPH_MAX_HOPS (3)
     {"max_hops": 2.0},
@@ -189,6 +191,7 @@ async def test_only_sanitized_ontology_identifiers_reach_the_cypher() -> None:
     assert "MATCH (s:OrbitalDepot {depot_id: $subject_id}) WHERE s._tenant = $tenant" in _anchor_query["cypher"]
     assert "-[r:RESUPPLIED_BY|STOCKS]-(b)" in hop_query["cypher"]  # sorted, sanitized, no variable length
     assert "*" not in hop_query["cypher"]
+    assert hop_query["cypher"].endswith("forward DESC, rid LIMIT $row_cap")  # reciprocal edges order the same
     assert "coalesce(r._withdrawn, false) = false" in hop_query["cypher"]
     assert "r._withdrawn = true" in count_query["cypher"]
     for query in (count_query, hop_query):
