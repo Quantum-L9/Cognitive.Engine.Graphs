@@ -405,6 +405,12 @@ def _projection(variable: str, entries: list[tuple[str, str]]) -> str:
     return f"{variable}{{.*, {', '.join(f'{_entry_key(key)}: {value}' for key, value in entries)}}}"
 
 
+# Shared Cypher fragments: every node sync statement reads the batch row by row,
+# and the declared-projection rows carry their node properties under ``node``.
+_UNWIND_BATCH = "UNWIND $batch AS row"
+_ROW_NODE = "row.node"
+
+
 class SyncGenerator:
     """Generates batch sync Cypher queries."""
 
@@ -438,7 +444,7 @@ class SyncGenerator:
 
         declared = settings.sync_declared_projection_enabled
         lists = self.row_contract(spec).taxonomy_lists if declared else frozenset()
-        source = "row.node" if declared else "row"
+        source = _ROW_NODE if declared else "row"
         probes: list[tuple[str, str]] = []
         for tax_edge in spec.taxonomyedges or []:
             edge_type = sanitize_label(tax_edge.edgetype)
@@ -450,7 +456,7 @@ class SyncGenerator:
             else:
                 read = [f"WITH {source}.{tax_field} AS target_id"]
             cypher = [
-                "UNWIND $batch AS row",
+                _UNWIND_BATCH,
                 *read[:-1],
                 f"{read[-1]} WHERE target_id IS NOT NULL",
                 f"OPTIONAL MATCH (tax:{tax_label} {{{tax_id}: target_id}})",
@@ -517,7 +523,7 @@ class SyncGenerator:
                 "WITH n, row, row.node AS node_row",
                 f"SET n += {_projection('node_row', entries)}, n._tenant = $tenant",
             ]
-            head = ["UNWIND $batch AS row", f"MERGE (n:{target} {{{id_property}: row.node.{id_property}}})"]
+            head = [_UNWIND_BATCH, f"MERGE (n:{target} {{{id_property}: row.node.{id_property}}})"]
             body.extend(self._declared_tail(spec, contract, governed))
             return "\n".join(
                 _versioned_write(head, body, "RETURN count(CASE WHEN stale_write THEN 1 END) AS stale_count")
@@ -525,14 +531,14 @@ class SyncGenerator:
         if governed:
             # A map projection needs a variable: name the declared node row.
             cypher_parts = [
-                "UNWIND $batch AS row",
+                _UNWIND_BATCH,
                 "WITH row, row.node AS node_row",
                 f"MERGE (n:{target} {{{id_property}: node_row.{id_property}}})",
                 f"SET n += {_projection('node_row', _provenance_entries('node_row', 'n', governed))}, n._tenant = $tenant",
             ]
         else:
             cypher_parts = [
-                "UNWIND $batch AS row",
+                _UNWIND_BATCH,
                 f"MERGE (n:{target} {{{id_property}: row.node.{id_property}}})",
                 "SET n += row.node, n._tenant = $tenant",
             ]
@@ -566,7 +572,7 @@ class SyncGenerator:
             tax_id = sanitize_label(tax_edge.targetid)
             tax_field = sanitize_label(tax_edge.field)
             # A governed field may have kept its stored value: link what was accepted.
-            tax_source = "n" if tax_edge.field in governed or tax_edge.field in promoted else "row.node"
+            tax_source = "n" if tax_edge.field in governed or tax_edge.field in promoted else _ROW_NODE
             if tax_edge.field in contract.taxonomy_lists:
                 # One edge per element; an element naming no taxonomy node links nothing.
                 cypher_parts.extend(
@@ -966,7 +972,7 @@ class SyncGenerator:
             set_clause = "SET n += row, n._tenant = $tenant"
 
         cypher_parts = [
-            "UNWIND $batch AS row",
+            _UNWIND_BATCH,
             f"MERGE (n:{sanitized_target} {{{sanitized_id}: row.{sanitized_id}}})",
             set_clause,
         ]
@@ -1048,13 +1054,13 @@ class SyncGenerator:
         versioned = False
         if settings.sync_declared_projection_enabled:
             contract = self.row_contract(spec)  # refuses an endpoint whose fields are not declared
-            row_source = "row.node"
+            row_source = _ROW_NODE
             if settings.sync_provenance_precedence_enabled:
                 governed = contract.governed
                 versioned = contract.versioned
 
         cypher_parts = [
-            "UNWIND $batch AS row",
+            _UNWIND_BATCH,
             f"MATCH (n:{sanitize_label(spec.targetnode)} {{{sanitize_label(spec.idproperty)}: {row_source}.{sanitize_label(spec.idproperty)}}})",
         ]
 
@@ -1425,7 +1431,7 @@ def relationship_precheck_query(declaration: RelationshipDeclaration) -> str:
     to_id = sanitize_label(declaration.to_id_property)
     return "\n".join(
         [
-            "UNWIND $batch AS row",
+            _UNWIND_BATCH,
             f"OPTIONAL MATCH (a:{from_label} {{{from_id}: row.from_id}})",
             "WITH row, collect(a) AS sources",
             f"OPTIONAL MATCH (b:{to_label} {{{to_id}: row.to_id}})",
@@ -1452,7 +1458,7 @@ def relationship_merge_query(declaration: RelationshipDeclaration) -> str:
     to_id = sanitize_label(declaration.to_id_property)
     return "\n".join(
         [
-            "UNWIND $batch AS row",
+            _UNWIND_BATCH,
             f"MATCH (a:{from_label} {{{from_id}: row.from_id}}) WHERE a._tenant = $tenant",
             f"MATCH (b:{to_label} {{{to_id}: row.to_id}}) WHERE b._tenant = $tenant",
             f"MERGE (a)-[r:{edge_type} {{evidence_ref: row.evidence_ref}}]->(b)",
