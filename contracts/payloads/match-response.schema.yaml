@@ -82,6 +82,8 @@ properties:
     required:
     - weights_used
     - normalization_applied
+    - raw_max
+    - raw_min
     properties:
       weights_used:
         type: object

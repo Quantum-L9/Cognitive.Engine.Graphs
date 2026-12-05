@@ -80,6 +80,7 @@ def test_a_malformed_evaluation_is_refused(evaluation: dict[str, Any]) -> None:
     "scoring_meta",
     [
         {"normalization_applied": False},
+        {"weights_used": {}, "normalization_applied": False},  # the bounds are always emitted
         {"weights_used": {"x": "heavy"}, "normalization_applied": False},
         {**SCORING_META, "extra": 1},
     ],

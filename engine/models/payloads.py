@@ -431,8 +431,9 @@ class ScoringMeta(BaseModel):
     model_config = ConfigDict(extra="forbid")
     weights_used: dict[str, float]
     normalization_applied: bool
-    raw_max: float | None = None
-    raw_min: float | None = None
+    # Always set by handle_match: the finite raw score bounds, 0.0 when no score is finite.
+    raw_max: float
+    raw_min: float
 
 
 class MatchResponse(PayloadBase):
