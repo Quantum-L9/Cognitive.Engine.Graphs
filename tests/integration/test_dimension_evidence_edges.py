@@ -38,8 +38,8 @@ pytestmark = pytest.mark.integration
 __all__ = ["engine"]  # the S3 fixture, imported for use here
 
 TENANT = "l9-org"
-REACH_EDGES = next(  # the declaration l9-org-r carries, which mirrors downstream_reach
-    d["evidence_edges"]
+REACH_EDGES = next(  # the paths l9-org-r declares, which mirror downstream_reach (its property
+    {"paths": d["evidence_edges"]["paths"]}  # source names an l9-org-r property: R3 part 3, #692)
     for d in yaml.safe_load((DESIGN_PACKS_ROOT / "l9-org-r" / "spec.yaml").read_text())["scoring"]["dimensions"]
     if d["name"] == "downstream_reach"
 )

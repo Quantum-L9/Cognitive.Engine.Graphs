@@ -58,7 +58,7 @@ def _module(name: str, path: Path) -> Any:
 lower = _module("l9_org_s2r_lower", S2R / "lower.py")
 w = _module("l9_org_s2r_witness", DESIGN_PACKS_ROOT / "l9-org" / "s3-witnesses" / "witness.py")
 ID_PROPS = dict(lower.NODE_TYPES.values())
-S2R_ONLY = ("reach_modelled", "reach_modelled_ref")
+S2R_ONLY = ("reach_modelled", "reach_modelled_ref", "reach_modelled_evidence_ref", "record_evidence_ref")
 UNMODELLED = "C3"
 
 
@@ -155,7 +155,7 @@ def _without(row: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
 
 
 def _comparable(row: dict[str, Any], tenant: str) -> dict[str, Any]:
-    """The row with S2R's two curated facts removed and its tenant stamp checked and removed.
+    """The row with S2R's curated facts (reach and the R3 part 3 record refs) removed and its tenant stamp checked and removed.
 
     ``_tenant`` differs by construction: the revision is served as its own tenant.
     """
