@@ -1376,13 +1376,11 @@ def _apply_knownness(candidates: list[Any], *, coverage: bool, abstain: bool) ->
 def _apply_explanation_catalog(candidates: list[Any], domain_spec: DomainSpec) -> None:
     """GR-3: render the pack's explanation catalog onto every row (ranked, abstained, gate-excluded).
 
-    Only a pack that declares ``explanations`` is touched. Each row gets ``recommended_actions``: the
-    catalog's actions, in catalog order and once each, whose trigger matches the row - ``missing_evidence``
-    (non-empty ``missing_evidence``), ``failed_gate`` (non-empty ``failed_gates``), ``ineligible``
-    (``eligible`` false). ``low_score`` has no threshold anywhere, so it never fires. Its
-    ``feature_contributions`` are ordered by the catalog's ``contribution_ordering``.
+    Only a pack that declares ``explanations`` is touched. Each row gets ``recommended_actions`` from
+    ``engine.config.explanations.recommended_actions``, the one semantics for the catalog's actions,
+    and its ``feature_contributions`` are ordered by the catalog's ``contribution_ordering``.
     """
-    from engine.config.explanations import order_feature_contributions
+    from engine.config.explanations import order_feature_contributions, recommended_actions
 
     if "explanations" not in domain_spec.model_fields_set:
         return
@@ -1390,18 +1388,7 @@ def _apply_explanation_catalog(candidates: list[Any], domain_spec: DomainSpec) -
     for row in candidates:
         if not isinstance(row, dict):
             continue
-        fired = {
-            "missing_evidence": bool(row.get("missing_evidence")),
-            "failed_gate": bool(row.get("failed_gates")),
-            "ineligible": row.get("eligible") is False,
-        }
-        seen: set[str] = set()
-        actions: list[dict[str, str]] = []
-        for action in catalog.recommended_actions:
-            if fired.get(action.when) and action.action_id not in seen:
-                seen.add(action.action_id)
-                actions.append({"action_id": action.action_id, "when": action.when, "message": action.message})
-        row["recommended_actions"] = actions
+        row["recommended_actions"] = recommended_actions(catalog, row)
         contributions = row.get("feature_contributions")
         if isinstance(contributions, list):
             row["feature_contributions"] = order_feature_contributions(contributions, catalog)
