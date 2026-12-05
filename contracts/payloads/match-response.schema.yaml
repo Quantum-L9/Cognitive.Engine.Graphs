@@ -104,6 +104,79 @@ properties:
   direction:
     $ref: ./common.schema.yaml#/$defs/identifier
     description: Must be one of the domain spec's queryschema.matchdirections.
+  status:
+    type: string
+    description: Runtime response (engine/handlers.py handle_match); always "success" on a returned
+      match (RU-014). Not part of the draft envelope.
+    const: success
+  match_direction:
+    $ref: ./common.schema.yaml#/$defs/identifier
+    description: Runtime response; the request's match direction, equal to `direction` (which
+      consumers read). Not part of the draft envelope.
+  pareto:
+    type: object
+    description: Runtime response, emitted when non-empty. Pareto front of the returned rows
+      (pareto_enabled, on by default; ScoringAssembler.assemble_scoring_clause) and, when the pack
+      declares decision_arbitration, its `arbitration` block.
+    additionalProperties: false
+    properties:
+      front_size:
+        type: integer
+        minimum: 0
+      total_candidates:
+        type: integer
+        minimum: 0
+      non_dominated_ids:
+        type: array
+        items:
+          type: string
+      dimension_names:
+        type: array
+        items:
+          type: string
+      arbitration:
+        type: object
+        description: decision_arbitration (engine/handlers.py; engine/scoring/pareto_integrator.py).
+        additionalProperties: false
+        properties:
+          frontsize:
+            type: integer
+            minimum: 0
+          pruned_pct:
+            type: number
+            minimum: 0
+          nondominated_ids:
+            type: array
+            items:
+              type: [string, integer]
+          trimmed_ids:
+            type: array
+            items:
+              type: [string, integer]
+          unknown_rejected:
+            type: [integer, 'null']
+            minimum: 0
+          precut:
+            type: object
+            description: SI-06 (pareto_precut_enabled) pool accounting.
+            additionalProperties: false
+            properties:
+              pool_limit:
+                type: integer
+              pool_size:
+                type: integer
+              returned:
+                type: integer
+              cut_count:
+                type: integer
+              front_ranks:
+                type: array
+                items:
+                  type: [integer, 'null']
+              unranked_ids:
+                type: array
+                items:
+                  type: [string, integer]
   candidates:
     type: array
     items:
@@ -218,6 +291,37 @@ properties:
             those edges were not a namespaced ref and were dropped (never rewritten).
           type: integer
           minimum: 0
+        candidate:
+          type: object
+          description: Runtime row; the candidate node's stored properties as the match returns them
+            (domain-declared, so open). Not part of the draft envelope.
+        dimension_scores:
+          type: object
+          description: Runtime row; the raw value of each active dimension (null when unknown).
+          additionalProperties:
+            type: [number, 'null']
+        dimension_known:
+          type: object
+          description: Runtime row (CEG-13); whether each active dimension's value is known.
+          additionalProperties:
+            type: boolean
+        absent_sources:
+          type: array
+          description: Runtime row; the dimensions whose source property is absent on the candidate.
+          items:
+            type: string
+        confidence_detail:
+          type: object
+          description: Runtime row (W2-03); written only when a confidence flag fires
+            (engine/scoring/confidence.py apply_confidence_flags).
+          additionalProperties: false
+          properties:
+            dominant_dimension:
+              type: string
+            contribution:
+              type: number
+            dimensional_agreement:
+              type: number
         explanation:
           type:
           - string

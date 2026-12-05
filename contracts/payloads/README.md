@@ -63,3 +63,21 @@ fixtures name (loaded through `DomainPackLoader` from `--domains-root`), and
 emits a deterministic digest report. It succeeds for any admitted domain and
 needs no PlasticOS directory; a missing or malformed schema, fixture set or
 domain pack is a hard failure.
+
+## Match response: draft envelope and runtime response (CONTRACT-EVALUATION, #704)
+
+`match-response.schema.yaml` is the draft-unpublished envelope. `handle_match` returns the runtime
+response, which overlaps it but is not the same object:
+
+| Key | Draft envelope | Runtime response |
+|---|---|---|
+| `contract_version`, `domain`, `domain_spec_version`, `model_version` | required | not emitted |
+| `status` (`"success"`), `match_direction`, `scoring_meta`, `pareto` | optional, declared for the runtime | emitted (`pareto` when non-empty) |
+| `evaluation`, `match_id` | optional | emitted under `match_evaluation_coordinates_enabled` / `outcome_evaluation_binding_enabled` |
+| row `entity_ref` | required | emitted only when the candidate stores one |
+| row `candidate`, `dimension_scores`, `dimension_known`, `absent_sources`, `confidence_detail` | optional, declared for the runtime | emitted |
+
+Every key the runtime emits is declared, with the shape the code produces, and so is every key in
+`engine/models/payloads.py::MatchResponse` / `MatchCandidate`. The remaining differences are
+`required` fields the runtime does not emit; closing them is a contract-owner decision, not an
+additive change. Witness: `tests/integration/test_match_response_contract_flags.py`.
