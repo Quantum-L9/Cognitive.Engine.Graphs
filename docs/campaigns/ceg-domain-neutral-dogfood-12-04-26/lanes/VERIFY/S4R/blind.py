@@ -44,8 +44,11 @@ s4.HERE, s4.SEED = HERE, SEED
 # citation tags are. The bare English word "evaluation" is not masked, because answers without
 # CEG use it too (the key's Q3 does). Only its code forms are masked: `evaluation`,
 # evaluation.<field> and evaluation_id.
+# Audit B2 (#689): each name also masks its _suffix variants (evidence_refs_dropped,
+# blocking_nodes_truncated). The GAP-4 coordinates served_revision and spec_digest are masked in
+# every form. Masking applies to every arm alike, and Q10 is outside the primary verdict.
 CEG_FIELDS = re.compile(
-    r"`?\b(?:blocking_nodes(?:_truncated)?|evaluation_id|evidence_refs|known_weight_fraction|abstained)\b`?"
+    r"`?\b(?:blocking_nodes|evaluation_id|evidence_refs|known_weight_fraction|abstained|served_revision|spec_digest)\w*\b`?"
     r"|`evaluation(?:\.\w+)*`|\bevaluation\.\w+(?:\.\w+)*"
 )
 
