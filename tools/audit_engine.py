@@ -125,6 +125,15 @@ def _cypher_lint() -> Any:
     return cypher_lint
 
 
+def _spec_extract() -> Any:
+    """tools/spec_extract.py, the owner of root spec discovery, as script or as tools.audit_engine."""
+    try:
+        from tools import spec_extract
+    except ImportError:  # run as `python tools/audit_engine.py`: tools/ is sys.path[0]
+        import spec_extract  # type: ignore[import-not-found,no-redef]
+    return spec_extract
+
+
 def cypher_lint_findings(root: Path, files: list[Path], rule: dict[str, Any]) -> list[Finding]:
     """Blocking tools/cypher_lint.py findings in *files*, as findings of *rule*.
 
@@ -472,7 +481,7 @@ def main() -> int:
     # --- Spec coverage (if spec exists) ---
     import subprocess
 
-    spec_candidates = list(root.glob("*spec*.yaml")) + list(root.glob("*spec*.yml"))
+    spec_candidates = _spec_extract().spec_candidates(root)
     if spec_candidates:
         result = subprocess.run(
             [

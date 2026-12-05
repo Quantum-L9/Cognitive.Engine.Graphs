@@ -11,7 +11,7 @@
 # RepositorySpec for Quantum-L9/Cognitive.Engine.Graphs (l9.repository-semantics/v1).
 # Compiler work order l9-semantic-compiler-engine WORK-ORDER-CEG.md @ 668ee6f, item W4.
 # Decisions: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/SCE-W1/DECISION-RECORD.md
-# (D-7, D-8 used here; D-1 and D-3 are operator-pending and appear only as typed Unknowns).
+# (D-6, D-7, D-8 used here; D-1 and D-3 are operator-pending and appear only as typed Unknowns).
 # Every packaging value is copied from pyproject.toml / uv.lock; nothing here is product meaning.
 schema: l9.repository-semantics/v1
 repository:
