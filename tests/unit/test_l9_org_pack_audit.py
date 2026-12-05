@@ -579,6 +579,30 @@ def test_s4r_b1_the_file_holding_blind_answers_names_no_arm(tmp_path: Path) -> N
     )
 
 
+# B2. S4R/blind.py masks CEG-only response field names before relabelling (CTO note on #689). The
+#   mask misses three of them. `\bevidence_refs\b` does not match inside evidence_refs_dropped
+#   (#686, #690). The GAP-4 coordinates served_revision and spec_digest (#684) are masked only in
+#   the dotted form evaluation.<field>. A CEG-bearing answer that names them, as an answer about Q10
+#   would, still reveals its arm.
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "field",
+    ["evidence_refs_dropped", "served_revision", "spec_digest"],
+)
+def test_s4r_b2_every_ceg_only_response_field_is_masked(field: str) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(f"s4r_blind_b2_{field}", _S4R_DIR / "blind.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    masked = module.mask(f"Q10\n- the match response carries `{field}` and {field} for each row")
+    assert field not in masked, f"B2: the CEG-only field name {field!r} survives masking: {masked!r}"
+
+
 # ── SCE-W5 (PR #682): workflow-spec.yaml against the admitted l9.workflow-spec/v1 schema ────────
 #
 # The auditor re-ran Stage 1 (passes.validate.validate_seed) at SCE main e0f9e67 and 6bc49d8. It
