@@ -301,12 +301,13 @@ class GraphEvidenceBinding:
         # Imported here: engine.handlers imports this module.
         from engine.handlers import ExecutionError
 
+        outage_types: tuple[type[Exception], ...] = (*_OUTAGE_CANDIDATES, ExecutionError)
         try:
             rows = await self._driver.execute_read(self._query, params, database=database)
         except DatabaseNotProvisionedError as exc:
             msg = f"tenant database {database!r} does not exist; a score read never creates it"
             raise EvidenceUnavailableError(msg) from exc
-        except (*_OUTAGE_CANDIDATES, ExecutionError) as exc:
+        except outage_types as exc:
             # Every type _is_graph_outage can accept; anything else propagated
             # unchanged before this handler was narrowed, and still does (#642).
             if not _is_graph_outage(exc):
