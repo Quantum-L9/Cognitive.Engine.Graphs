@@ -606,6 +606,11 @@ class Settings(BaseSettings):
     match_gate_blocking_nodes_enabled: bool = False
     # Most blocking nodes one failed gate reports (bounded).
     match_gate_blocking_nodes_limit: int = Field(default=10, ge=1, le=100)
+    # M2-L5A (M2-P04 gap 3): each ranked match row lists, in `null_passed_gates`,
+    # the gates with null behaviour PASS that it passed because a candidate
+    # property the gate tests is null. Off: no such key; which candidates pass,
+    # their scores and order never depend on it. FEATURE_GATES "Null-pass gate marker".
+    match_null_pass_gate_marker_enabled: bool = False
     # GR-KNOWN (F-S4-2): each match row reports `known_weight_fraction`, the share of the effective
     # score weight whose dimensions are known for that row (sum of |weight| over known dimensions /
     # sum over all weighted dimensions, in [0, 1]), computed in the match Cypher from the projected
@@ -618,11 +623,6 @@ class Settings(BaseSettings):
     # and abstained "insufficient_evidence"; total_candidates counts ranked rows only. Off: unchanged.
     match_knownness_abstain_enabled: bool = False
     match_knownness_max_unknown_weight: float = Field(default=0.4, ge=0.0, le=1.0)
-    # M2-L5A (M2-P04 gap 3): each ranked match row lists, in `null_passed_gates`,
-    # the gates with null behaviour PASS that it passed because a candidate
-    # property the gate tests is null. Off: no such key; which candidates pass,
-    # their scores and order never depend on it. FEATURE_GATES "Null-pass gate marker".
-    match_null_pass_gate_marker_enabled: bool = False
     # CEG-DOMAIN-NEUTRAL-DOGFOOD GAP-4: a match response carries its evaluation
     # coordinates. `evaluation` names the served spec revision and its digest and a
     # deterministic `evaluation_id` over (tenant, spec digest, normalized request);

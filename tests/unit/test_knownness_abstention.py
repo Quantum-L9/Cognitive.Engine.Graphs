@@ -69,6 +69,9 @@ def _row(**extra: Any) -> dict[str, Any]:
 
 def test_the_response_keys_are_optional_and_bounded() -> None:
     assert MatchCandidate.model_validate(_row()).known_weight_fraction is None
+    dumped = MatchCandidate.model_validate(_row()).model_dump()
+    assert "known_weight_fraction" not in dumped  # absent on the wire unless its flag is on
+    assert "abstained" not in dumped
     row = _row(known_weight_fraction=0.5, abstained="insufficient_evidence", eligible=False, rank=None)
     assert MatchCandidate.model_validate(row).abstained == "insufficient_evidence"
     with pytest.raises(ValueError):
