@@ -163,6 +163,14 @@ class ExecutionError(EngineError):
     """Neo4j or runtime execution failure."""
 
 
+class OutcomeEvaluationMismatchError(ValidationError):
+    """OUTCOME-BIND: an outcome names a ``spec_digest`` that is not the tenant's served revision.
+
+    Its own class so a failure packet names the cause: the evaluation the outcome cites
+    was made under another spec revision. Nothing is written.
+    """
+
+
 class OutcomeVocabularyUndeclaredError(ValidationError):
     """An outcome write or read on a domain that declares no ``feedbackloop.outcome_node_label``.
 
@@ -2600,6 +2608,9 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         "execution_time_ms": round(execution_time_ms, 2),
         "scoring_meta": scoring_meta,
     }
+    if settings.outcome_evaluation_binding_enabled:
+        # OUTCOME-BIND (PREREG F4): the id a caller passes back to `outcomes` as `match_id`.
+        response["match_id"] = response["query_id"]
     if served_revision is not None:
         response["evaluation"] = _match_evaluation_coordinates(
             tenant,
@@ -4760,6 +4771,7 @@ def _build_outcome_write(
     fingerprint: Any,
     create_resulted_in: bool,
     keyed: bool = False,
+    binding: dict[str, str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The one outcome-record writer (handle_outcomes; sync ``outcome`` under RU-006).
 
@@ -4767,7 +4779,8 @@ def _build_outcome_write(
     fingerprint and a RESULTED_IN edge from the candidate found by its declared
     id (RU-002). With ``outcome_schema_unified`` the node also carries
     ``dimension_scores`` (JSON) and ``was_selected`` for score_feedback and
-    discover_weights. Raises ValueError for a malformed fingerprint.
+    discover_weights. Raises ValueError for a malformed fingerprint. OUTCOME-BIND:
+    ``binding`` (``evaluation_id``, ``spec_digest``) is stored on the node when given.
     """
     from engine.config.settings import settings as _outcome_settings
     from engine.models.outcomes import encode_outcome_map
@@ -4803,6 +4816,7 @@ def _build_outcome_write(
         match_direction: $match_direction,
         candidate_count: $candidate_count"""
         f"{feedback_props}"
+        f"{_binding_props(binding)}"
         """
     })
     WITH o
@@ -4815,7 +4829,7 @@ def _build_outcome_write(
     )
 
     if keyed:
-        cypher = _keyed_outcome_write_cypher(outcome_label, unified)
+        cypher = _keyed_outcome_write_cypher(outcome_label, unified, binding=binding is not None)
 
     # RU-005 / CEG-COR-056: one decodable encoding (JSON) for the map-valued
     # fingerprint field; off restores the Python repr writer.
@@ -4850,7 +4864,46 @@ def _build_outcome_write(
         parameters["request_token"] = uuid.uuid4().hex
     if feedback_fields is not None:
         parameters["dimension_scores"], parameters["was_selected"] = feedback_fields
+    if binding is not None:
+        parameters.update({name: binding[name] for name in _OUTCOME_BINDING_FIELDS})
     return cypher, parameters
+
+
+_OUTCOME_BINDING_FIELDS = ("evaluation_id", "spec_digest")
+_EVALUATION_ID_PATTERN = re.compile(r"^e_[0-9a-f]{64}$")
+_SPEC_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def _binding_props(binding: dict[str, str] | None) -> str:
+    """OUTCOME-BIND: the CREATE-map entries for a binding; empty without one."""
+    if binding is None:
+        return ""
+    return "".join(f",\n        {name}: ${name}" for name in _OUTCOME_BINDING_FIELDS)
+
+
+def _outcome_binding_request(payload: dict[str, Any], tenant: str) -> dict[str, str] | None:
+    """OUTCOME-BIND: the caller's ``evaluation_id`` / ``spec_digest`` pair, validated.
+
+    None when the flag is off or the caller supplied neither key: no binding is invented.
+    Supplying one without the other, or either malformed, is a ValidationError.
+    """
+    from engine.config.settings import settings as _bind_settings
+
+    if not _bind_settings.outcome_evaluation_binding_enabled:
+        return None
+    if not any(name in payload for name in _OUTCOME_BINDING_FIELDS):
+        return None
+    evaluation_id, spec_digest = payload.get("evaluation_id"), payload.get("spec_digest")
+    if not isinstance(evaluation_id, str) or not isinstance(spec_digest, str):
+        msg = "evaluation_id and spec_digest must be supplied together, as strings"
+        raise ValidationError(msg, action="outcomes", tenant=tenant)
+    if _EVALUATION_ID_PATTERN.fullmatch(evaluation_id) is None:
+        msg = "evaluation_id must be a match evaluation id (e_<64 hex>)"
+        raise ValidationError(msg, action="outcomes", tenant=tenant)
+    if _SPEC_DIGEST_PATTERN.fullmatch(spec_digest) is None:
+        msg = "spec_digest of the evaluation must be sha256:<64 hex>"
+        raise ValidationError(msg, action="outcomes", tenant=tenant)
+    return {"evaluation_id": evaluation_id, "spec_digest": spec_digest}
 
 
 _OUTCOME_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,127}$")
@@ -4865,6 +4918,7 @@ _OUTCOME_REPLAY_FIELDS = ("match_id", "candidate_id", "outcome", "tenant", "matc
 _PREFERENCE_RESERVED_OUTCOME_FIELDS = frozenset(
     (
         *_OUTCOME_STORED_FIELDS,
+        *_OUTCOME_BINDING_FIELDS,
         "outcome_id",
         "value",
         "created_at",
@@ -4913,7 +4967,7 @@ def _outcome_id_constraint_query(outcome_label: str) -> str:
     return f"CREATE CONSTRAINT ceg_outcome_id_{label} IF NOT EXISTS FOR (o:{label}) REQUIRE o.outcome_id IS UNIQUE"
 
 
-def _keyed_outcome_write_cypher(outcome_label: str, unified: bool) -> str:
+def _keyed_outcome_write_cypher(outcome_label: str, unified: bool, binding: bool = False) -> str:
     """MERGE form of the outcome write for a caller-supplied outcome_id.
 
     The node is created once; a replay matches it and changes nothing.
@@ -4938,6 +4992,8 @@ def _keyed_outcome_write_cypher(outcome_label: str, unified: bool) -> str:
     ]
     if unified:
         fields += ["dimension_scores", "was_selected"]
+    if binding:
+        fields += list(_OUTCOME_BINDING_FIELDS)
     assignments = ",\n        ".join(f"o.{name} = ${name}" for name in fields)
     stored = ", ".join(f"o.{name} AS stored_{name}" for name in _OUTCOME_REPLAY_FIELDS)
     return f"""
@@ -5355,8 +5411,20 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
             tenant=tenant,
         )
 
-    domain_spec = domain_loader.load_domain(tenant)
+    # OUTCOME-BIND: a binding is checked against the revision loaded with the spec.
+    binding = _outcome_binding_request(payload, tenant)
+    if binding is None:
+        domain_spec = domain_loader.load_domain(tenant)
+    else:
+        domain_spec, served = domain_loader.load_domain_revision(tenant)
     _enforce_capability(tenant, "outcomes", domain_spec)
+    if binding is not None and binding["spec_digest"] != f"sha256:{served['sha256']}":
+        raise OutcomeEvaluationMismatchError(
+            "Outcome cites an evaluation whose spec_digest is not the tenant's served revision",
+            action="outcomes",
+            tenant=tenant,
+            detail="outcome_evaluation_spec_mismatch",
+        )
     from engine.config.settings import settings as _idempotency_settings
 
     # FEEDBACK-IDEMP-01: a caller-supplied outcome_id is the replay key.
@@ -5387,6 +5455,7 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
             fingerprint=fingerprint,
             create_resulted_in=create_resulted_in,
             keyed=keyed,
+            binding=binding,
         )
     except ValueError as exc:
         raise ValidationError(str(exc), action="outcomes", tenant=tenant) from exc

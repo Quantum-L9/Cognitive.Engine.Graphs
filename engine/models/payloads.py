@@ -408,6 +408,8 @@ class MatchCandidate(BaseModel):
 class MatchResponse(PayloadBase):
     contract_version: Literal["1.0.0-draft"]
     query_id: str = Field(min_length=1)
+    # OUTCOME-BIND: present only under outcome_evaluation_binding_enabled, equal to query_id.
+    match_id: str | None = Field(default=None, min_length=1)
     direction: str = Field(pattern=IDENTIFIER_PATTERN)
     candidates: list[MatchCandidate]
     total_candidates: int | None = Field(default=None, ge=0)

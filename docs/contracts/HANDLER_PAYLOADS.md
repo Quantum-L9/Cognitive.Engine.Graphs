@@ -44,7 +44,15 @@ class MatchResponse(BaseModel):
     match_direction: str
     total_candidates: int
     execution_time_ms: float
+    match_id: str  # OUTCOME-BIND only (OUTCOME_EVALUATION_BINDING_ENABLED): equal to query_id
 ```
+
+> OUTCOME-BIND (`OUTCOME_EVALUATION_BINDING_ENABLED`, default off; VERIFY PREREG F4): the
+> response adds `match_id`, the same value as its per-call `query_id`, named as the
+> `match_id` that `outcomes` takes. With `MATCH_EVALUATION_COORDINATES_ENABLED` also on, the
+> `evaluation.evaluation_id` and `evaluation.spec_digest` the caller passes to `outcomes` are
+> in the same response. Off: no `match_id` key; the response is byte-identical. See
+> `docs/FEATURE_GATES.md` "Outcome evaluation binding".
 
 > SCR-13 / L10 (`CONFIDENCE_FLAG_LIST_ENABLED`, default on): with `confidence_check_enabled`
 > on, every candidate carries `confidence_flag: list[str]` — `[]` when no check fired,
@@ -155,6 +163,33 @@ class OutcomesPayload(BaseModel):
     fingerprint: OutcomeFingerprint = OutcomeFingerprint()
     query_entity_id: str | int | None = None  # L8 item 3: optional, additive
     outcome_id: str | None = None  # FEEDBACK-IDEMP-01: caller-supplied replay key; absent = a new outcome
+    evaluation_id: str | None = None  # OUTCOME-BIND: match evaluation.evaluation_id (e_<64 hex>), with spec_digest
+    spec_digest: str | None = None  # OUTCOME-BIND: match evaluation.spec_digest (sha256:<64 hex>), with evaluation_id
+```
+
+`evaluation_id` / `spec_digest` (optional, additive; `OUTCOME_EVALUATION_BINDING_ENABLED`,
+default off; VERIFY PREREG F4): the coordinates of the evaluation the outcome answers, copied
+from the `match` response's `evaluation` block (GAP-4). They are a pair: one without the
+other, a non-string, or a value not of the form above raises `ValidationError` before
+anything is written. A `spec_digest` that is not the tenant's served revision raises
+`OutcomeEvaluationMismatchError` (detail `outcome_evaluation_spec_mismatch`) before anything
+is written, so an outcome cannot cite an evaluation made under another spec revision. An
+accepted pair is stored on the outcome node as `evaluation_id` and `spec_digest`, in the
+same write (both the new and the keyed form). Neither supplied: nothing is stored; a
+binding is never invented. The sync `outcome` path does not take a binding. Flag off: both
+keys are ignored and the write is byte-identical.
+
+```python
+# WRONG: half a binding; refused, nothing written
+{"match_id": "q_0123456789ab", "candidate_id": "depot-1", "outcome": "success", "evaluation_id": "e_<64 hex>"}
+# RIGHT: both coordinates from the same match response
+{
+    "match_id": "q_0123456789ab",
+    "candidate_id": "depot-1",
+    "outcome": "success",
+    "evaluation_id": "e_<64 hex>",
+    "spec_digest": "sha256:<64 hex>",
+}
 ```
 
 `query_entity_id` (optional, additive; `OUTCOME_PREFERENCE_HISTORY_ENABLED`,
