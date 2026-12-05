@@ -295,7 +295,12 @@ async def test_validation_flag_off_leaves_typing_to_the_database(
         "orbital-logistics", {"entity_type": "orbital-depots", "batch": [{"depot_id": "d1", "reliability": "high"}]}
     )
     assert result["synced_count"] == 1
-    driver.execute_query.assert_awaited_once()
+    # Exactly one write reached the database; the other awaits are F-S4-6's read-only
+    # taxonomy target checks (one per taxonomy edge), which never write.
+    statements = [call.kwargs["cypher"] for call in driver.execute_query.await_args_list]
+    writes = [cypher for cypher in statements if "MERGE" in cypher]
+    assert len(writes) == 1
+    assert all("RETURN count(target_id) AS missing" in cypher for cypher in statements if cypher not in writes)
 
 
 async def test_an_endpoint_the_spec_does_not_declare_is_refused_at_ingress(driver: MagicMock) -> None:

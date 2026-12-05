@@ -314,6 +314,49 @@ def test_b3_lower_receipt_names_the_conflicting_dq3_record() -> None:
     assert "D19" in receipt, message
 
 
+# ── F-S4-6 taxonomy-target report (PR #679) ────────────────────────────────────
+#
+# C1. Spec (CTO, from S4-RESULT.md:189): "default write semantics unchanged beyond reporting". The
+#     taxonomy-target check runs on every node sync whatever the flag says, and a failure of that
+#     read-only check raises ExecutionError before the write. So with the flag off, a sync that
+#     succeeded before can now fail and write nothing because of the report alone. The report may
+#     be unavailable; the write must not depend on it while the flag is off.
+
+
+@pytest.mark.unit
+async def test_c1_flag_off_a_failed_taxonomy_check_does_not_block_the_write() -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    from engine.config.settings import settings
+    from engine.handlers import handle_sync, init_dependencies
+    from engine.state import get_state
+
+    assert settings.sync_taxonomy_missing_target_refused_enabled is False
+    writes: list[str] = []
+
+    async def execute_query(*, cypher: str, parameters: dict[str, Any], database: str) -> list[Any]:
+        if "AS missing" in cypher:
+            raise RuntimeError("transient read failure in the report-only check")
+        writes.append(cypher)
+        return []
+
+    driver = MagicMock()
+    driver.execute_query = AsyncMock(side_effect=execute_query)
+    loader = MagicMock()
+    loader.load_domain.return_value = _spec()
+    get_state().reset()
+    try:
+        init_dependencies(driver, loader)
+        row = {"intervention_id": "C9", "objective_id": "OBJ-1", "intervention_kind": "change"}
+        result = await handle_sync(DOMAIN_ID, {"entity_type": "interventions", "batch": [row]})
+    finally:
+        get_state().reset()
+    assert any("MERGE (n:Intervention" in cypher for cypher in writes), (
+        "C1: with the flag off, a failed report-only taxonomy check prevented the write"
+    )
+    assert result.get("status") == "success", result
+
+
 # ── VERIFY S4 (PR #674): conformance to the pre-registration, not a re-score ─────
 #
 # The auditor does not re-score the arms; scoring is the verifier's. These checks pin two
