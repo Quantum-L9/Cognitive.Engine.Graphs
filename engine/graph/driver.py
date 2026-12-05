@@ -329,6 +329,7 @@ class GraphDriver:
             query = self._raw_execute_query
         try:
             return await self._circuit_breaker.call(query, cypher, parameters, database)
+        # broad-except retained (#642): re-raised translated; absent-database match reads any error's message
         except Exception as exc:
             raise self._translate_query_failure(exc, database) from exc
 
@@ -362,6 +363,7 @@ class GraphDriver:
         """Run ``func`` so that an expected answer reaches the breaker as neither outcome."""
         try:
             return await func(*args, **kwargs)
+        # broad-except retained (#642): re-raised unless expected; func is any query or transaction code
         except Exception as exc:
             if not is_expected(exc):
                 raise
@@ -411,6 +413,7 @@ class GraphDriver:
             records: list[Any] = await self._call_breaker_neutral(
                 absent, self._raw_execute_read, cypher, parameters, database
             )
+        # broad-except retained (#642): re-raised translated; absent-database match reads any error's message
         except Exception as exc:
             raise self._translate_query_failure(exc, database) from exc
         return records
@@ -582,6 +585,7 @@ class GraphDriver:
         cypher = f"CREATE DATABASE `{sanitize_database_name(name)}` IF NOT EXISTS WAIT"
         try:
             await self._raw_execute_query(cypher, None, "system")
+        # broad-except retained (#642): any CREATE DATABASE failure means not provisioned; logged
         except Exception as exc:
             logger.warning(
                 "Could not provision Neo4j database %r (%s: %s). "
@@ -710,5 +714,6 @@ class GraphDriver:
                 database=database,
                 **kwargs,
             )
+        # broad-except retained (#642): re-raised translated; caller's tx code may raise any error
         except Exception as exc:
             raise self._translate_query_failure(exc, database) from exc

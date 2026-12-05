@@ -226,6 +226,7 @@ class EngineState:
                 try:
                     scheduler.shutdown()
                     logger.info("GDS scheduler stopped for domain=%s", domain_id)
+                # broad-except retained (#642): one scheduler failing to stop must not skip the remaining closes
                 except Exception as exc:
                     logger.warning("Scheduler shutdown error for %s: %s", domain_id, exc)
             self._gds_schedulers.clear()
@@ -240,6 +241,7 @@ class EngineState:
             if self._graph_driver is not None:
                 try:
                     await self._graph_driver.close()
+                # broad-except retained (#642): a driver failing to close must not skip the pool close and reset
                 except Exception as exc:
                     logger.warning("Error closing graph driver: %s", exc)
 
@@ -247,6 +249,7 @@ class EngineState:
             if self._db_pool is not None:
                 try:
                     await self._db_pool.close()
+                # broad-except retained (#642): a pool failing to close must not skip the state reset
                 except Exception as exc:
                     logger.warning("Error closing db_pool: %s", exc)
 

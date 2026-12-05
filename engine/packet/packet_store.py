@@ -476,6 +476,7 @@ class PacketStore:
             )
             return False
 
+        # broad-except retained (#642): outcome recording is non-fatal; any store failure returns False
         except Exception as exc:
             logger.warning(
                 "PacketStore.record_outcome failed (non-fatal): outcome_id=%s match_packet_id=%s tenant=%s error=%s",
