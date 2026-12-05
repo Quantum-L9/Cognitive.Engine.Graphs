@@ -374,6 +374,7 @@ def validate_authoring_file(
                             "message": f"Traversal valid for direction '{direction}'",
                         }
                     )
+    # broad-except retained (#642): any validator failure is a FAIL row; not all are ValueError
     except Exception as exc:
         results.append({"check": "W1-04-traversal", "status": "FAIL", "message": f"Traversal validation failed: {exc}"})
     try:
@@ -381,6 +382,7 @@ def validate_authoring_file(
         results.append(
             {"check": "W3-02-prohibited-factors", "status": "PASS", "message": "No prohibited factors in gates"}
         )
+    # broad-except retained (#642): any validator failure is a FAIL row; not all are ValueError
     except Exception as exc:
         results.append(
             {"check": "W3-02-prohibited-factors", "status": "FAIL", "message": f"Prohibited factor violation: {exc}"}
@@ -456,6 +458,7 @@ def _authoring_gate_results(spec: DomainSpec) -> list[dict[str, str]]:
                         "message": f"Gates compile for direction '{direction}' ({len(clause)} chars)",
                     }
                 )
+    # broad-except retained (#642): any validator failure is a FAIL row; not all are ValueError
     except Exception as exc:
         results.append({"check": "W1-03-gate-compile", "status": "FAIL", "message": f"Gate compilation failed: {exc}"})
     return results or [{"check": "W1-03-gate-compile", "status": "PASS", "message": "No gates to compile"}]
