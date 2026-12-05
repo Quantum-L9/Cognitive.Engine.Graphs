@@ -115,6 +115,15 @@ source_surfaces:
     - path: repository-spec.yaml
       semantic_role: repository_contract
       authority_source: repository_owner
+    # W6 (#681): the coordinates W7 law_index sources and the topology harness_surface_ref resolve.
+    conformance:
+    - path: invariants.yaml
+      semantic_role: ceg_invariant_catalog
+      coordinate: l9.ceg/invariants.yaml
+    - path: contracts/CEG_HARNESS_SURFACE.yaml
+      semantic_role: ceg_conformance_harness_surface
+      coordinate: urn:l9:ceg:harness:Surface:1.0
+      schema_ref: l9.schema/harness-surface@1
   rules:
   - implementation_must_not_become_semantic_authority
 repository_structure:

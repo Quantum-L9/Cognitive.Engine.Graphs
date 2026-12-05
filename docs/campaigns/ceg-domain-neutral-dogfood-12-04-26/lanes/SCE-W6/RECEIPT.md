@@ -58,7 +58,15 @@ The layout follows the specimen: the catalog sits at the repository root, and th
 | Harness surface violations (every declared semantic rule, code existence included) | **0** |
 | `contracts/CEG_HARNESS_SURFACE.yaml` raw-bytes digest (for W3 `conformance.harness_surface_ref`) | `sha256:fccdc91b8f7c60a14de334577b78b61312b16ac6899fb0feeaaa3f3a5d913dbe` |
 
-**Limit.** W4's RepositorySpec is not in CEG yet. So the compiler check resolved the catalog through a scratch RepositorySpec stand-in with one authoritative source: coordinate `l9.ceg/invariants.yaml` → `invariants.yaml`. That stand-in is not committed. A full `birth-closure` run waits on W2–W5 and W7–W8 (work order §5).
+**RepositorySpec.** W4 (`repository-spec.yaml`, #680) landed after this branch was cut. Per the CTO decision on the auditor's question, #681 adds exactly two coordinate entries to it, under `source_surfaces.authoritative.conformance`, and changes nothing else in the file:
+- `l9.ceg/invariants.yaml` → `invariants.yaml`;
+- `urn:l9:ceg:harness:Surface:1.0` → `contracts/CEG_HARNESS_SURFACE.yaml`.
+
+The compiler check now runs against that committed RepositorySpec, not a stand-in:
+- `_verify_law` verifies **56 / 56**.
+- `resolve_declared_source` resolves the harness surface by its coordinate on raw bytes (the digest above).
+
+A full `birth-closure` run still waits on W2, W3, W5, W7 and W8 (work order §5).
 
 ## Harness surface: derived from D-4 and D-5
 
