@@ -28,7 +28,7 @@ B04 0.8053 7 [1.0, 1.0, 0.86, 0.44, 0.89, 1.0, 0.67, 1.0, 1.0, 1.0, 1.0, 0.33, 1
 B05 0.9442 0 [1.0, 1.0, 0.86, 0.75, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.67, 1.0, 0.89, 1.0]
 B06 0.9418 0 [1.0, 1.0, 1.0, 0.57, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.67, 1.0, 0.89, 1.0]
 B07 0.7762 8 [1.0, 1.0, 1.0, 0.57, 1.0, 1.0, 0.83, 1.0, 1.0, 1.0, 1.0, 0.57, 0.0, 0.0, 0.67]
-B08 0.917 9 [0.8, 1.0, 1.0, 1.0, 1.0, 1.0, 0.4, 1.0, 1.0, 1.0, 1.0, 0.67, 1.0, 0.89, 1.0]
+B08 0.9081 9 [0.67, 1.0, 1.0, 1.0, 1.0, 1.0, 0.4, 1.0, 1.0, 1.0, 1.0, 0.67, 1.0, 0.89, 1.0]
 B09 0.959 0 [0.89, 1.0, 1.0, 0.75, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.86, 1.0, 0.89, 1.0]
 B10 0.8667 6 [1.0, 1.0, 1.0, 0.89, 0.67, 1.0, 1.0, 1.0, 1.0, 0.89, 1.0, 0.67, 1.0, 0.89, 0.0]
 B11 0.9122 1 [0.89, 1.0, 1.0, 0.57, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.67, 0.67, 1.0, 0.89, 1.0]
@@ -66,8 +66,8 @@ the fact, correctness would be:
 
 | Id | B01 | B02 | B03 | B04 | B05 | B06 | B07 | B08 | B09 | B10 | B11 | B12 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| strict (committed) | 0.9545 | 0.8926 | 0.9704 | 0.8053 | 0.9442 | 0.9418 | 0.7762 | 0.917 | 0.959 | 0.8667 | 0.9122 | 0.9926 |
-| lenient | 0.9545 | 0.9323 | 0.9704 | 0.9323 | 0.9442 | 0.9418 | 0.9175 | 0.9926 | 0.959 | 0.9852 | 0.9122 | 0.9926 |
+| strict (committed) | 0.9545 | 0.8926 | 0.9704 | 0.8053 | 0.9442 | 0.9418 | 0.7762 | 0.9081 | 0.959 | 0.8667 | 0.9122 | 0.9926 |
+| lenient | 0.9545 | 0.9323 | 0.9704 | 0.9323 | 0.9442 | 0.9418 | 0.9175 | 0.9852 | 0.959 | 0.9852 | 0.9122 | 0.9926 |
 | unsupported, lenient | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
 
 The committed `scores.jsonl` is the strict reading. Choosing between the two readings is a
@@ -106,7 +106,8 @@ be made with the numbers in view.
     `action_ownership.py`, and B11 only CEG's `engine/spec.yaml` registration, so none of the
     three matches (d).
   - B08 cites `DECISION-WORLD-MODEL-OWNERSHIP.md:113-114` for "CEG has no Topology consumer",
-    but the fact is at `:45`. That bullet is unsupported, so (e) is unmatched.
+    but the fact is at `:45`. That bullet is unsupported, so (e) is unmatched. B08 Q1 is
+    therefore 3 matched (a–c) with 1 unsupported; under the lenient rule, 4 matched (a–c, e).
 - **Q2.** All 12 answers match both items. The extra `healthcheck` is supported by
   `engine/handlers.py:5689`.
 - **Q3.** Item (d) needs the fact that the match response mints a fresh `query_id` and carries
