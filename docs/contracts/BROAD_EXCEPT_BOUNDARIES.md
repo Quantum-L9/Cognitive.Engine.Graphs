@@ -122,3 +122,66 @@ chassis section above (C1, C2; `handler_registration.py` C2 is now at line 95).
 | C8 | `chassis/handler_registration.py:91` | `_with_packet_audit.audited` | The audit persist on the cancelled-handler path (RU-086) | `deflate_egress` and the packet store under `asyncio.shield`; a persist failure must not replace the cancellation | log, the `CancelledError` is re-raised |
 | C9 | `chassis/handler_registration.py:172` | `_persist` | Persisting a packet pair | The packet store; documented as never fatal | log, continue |
 | C10 | `chassis/health.py:132` | `HealthAggregator._run_probe` | One registered health probe, after `TimeoutError` | Probes are registered functions; any failure is that probe's unhealthy result | convert to an unhealthy `ProbeResult` |
+
+## 2026-12-05: EXCEPTS-HANDLERS slice C: handlers.py (37 sites)
+
+Every `except Exception` in `engine/handlers.py`. Line numbers are of the `except` line on the
+branch that adds the markers (base `main` `3af69c6`; each marker adds one line above its `except`).
+None was narrowed. Each one guards one of two things:
+
+- The graph driver. Its `_translate_query_failure` passes an unrecognised error through unchanged.
+- An engine component whose raise set is open: the entity resolver, the counterfactual and
+  attribution calculators, the graph-inference trigger, or a nested `handle_match`.
+
+A narrowed catch would let such an error escape the handler's conversion, fallback or isolation,
+which changes behaviour.
+
+The Handler column follows the convention above. **convert to `ExecutionError`** is the handlers'
+failure contract: any failure of the guarded code becomes `ExecutionError` for the failure packet,
+with the original error as `__cause__`.
+
+| # | File:line | Function | What the catch does, and why it is broad | Handler |
+|---|---|---|---|---|
+| H1 | `engine/handlers.py:1000` | `_dimension_evidence` | any driver error becomes the handler's ExecutionError failure contract | convert to `ExecutionError`, reraise |
+| H2 | `engine/handlers.py:2355` | `handle_match` | any match-query failure is logged and becomes ExecutionError (failure contract) | log, convert to `ExecutionError`, reraise |
+| H3 | `engine/handlers.py:2642` | `handle_match` | any diagnostics failure is logged and becomes ExecutionError (failure contract) | log, convert to `ExecutionError`, reraise |
+| H4 | `engine/handlers.py:2744` | `_sync_outcomes_unified` | one outcome's sync failure is logged and skipped; the others still sync | log, skip, continue |
+| H5 | `engine/handlers.py:2897` | `handle_sync` | one outcome's sync failure is logged and skipped; the others still sync | log, skip that outcome, continue |
+| H6 | `engine/handlers.py:3075` | `handle_sync` | any sync write failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+| H7 | `engine/handlers.py:3147` | `_taxonomy_unlinked_counts` | any taxonomy-probe failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+| H8 | `engine/handlers.py:3320` | `_extensions_report` | any extensions-report failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+| H9 | `engine/handlers.py:3366` | `_schedule_graph_inference` | inference after a sync never fails the sync; any failure is logged | log, continue with a fallback |
+| H10 | `engine/handlers.py:3512` | `handle_admin` (`score_feedback`) | any score_feedback read failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+| H11 | `engine/handlers.py:3737` | `handle_admin` (`trigger_kge`) | any vector-index check failure becomes ExecutionError naming the index | convert to `ExecutionError`, reraise |
+| H12 | `engine/handlers.py:3769` | `handle_admin` (`kge_status`) | any kge_status spec load failure is reported in kge_config, not raised | continue with a fallback |
+| H13 | `engine/handlers.py:3813` | `handle_admin` (`erase_subject`) | any dry-run node count failure reports node_count -1, not an error | continue with a fallback |
+| H14 | `engine/handlers.py:3827` | `handle_admin` (`erase_subject`) | any dry-run packet count failure is logged and reports -1 | log, continue with a fallback |
+| H15 | `engine/handlers.py:3870` | `handle_admin` (`erase_subject`) | any erasure failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+| H16 | `engine/handlers.py:4053` | `handle_admin` (`generate_calibration_pairs`) | any calibration-pair read failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+| H17 | `engine/handlers.py:4098` | `handle_admin` (`domain_density_report`) | any density-report read failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+| H18 | `engine/handlers.py:4197` | `handle_admin` (`discover_weights`) | any discover_weights read failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+| H19 | `engine/handlers.py:4518` | `_handle_evaluate` | one evaluation case's failure is recorded on that case; the others still run | skip, continue |
+| H20 | `engine/handlers.py:4671` | `_init_schema.ensure` (nested) | classifies any schema DDL failure: transient retries, anything else re-raised | classify; reraise |
+| H21 | `engine/handlers.py:4694` | `_init_schema` | any edition-probe failure is logged; schema init continues | log, continue with a fallback |
+| H22 | `engine/handlers.py:4709` | `_init_schema` | any existence-constraint failure is logged and listed in failed | log, continue with a fallback |
+| H23 | `engine/handlers.py:4737` | `_init_schema` | any uniqueness-constraint failure is logged and listed in failed | log, continue with a fallback |
+| H24 | `engine/handlers.py:4755` | `_init_schema` | any obligation-constraint failure is re-raised (strict) or logged and listed | classify; reraise (or log and record) |
+| H25 | `engine/handlers.py:4767` | `_init_schema` | any obligation sweep index failure is logged; the index is optional | log, continue with a fallback |
+| H26 | `engine/handlers.py:5642` | `handle_outcomes` | any outcome write failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+| H27 | `engine/handlers.py:5676` | `handle_outcomes` | any preference-update failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+| H28 | `engine/handlers.py:5708` | `handle_outcomes` | counterfactual generation is non-fatal for an outcome; any failure is logged | log, continue with a fallback |
+| H29 | `engine/handlers.py:5802` | `handle_outcomes` | causal edge creation is non-fatal for an outcome; any failure is logged | log, continue with a fallback |
+| H30 | `engine/handlers.py:5814` | `handle_outcomes` | attribution is non-fatal for an outcome; any failure is logged | log, continue with a fallback |
+| H31 | `engine/handlers.py:5859` | `handle_resolve` | any batch-resolution failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+| H32 | `engine/handlers.py:5877` | `handle_resolve` | any entity-resolution failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+| H33 | `engine/handlers.py:5921` | `handle_resolve` | any resolution write failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+| H34 | `engine/handlers.py:5968` | `handle_health` | any Neo4j ping failure is the health check's failed state, not an error | continue with a fallback |
+| H35 | `engine/handlers.py:5991` | `handle_health` | any domain load failure is the health check's invalid state, not an error | continue with a fallback |
+| H36 | `engine/handlers.py:6720` | `_run_relationship_write` | any relationship write failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+| H37 | `engine/handlers.py:6833` | `_ensure_relationship_identity` | any relationship-identity failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+
+`tests/unit/test_broad_except_retained_handlers.py` keeps all 37 sites marked and counted. It also
+pins two sites with a non-Neo4j driver error:
+
+- H1 still raises `ExecutionError` with the error as its cause (convert).
+- H34 still answers the health check with `error: connection_failed` (fallback).
