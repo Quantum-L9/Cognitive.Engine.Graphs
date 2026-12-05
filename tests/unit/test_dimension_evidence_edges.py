@@ -153,3 +153,33 @@ def test_the_query_walks_only_the_declared_typed_directed_edges() -> None:
 def test_no_declaring_dimension_builds_no_query() -> None:
     spec = DomainPackLoader(config_path=str(DESIGN_PACKS_ROOT)).load_domain("l9-org")
     assert _dimension_evidence_query(spec, "Intervention", "intervention_id", ["downstream_reach"]) is None
+
+
+@pytest.mark.parametrize(("edge_refs", "missing"), [([], ["downstream_reach"]), (["controlled:r:1"], [])])
+def test_required_edge_only_evidence_is_missing_when_empty(edge_refs: list[str], missing: list[str]) -> None:
+    """Codex P2 on #690: a required catalog entry with no property is judged on its edge evidence."""
+    from engine.handlers import _attach_match_consumer_fields
+
+    raw = _raw()
+    for dimension in raw["scoring"]["dimensions"]:
+        if dimension["name"] == "downstream_reach":
+            dimension["evidence_edges"] = copy.deepcopy(REACH_EDGES)
+    raw["feature_catalog"] = [
+        {"feature_id": "downstream_reach", "owner": "engine", "scoring_dimension": "downstream_reach"}
+    ]
+    spec = DomainSpec.model_validate(raw)
+    row = {"candidate": {"intervention_id": "C1"}, "score": 0.25, "dimension_scores": {"downstream_reach": 0.5}}
+    _attach_match_consumer_fields(
+        [row],
+        id_property="intervention_id",
+        active_dimensions=["downstream_reach"],
+        normalized=False,
+        domain_spec=spec,
+        query={},
+        candidate_label="Intervention",
+        dimension_evidence={"C1": {"downstream_reach": {"refs": edge_refs, "dropped": 2}}},
+    )
+    (contribution,) = row["feature_contributions"]
+    assert contribution["evidence_refs"] == edge_refs
+    assert contribution["evidence_refs_dropped"] == 2
+    assert row["missing_evidence"] == missing
