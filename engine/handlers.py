@@ -1259,7 +1259,7 @@ def _gate_exclusion_cypher(
         + "WITH candidate, failed ORDER BY {id_ref} ASC LIMIT ${limit_param}\n"
         + "RETURN candidate, failed"
         + blocking_return
-        + " ORDER BY {id_ref} ASC"
+        + " ORDER BY {id_ref} ASC LIMIT ${limit_param}"
     )
 
 
