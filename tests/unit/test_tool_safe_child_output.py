@@ -150,7 +150,7 @@ def test_safe_writer_writes_child_of_nonreadable_directory(tmp_path: Path) -> No
         path_policy.write_text_no_follow(drop, "summary.json", "payload")
         assert (drop / "summary.json").read_text(encoding="utf-8") == "payload"
     finally:
-        drop.chmod(0o755)
+        drop.chmod(0o700)
 
 
 def test_safe_writer_writes_through_nonreadable_ancestor(tmp_path: Path) -> None:
@@ -163,7 +163,17 @@ def test_safe_writer_writes_through_nonreadable_ancestor(tmp_path: Path) -> None
         path_policy.write_text_no_follow(leaf, "summary.json", "payload")
         assert (leaf / "summary.json").read_text(encoding="utf-8") == "payload"
     finally:
-        ancestor.chmod(0o755)
+        ancestor.chmod(0o700)
+
+
+def test_safe_writer_creates_the_child_owner_only(tmp_path: Path) -> None:
+    """#642: a new output is created 0o600 (owner read/write), never group- or world-accessible."""
+    previous = os.umask(0)  # the umask only removes bits; with none removed the mode is the writer's own
+    try:
+        path_policy.write_text_no_follow(tmp_path, "summary.json", "payload")
+    finally:
+        os.umask(previous)
+    assert (tmp_path / "summary.json").stat().st_mode & 0o777 == 0o600
 
 
 def test_safe_writer_refuses_symlink_inserted_after_directory_resolution(tmp_path: Path) -> None:
@@ -182,7 +192,9 @@ def test_safe_writer_refuses_symlink_inserted_after_directory_resolution(tmp_pat
     assert list(outside.iterdir()) == []
 
 
-@pytest.mark.parametrize("failure", ["directory-open", "mkdir", "child-open", "fstat", "truncate", "fdopen", "write"])
+@pytest.mark.parametrize(
+    "failure", ["directory-open", "mkdir", "child-open", "fstat", "chmod", "truncate", "fdopen", "write"]
+)
 def test_safe_writer_closes_all_owned_fds_on_exception(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
@@ -213,6 +225,8 @@ def test_safe_writer_closes_all_owned_fds_on_exception(
             scoped.setattr(path_policy.os, "mkdir", fail)
         elif failure == "fstat":
             scoped.setattr(path_policy.os, "fstat", fail)
+        elif failure == "chmod":
+            scoped.setattr(path_policy.os, "fchmod", fail)
         elif failure == "truncate":
             scoped.setattr(path_policy.os, "ftruncate", fail)
         elif failure == "fdopen":

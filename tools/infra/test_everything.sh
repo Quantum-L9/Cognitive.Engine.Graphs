@@ -221,8 +221,9 @@ else
 fi
 
 test_info "Testing endpoint with invalid auth (should fail)"
+INVALID_BEARER="not-a-real-key"  # deliberately invalid: the endpoint must refuse it
 INVALID_AUTH_STATUS=$(curl -s -w "%{http_code}" -o /dev/null -X POST "${API_URL}${AUTH_TEST_ENDPOINT}" \
-    -H "Authorization: Bearer invalid_key_12345" 2>/dev/null || echo "000")
+    -H "Authorization: Bearer ${INVALID_BEARER}" 2>/dev/null || echo "000")
 if [[ "$INVALID_AUTH_STATUS" == "401" ]] || [[ "$INVALID_AUTH_STATUS" == "403" ]]; then
     test_pass "Invalid auth rejected (status: $INVALID_AUTH_STATUS)"
 else

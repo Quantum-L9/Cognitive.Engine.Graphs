@@ -21,7 +21,7 @@ set -a; source "$ROOT_DIR/.env" 2>/dev/null || true; set +a
 DOMAIN="${1:?Usage: migrate.sh <domain>}"
 NEO4J_URI="${NEO4J_URI:-bolt://localhost:7687}"
 NEO4J_USER="${NEO4J_USERNAME:-neo4j}"
-NEO4J_PASS="${NEO4J_PASSWORD:-devpassword}"
+NEO4J_PASS="${NEO4J_PASSWORD:?NEO4J_PASSWORD is not set: run scripts/scripts-setup.sh (writes .env) or export it}"
 
 echo "🔄 Running migrations for ${DOMAIN}"
 echo "   Target: ${NEO4J_URI}"

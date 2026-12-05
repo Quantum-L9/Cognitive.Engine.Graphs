@@ -852,6 +852,27 @@ def test_ce1_scoring_meta_bounds_are_numbers_in_model_and_schema(bound: str) -> 
         ScoringMeta.model_validate(meta)
 
 
+# ── HYGIENE-642 (PR #723): a tool output is owner-only after every write ─────────────────────────
+#
+# HY1. tools/path_policy.write_text_no_follow now passes 0o600 to os.open, but a mode argument only
+#      applies when O_CREAT creates the file. A report the tools rewrite on every run (spec_extract's
+#      spec_checklist.json, the bench JSON) that already exists from before #642 keeps its old,
+#      group/world-readable mode, because the writer truncates and rewrites it in place.
+
+
+@pytest.mark.unit
+def test_hy1_a_rewritten_output_is_owner_only(tmp_path: Path) -> None:
+    from tools import path_policy
+
+    existing = tmp_path / "summary.json"
+    existing.write_text("old", encoding="utf-8")
+    existing.chmod(0o644)  # as an output created before #642 would be
+    path_policy.write_text_no_follow(tmp_path, "summary.json", "payload")
+    assert existing.read_text(encoding="utf-8") == "payload"
+    mode = existing.stat().st_mode & 0o777
+    assert mode == 0o600, f"HY1: a rewritten tool output keeps mode {oct(mode)}; #642 requires owner-only"
+
+
 # ── GR-KNOWN (PR #687): abstained rows leave the ranking, and every ranking-derived field ───────
 #
 # The auditor re-ran the lane's tests on real Neo4j. They pass, and the integration tests fail at

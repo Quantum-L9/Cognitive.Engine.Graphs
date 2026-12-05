@@ -112,7 +112,9 @@ def write_text_no_follow(directory: Path, child: str, text: str) -> None:
             file_fd = os.open(
                 child,
                 os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
-                0o666,
+                # #642: owner read/write only. Its readers (the CI step and the developer who
+                # ran the tool) are the same user, so no group or world bit is needed.
+                0o600,
                 dir_fd=owned_fds[-1],
             )
         except OSError as exc:
@@ -122,6 +124,9 @@ def write_text_no_follow(directory: Path, child: str, text: str) -> None:
         owned_fds.append(file_fd)
         if not stat.S_ISREG(os.fstat(file_fd).st_mode):
             raise PathPolicyError("output must be a regular child file")
+        # #642 HY1: the creation mode above applies only when O_CREAT creates the file, so an
+        # output left by an earlier run keeps its old mode. Set it on the open descriptor.
+        os.fchmod(file_fd, 0o600)
         os.ftruncate(file_fd, 0)
         with os.fdopen(file_fd, "w", encoding="utf-8", closefd=False) as stream:
             stream.write(text)
