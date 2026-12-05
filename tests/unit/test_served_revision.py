@@ -211,3 +211,88 @@ async def test_admin_list_domains_reports_served_revisions(wired_admin: owner.Do
     assert result["domains"] == [TENANT]
     assert result["served_revisions"] == {TENANT: expected}
     assert result["status"] == "success"
+
+
+# SERVED-SPEC-ID (#400 F4): admin adds the DomainSpec schema version, behind its flag.
+SCHEMA_FLAG = "admin_served_revision_schema_version_enabled"
+
+
+def _wire_admin(root: Path) -> owner.DomainPackLoader:
+    loader = owner.DomainPackLoader(str(root))
+    driver = MagicMock()
+    driver.execute_query = AsyncMock(return_value=[])
+    init_dependencies(driver, loader)
+    get_state()._tenant_allowlist = {TENANT}
+    return loader
+
+
+@pytest.mark.usefixtures("receipt_mode")
+async def test_schema_version_flag_off_is_byte_identical(
+    wired_admin: owner.DomainPackLoader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.config.settings import settings
+
+    monkeypatch.setattr(settings, SCHEMA_FLAG, False)
+    spec, served = wired_admin.load_domain_revision(TENANT)
+    got = await handle_admin(TENANT, {"subaction": "get_domain", "domain_id": TENANT})
+    want = {"domain": spec.model_dump(mode="json"), "served_revision": dict(served)}
+    assert json.dumps(got) == json.dumps({**want, "status": "success", "subaction": "get_domain"})
+    listed = await handle_admin(TENANT, {"subaction": "list_domains"})
+    want_list = {"domains": [TENANT], "served_revisions": {TENANT: dict(served)}}
+    assert json.dumps(listed) == json.dumps({**want_list, "status": "success", "subaction": "list_domains"})
+
+
+@pytest.mark.usefixtures("receipt_mode")
+async def test_schema_version_flag_on_names_the_contract_version(
+    wired_admin: owner.DomainPackLoader, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.config.domain_spec_schema_version import DOMAIN_SPEC_SCHEMA_VERSION
+    from engine.config.settings import settings
+
+    monkeypatch.setattr(settings, SCHEMA_FLAG, True)
+    _spec, served = wired_admin.load_domain_revision(TENANT)
+    expected = {**served, "schema_version": DOMAIN_SPEC_SCHEMA_VERSION}
+    got = await handle_admin(TENANT, {"subaction": "get_domain", "domain_id": TENANT})
+    assert got["served_revision"] == expected
+    listed = await handle_admin(TENANT, {"subaction": "list_domains"})
+    assert listed["served_revisions"] == {TENANT: expected}
+    assert "schema_version" not in served  # the loader's record itself is unchanged
+
+
+@pytest.mark.usefixtures("plain_mode")
+async def test_a_byte_change_changes_the_digest_not_the_schema_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.config.settings import settings
+
+    monkeypatch.setattr(settings, SCHEMA_FLAG, True)
+    root, data = _plain_root(tmp_path, "1.0.0")
+    _wire_admin(root)
+    before = (await handle_admin(TENANT, {"subaction": "get_domain", "domain_id": TENANT}))["served_revision"]
+    (root / TENANT / "spec.yaml").write_bytes(data + b"\n# one more byte\n")
+    _wire_admin(root)  # a fresh loader, as after a redeploy
+    after = (await handle_admin(TENANT, {"subaction": "get_domain", "domain_id": TENANT}))["served_revision"]
+    assert before["sha256"] == hashlib.sha256(data).hexdigest()
+    assert after["sha256"] == hashlib.sha256(data + b"\n# one more byte\n").hexdigest()
+    assert before["sha256"] != after["sha256"]
+    assert before["schema_version"] == after["schema_version"]
+
+
+@pytest.mark.usefixtures("plain_mode")
+async def test_schema_version_flag_never_reaches_the_match_evaluation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.config.settings import settings
+    from engine.handlers import handle_match
+    from tests.unit import test_match_evaluation_coordinates as coordinates
+
+    monkeypatch.setattr(settings, "match_evaluation_coordinates_enabled", True)
+    responses = []
+    for enabled in (False, True):
+        monkeypatch.setattr(settings, SCHEMA_FLAG, enabled)
+        loader = coordinates._wire(coordinates._pack_root(tmp_path, f"match-{enabled}"))
+        response = await handle_match(coordinates.TENANT, coordinates._payload())
+        _spec, served = loader.load_domain_revision(coordinates.TENANT)
+        assert response["evaluation"]["served_revision"] == dict(served)
+        responses.append(response["evaluation"])
+    assert responses[0] == responses[1]

@@ -3407,6 +3407,17 @@ def _admin_response_contract(
     return _stamped
 
 
+def _admin_served_revision(revision: ServedRevision) -> dict[str, Any]:
+    """SERVED-SPEC-ID: a served revision as admin reports it, with the schema version when enabled."""
+    from engine.config.domain_spec_schema_version import DOMAIN_SPEC_SCHEMA_VERSION
+    from engine.config.settings import settings as _rev_settings
+
+    record: dict[str, Any] = dict(revision)
+    if _rev_settings.admin_served_revision_schema_version_enabled:
+        record["schema_version"] = DOMAIN_SPEC_SCHEMA_VERSION
+    return record
+
+
 @_admin_response_contract
 async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Admin: introspection, schema init, GDS trigger, capability delegation."""
@@ -3426,13 +3437,13 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         revisions = domain_loader.list_domain_revisions()
         return {
             "domains": [revision["tenant_id"] for revision in revisions],
-            "served_revisions": {revision["tenant_id"]: dict(revision) for revision in revisions},
+            "served_revisions": {revision["tenant_id"]: _admin_served_revision(revision) for revision in revisions},
         }
 
     if subaction == "get_domain":
         domain_id = _bind_admin_domain(tenant, payload, required=True)
         spec, revision = domain_loader.load_domain_revision(domain_id)
-        return {"domain": spec.model_dump(mode="json"), "served_revision": dict(revision)}
+        return {"domain": spec.model_dump(mode="json"), "served_revision": _admin_served_revision(revision)}
 
     if subaction == "init_schema":
         domain_id = _bind_admin_domain(tenant, payload, required=True)

@@ -366,6 +366,17 @@ record holds no path and no spec content. A tampered or otherwise unadmitted
 revision is refused as before and appears in neither list. `domains` and the
 keys of `served_revisions` come from one admission pass and always match.
 
+SERVED-SPEC-ID (`ADMIN_SERVED_REVISION_SCHEMA_VERSION_ENABLED`, default off):
+each admin served revision (`get_domain`'s `served_revision`, every value of
+`list_domains`' `served_revisions`) also carries `schema_version`. That is the
+DomainSpec contract version the loader validates every spec against
+(`DOMAIN_SPEC_SCHEMA_VERSION`, `engine/config/domain_spec_schema_version.py`).
+It is engine-wide, because a spec file declares none. With the digest, version
+and stage, an operator can confirm that two nodes serve the same revision under
+the same contract. The flag changes admin only: the loader's `ServedRevision`
+record, match `evaluation.served_revision` and the OUTCOME-BIND `spec_digest`
+are unchanged. Off: the admin responses are byte-identical.
+
 RU-003 (`ADMIN_TENANT_BOUND_DOMAIN`, default on): the identity contract binds a
 tenant to the domain pack with the same id, so every domain-bearing admin
 subaction (`get_domain`, `init_schema`, `trigger_gds`, `calibration_run`,
