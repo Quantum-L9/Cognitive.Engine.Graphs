@@ -16,7 +16,7 @@ Handles currency, distance, weight, time, temperature, rates, etc.
 import logging
 from dataclasses import dataclass
 
-from engine.utils.safe_eval import safe_eval
+from engine.utils.safe_eval import SAFE_EVAL_ERRORS, safe_eval
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +169,7 @@ class UnitConverter:
         """
         try:
             return float(safe_eval(formula, {"value": value}))
-        except Exception:
+        except SAFE_EVAL_ERRORS:  # float() adds only ValueError, TypeError and OverflowError (#642)
             logger.exception(f"Formula evaluation failed: {formula}")
             return value
 

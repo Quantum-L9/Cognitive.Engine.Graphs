@@ -17,7 +17,7 @@ import logging
 from typing import Any
 
 from engine.config.schema import DomainSpec
-from engine.utils.safe_eval import safe_eval
+from engine.utils.safe_eval import SAFE_EVAL_ERRORS, safe_eval
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +58,8 @@ class ParameterResolver:
                 value = self._evaluate_expression(param_spec.expression, resolved)
                 resolved[param_spec.name] = value
                 logger.debug("Resolved parameter '%s' = %s", param_spec.name, value)
-            except Exception as exc:
+            except SAFE_EVAL_ERRORS as exc:
+                # Exactly what _evaluate_expression (safe_eval) can raise (#642).
                 # W1-05: In strict mode, propagate the error instead of swallowing it.
                 # This prevents downstream gates from silently evaluating against null.
                 if settings.param_strict_mode:
