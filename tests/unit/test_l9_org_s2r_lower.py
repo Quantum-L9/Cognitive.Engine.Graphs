@@ -80,7 +80,15 @@ def test_s2r_differs_from_s2_only_by_reach_modelled_and_advances_facts() -> None
         if cid == "C3":  # no record fixes C3's reach facts: its reach stays unknown
             assert added == {}
         else:
-            assert added == {"reach_modelled": True, "reach_modelled_ref": added["reach_modelled_ref"]}, cid
+            ref = added["reach_modelled_ref"]
+            assert {k: v for k, v in added.items() if k != "record_evidence_ref"} == {
+                "reach_modelled": True,
+                "reach_modelled_ref": ref,
+                "reach_evidence_ref": f"curated:{ref}",  # R3 part 3: its namespaced form
+            }, cid
+        # R3 part 3: only a row with a property-sourced value cites its record, as curated:<record_ref>.
+        sourced = row.get("estimated_effort") is not None or row.get("readiness") is not None
+        assert added.get("record_evidence_ref") == (f"curated:{row['record_ref']}" if sourced else None), cid
 
 
 def test_advances_is_lowered_as_relationship_evidence_from_each_intervention_record() -> None:
@@ -169,7 +177,12 @@ def test_pack_revision_changes_only_what_r2_and_r3_need() -> None:
         return next(n for n in spec["ontology"]["nodes"] if n["label"] == "Intervention")
 
     added = [p for p in intervention(revision)["properties"] if p not in intervention(frozen)["properties"]]
-    assert added == [{"name": "reach_modelled", "type": "bool"}, {"name": "reach_modelled_ref", "type": "string"}]
+    assert added == [
+        {"name": "reach_modelled", "type": "bool"},
+        {"name": "reach_modelled_ref", "type": "string"},
+        {"name": "reach_evidence_ref", "type": "string"},  # R3 part 3 (#692)
+        {"name": "record_evidence_ref", "type": "string"},
+    ]
 
     def reach(spec: dict[str, Any]) -> dict[str, Any]:
         return next(d for d in spec["scoring"]["dimensions"] if d["name"] == "downstream_reach")
@@ -189,8 +202,13 @@ def test_pack_revision_changes_only_what_r2_and_r3_need() -> None:
                 {"type": "DELIVERS", "direction": "out", "to_label": "Capability"},
                 {"type": "DEPENDS_ON", "direction": "in", "to_label": "Capability", "min_hops": 0, "max_hops": 3},
             ],
-        ]
+        ],
+        "properties": ["reach_evidence_ref"],  # R3 part 3 (#692): the record fixing reach
     }
+    # R3 part 3 (#692): the property-sourced dimensions cite the record their value comes from.
+    for name in ("readiness", "effort_efficiency"):
+        (dim,) = [d for d in revision["scoring"]["dimensions"] if d["name"] == name]
+        assert dim["evidence_edges"] == {"properties": ["record_evidence_ref"]}, name
     ignored = {"description", "expression", "evidence_edges"}
     assert {k: v for k, v in reach(revision).items() if k not in ignored} == {
         k: v for k, v in reach(frozen).items() if k not in ignored
@@ -225,6 +243,7 @@ def test_pack_revision_changes_only_what_r2_and_r3_need() -> None:
             if dim["name"] == "downstream_reach":
                 for key in ignored:
                     dim.pop(key, None)  # evidence_edges is on the revision only
+            dim.pop("evidence_edges", None)  # readiness and effort: pinned above
         return json.loads(json.dumps(spec).replace('"l9-org-r"', '"l9-org"'))
 
     assert normalized(revision) == normalized(frozen)

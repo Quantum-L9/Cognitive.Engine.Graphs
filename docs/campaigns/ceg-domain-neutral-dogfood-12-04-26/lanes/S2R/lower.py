@@ -17,6 +17,8 @@ over the same S2c extract and the same ``curated.yaml``, loaded as a private mod
 tenant is ``l9-org-r``. S2R adds two kinds of fact:
 
 * R2: ``reach_modelled`` (with ``reach_modelled_ref``) on the interventions ``curated-r.yaml`` lists.
+* R3 part 3: ``reach_evidence_ref`` and, where the row declares effort or readiness,
+  ``record_evidence_ref``: the ``curated:<path>`` form of that record, so a dimension can cite it.
 * R3 (S2R-ADVANCES): each intervention's ``ADVANCES`` edge to its objective is lowered as relationship
   evidence (``advances`` payload), with an ``evidence_ref`` and the ``source_ref`` of the curated
   record that states the candidate and its objective. The frozen pack writes it as a taxonomy edge
@@ -112,6 +114,11 @@ def lower(overlay_path: Path = OVERLAY) -> tuple[list[dict], dict]:
                 row["reach_modelled"] = True
                 row["reach_modelled_ref"] = ref
                 seen.add(row["intervention_id"])
+                row["reach_evidence_ref"] = f"curated:{ref}"
+            if row.get("estimated_effort") is not None or row.get("readiness") is not None:
+                # R3 part 3: the curated record a property-sourced value comes from, namespaced
+                # as the ADVANCES source_ref is. Only where such a value exists.
+                row["record_evidence_ref"] = f"curated:{row['record_ref']}"
     missing = sorted(set(refs) - seen)
     if missing:
         msg = f"curated-r.yaml names interventions S2 does not lower: {missing}"

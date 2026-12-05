@@ -779,6 +779,10 @@ def dimension_metadata(dim: Any) -> Any:
     return raw
 
 
+# An identifier the engine interpolates into Cypher after sanitize_label (GR-EVREF declarations).
+_IDENTIFIER_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
+
+
 class EvidenceStepSpec(BaseModel):
     """GR-EVREF B: one step of a declared evidence path: an edge type, its direction, its target.
 
@@ -790,9 +794,9 @@ class EvidenceStepSpec(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    type: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    type: str = Field(pattern=_IDENTIFIER_PATTERN)
     direction: Literal["out", "in"]
-    to_label: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    to_label: str | None = Field(default=None, pattern=_IDENTIFIER_PATTERN)
     where: dict[str, StrictInt | float | bool | str] | None = None
     min_hops: int = Field(default=1, ge=0, le=10)
     max_hops: int = Field(default=1, ge=1, le=10)
@@ -803,7 +807,7 @@ class EvidenceStepSpec(BaseModel):
             msg = f"evidence step {self.type}: min_hops {self.min_hops} exceeds max_hops {self.max_hops}"
             raise ValueError(msg)
         for key in self.where or {}:
-            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            if not re.fullmatch(_IDENTIFIER_PATTERN, key):
                 msg = f"evidence step {self.type}: where property {key!r} is not an identifier"
                 raise ValueError(msg)
         if self.where and self.to_label is None:
@@ -823,7 +827,10 @@ class DimensionEvidenceEdgesSpec(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    paths: list[list[EvidenceStepSpec]] = Field(min_length=1)
+    paths: list[list[EvidenceStepSpec]] = Field(default_factory=list)
+    # R3 part 3: candidate string properties whose stored value is the lowered record a
+    # property-sourced (or declared) value comes from; cited as-is, never rewritten.
+    properties: list[str] = Field(default_factory=list)
 
     @field_validator("paths")
     @classmethod
@@ -832,6 +839,22 @@ class DimensionEvidenceEdgesSpec(BaseModel):
             msg = "evidence_edges paths: a path needs at least one step"
             raise ValueError(msg)
         return paths
+
+    @field_validator("properties")
+    @classmethod
+    def _identifiers(cls, properties: list[str]) -> list[str]:
+        for prop in properties:
+            if not re.fullmatch(_IDENTIFIER_PATTERN, prop):
+                msg = f"evidence_edges properties: {prop!r} is not an identifier"
+                raise ValueError(msg)
+        return properties
+
+    @model_validator(mode="after")
+    def _some_source(self) -> DimensionEvidenceEdgesSpec:
+        if not self.paths and not self.properties:
+            msg = "evidence_edges needs paths or properties"
+            raise ValueError(msg)
+        return self
 
 
 class ScoringDimensionSpec(BaseModel):
@@ -1660,7 +1683,7 @@ class FeatureCatalogEntry(BaseModel):
     # of record) — not a closed list the engine maintains. Payload admission
     # resolves `source_record.system` against the owners declared here plus
     # the core systems (engine.models.payloads.CORE_SOURCE_SYSTEMS).
-    owner: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    owner: str = Field(pattern=_IDENTIFIER_PATTERN)
     scoring_dimension: str | None = None
     evidence_required: bool = True
     description: str | None = None
@@ -1668,7 +1691,7 @@ class FeatureCatalogEntry(BaseModel):
     # reference (a namespaced ref, ENTITY_REF_PATTERN). Optional: None admits
     # every existing pack unchanged. Read by match consumer fields only when
     # match_consumer_evidence_refs_enabled is on.
-    evidence_ref_property: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    evidence_ref_property: str | None = Field(default=None, pattern=_IDENTIFIER_PATTERN)
 
 
 class RecommendedActionSpec(BaseModel):
@@ -1887,36 +1910,58 @@ def _no_producer(spec: DomainSpec, dim: ScoringDimensionSpec) -> str | None:
 
 
 def _validate_evidence_edges(spec: DomainSpec) -> None:
-    """GR-EVREF B: evidence paths name declared edge types, labels and properties, within the hop cap."""
+    """GR-EVREF B: evidence paths name declared edge types, labels and properties, within the hop cap;
+    evidence properties are declared string properties of every candidate label (R3 part 3)."""
+    for dim in spec.scoring.dimensions:
+        if dim.evidence_edges is None:
+            continue
+        for prop in dim.evidence_edges.properties:
+            _validate_evidence_property(spec, dim.name, prop)
+        for path in dim.evidence_edges.paths:
+            _validate_evidence_path(spec, dim.name, path)
+
+
+def _validate_evidence_property(spec: DomainSpec, dimension: str, prop: str) -> None:
+    labels = {n.label: n for n in spec.ontology.nodes}
+    candidates = [labels[c.label] for c in spec.matchentities.candidate if c.label in labels]
+    types = set()
+    for node in candidates:
+        declared = next((p.type for p in node.properties if p.name == prop), None)
+        types.add(str(getattr(declared, "value", declared)))
+    if not candidates or types != {"string"}:
+        msg = (
+            f"Scoring dimension '{dimension}': evidence_edges property '{prop}' must be a declared "
+            "string property of every candidate label"
+        )
+        raise ValueError(msg)
+
+
+def _validate_evidence_path(spec: DomainSpec, dimension: str, path: list[EvidenceStepSpec]) -> None:
     from engine.config.settings import settings
 
     edge_types = {e.type for e in spec.ontology.edges}
     properties = {n.label: {p.name for p in n.properties} for n in spec.ontology.nodes}
-    for dim in spec.scoring.dimensions:
-        if dim.evidence_edges is None:
-            continue
-        for path in dim.evidence_edges.paths:
-            for step in path:
-                if step.type not in edge_types:
-                    msg = f"Scoring dimension '{dim.name}': evidence_edges names undeclared edge type '{step.type}'"
-                    raise ValueError(msg)
-                if step.to_label is not None and step.to_label not in properties:
-                    msg = f"Scoring dimension '{dim.name}': evidence_edges names undeclared label '{step.to_label}'"
-                    raise ValueError(msg)
-                undeclared = sorted(set(step.where or {}) - properties.get(step.to_label or "", set()))
-                if undeclared:
-                    msg = (
-                        f"Scoring dimension '{dim.name}': evidence_edges filters undeclared "
-                        f"{step.to_label} propert(ies) {undeclared}"
-                    )
-                    raise ValueError(msg)
-            hops = sum(step.max_hops for step in path)
-            if hops > settings.max_hop_hard_cap:
-                msg = (
-                    f"Scoring dimension '{dim.name}': an evidence_edges path of up to {hops} hops "
-                    f"exceeds max_hop_hard_cap {settings.max_hop_hard_cap}"
-                )
-                raise ValueError(msg)
+    for step in path:
+        if step.type not in edge_types:
+            msg = f"Scoring dimension '{dimension}': evidence_edges names undeclared edge type '{step.type}'"
+            raise ValueError(msg)
+        if step.to_label is not None and step.to_label not in properties:
+            msg = f"Scoring dimension '{dimension}': evidence_edges names undeclared label '{step.to_label}'"
+            raise ValueError(msg)
+        undeclared = sorted(set(step.where or {}) - properties.get(step.to_label or "", set()))
+        if undeclared:
+            msg = (
+                f"Scoring dimension '{dimension}': evidence_edges filters undeclared "
+                f"{step.to_label} propert(ies) {undeclared}"
+            )
+            raise ValueError(msg)
+    hops = sum(step.max_hops for step in path)
+    if hops > settings.max_hop_hard_cap:
+        msg = (
+            f"Scoring dimension '{dimension}': an evidence_edges path of up to {hops} hops "
+            f"exceeds max_hop_hard_cap {settings.max_hop_hard_cap}"
+        )
+        raise ValueError(msg)
 
 
 class DomainSpec(BaseModel):

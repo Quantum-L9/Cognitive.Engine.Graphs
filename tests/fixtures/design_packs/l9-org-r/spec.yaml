@@ -46,6 +46,10 @@ ontology:
         # absent otherwise, and reach is then unknown. reach_modelled_ref cites that record.
         - {name: reach_modelled, type: bool}
         - {name: reach_modelled_ref, type: string}
+        # R3 part 3 (#692): the namespaced form (curated:<path>, the source_ref convention) of the
+        # record a property-sourced value comes from, so its dimension can cite it.
+        - {name: reach_evidence_ref, type: string}
+        - {name: record_evidence_ref, type: string}
         - {name: source_class, type: enum, values: [compiled, curated]}
         - {name: record_ref, type: string}
     - label: Objective
@@ -173,6 +177,8 @@ scoring:
             - {type: DEPENDS_ON, direction: in, to_label: Capability, min_hops: 0, max_hops: 3}
           - - {type: DELIVERS, direction: out, to_label: Capability}
             - {type: DEPENDS_ON, direction: in, to_label: Capability, min_hops: 0, max_hops: 3}
+        # R3 part 3 (#692): the record that fixes the reach facts (a known zero walks no edge).
+        properties: [reach_evidence_ref]
     - name: readiness
       description: Declared readiness in [0, 1]; unknown behind an undecided required decision or out of range.
       source: computed
@@ -183,6 +189,7 @@ scoring:
           ELSE candidate.readiness END
       weightkey: w_readiness
       defaultweight: 0.25
+      evidence_edges: {properties: [record_evidence_ref]}  # R3 part 3 (#692)
     - name: effort_efficiency
       description: One minus declared effort on 0-100; a declared zero is known, absent or out of range is unknown.
       source: computed
@@ -193,6 +200,7 @@ scoring:
           ELSE 1.0 - candidate.estimated_effort / 100.0 END
       weightkey: w_effort
       defaultweight: 0.25
+      evidence_edges: {properties: [record_evidence_ref]}  # R3 part 3 (#692)
 sync:
   endpoints:
     # S2R-ADVANCES (S4R-PREREG R3): ADVANCES is lowered as relationship evidence through
