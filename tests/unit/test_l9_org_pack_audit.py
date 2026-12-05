@@ -495,6 +495,51 @@ async def test_g1_real_graph_w1_makes_c1_readiness_known(engine: Any) -> None:  
     assert c1["dimension_known"]["readiness"] is True, "G1: W1(b) NOT MET: C1's readiness stays unknown"
 
 
+# ── SCE-W5 (PR #682): workflow-spec.yaml against the admitted l9.workflow-spec/v1 schema ────────
+#
+# The auditor re-ran Stage 1 (passes.validate.validate_seed) at SCE main e0f9e67 and 6bc49d8. It
+# passes. It also checked every implementation_evidence path::symbol (all exist), the admission
+# order per handler, the ingress fields, and D-4/D-9. Stage 1 checks only six top-level keys. The
+# admitted schema the file names (SCE authority/admitted/semantic-compiler-foundation/semantics/
+# workflow_spec.schema.yaml, artifact l9.schema/workflow-spec@1) requires more. W5-1 checks those
+# required fields.
+#
+# W5-1. workflow.calculus_ref is required. The file omits it, so the schema's semantic rule
+#   calculus_ref_must_resolve has nothing to resolve, and blank_or_omitted_values_must_not_be_
+#   silently_defaulted is breached. The calculus it would name exists: SCE workflow_calculus.yaml
+#   declares artifact_id l9.workflow-calculus/global@1, and SCE's own workflow-spec.yaml binds it.
+
+_W5_WORKFLOW_SPEC = Path(__file__).resolve().parents[2] / "workflow-spec.yaml"
+# Copied from l9.schema/workflow-spec@1 (SCE e0f9e67 and 6bc49d8; identical at both).
+_W5_REQUIRED = {
+    "": ["schema", "workflow", "purpose", "authority", "inputs", "preconditions", "state_machine",
+         "passes", "transitions", "failure_semantics", "recovery", "outputs", "receipts",
+         "validation", "provenance", "unknowns"],
+    "workflow": ["id", "name", "version", "status", "semantic_owner", "calculus_ref"],
+    "purpose": ["statement"],
+    "state_machine": ["initial_state", "terminal_states", "states"],
+    "unknowns": ["material", "non_material"],
+}  # fmt: skip
+
+
+@pytest.mark.unit
+def test_w5_1_workflow_spec_carries_every_field_its_admitted_schema_requires() -> None:
+    import yaml
+
+    spec = yaml.safe_load(_W5_WORKFLOW_SPEC.read_text(encoding="utf-8"))
+    assert spec["schema"] == "l9.workflow-spec/v1"
+    missing = [
+        f"{section}.{field}" if section else field
+        for section, fields in _W5_REQUIRED.items()
+        for field in fields
+        if field not in (spec.get(section) if section else spec)
+    ]
+    assert missing == [], (
+        f"W5-1: workflow-spec.yaml omits fields l9.schema/workflow-spec@1 requires: {missing}; "
+        "Stage 1 validate_seed checks only six keys, so it passes regardless"
+    )
+
+
 # ── RECON (PR #673, operator D10 = B / D8 = B) ─────────────────────────────────
 #
 # The auditor checked every CEG and EIE file:line citation in DECISION-RECONCILIATION-D15-D19.md
