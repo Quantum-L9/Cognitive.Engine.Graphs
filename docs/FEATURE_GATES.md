@@ -398,6 +398,29 @@ Off, both handlers are byte-identical and the two keys are ignored. Witness:
 `tests/unit/test_outcome_evaluation_binding.py` (goldens taken before the change) and
 `tests/integration/test_outcome_evaluation_binding_real_graph.py`.
 
+### Outcome unattached signal (OUTCOME-UNATTACHED, `OUTCOME_UNATTACHED_SIGNAL_ENABLED`, default off)
+
+`outcome_unattached_signal_enabled` is `False` by default. `outcomes` records the outcome node and
+links it with `RESULTED_IN` from the candidate found by its declared id (RU-002). A `candidate_id`
+that matches no node was recorded with no edge, and the response was the same as for an attached
+outcome: the link was dropped silently.
+
+With the flag on:
+- Both outcome writes (the new and the keyed `outcome_id` form) also return `resulted_in_edges`:
+  the `RESULTED_IN` edges into the outcome, counted after the edge is written. For a first write
+  that is the number of edges it created.
+- `outcomes` adds `outcome_not_attached: true` when the causal gate allowed the edge and the
+  outcome has none. The outcome itself is still recorded.
+- A causal rejection is unchanged: `rejected_count: 1`, no `outcome_not_attached`.
+- A keyed replay creates nothing and counts the stored outcome's edges, so it reports the same
+  signal as the first write.
+- The sync `outcome` path shares the writer and returns the count, but its result does not report
+  the signal.
+
+Off, `outcomes` is byte-identical: the write returns no count and the response has no new key.
+Witness: `tests/unit/test_outcome_unattached_signal.py` (goldens taken before the change) and
+`tests/integration/test_outcome_unattached_signal_real_graph.py`.
+
 ### Match evaluation coordinates (GAP-4, `MATCH_EVALUATION_COORDINATES_ENABLED`, default off)
 
 `match_evaluation_coordinates_enabled` is `False` by default. Without it a match result cannot be

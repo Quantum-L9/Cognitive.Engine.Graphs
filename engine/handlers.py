@@ -4728,6 +4728,29 @@ def _resulted_in_permitted(domain_spec: DomainSpec, record: dict[str, Any]) -> b
     return True
 
 
+# OUTCOME-UNATTACHED: the RESULTED_IN edges into the outcome, counted after the edge
+# write. For a first write that is the number it created; a keyed replay creates none,
+# so it reads the stored outcome's.
+_RESULTED_IN_COUNT_COLUMN = "size([(source)-[:RESULTED_IN]->(o) | source]) AS resulted_in_edges"
+_OUTCOME_ID_COLUMN = "o.outcome_id AS outcome_id"
+
+
+def _with_resulted_in_count(cypher: str) -> str:
+    """Add ``resulted_in_edges`` to an outcome write's RETURN (plain and keyed writers)."""
+    if cypher.count(_OUTCOME_ID_COLUMN) != 1:
+        msg = "outcome write has no single outcome_id column to extend"
+        raise RuntimeError(msg)
+    return cypher.replace(_OUTCOME_ID_COLUMN, f"{_OUTCOME_ID_COLUMN}, {_RESULTED_IN_COUNT_COLUMN}")
+
+
+def _outcome_not_attached(rows: list[dict[str, Any]], create_resulted_in: bool) -> bool:
+    """True when the causal gate allowed RESULTED_IN and the outcome has none.
+
+    Only a returned count of 0 is evidence; a row without the count claims nothing.
+    """
+    return create_resulted_in and bool(rows) and rows[0].get("resulted_in_edges") == 0
+
+
 def _outcome_feedback_fields(fingerprint: dict[str, Any]) -> tuple[str | None, bool | None]:
     """RU-006: optional ``fingerprint.dimension_scores`` / ``was_selected``.
 
@@ -4845,6 +4868,8 @@ def _build_outcome_write(
             "OPTIONAL MATCH (c {entity_id: $candidate_id})",
             f"OPTIONAL MATCH (c) WHERE {outcome_candidate_predicate}",
         )
+    if _outcome_settings.outcome_unattached_signal_enabled:
+        cypher = _with_resulted_in_count(cypher)
     parameters: dict[str, Any] = {
         "outcome_id": outcome_id,
         "match_id": match_id,
@@ -5561,6 +5586,10 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
         logger.info("Outcome replay tenant=%s outcome_id=%s", tenant, outcome_id)
     elif not create_resulted_in:
         response["rejected_count"] = 1
+    if _idempotency_settings.outcome_unattached_signal_enabled and _outcome_not_attached(
+        write_rows, create_resulted_in
+    ):
+        response["outcome_not_attached"] = True
 
     # Feedback loop: propagate outcome to signal weights and score adjustments
     # (FEEDBACK-01: same predicate as every other feedback site).

@@ -21,6 +21,8 @@ OPS-PROFILE on real Neo4j: the match intelligence profile in
 * OUTCOME-BIND (#10): ``match`` names its ``match_id``, and an ``outcomes`` call carrying that
   response's ``evaluation_id`` / ``spec_digest`` stores the binding on the outcome node; a stale
   digest is refused and writes nothing.
+* OUTCOME-UNATTACHED (#11): that outcome attaches to T1 by its declared id, so it carries no
+  ``outcome_not_attached`` signal.
 
 Fixture: the neutral synthetic pack ``tests/fixtures/match_profile/match-profile`` (not l9-org,
 l9-org-r or plasticos). T1 is ranked with both dimensions known, T2 needs an approval not yet
@@ -58,6 +60,7 @@ PROFILE: dict[str, bool] = {
     "match_explanation_catalog_enabled": True,
     "sync_taxonomy_unlinked_report_enabled": True,
     "outcome_evaluation_binding_enabled": True,
+    "outcome_unattached_signal_enabled": True,
 }
 # Prerequisites the runbook names, which ship on.
 PREREQUISITES = (
@@ -263,6 +266,7 @@ async def test_an_outcome_binds_to_the_match_evaluation(booted: dict[str, Any], 
         TENANT, {**outcome, "evaluation_id": evaluation["evaluation_id"], "spec_digest": evaluation["spec_digest"]}
     )
     assert recorded["status"] == "recorded"
+    assert "outcome_not_attached" not in recorded  # #11: attached to T1 by its declared id
     rows = await graph_driver.execute_query(
         cypher="MATCH (o:TaskOutcome) RETURN o.outcome_id AS outcome_id, o.match_id AS match_id, "
         "o.evaluation_id AS evaluation_id, o.spec_digest AS spec_digest",
