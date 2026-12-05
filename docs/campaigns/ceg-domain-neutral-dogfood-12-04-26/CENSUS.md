@@ -155,3 +155,22 @@ activated and not relocated by this campaign.
 | World-model ownership (Topology ADR-0041 / ADR-0021) | Memory is the realizer today; CEG has no Topology consumer | Topology, Memory, CEG | No: S2 reads published artifacts under Option A. See [DECISION-WORLD-MODEL-OWNERSHIP.md](DECISION-WORLD-MODEL-OWNERSHIP.md). |
 | Topology Packet coverage of CEG | The on-disk packet `l9-meta-injector/docs/evidence/11-20-26/l9-topology-packet/` covers only `l9-meta-injector` and `l9-constellation-topology` (verified: `payload/repository-records.json`) | S2 lane (read-only compile) | S2 must compile CEG first |
 | Topology ADR-0041 index and code drift | `ADR_INDEX.md:49` says Proposed; `publication/scope_observation.py:51-66` reconciles prior state | Topology owner | No |
+
+## Status at `925dff389`, 2026-12-05
+
+Appended; the rows above are the Phase 0 record and are not edited. Each line cites the closing
+PR, or the current-`main` code that still shows the deficiency.
+
+| Id | Status | Evidence |
+|---|---|---|
+| GR-1 | Open. No finding pulls it. | Still no subject-anchored reachability or impact action: the handlers are `match`, `sync`, `admin`, `outcomes`, `resolve`, `health*`, `enrich`, `score*` (`engine/handlers.py`); the traversal gate is candidate-anchored (`engine/gates/compiler.py:883`). |
+| GR-2 | Open. No finding pulls it. | Still no objective-conditioned subgraph view; contextual explanation is the `match` side effect `match_explanation` (`engine/handlers.py:2495-2511`). |
+| GR-3 | **Closed** (#693, #694) | The catalog is rendered onto match rows behind `match_explanation_catalog_enabled` (#693), with one action semantics, `engine.config.explanations.recommended_actions` (#694). |
+| GR-4 | **Closed: not needed** (#696) | The traversal gate stays one hop. No pack or finding is blocked; the reopen design is recorded in [lanes/GR4/CLOSE.md](lanes/GR4/CLOSE.md). |
+| GR-5 | Open. No finding pulls it. | Inference rules are still in-code only, registered by `@register_inference_rule` (`engine/inference_rule_registry.py:86-105`); ADR-112 deferral unchanged. |
+| GR-6 | Open. No finding pulls it. | `RESULTED_IN` is still hard-coded in outcome recording (`engine/handlers.py:4705`). |
+| GR-7 | **Edge half closed** (#666); node half open, waiting on Track C | Relationship withdrawal marks one `(_tenant, type, evidence_ref)` edge `_withdrawn`, nothing deleted (`engine/sync/generator.py:1153-1156`, `:1525`), behind `relationship_withdrawal_enabled`. Node retirement is a Track C lifecycle mechanism ([DEPENDENCY-ORDER.md](DEPENDENCY-ORDER.md), Track C). |
+| M2-L9 (§D) | **Closed CEG-side** (#666, `2760b2fb`) | EIE ACCEPT-WITH-CHANGES recorded (EIE #558, EIE main `eae69ce6`). The EIE side is EIE #548 (`9e6562f3`). Activation order: CEG's flag before EIE's (`.claude/rules/system-state.md`, Pending Operator Actions). |
+
+The campaign's match capabilities are default-off flags; [`docs/runbooks/match-intelligence-profile.md`](../../runbooks/match-intelligence-profile.md)
+enables them together (#698).
