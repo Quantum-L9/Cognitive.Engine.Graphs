@@ -953,7 +953,7 @@ class GDSScheduler:
         drop = "CALL gds.graph.drop($graph_name, false) YIELD graphName RETURN graphName"
         try:
             await self.graph_driver.execute_query(drop, parameters=params, database=db)
-        except Exception:
+        except GraphDriver.query_failures():  # an operational failure; a programming error propagates (#642)
             logger.exception("Failed to drop projected graph '%s'", graph_name)
 
     async def _louvain_tenants(self, job_spec: GDSJobSpec, db: str) -> tuple[list[str], int]:
