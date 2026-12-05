@@ -229,6 +229,7 @@ def _resolve_hook(hook: LifecycleHook | None) -> LifecycleHook:
                 raise TypeError(msg)
             logger.info("Resolved LifecycleHook from %s → %s", dotted, type(instance).__name__)
             return instance
+        # broad-except retained (#642): operator-named lifecycle hook (import and construct); logs, then re-raises
         except Exception:
             logger.exception("Failed to resolve L9_LIFECYCLE_HOOK=%s", dotted)
             raise

@@ -59,3 +59,15 @@ Line numbers are of the `except` line on the branch that adds the markers
 | # | Scope | Status |
 |---|---|---|
 | B | GAP-4 slice B (`engine/graph/`, `state.py`, `loader.py`, `packet_store.py` and the rest of slice B) | slice B: pending. Rows are appended when that slice decides which sites it retains |
+
+## 2026-12-05: chassis (2 sites, LEDGER-CHASSIS)
+
+The two chassis sites EXCEPTS-TOOLS (#722) left broad. Line numbers are of the
+`except` line on the branch that adds the markers (base `main` `7fe0c13`).
+Neither can be narrowed with identical behaviour: both wrap code whose
+exception set is open, and both act on every failure before re-raising it.
+
+| # | File:line | Function | What the catch isolates | Why the reaching exceptions can't be enumerated | Handler |
+|---|---|---|---|---|---|
+| C1 | `chassis/chassis_app.py:233` | `_resolve_hook` | Resolving the operator-named `L9_LIFECYCLE_HOOK` (`module:Class`): `rsplit`, `importlib.import_module`, `getattr`, the class constructor and the `LifecycleHook` type check | `import_module` executes the named module and the constructor runs operator code; either can raise anything | log naming the hook, reraise |
+| C2 | `chassis/handler_registration.py:94` | `_with_packet_audit.audited` | Any failure of the wrapped engine handler | The wrapper fronts every registered action handler; their exception sets are open. Every failure must persist the failed request/response audit pair before the SDK builds the failure packet, or the audit trail is lossy | persist failed audit pair, reraise |
