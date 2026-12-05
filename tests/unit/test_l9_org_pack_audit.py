@@ -570,3 +570,75 @@ def test_h2_recon_claims_no_admission() -> None:
     text = " ".join(RECON.read_text(encoding="utf-8").split()).lower()
     asserted = re.findall(r"(?<!\")(?<!not )(?<!never )admitted on both sides(?![^\"]*\")", text)
     assert asserted == [], asserted
+
+
+# ── SCE-W6 (PR #681): harness surface vs the D-5 effect classes ───────────────────────────────
+#
+# The auditor re-ran the catalog checks independently. All 56 asserted laws match their CEG source
+# on raw bytes and at their YAML pointer. The compiler's _verify_law (SCE e0f9e67) accepts all 56,
+# and harness_surface_violations reports 0. These two checks cover what still does not hold.
+#
+# W6-1. D-5 gives three subject actions a write effect class: sync (graph upsert), outcomes (outcome
+#   node and RESULTED_IN edge) and resolve (RESOLVED_FROM edge). The harness surface declares no
+#   observation of any of those effects. It records no typed Unknown for them either. A fixture
+#   case (W7) for a write action has nothing to observe its declared effect through, and nothing
+#   says so. The State specimen observes its write effect (OperationReceiptCount).
+# W6-2. U-W6-1 says the packet-pair observation is not declared because the packet store has no
+#   port (D-6). l9.harness-surface/v1 requires target_port_ref only of a fault_injection control.
+#   An observation takes none (GateRegistration here declares none), so that reason does not hold.
+
+_W6_SURFACE = Path(__file__).resolve().parents[2] / "contracts/CEG_HARNESS_SURFACE.yaml"
+_W6_WRITE_ACTIONS = ("sync", "outcomes", "resolve")  # SCE-W1 D-5: effect class "write"
+
+
+def _w6_typed_unknowns(text: str) -> dict[str, str]:
+    """The surface's typed-Unknown entries (`# - <id>: ...`, continued on indented comment lines)."""
+    entries: dict[str, str] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        if not line.startswith("#"):
+            current = None
+            continue
+        body = line[1:]
+        head = re.match(r"\s*-\s*([\w-]+):\s*(.*)", body)
+        if head:
+            current = head.group(1)
+            entries[current] = head.group(2)
+        elif current and body.startswith("   "):
+            entries[current] += " " + body.strip()
+        else:
+            current = None
+    return entries
+
+
+@pytest.mark.unit
+def test_w6_1_every_d5_write_effect_is_observable_or_a_typed_unknown() -> None:
+    import yaml
+
+    text = _W6_SURFACE.read_text(encoding="utf-8")
+    observations = yaml.safe_load(text)["harness_observations"]
+    observed = " ".join(f"{o['observation_ref']} {o['result_contract_ref']}" for o in observations).lower()
+    unknowns = " ".join(_w6_typed_unknowns(text).values()).lower()
+    uncovered = [
+        action
+        for action in _W6_WRITE_ACTIONS
+        if not re.search(rf"\b{action}\b", observed) and not re.search(rf"\b{action}\b", unknowns)
+    ]
+    assert uncovered == [], (
+        "W6-1: the harness surface neither observes nor records as a typed Unknown the D-5 write "
+        f"effect of {uncovered}; a W7 fixture case for these actions has no declared way to observe it"
+    )
+
+
+@pytest.mark.unit
+def test_w6_2_no_observation_is_withheld_for_want_of_a_port() -> None:
+    unknowns = _w6_typed_unknowns(_W6_SURFACE.read_text(encoding="utf-8"))
+    withheld = {
+        uid: entry
+        for uid, entry in unknowns.items()
+        if re.search(r"\bobservation\b", entry, re.I) and re.search(r"\bport\b", entry, re.I)
+    }
+    assert withheld == {}, (
+        "W6-2: an observation is withheld because a store has no port, but l9.harness-surface/v1 "
+        f"requires target_port_ref only of a fault_injection control: {withheld}"
+    )

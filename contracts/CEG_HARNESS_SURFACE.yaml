@@ -1,0 +1,49 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [contracts]
+# tags: [contracts, conformance]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+# CEG harness surface: l9.harness-surface/v1 (SCE work order W6; CEG analog of the State
+# specimen's contracts/STATE_HARNESS_SURFACE.yaml). Shape: l9-semantic-compiler-engine
+# src/l9_semantic_compiler/resources/conformance/harness_surface.schema.yaml.
+#
+# Derived from the conformance subject: the 6 Gate-advertised actions (SCE-W1 D-4) and their effect
+# classes (D-5). Each D-5 write effect (sync, outcomes, resolve) has a read-only observation, and so
+# does the request/response packet pair the registration wrapper persists. No entry is a Gate action, and none grants one. Each implementation_ref names
+# code under the D-8 harness root, tests/conformance/. Request and result shapes are in
+# contracts/CEG_HARNESS_CONTRACTS.yaml.
+#
+# Typed Unknowns (not declared here):
+# - product_ref: the canonical product id is operator decision D-1.
+# - U-W6-2: a fault_injection control for the best-effort packet-pair persistence (D-5). Such a
+#   control needs a target_port_ref, and CEG declares no port (D-6), so it is not declared.
+schema: l9.harness-surface/v1
+product_ref: unknown:D-1
+owner: Quantum-L9/Cognitive.Engine.Graphs
+revision: urn:l9:ceg:harness:Surface:1.0
+harness_controls:
+- control_ref: urn:l9:ceg:harness:control:FeatureFlag:1.0
+  kind: internal_setup
+  contract_ref: urn:l9:ceg:harness:contract:FeatureFlagSet:1.0
+  result_contract_ref: urn:l9:ceg:harness:contract:FeatureFlagResult:1.0
+  implementation_ref: tests/conformance/harness.py::set_feature_flag
+harness_observations:
+- observation_ref: urn:l9:ceg:harness:observation:GateRegistration:1.0
+  result_contract_ref: urn:l9:ceg:harness:contract:GateRegistration:1.0
+  implementation_ref: tests/conformance/harness.py::gate_registration
+- observation_ref: urn:l9:ceg:harness:observation:WriteEffect:sync:1.0
+  result_contract_ref: urn:l9:ceg:harness:contract:SyncEffect:1.0
+  implementation_ref: tests/conformance/harness.py::sync_effect
+- observation_ref: urn:l9:ceg:harness:observation:WriteEffect:outcomes:1.0
+  result_contract_ref: urn:l9:ceg:harness:contract:OutcomesEffect:1.0
+  implementation_ref: tests/conformance/harness.py::outcomes_effect
+- observation_ref: urn:l9:ceg:harness:observation:WriteEffect:resolve:1.0
+  result_contract_ref: urn:l9:ceg:harness:contract:ResolveEffect:1.0
+  implementation_ref: tests/conformance/harness.py::resolve_effect
+- observation_ref: urn:l9:ceg:harness:observation:PacketPair:1.0
+  result_contract_ref: urn:l9:ceg:harness:contract:PacketPair:1.0
+  implementation_ref: tests/conformance/harness.py::packet_pair
