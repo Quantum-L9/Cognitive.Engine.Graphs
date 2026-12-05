@@ -104,6 +104,19 @@ _POOL_ACQUISITION_TIMEOUT_PREFIX = "failed to obtain a connection from the pool"
 _MAX_CAUSE_DEPTH = 8
 
 
+# The raw types _is_raw_outage can classify as an outage (ClientError only by
+# code or message); with ExecutionError, the only types _is_graph_outage can
+# accept. The evidence read catches exactly these.
+_OUTAGE_CANDIDATES: tuple[type[Exception], ...] = (
+    CircuitOpenError,
+    ServiceUnavailable,
+    SessionExpired,
+    TransientError,
+    TimeoutError,
+    ClientError,
+)
+
+
 def _is_raw_outage(exc: BaseException) -> bool:
     """The classification of a raw driver or breaker error (see :func:`_is_graph_outage`)."""
     if isinstance(exc, CircuitOpenError | ServiceUnavailable | SessionExpired | TransientError | TimeoutError):
@@ -285,12 +298,18 @@ class GraphEvidenceBinding:
             "refs": list(entity_refs),
             "limit": MAX_EVIDENCE_EDGES + 1,
         }
+        # Imported here: engine.handlers imports this module.
+        from engine.handlers import ExecutionError
+
+        outage_types: tuple[type[Exception], ...] = (*_OUTAGE_CANDIDATES, ExecutionError)
         try:
             rows = await self._driver.execute_read(self._query, params, database=database)
         except DatabaseNotProvisionedError as exc:
             msg = f"tenant database {database!r} does not exist; a score read never creates it"
             raise EvidenceUnavailableError(msg) from exc
-        except Exception as exc:
+        except outage_types as exc:
+            # Every type _is_graph_outage can accept; anything else propagated
+            # unchanged before this handler was narrowed, and still does (#642).
             if not _is_graph_outage(exc):
                 raise
             msg = f"graph evidence for tenant database {database!r} is unavailable ({type(exc).__name__})"

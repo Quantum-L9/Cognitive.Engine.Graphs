@@ -79,6 +79,24 @@ def _guarded_pow(base: Any, exp: Any) -> Any:
     return _check_magnitude(operator.pow(base, exp))
 
 
+# Every exception safe_eval can raise for a JSON-shaped context (CEG #642).
+# SyntaxError, RecursionError or MemoryError from ast.parse; ValueError for a
+# disallowed node, an unknown name, a magnitude guard or converted overflow;
+# ArithmeticError for division by zero; TypeError for mismatched operands, a
+# wrong argument count or a non-numeric function argument; LookupError for
+# str % mapping with a missing key; MemoryError for str or list repetition.
+# Callers that tolerate a failed expression catch exactly this.
+SAFE_EVAL_ERRORS: tuple[type[Exception], ...] = (
+    ValueError,
+    TypeError,
+    ArithmeticError,
+    LookupError,
+    SyntaxError,
+    RecursionError,
+    MemoryError,
+)
+
+
 def safe_eval(expression: str, context: dict[str, Any]) -> Any:
     """
     Evaluate a simple algebraic expression with variable substitution.
