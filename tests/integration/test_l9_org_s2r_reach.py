@@ -156,7 +156,8 @@ def _comparable(row: dict[str, Any], tenant: str) -> dict[str, Any]:
     ``_tenant`` differs by construction: the revision is served as its own tenant.
     """
     candidate = dict(row["candidate"])
-    assert candidate.pop("_tenant", tenant) == tenant, candidate
+    stamped = candidate.pop("_tenant", tenant)
+    assert stamped == tenant, (stamped, candidate)
     return {**row, "candidate": {k: v for k, v in candidate.items() if k not in S2R_ONLY}}
 
 
