@@ -19,6 +19,11 @@ such record exists. This lane claims the CEG implementation of contract v1 only.
 **Base:** fetched `origin/main` at lane start.
 **Inputs:** `CLOSE.md` open item M2-L9 (DQ-3, G3-5); EIE pack OD-16, IC-1, IC-5.
 
+**Admission (2026-12-05, appended):** the EIE owner recorded ACCEPT-WITH-CHANGES on contract v1
+(EIE `docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/N21_CONTRACT_V1_ACCEPTANCE.md` at `d912ea48a485237b1558d34fd2da75dc81e86e16` (EIE #558; not yet on EIE main when recorded here)). D-1 and D-5 are accepted as implemented; D-2, D-3 and
+D-4 are EIE-side changes; the §4.2 activation order is acknowledged. No CEG code changes. See
+`CONTRACT-V1-RECONCILIATION.md` §8.
+
 ## Contract v1 (v0 + EIE's three amendments)
 
 - **Identity:** `(_tenant, relationship_type, evidence_ref)`. Each `evidence_ref` is its

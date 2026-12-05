@@ -16,6 +16,9 @@ reconciliation. It admits nothing. Joint CEG/EIE admission of contract v1 needs 
 cross-owner decision by the EIE owner, and none is recorded. Every proposal below is pending that
 decision. No CEG code changes in this document; any CEG change it implies is raised separately.
 
+**Admission (2026-12-05), appended:** the EIE owner recorded ACCEPT-WITH-CHANGES on contract v1;
+see §8. The text above is kept as written at reconciliation time.
+
 | Side | Repository, PR, head | Read |
 |---|---|---|
 | CEG | `Quantum-L9/Cognitive.Engine.Graphs` #666, head `1667ab5f` | `lanes/M2-L9/SPEC.md`, `engine/sync/generator.py`, `engine/handlers.py`, `engine/config/settings.py` |
@@ -96,3 +99,28 @@ EIE `app/services/relationship_evidence_ledger.py`.
   `app/core/config.py:250`, `docs/contracts/observed-association-ingest.md:191`). CEG holds no
   record of that decision, and #666 no longer relies on it. Reconciling that citation is for the
   EIE owner. Nothing here was written to EIE.
+
+## 8. Admission record (2026-12-05)
+
+Appended after the EIE decision; §1-§7 are unchanged.
+
+- **Record:** EIE `docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/N21_CONTRACT_V1_ACCEPTANCE.md` at `d912ea48a485237b1558d34fd2da75dc81e86e16` (EIE #558; not yet on EIE main when recorded here). Decision: **ACCEPT-WITH-CHANGES**, recorded by the EIE CTO under the
+  operator's ownership statement (ruling D17 = B names EIE as the owner of this acceptance).
+- **Revisions it binds:** this file at #666 head `bb053e1c0b3243c68cbdcfc11c865922a6161b5b`, file
+  sha256 `2946959ff933fb2a2d87729e11fd7581c4d5c673e84f8db6f7d46588cd160248`; EIE #548 head `5b9e1fd2`.
+
+| Item | EIE decision | Side that changes |
+|---|---|---|
+| D-1 upper version bound | ACCEPT | none: CEG implemented on #666, EIE already refuses above the same bound |
+| D-2 `withdrawal_not_owner` on a versioned assert | ACCEPT, EIE changes | EIE: add it to `ASSERT_OUTCOMES` as a refusal, reason recorded |
+| D-3 unversioned re-assert of versioned evidence | ACCEPT, EIE changes | EIE: always send `evidence_version` for evidence its ledger versions |
+| D-4 evidence identity scope | ACCEPT the recommended option, EIE changes | EIE: ledger keyed on `(tenant_id, relationship_type, evidence_ref)`; the uniqueness-statement option is rejected |
+| D-5 `detail` texts | ACCEPT | none: only outcome codes are normative |
+| §4.2 activation order | ACKNOWLEDGED | CEG `RELATIONSHIP_WITHDRAWAL_ENABLED` on before EIE `L9_RELATIONSHIP_WITHDRAWAL_ENABLED`, in every environment |
+
+**What this changes for CEG:** no code change. D-1 and D-5 are accepted as implemented; D-2, D-3
+and D-4 are EIE-side obligations on #548. **What it does not do:** it does not admit EIE #548 for
+merge (that needs D-2, D-3 and D-4 implemented and audited), it does not change either flag's
+default (both stay off), and it replaces the "operator decision D19 A" citation (§7) as #548's
+authority. #666 merges only after its audit passes and EIE #558 is on EIE main.
+
