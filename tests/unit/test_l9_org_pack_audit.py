@@ -466,9 +466,8 @@ def test_bs1_s4_counted_out_of_range_line_citations_as_matched() -> None:
                 row = scores[bid]
                 if row["matched"][q - 1] > 0 and row["unsupported"].get(str(q), 0) == 0:
                     forgiven.append(f"{bid} Q{q}")
-    assert "B10 Q15" in forgiven and len(forgiven) >= 10, (
-        f"BS1: expected S4 to have matched claims citing past the file's end; found {forgiven}"
-    )
+    assert "B10 Q15" in forgiven, f"BS1: S4 B10 Q15 (DEPENDENCY-ORDER.md:142) not matched: {forgiven}"
+    assert len(forgiven) >= 10, f"BS1: expected S4 to match claims citing past the file's end: {forgiven}"
 
 
 @pytest.mark.unit
