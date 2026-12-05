@@ -110,8 +110,13 @@ def _edge(source: str, target: str, ref: str) -> dict[str, Any]:
     }
 
 
-def build_graph(n: int, seed: int) -> list[tuple[str, list[dict[str, Any]]]]:
-    """The neutral synthetic tenant for ``n`` tasks, as ``(entity_type, rows)`` sync batches."""
+def build_graph(n: int, seed: int, graph: str = "typical") -> list[tuple[str, list[dict[str, Any]]]]:
+    """The neutral synthetic tenant for ``n`` tasks, as ``(entity_type, rows)`` sync batches.
+
+    ``most_pass`` is the diagnostics' worst case: every task serves G1 and only the last ten need
+    an approval that is not granted, so fewer candidates are excluded than the diagnostics limit
+    and the walk reads every candidate.
+    """
     rng = random.Random(seed)
     goals = max(10, n // 200)
     approvals = max(10, n // 50)
@@ -130,11 +135,13 @@ def build_graph(n: int, seed: int) -> list[tuple[str, list[dict[str, Any]]]]:
                 "record_evidence_ref": f"synthetic:task:{task}",
             }
         )
-        targets = {rng.randrange(goals)}
+        targets = {1} if graph == "most_pass" else {rng.randrange(goals)}
         if rng.random() < 0.3:
             targets.add(rng.randrange(goals))
         serves.extend(_edge(task, f"G{g}", f"synthetic:serves:{task}:{g}") for g in sorted(targets))
-        if rng.random() < 0.2:
+        if graph == "most_pass" and index >= n - 10:
+            needs.append(_edge(task, "A1", f"synthetic:needs:{task}"))  # A1 is never granted
+        elif graph != "most_pass" and rng.random() < 0.2:
             approval = rng.randrange(approvals)
             needs.append(_edge(task, f"A{approval}", f"synthetic:needs:{task}"))
         for resource in sorted(rng.sample(range(resources), rng.randint(0, 5))):
@@ -172,11 +179,11 @@ def _percentile(values: list[float], fraction: float) -> float:
     return ordered[min(len(ordered) - 1, max(0, round(fraction * len(ordered)) - 1))]
 
 
-async def _load(n: int, seed: int) -> dict[str, int]:
+async def _load(n: int, seed: int, graph: str) -> dict[str, int]:
     from engine.handlers import handle_sync
 
     counts: dict[str, int] = {}
-    for entity_type, rows in build_graph(n, seed):
+    for entity_type, rows in build_graph(n, seed, graph):
         for start in range(0, len(rows), SYNC_BATCH):
             response = await handle_sync(
                 TENANT, {"entity_type": entity_type, "batch": rows[start : start + SYNC_BATCH]}
@@ -222,7 +229,7 @@ async def _measure(
 
 
 async def run_size(
-    n: int, neo4j: dict[str, str], *, seed: int, iterations: int, warmup: int, top_n: int
+    n: int, neo4j: dict[str, str], *, seed: int, iterations: int, warmup: int, top_n: int, graph: str = "typical"
 ) -> dict[str, Any]:
     """Load ``n`` tasks into a fresh database and time every configuration."""
     from engine.boot import GraphLifecycle
@@ -250,26 +257,28 @@ async def run_size(
     await lifecycle.startup()
     try:
         load_start = time.perf_counter()
-        counts = await _load(n, seed)
+        counts = await _load(n, seed, graph)
         load_seconds = time.perf_counter() - load_start
         request = {"query": {"goal_id": "G1"}, "match_direction": "ready_work", "top_n": top_n}
         timings: dict[str, list[float]] = {}
         rows: dict[str, int] = {}
         await _measure(CONFIGS, request, iterations=iterations, warmup=warmup, timings=timings, rows=rows)
-        # The same data under a spec whose resource_use evidence path is three hops long.
-        await lifecycle.shutdown()
-        spec = root / TENANT / "spec.yaml"
-        spec.write_text(_multihop_spec(spec.read_text(encoding="utf-8")), encoding="utf-8")
-        get_state().reset()
-        lifecycle = GraphLifecycle()
-        await lifecycle.startup()
-        await _measure(MULTIHOP_CONFIGS, request, iterations=iterations, warmup=warmup, timings=timings, rows=rows)
+        if graph != "most_pass":  # the worst case skips the three-hop pass
+            # The same data under a spec whose resource_use evidence path is three hops long.
+            await lifecycle.shutdown()
+            spec = root / TENANT / "spec.yaml"
+            spec.write_text(_multihop_spec(spec.read_text(encoding="utf-8")), encoding="utf-8")
+            get_state().reset()
+            lifecycle = GraphLifecycle()
+            await lifecycle.startup()
+            await _measure(MULTIHOP_CONFIGS, request, iterations=iterations, warmup=warmup, timings=timings, rows=rows)
     finally:
         await lifecycle.shutdown()
         get_state().reset()
         shutil.rmtree(root, ignore_errors=True)
     return {
         "tasks": n,
+        "graph": graph,
         "counts": counts,
         "load_seconds": round(load_seconds, 1),
         "configs": {
@@ -299,22 +308,30 @@ def render_markdown(results: list[dict[str, Any]], meta: dict[str, Any]) -> str:
         for name, stats in result["configs"].items():
             base_name = "baseline (3-hop spec)" if "3-hop" in name else "baseline"
             base = result["configs"][base_name]["p95_ms"] or 1.0
+            tasks = f"{result['tasks']:,}" + (" (most pass)" if result.get("graph") == "most_pass" else "")
             lines.append(
-                f"| {result['tasks']:,} | {name} | {stats['p50_ms']} | {stats['p95_ms']} | "
+                f"| {tasks} | {name} | {stats['p50_ms']} | {stats['p95_ms']} | "
                 f"{stats['p95_ms'] / base:.2f}x | {stats['rows_returned']} |"
             )
     return "\n".join(lines) + "\n"
 
 
 async def _main(args: argparse.Namespace) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    sizes = [int(value) for value in args.sizes.split(",") if value.strip()]
+    runs = [(int(v), "typical") for v in args.sizes.split(",") if v.strip()]
+    runs += [(int(v), "most_pass") for v in args.worst_sizes.split(",") if v.strip()]
     results = []
     with _neo4j(args.neo4j_uri, args.neo4j_user, args.neo4j_password) as neo4j:
-        for n in sizes:
-            logger.warning("DIAG-BENCH: loading and timing %d tasks", n)
+        for n, graph in runs:
+            logger.warning("DIAG-BENCH: loading and timing %d tasks (%s)", n, graph)
             results.append(
                 await run_size(
-                    n, neo4j, seed=args.seed, iterations=args.iterations, warmup=args.warmup, top_n=args.top_n
+                    n,
+                    neo4j,
+                    seed=args.seed,
+                    iterations=args.iterations,
+                    warmup=args.warmup,
+                    top_n=args.top_n,
+                    graph=graph,
                 )
             )
     meta = {
@@ -331,6 +348,7 @@ async def _main(args: argparse.Namespace) -> tuple[list[dict[str, Any]], dict[st
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1] if __doc__ else None)
     parser.add_argument("--sizes", default="1000,10000,50000", help="comma-separated task counts")
+    parser.add_argument("--worst-sizes", default="", help="task counts for the most-pass worst case")
     parser.add_argument("--iterations", type=int, default=30)
     parser.add_argument("--warmup", type=int, default=3)
     parser.add_argument("--top-n", type=int, default=10)
