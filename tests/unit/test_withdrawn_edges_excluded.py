@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -56,12 +57,19 @@ DIAGNOSTICS = (
 PREDICATE = "coalesce(_wd._withdrawn, false) = false"
 PATH_PREDICATE = "_wx._withdrawn"
 
-# sha256 of the canonical transcript, on main 2b69f9a (before the change).
+# sha256 of the canonical transcript, on main 2b69f9a (before the change). match_profile and
+# preference were re-taken for DIAG-BOUND (CTO ruling): they run with the exclusion diagnostics on,
+# whose bounded query changes that one Cypher text and nothing else; RESPONSE_GOLDEN pins the rest.
 GOLDEN = {
-    "match_profile": "7012f891b1eedb9ce0377b93e1fcf1a12eb0596311bad1114367e701601606d5",
-    "preference": "78bb5e054921517ac229a9de65cf4164804d0856541294ac3734c1ad69b58620",
+    "match_profile": "ac37d15ccde069abfc91b76aacd46a1532289b78395203364df46d0713e655ac",
+    "preference": "bd45d34b6e54f5a67072c6a986e84cdaadd99c708bfc84853b6520f817c53742",
     "serializer_fixed": "b73617bad5071df6b8f9aad0612fb26cfc381856be43a086fd20fdfd0e619e12",
     "serializer_variable": "da444cbd1f6dca836fb4fc2c31e2a6f3c248ac8809c740d50f8f5f965814c669",
+}
+# sha256 of the response alone for the two transcripts DIAG-BOUND re-took, on main 090fa51 before it.
+RESPONSE_GOLDEN = {
+    "match_profile": "927afba2bf657c0a5c503ef4773e30115559ec2f6ab98aa283a4e00f2904545d",
+    "preference": "e6f29d3a3e6f3dfc747e5bcc75d23c1a8c815a2946f12612feb5c3124a7ebdae",
 }
 
 
@@ -199,6 +207,27 @@ async def test_off_is_byte_identical(
     digest, driver = await _transcript(name, tmp_path, monkeypatch)
     assert "_withdrawn" not in _cypher(driver)
     assert digest == GOLDEN[name]
+
+
+@pytest.mark.parametrize("name", sorted(RESPONSE_GOLDEN))
+@pytest.mark.parametrize(("base", "flag"), [(False, False), (True, False), (False, True)])
+async def test_off_response_is_byte_identical_to_main_before_diag_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, base: bool, flag: bool
+) -> None:
+    _flags(monkeypatch, base=base, flag=flag)
+    module = sys.modules[__name__]
+    captured: list[Any] = []
+
+    def _capture(value: Any) -> str:
+        captured.append(value)
+        return ""
+
+    monkeypatch.setattr(module, "_sha", _capture)
+    await _transcript(name, tmp_path, monkeypatch)
+    response_sha = hashlib.sha256(
+        json.dumps(captured[0]["response"], separators=(",", ":"), default=repr).encode()
+    ).hexdigest()
+    assert response_sha == RESPONSE_GOLDEN[name]
 
 
 LIVE_PATH = "all(_wx IN relationships({var}) WHERE coalesce(_wx._withdrawn, false) = false)"
