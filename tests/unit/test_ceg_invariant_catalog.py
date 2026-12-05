@@ -32,6 +32,7 @@ CATALOG = yaml.safe_load((ROOT / "invariants.yaml").read_text(encoding="utf-8"))
 SURFACE = yaml.safe_load((ROOT / "contracts/CEG_HARNESS_SURFACE.yaml").read_text(encoding="utf-8"))
 SHAPES = yaml.safe_load((ROOT / "contracts/CEG_HARNESS_CONTRACTS.yaml").read_text(encoding="utf-8"))
 LAWS = CATALOG["invariants"]
+EXCLUDED = CATALOG["excluded"]
 CLASSES = {"fixture_replay", "static_inspection", "external_runtime_evidence"}
 SUBJECT = ["match", "sync", "outcomes", "resolve", "health-assess", "score"]  # SCE-W1 D-4
 
@@ -45,17 +46,40 @@ def _pointer(document: Any, pointer: str) -> Any:
 @pytest.mark.unit
 def test_catalog_header_and_unique_ids() -> None:
     assert CATALOG["revision"] == "l9.ceg.root/invariants@v1"
-    ids = [law["id"] for law in LAWS]
+    ids = [law["id"] for law in LAWS + EXCLUDED]
     assert len(ids) == len(set(ids)) == 57
+    assert len(LAWS) == 56
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("law", LAWS, ids=[law["id"] for law in LAWS])
+def test_every_must_postcondition_is_asserted_or_excluded() -> None:
+    expected = {"CEG-AUDIT-001"}
+    for path in sorted((ROOT / "contracts").glob("contract_*.yaml")):
+        contract = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if contract["level"] == "MUST":
+            number = contract["id"].split("-")[1]
+            expected |= {f"CEG-C{number}-{k + 1}" for k in range(len(contract["postconditions"]))}
+    assert {law["id"] for law in LAWS + EXCLUDED} == expected
+
+
+@pytest.mark.unit
+def test_excluded_law_is_still_contradicted_by_the_engine() -> None:
+    """CEG-C13-3 states 13 scoring computations; ComputationType has more. Re-admit it once fixed."""
+    from engine.config.schema import ComputationType
+
+    (law,) = EXCLUDED
+    assert law["id"] == "CEG-C13-3"
+    assert "13 scoring computations" in law["statement"]
+    assert len(ComputationType) != 13
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("law", LAWS + EXCLUDED, ids=[law["id"] for law in LAWS + EXCLUDED])
 def test_law_statement_is_verbatim_in_its_source(law: dict[str, Any]) -> None:
     source = law["source"]
     raw = (ROOT / source["path"]).read_bytes()
     assert "sha256:" + hashlib.sha256(raw).hexdigest() == source["digest"], "source bytes changed"
-    assert law["verification_class"] in CLASSES
+    assert "reason" in law or law["verification_class"] in CLASSES
     line = raw.split(b"\n")[source["line"] - 1].decode()
     if "pointer" in source:
         assert _pointer(yaml.safe_load(raw), source["pointer"]) == law["statement"]

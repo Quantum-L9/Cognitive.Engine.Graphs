@@ -20,7 +20,7 @@ This is work order item W6: the CEG analogs of the State specimen's `invariants.
 
 | File | Purpose |
 |---|---|
-| [`invariants.yaml`](../../../../../invariants.yaml) | 57 laws (`l9.ceg.invariants/v1`, revision `l9.ceg.root/invariants@v1`) |
+| [`invariants.yaml`](../../../../../invariants.yaml) | 56 asserted laws and 1 excluded (`l9.ceg.invariants/v1`, revision `l9.ceg.root/invariants@v1`) |
 | [`contracts/CEG_HARNESS_SURFACE.yaml`](../../../../../contracts/CEG_HARNESS_SURFACE.yaml) | `l9.harness-surface/v1`: 1 control, 1 observation |
 | [`contracts/CEG_HARNESS_CONTRACTS.yaml`](../../../../../contracts/CEG_HARNESS_CONTRACTS.yaml) | Request and result shapes for those entries |
 | [`tests/conformance/harness.py`](../../../../../tests/conformance/harness.py) | The code the harness `implementation_ref`s name, under the D-8 root |
@@ -30,18 +30,19 @@ The layout follows the specimen: the catalog sits at the repository root, and th
 
 ## Laws: only what a CEG source states verbatim
 
-- **Sources.** Each MUST contract's `postconditions` (`contracts/contract_NN.yaml`) gives 56 laws, `CEG-C<nn>-<k>`. CONTRACT-18 is SHOULD, so it is excluded. `engine/packet/packet_store.sql:135` "AUDIT LOG (append-only, immutable)" gives `CEG-AUDIT-001`.
+- **Sources.** Each MUST contract's `postconditions` (`contracts/contract_NN.yaml`) gives 56 candidates, `CEG-C<nn>-<k>`. CONTRACT-18 is SHOULD, so it is omitted.
+- **Excluded: `CEG-C13-3`**, "10 gate types, 13 scoring computations". It is recorded under `excluded`, not asserted, because the engine contradicts it: `ComputationType` (`engine/config/schema.py`) has 15 members, and `AGENTS.md`'s 2026-11-26 correction says the same. Codex raised this on #681. The test fails once the contradiction no longer holds. Correcting `contracts/contract_13.yaml` is a contract change outside this lane. `engine/packet/packet_store.sql:135` "AUDIT LOG (append-only, immutable)" gives `CEG-AUDIT-001`.
 - **Source block.** Every law carries `source {path, pointer?, line, digest}`. The digest is sha256 over the source file's raw bytes.
 - **verified_by.** Every law names the test that already verifies it: the contract's `verification.test`, or `tests/unit/test_packet_store_ddl.py::TestPacketStoreDdlFreshSchemaUnchanged::test_audit_log_stays_append_only`.
 - **verification_class** follows that test:
-  - 56 laws are `static_inspection`, because their tests inspect source without running the engine.
+  - 55 laws are `static_inspection`, because their tests inspect source without running the engine.
   - `CEG-C17-3` ("Performance <200ms p95") is `external_runtime_evidence`, because `TestContract17TestRequirements` only checks that test files exist.
   - No law is `fixture_replay`, because no CEG fixture case cites one yet. That is W7.
 - **Not asserted:** anything read from behaviour.
 
 ## Acceptance: entries verify against their declared sources on raw bytes
 
-**CEG check.** `tests/unit/test_ceg_invariant_catalog.py`, 119 tests, all passing. Per law:
+**CEG check.** `tests/unit/test_ceg_invariant_catalog.py`, 120 tests, all passing. Every MUST postcondition is either asserted or excluded. Per law:
 - The source file's raw-bytes digest equals `digest`.
 - For a YAML source, the value at `pointer` equals `statement` verbatim. For the SQL source, the raw bytes of `line` contain it.
 - `verified_by` resolves to an existing test.
@@ -52,8 +53,8 @@ The layout follows the specimen: the catalog sits at the repository root, and th
 
 | Check | Result |
 |---|---|
-| `law_index` entries verified (`_verify_law`, `product_invariant`) | **57 / 57**, 0 refused |
-| `invariants.yaml` raw-bytes digest | `sha256:9a28f5f345cf9bc4c8df195cd025056c8bdd534bfd9d1b8ea273b4cd78db7787` |
+| `law_index` entries verified (`_verify_law`, `product_invariant`) | **56 / 56**, 0 refused |
+| `invariants.yaml` raw-bytes digest | `sha256:58311e34e7bd7775808b23a95ee983cfb2bff997607e2f600bb0f2a018ee6ca9` |
 | Harness surface violations (every declared semantic rule, code existence included) | **0** |
 | `contracts/CEG_HARNESS_SURFACE.yaml` raw-bytes digest (for W3 `conformance.harness_surface_ref`) | `sha256:536919757d32ab15f52e226355d1c134f3736b8b58804b9b8e13535e1975178a` |
 

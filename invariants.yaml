@@ -17,6 +17,10 @@
 # Laws come only from MUST contracts. CONTRACT-18 is SHOULD, so it is omitted. Each postcondition
 # is one law: CEG-C<nn>-<k> is postcondition k of CONTRACT-<nn>. The audit-log law is CEG-AUDIT-001.
 #
+# One postcondition is excluded rather than asserted, because CEG's own code and AGENTS.md
+# contradict it (see `excluded` at the end). Correcting its contract is a contract change outside
+# this lane.
+#
 # verification_class follows the declared verification. A law whose `verified_by` test inspects
 # source or declared artifacts without running the engine is static_inspection. CEG-C17-3
 # (latency) is external_runtime_evidence, because its contract test only checks that test files
@@ -201,12 +205,6 @@ invariants:
     verification_class: static_inspection
     source: {path: contracts/contract_13.yaml, pointer: "postconditions[1]", line: 13, digest: "sha256:a189f6e172cb559e831708d11250e6fa516e17597cb11644881f474df115f227"}
     verified_by: tests/contracts/test_contracts.py::TestContract13GateThenScore
-  - id: CEG-C13-3
-    class: engine
-    statement: "10 gate types, 13 scoring computations"
-    verification_class: static_inspection
-    source: {path: contracts/contract_13.yaml, pointer: "postconditions[2]", line: 14, digest: "sha256:a189f6e172cb559e831708d11250e6fa516e17597cb11644881f474df115f227"}
-    verified_by: tests/contracts/test_contracts.py::TestContract13GateThenScore
   - id: CEG-C14-1
     class: engine
     statement: "null_behavior: pass wraps in IS NULL OR predicate"
@@ -375,3 +373,8 @@ invariants:
     verification_class: static_inspection
     source: {path: engine/packet/packet_store.sql, line: 135, digest: "sha256:0472376c3ba04a204d554b00351d1852ffbfc6b14c539ec669c5695e1ef6739e"}
     verified_by: tests/unit/test_packet_store_ddl.py::TestPacketStoreDdlFreshSchemaUnchanged::test_audit_log_stays_append_only
+excluded:
+  - id: CEG-C13-3
+    statement: "10 gate types, 13 scoring computations"
+    source: {path: contracts/contract_13.yaml, pointer: "postconditions[2]", line: 14, digest: "sha256:a189f6e172cb559e831708d11250e6fa516e17597cb11644881f474df115f227"}
+    reason: "Contradicted by engine/config/schema.py ComputationType (15 members) and AGENTS.md's 2026-11-26 correction (15 computation types, not 13). Not asserted until contracts/contract_13.yaml is corrected."
