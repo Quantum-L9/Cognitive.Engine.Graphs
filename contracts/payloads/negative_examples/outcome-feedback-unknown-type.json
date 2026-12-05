@@ -12,7 +12,7 @@
         "record_ref": "plasticos.offer:88",
         "revision": 2
       },
-      "idempotency_key": "match-501-won-20260802"
+      "idempotency_key": "example-idempotency-key-won"
     }
   ]
 }
