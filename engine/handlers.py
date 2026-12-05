@@ -4878,7 +4878,7 @@ def _binding_props(binding: dict[str, str] | None) -> str:
     """OUTCOME-BIND: the CREATE-map entries for a binding; empty without one."""
     if binding is None:
         return ""
-    return "".join(f",\n        {name}: ${name}" for name in _OUTCOME_BINDING_FIELDS)
+    return "".join(f",\n        {sanitize_label(name)}: ${sanitize_label(name)}" for name in _OUTCOME_BINDING_FIELDS)
 
 
 def _outcome_binding_request(payload: dict[str, Any], tenant: str) -> dict[str, str] | None:
@@ -4994,9 +4994,10 @@ def _keyed_outcome_write_cypher(outcome_label: str, unified: bool, binding: bool
         fields += ["dimension_scores", "was_selected"]
     if binding:
         fields += list(_OUTCOME_BINDING_FIELDS)
-    assignments = ",\n        ".join(f"o.{name} = ${name}" for name in fields)
+    # Property and parameter names are code constants; sanitize_label keeps them identifiers (C-009).
+    assignments = ",\n        ".join(f"o.{sanitize_label(name)} = ${sanitize_label(name)}" for name in fields)
     replay_fields = (*_OUTCOME_REPLAY_FIELDS, *_OUTCOME_BINDING_FIELDS) if binding else _OUTCOME_REPLAY_FIELDS
-    stored = ", ".join(f"o.{name} AS stored_{name}" for name in replay_fields)
+    stored = ", ".join(f"o.{sanitize_label(name)} AS stored_{sanitize_label(name)}" for name in replay_fields)
     return f"""
     MERGE (o:{label} {{outcome_id: $outcome_id}})
     ON CREATE SET
