@@ -681,6 +681,73 @@ async def test_k1_abstained_rows_stay_out_of_the_pareto_front(engine: Any, monke
     )
 
 
+# ── R3 part 3 (PR #692): every known dimension cites a lowered record on the real S2R snapshot ───
+#
+# CTO ruling: row-level refs alone do not meet S4R-PREREG R3 ("for each dimension with a known
+# value"). C0's known reach (its declared no-intervention record) and known effort (its curated
+# record) each need a dimension-level ref that resolves to a lowered record.
+#
+# P1. #692 adds the mechanism (evidence_edges.properties) but declares it nowhere in the
+#   repository: its only test serves a temporary copy of the frozen l9-org pack. Nothing gives
+#   l9-org-r's interventions a namespaced record ref to cite either. Their stored record fields
+#   (record_ref, reach_modelled_ref) are paths such as docs/...md#..., which the mechanism would drop
+#   as non-namespaced. So on the real S2R snapshot C0 still cites nothing for downstream_reach or
+#   effort_efficiency. This test is the S2R assertion the spec requires.
+
+
+@pytest.mark.integration
+async def test_p1_every_known_dimension_cites_a_lowered_record_on_s2r(
+    neo4j_container: dict[str, str], graph_driver: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    from engine.boot import GraphLifecycle
+    from engine.config.settings import settings
+    from engine.models.payloads import ENTITY_REF_PATTERN
+    from engine.state import get_state
+    from tests.integration import test_l9_org_s2r_reach as s2r
+
+    tenant = s2r.lower.TENANT
+    (tmp_path / tenant).mkdir()
+    shutil.copy(_DESIGN_PACKS / tenant / "spec.yaml", tmp_path / tenant / "spec.yaml")
+    await graph_driver.execute_query(
+        cypher=f"CREATE OR REPLACE DATABASE `{tenant}` WAIT", parameters={}, database="system"
+    )
+    flags = {*s2r.w.FLAGS, "match_edge_evidence_refs_enabled", "match_dimension_evidence_edges_enabled"}
+    for name, value in {
+        "neo4j_uri": neo4j_container["uri"],
+        "neo4j_username": neo4j_container["user"],
+        "neo4j_password": neo4j_container["password"],
+        "domains_root": tmp_path,
+        "gds_enabled": False,
+        "sdk_participation_enabled": True,
+        "init_schema_at_boot_enabled": True,
+        **dict.fromkeys(flags, True),
+    }.items():
+        monkeypatch.setattr(settings, name, value)
+    get_state().reset()
+    lifecycle = GraphLifecycle()
+    await lifecycle.startup()
+    try:
+        await s2r._materialize(tenant, s2r._jsonl(s2r.S2R / "batches.jsonl"))
+        evaluation = await s2r._evaluate(tenant)
+    finally:
+        await lifecycle.shutdown()
+        get_state().reset()
+    lowered = (s2r.S2R / "batches.jsonl").read_text(encoding="utf-8")
+    uncited: list[str] = []
+    for direction, rows in evaluation.items():
+        for cid, row in sorted(rows.items()):
+            if not row["eligible"]:
+                continue
+            refs = {c["feature_id"]: c.get("evidence_refs") or [] for c in row["feature_contributions"]}
+            for dimension, known in sorted(row["dimension_known"].items()):
+                cited = [r for r in refs.get(dimension, []) if re.fullmatch(ENTITY_REF_PATTERN, r) and r in lowered]
+                if known and not cited:
+                    uncited.append(f"{direction}/{cid}/{dimension}")
+    assert uncited == [], f"P1: known dimensions with no dimension-level ref to a lowered record: {uncited}"
+
+
 # ── RECON (PR #673, operator D10 = B / D8 = B) ─────────────────────────────────
 #
 # The auditor checked every CEG and EIE file:line citation in DECISION-RECONCILIATION-D15-D19.md
