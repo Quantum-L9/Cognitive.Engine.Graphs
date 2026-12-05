@@ -150,6 +150,7 @@ the tenant. Turn them on in this order.
 | 1 | `MATCH_DIMENSION_EVIDENCE_EDGES_ENABLED=true` | **Measured.** One-hop path: p95 1.25× / 1.76× / 1.37× at 1k / 10k / 50k (+6–26 ms). Three-hop path at constant fan-out (about 50 per hop): 4.15× / 3.86× / 1.75× (+37–45 ms p50 at every size). Bounded by the returned rows, not the tenant. | Only on packs that declare `evidence_edges`. **Hub fan-out:** the cost grows with fan-out per hop, which the bench held fixed. For each node type a declared path passes through, check the largest degree on the declared edge type: `MATCH (n:<Label>)-[r:<TYPE>]-() WITH n, count(r) AS d RETURN max(d)`. A hub far above ~50 on a multi-hop path needs its own measurement first. | `feature_contributions[].evidence_refs` is non-empty for a known dimension that walks an edge; p95 compared against the pre-change baseline. | Unset; contributions return to their previous refs. |
 | 2 | `MATCH_KNOWNNESS_ABSTAIN_ENABLED=true` with `MATCH_KNOWNNESS_MAX_UNKNOWN_WEIGHT=<per pack>` | One inline expression per row; changes `ORDER BY` (estimated: negligible). | **Changes ranking.** Choose the bound per pack from Set 1 step 3's `known_weight_fraction` distribution. Get each consumer's acknowledgement that rows can come back `eligible: false`, `rank: null`, `abstained: "insufficient_evidence"`, and that `total_candidates` counts ranked rows only. | The rows over the bound come after every ranked row, with `abstained` set; ranked rows are numbered from 1. | Unset; ranking returns to the previous order. |
 | 3 | `RELATIONSHIP_WITHDRAWAL_ENABLED=true` **and** `WITHDRAWN_EDGES_EXCLUDED_ENABLED=true` (#12), together | Sync: one version comparison per relationship row. Readers: one `coalesce(r._withdrawn, false) = false` per traversed relationship, or `all(...)` over a bound path. With either flag on alone, the Louvain and nodeSimilarity jobs still use their native projections; with both on they switch to the Cypher aggregation projection (estimated: a slower projection, measured by no bench). | **Changes ranking and GDS results.** Released by WITHDRAWN-READERS (#712, #713): every CEG reader of a declared edge skips a withdrawn one. **Order (contract v1 §4.2, in every environment):** set both CEG variables in one restart, then EIE's `L9_RELATIONSHIP_WITHDRAWAL_ENABLED`. Until CEG's flags are on, an EIE withdrawal row is an unknown key and refuses its batch. Never turn on `WITHDRAWN_EDGES_EXCLUDED_ENABLED` alone: the settings refuse it. | Sync one known withdrawal row; then check the four points below. | Turn EIE's flag off first, then unset both CEG variables and restart. Withdrawn edges keep their `_withdrawn*` history fields, and every reader traverses them again, as before. A withdrawal sent while CEG is off is refused (unknown key). |
+| 4 | `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED=true`, then `MATCH_GATE_BLOCKING_NODES_ENABLED=true` | **Measured after DIAG-BOUND (#715)** ([benchmark, "DIAG-BOUND" section](../benchmarks/match-intelligence-2026-12-05.md#2026-12-05-later--diag-bound-diagnostics-bounded-by-the-returned-rows)). Typical tenant (most candidates fail the gates): p95 1.26× / 1.32× / 1.02× of baseline at 1k / 10k / 50k (56.6 ms at 50k, down from 6.18×); `blocking_nodes` adds 0.17–0.45× on top (1.19× at 50k). The diagnostic query walks candidates in id order and stops at the first `MATCH_GATE_EXCLUSION_DIAGNOSTICS_LIMIT` (default 20) excluded ones; at 50k it read 30 candidates (1,034 db hits). Worst case (most candidates pass, fewer excluded than the limit): it reads every candidate, as before, with about 27 % more db hits (1.76 M against 1.39 M at 50k), although wall time was the same or lower (1,408 ms against 1,590 ms). | Run the pass-ratio check below on the target tenant. **Enable** when the pass ratio is at most **0.9** and the tenant has at least `MATCH_GATE_EXCLUSION_DIAGNOSTICS_LIMIT` (20) excluded candidates, and the candidate id property has existence and uniqueness constraints (without them the planner sorts every candidate id first). **Hold for that tenant** otherwise: the walk then reads the whole tenant on every match. Diagnostics first; `blocking_nodes` needs them. | Appended rows with `eligible: false`, `rank: null` and `failed_gates[]`; with `blocking_nodes`, `failed_gates[].blocking_nodes` on exclusion gates. p95 compared against the pre-change baseline. | Unset the variable (both, `blocking_nodes` first) and restart; the response loses the appended rows. Nothing is written. |
 
 Verification for step 3. Run it on a tenant where one relationship-evidence edge `<TYPE>` with
 `evidence_ref` `<ref>` has just been withdrawn:
@@ -170,11 +171,30 @@ Verification for step 3. Run it on a tenant where one relationship-evidence edge
 Re-assert the same `<ref>` with a strictly newer `evidence_version`. The ack is `reinstated`, and
 points 2–4 count the edge again. Witness: `tests/integration/test_withdrawal_activation_real_graph.py`.
 
+Pass-ratio check for step 4. Run it on the target tenant, with one representative query entity, before
+turning on the diagnostics. `<gate predicate>` is the pack's gates for the match direction, written
+over `c` with the query's values in place of the parameters. For example, the `match-profile` fixture's
+`serves_goal` and `approvals_granted` gates become
+`EXISTS { (c)-[:SERVES]->(:Goal {goal_id: 'G1'}) } AND NOT EXISTS { MATCH (c)-[:NEEDS_APPROVAL]->(a) WHERE a.granted = false }`.
+
+```cypher
+MATCH (c:<CandidateLabel>)
+WITH count(c) AS total, sum(CASE WHEN <gate predicate> THEN 1 ELSE 0 END) AS passing
+RETURN total, passing, total - passing AS excluded,
+       CASE WHEN total = 0 THEN null ELSE toFloat(passing) / total END AS pass_ratio
+```
+
+Why 0.9: the walk reads about `limit / (1 − pass_ratio)` candidates before it has `limit` excluded
+ones. At 0.9 that is about ten times the limit, 200 candidates at the default 20, which keeps the
+cost bounded by the returned rows and not by the tenant. The benchmark's typical graph read 30
+candidates. If `excluded` is below the limit, the walk reads the whole tenant whatever the ratio,
+which is the benchmark's "most pass" row. Check the constraints with `SHOW CONSTRAINTS` on the
+candidate label's id property.
+
 ### Hold
 
 | Item | Env var | Why held | Release condition | Then |
 |---|---|---|---|---|
-| Gate exclusion diagnostics and `blocking_nodes` | `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`, `MATCH_GATE_BLOCKING_NODES_ENABLED` | **Measured:** p95 2.11× / 3.74× / 7.88× at 1k / 10k / 50k (`blocking_nodes` adds 0–15 % on top). The cost grows linearly with tenant size, not `top_n`: the query aggregates every candidate before its `LIMIT`. | The bound on the diagnostic query lands and is re-measured with DIAG-BENCH. | Diagnostics first, then `blocking_nodes` (it needs the diagnostics). Verify: appended rows with `eligible: false` and `failed_gates[].blocking_nodes` on exclusion gates. |
 | `subgraph` read | `SUBGRAPH_READ_ENABLED` | A separate action, not deployed: unreachable through a deployed SDK. | `L9_ALLOWED_ACTIONS` includes it and Gate advertisement is approved; an explicit `subgraph:read` grant per tenant outside dev/local/test. | Verify a bounded read on one declared node; rollback unsets the flag (the action is refused before any spec load). |
 
 ## Verification
