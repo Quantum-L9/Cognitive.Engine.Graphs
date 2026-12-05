@@ -9,8 +9,8 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-CEG-DOMAIN-NEUTRAL-DOGFOOD S2R (S4R-PREREG repair R2), on Neo4j Enterprise through the engine
-handlers.
+CEG-DOMAIN-NEUTRAL-DOGFOOD S2R (S4R-PREREG repairs R2 and R3), on Neo4j Enterprise through the
+engine handlers.
 
 1. Read-back by content: the S2R lowering (``lanes/S2R/batches.jsonl``) materializes into the
    ``l9-org-r`` pack revision, every node and edge reads back equal to ``lanes/S2R/manifest.jsonl``,
@@ -19,6 +19,10 @@ handlers.
    listed in ``missing_evidence``) instead of S2's known 0.0. C0, C1 and C2 are unchanged from the
    frozen S2 evaluation (``l9-org`` pack, S2 snapshot) in both directions, apart from the two curated
    properties S2R adds to the candidate.
+3. Edge evidence (R3, S2R-ADVANCES): with ``match_edge_evidence_refs_enabled`` on, every returned
+   S2R row carries the ``evidence_ref`` of the ADVANCES edge that admitted it, and that ref resolves
+   to a lowered manifest record. Under the frozen S2 snapshot the same rows carry none (the
+   ADVANCES taxonomy edge has no evidence_ref).
 
 The AG-04R flags are on in the test process only (FIRST-PROOF section 5), as in S3.
 """
@@ -217,3 +221,28 @@ async def test_unmodelled_reach_is_unknown_and_modelled_candidates_are_unchanged
                 direction,
                 cid,
             )
+
+
+async def test_admitting_advances_edge_carries_a_lowered_evidence_ref(
+    engine: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.config.settings import settings
+
+    monkeypatch.setattr(settings, "match_edge_evidence_refs_enabled", True)
+    await _materialize(w.TENANT, w.base())
+    await _materialize(lower.TENANT, _jsonl(S2R / "batches.jsonl"))
+    s2 = await _evaluate(w.TENANT)
+    s2r = await _evaluate(lower.TENANT)
+    lowered = {key.rsplit("|", 1)[-1] for key in _jsonl(S2R / "manifest.jsonl")[-1]["content"]["edges"]}
+
+    for direction in w.DIRECTIONS:
+        assert set(s2r[direction]) == set(s2[direction]), direction
+        for cid, row in s2r[direction].items():
+            if not row["eligible"]:
+                continue  # an excluded diagnostic row is not a returned match row
+            ref = f"curated:ADVANCES:{cid}->{w.OBJECTIVE}"
+            assert ref in row["evidence_refs"], (direction, cid, row["evidence_refs"])
+            assert set(row["evidence_refs"]) <= lowered, (direction, cid, row["evidence_refs"])
+            assert row["evidence_refs_dropped"] == 0, (direction, cid)
+            # The audit gap this closes: the frozen taxonomy edge carries no ref to cite.
+            assert s2[direction][cid]["evidence_refs"] == [], (direction, cid, s2[direction][cid])
