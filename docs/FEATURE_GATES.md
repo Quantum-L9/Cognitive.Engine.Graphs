@@ -372,9 +372,10 @@ and `weights_used` is the request weights. Witness: `tests/unit/test_match_evalu
 
 ### Conflict carrier v1 (M2-L5B, `SYNC_CONFLICT_MARKER_ENABLED` / `MATCH_CONSUMER_CONFLICTING_EVIDENCE_ENABLED`, default off)
 
-The CEG side of conflict carrier contract v1 (CEG v0 plus EIE's three amendments; EIE D16 = A;
-campaign CEG-M2B-EVIDENCE-INTEGRITY, operator decisions D1 = GO and D5 = JOINT). Both flags are
-`False` by default.
+The CEG side of conflict carrier contract v1 (CEG v0 plus EIE's three amendments; campaign
+CEG-M2B-EVIDENCE-INTEGRITY, operator decisions D1 = GO and D5 = JOINT). The CEG side is accepted
+and the CEG implementation is verified; joint CEG/EIE admission is pending authoritative
+confirmation (operator D10 = B). Both flags are `False` by default.
 
 **Store, `sync_conflict_marker_enabled` (EIE → CEG).** It requires the two-writer contract:
 `sync_provenance_precedence_enabled` and `sync_writer_scoped_line_delete_enabled`. Start-up
@@ -4044,3 +4045,25 @@ flag adds no OpenTelemetry dependency, tracer or exporter and leaves the
 TransportPacket wire shape unchanged.
 
 Tests: `tests/unit/test_trace_root_continuity.py`.
+
+## Relationship-evidence withdrawal (M2-L9, contract v1, CEG side)
+
+| Flag (env var) | Default | Origin | Behaviour when on | Behaviour when off |
+|---|---|---|---|---|
+| `relationship_withdrawal_enabled` (`RELATIONSHIP_WITHDRAWAL_ENABLED`) | `false` | CEG-M2B-EVIDENCE-INTEGRITY M2-L9; CEG implementation of contract v1 (accepted by the CEG CTO for the CEG side; EIE ACCEPT-WITH-CHANGES recorded 2026-12-05 in EIE N21_CONTRACT_V1_ACCEPTANCE.md @ `079566f7` (EIE #558, merged as EIE main `eae69ce6bb1b5cdbb13c29fff8f54d112e6f8ce4`): D-1, D-5 accepted as implemented, D-2..D-4 EIE-side changes on EIE #548, activation order CEG flag before EIE flag) | A relationship sync row may carry `evidence_version` (int ≥ 0) and `op` (`assert` \| `withdraw`). A withdrawal row is `{relationship_type, evidence_ref, from_id, to_id, evidence_version, op: "withdraw", reason}`; `reason` is `facility_deactivated`, `partner_merged`, `partner_archived`, `facility_flag_changed` or `source_invalidated`. A row whose new keys are malformed is refused alone (`withdrawal_row_invalid`). A strictly newer withdrawal sets `_withdrawn`, `_withdrawn_version`, `_withdrawn_reason`, `_withdrawn_at` and `evidence_version` on that one `(_tenant, type, evidence_ref)` edge; nothing is deleted. A strictly newer re-assertion of the same evidence clears them (`reinstated`). The verified writer node is stamped as `_asserted_by` when an edge is created; where one is recorded, only that writer may change the edge (`withdrawal_not_owner`). Every row gets one outcome in `relationship_rows` (`ceg.relationship_withdrawal_ack.v1`). `GraphEvidenceBinding` reads `_withdrawn` and `graph_evidence_priority_v1` never qualifies a withdrawn observation | The new keys are unknown keys and refuse the batch as today; nothing is stamped, the ack is today's, and scoring does not read `_withdrawn` |
+
+Outcomes: `created`, `replayed`, `version_advanced`, `reinstated`,
+`assertion_not_newer`, `withdrawn`, `withdrawal_not_newer`,
+`withdrawal_evidence_not_found`, `withdrawal_not_owner`, `stale_evidence_version`,
+`withdrawal_row_invalid`. An assertion whose evidence differs from the stored edge
+beyond its version still refuses the whole batch. An edge recorded without a
+version orders before every version. `expires_at` is unchanged: expiry is not
+withdrawal.
+
+Not covered: match-path readers that traverse spec-declared edge types without
+reading the evidence schema (gates, traversal steps, `preference_attention`,
+causal serializer and attribution, resolve degree); see the lane's
+`EVIDENCE.md`. The GDS projection filter is M2-L9 step 4.
+
+Tests: `tests/unit/test_m2_relationship_withdrawal_contract.py`,
+`tests/integration/m2_relationship_withdrawal/test_withdrawal_real_graph.py`.

@@ -112,6 +112,9 @@ class EvidenceObservation(BaseModel):
     polarity: Literal["positive", "negative"]
     stale: bool = False
     conflicted: bool = False
+    # M2-L9: the source withdrew this evidence (``_withdrawn`` on the edge). Set only by
+    # a reader running with relationship_withdrawal_enabled; a withdrawn observation never qualifies.
+    withdrawn: bool = False
 
 
 class MalformedEvidence(BaseModel):
@@ -230,7 +233,7 @@ def _contribution(observation: EvidenceObservation, approved_relevance: Mapping[
     """Return ``relevance * confidence`` for a qualifying observation, else None."""
     if observation.admission != "admitted" or observation.polarity != "positive":
         return None
-    if observation.stale or observation.conflicted:
+    if observation.stale or observation.conflicted or observation.withdrawn:
         return None
     if not observation.evidence_ref or not observation.source_ref:
         return None

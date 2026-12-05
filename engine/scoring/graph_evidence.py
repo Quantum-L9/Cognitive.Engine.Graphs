@@ -170,8 +170,11 @@ def _is_stale(expires_at: Any, now: datetime) -> bool:
     return expiry.tzinfo is None or expiry <= now
 
 
-def _observation(row: dict[str, Any], now: datetime) -> EvidenceObservation | None:
+def _observation(row: dict[str, Any], now: datetime, *, honour_withdrawal: bool = False) -> EvidenceObservation | None:
     props = row["props"]
+    # M2-L9: with relationship_withdrawal_enabled an edge the source withdrew is read as
+    # withdrawn, so it never qualifies; off, the field is not read (legacy).
+    extra = {"withdrawn": props.get("_withdrawn") is True} if honour_withdrawal else {}
     try:
         return EvidenceObservation(
             entity_ref=row["entity_ref"],
@@ -182,6 +185,7 @@ def _observation(row: dict[str, Any], now: datetime) -> EvidenceObservation | No
             admission=_admission(props.get("assertion_status")),
             polarity=props.get("polarity"),
             stale=_is_stale(props.get("expires_at"), now),
+            **extra,
         )
     except PydanticValidationError:
         return None
@@ -300,11 +304,12 @@ class GraphEvidenceBinding:
         # SCR-06: a malformed edge is reported, so its entity abstains instead of
         # reading as having no evidence. Off: the edge is dropped (legacy).
         track_malformed = bool(settings.score_malformed_evidence_abstention_enabled)
+        honour_withdrawal = bool(settings.relationship_withdrawal_enabled)
         now = datetime.now(tz=UTC)
         observations = []
         malformed = []
         for row in rows:
-            observation = _observation(row, now)
+            observation = _observation(row, now, honour_withdrawal=honour_withdrawal)
             # An edge without a readable evidence_ref parses (as ""), but its
             # identity is unknown: with tracking on it is malformed, not an
             # observation that could never share a valid edge's identity.

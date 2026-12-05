@@ -66,13 +66,20 @@ from engine.scoring.graph_evidence import (
 from engine.state import get_state
 from engine.sync.generator import (
     RELATIONSHIP_EVIDENCE_SCHEMA,
+    RELATIONSHIP_WITHDRAWAL_ACK_SCHEMA,
     SyncGenerator,
+    admit_versioned_relationship_rows,
+    classify_versioned_row,
+    locked_change_outcome,
     normalize_relationship_rows,
     observed_association_defects,
     ref_namespace_defects,
+    relationship_change_lock_query,
     relationship_merge_query,
     relationship_precheck_query,
     relationship_uniqueness_constraint_query,
+    relationship_versioned_merge_query,
+    relationship_withdrawal_apply_query,
     resolve_relationship_declaration,
     stored_evidence,
 )
@@ -6037,8 +6044,8 @@ async def handle_score_remote(tenant: str, payload: dict[str, Any]) -> dict[str,
 # Both chassis implementations (legacy chassis/actions.py and the SDK-native
 # chassis/handler_registration.py) route off this dict rather than each
 # maintaining their own action list, so the two chassis can't drift apart.
-def _relationship_row_defect(check: dict[str, Any], row: dict[str, Any]) -> str | None:
-    """Why one relationship row cannot be written, from its precheck result, else None."""
+def _relationship_endpoint_defect(check: dict[str, Any]) -> str | None:
+    """Why a row's endpoints cannot carry an evidence edge, from its precheck result, else None."""
     if check["from_any"] > check["from_count"] or check["to_any"] > check["to_count"]:
         return "an endpoint id resolves to a node outside this tenant"
     if check["from_count"] != 1 or check["to_count"] != 1:
@@ -6046,6 +6053,14 @@ def _relationship_row_defect(check: dict[str, Any], row: dict[str, Any]) -> str 
             f"endpoints must each resolve to exactly one existing node "
             f"(from: {check['from_count']}, to: {check['to_count']})"
         )
+    return None
+
+
+def _relationship_row_defect(check: dict[str, Any], row: dict[str, Any]) -> str | None:
+    """Why one relationship row cannot be written, from its precheck result, else None."""
+    endpoint_defect = _relationship_endpoint_defect(check)
+    if endpoint_defect is not None:
+        return endpoint_defect
     for existing in check["existing"]:
         same = (
             existing["from_id"] == row["from_id"]
@@ -6085,16 +6100,16 @@ def _relationship_defects(checks: list[dict[str, Any]], by_ref: dict[str, dict[s
     return sorted(defects), replayed
 
 
-RelationshipWrite = Callable[[Any], Awaitable[tuple[list[str], int]]]
+RelationshipWrite = Callable[[Any], Awaitable[tuple[list[str], Any]]]
 
 
 async def _run_relationship_write(
     graph_driver: GraphDriver, write: RelationshipWrite, database: str, tenant: str
-) -> tuple[list[str], int]:
+) -> tuple[list[str], Any]:
     """One managed write transaction; a constraint failure propagates for the caller to classify."""
     try:
         # The callable form returns whatever the transaction function returns.
-        result = cast("tuple[list[str], int]", await graph_driver.execute_write(write, database=database))
+        result = cast("tuple[list[str], Any]", await graph_driver.execute_write(write, database=database))
     except ConstraintError:
         raise
     except _RelationshipNotRecordedError as exc:
@@ -6111,7 +6126,7 @@ async def _run_relationship_write(
 
 async def _write_relationships_once_retried(
     graph_driver: GraphDriver, write: RelationshipWrite, database: str, tenant: str
-) -> tuple[list[str], int]:
+) -> tuple[list[str], Any]:
     """Run the relationship write transaction; retry once if a concurrent writer won the identity race.
 
     The uniqueness constraint refuses the losing commit (rolled back whole).
@@ -6154,6 +6169,12 @@ async def _sync_relationships(
     re-reads the winner's edge and answers replay or conflict like any other.
     Endpoints must already exist under this tenant; no node is created here.
     """
+    from engine.config.settings import settings as _withdrawal_settings
+
+    if _withdrawal_settings.relationship_withdrawal_enabled:
+        return await _sync_relationships_versioned(
+            graph_driver, domain_spec, endpoint_spec, entity_type=entity_type, batch=batch, tenant=tenant
+        )
     try:
         declaration = resolve_relationship_declaration(domain_spec, endpoint_spec)
         rows = normalize_relationship_rows(batch)
@@ -6166,19 +6187,7 @@ async def _sync_relationships(
     precheck = relationship_precheck_query(declaration)
     merge = relationship_merge_query(declaration)
 
-    try:
-        # Schema statements cannot share a transaction with data writes.
-        await graph_driver.execute_query(
-            cypher=relationship_uniqueness_constraint_query(declaration), database=database
-        )
-    except Exception as exc:
-        raise ExecutionError(
-            "Relationship sync could not enforce evidence identity (the per-type uniqueness "
-            "constraint requires Neo4j Enterprise 5.7+); nothing written",
-            action="sync",
-            tenant=tenant,
-            detail=str(exc),
-        ) from exc
+    await _ensure_relationship_identity(graph_driver, declaration, database, tenant)
 
     async def _write(tx: Any) -> tuple[list[str], int]:
         checks = await (await tx.run(precheck, params)).data()
@@ -6210,6 +6219,224 @@ async def _sync_relationships(
         "synced_count": len(batch),
         "created_count": len(rows) - replayed,
         "replayed_count": replayed,
+    }
+
+
+async def _ensure_relationship_identity(
+    graph_driver: GraphDriver, declaration: Any, database: str, tenant: str
+) -> None:
+    """Create the per-type ``(_tenant, evidence_ref)`` uniqueness constraint, or refuse the sync."""
+    try:
+        # Schema statements cannot share a transaction with data writes.
+        await graph_driver.execute_query(
+            cypher=relationship_uniqueness_constraint_query(declaration), database=database
+        )
+    except Exception as exc:
+        raise ExecutionError(
+            "Relationship sync could not enforce evidence identity (the per-type uniqueness "
+            "constraint requires Neo4j Enterprise 5.7+); nothing written",
+            action="sync",
+            tenant=tenant,
+            detail=str(exc),
+        ) from exc
+
+
+def _versioned_ack_row(
+    index: int, evidence_ref: str | None, op: str | None, outcome: str, *, stored: Any, incoming: Any
+) -> dict[str, Any]:
+    def _version(value: Any) -> int | None:
+        return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    return {
+        "index": index,
+        "evidence_ref": evidence_ref,
+        "op": op,
+        "outcome": outcome,
+        "stored_version": _version(stored),
+        "incoming_version": _version(incoming),
+    }
+
+
+_VERSIONED_CHANGE_OUTCOMES = ("withdrawn", "reinstated", "version_advanced")
+
+
+def _plan_versioned_rows(
+    rows: list[dict[str, Any]], checks: dict[str, dict[str, Any]], writer: str | None
+) -> tuple[list[str], dict[str, tuple[dict[str, Any], str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Classify each admitted M2-L9 row against its precheck: batch defects, decisions, creates, changes.
+
+    ``decided`` holds one (row, outcome, stored_version) per unique evidence row; changes are
+    settled under the write lock by :func:`_apply_versioned_changes`.
+    """
+    defects: list[str] = []
+    decided: dict[str, tuple[dict[str, Any], str, Any]] = {}
+    creates: list[dict[str, Any]] = []
+    changes: list[dict[str, Any]] = []
+    for row in rows:
+        check = checks[row["evidence_ref"]]
+        outcome, stored = classify_versioned_row(row, check["existing"], writer)
+        # The endpoint checks of today's path, for every assertion.
+        defect = _relationship_endpoint_defect(check) if row["op"] == "assert" else None
+        if defect is not None:
+            defects.append(f"{row['evidence_ref']}: {defect}")
+            continue
+        if outcome == "conflict":
+            defects.append(
+                f"{row['evidence_ref']}: evidence_ref is already recorded with different endpoints "
+                "or evidence; provenance is not overwritten"
+            )
+            continue
+        if outcome == "created":
+            creates.append(row)
+        elif outcome in _VERSIONED_CHANGE_OUTCOMES:
+            changes.append(
+                {
+                    "evidence_ref": row["evidence_ref"],
+                    "op": row["op"],
+                    "evidence_version": row["evidence_version"],
+                    "reason": row.get("reason"),
+                }
+            )
+        decided[row["evidence_ref"]] = (row, outcome, stored)
+    return defects, decided, creates, changes
+
+
+async def _write_versioned_creates(tx: Any, merge: str, params: dict[str, Any], creates: list[dict[str, Any]]) -> None:
+    """Create new evidence edges and read back exactly what was stored, or roll back."""
+    written = await (await tx.run(merge, {**params, "batch": creates, "schema": RELATIONSHIP_EVIDENCE_SCHEMA})).data()
+    by_ref = {row["evidence_ref"]: row for row in creates}
+    mismatched = sorted(
+        entry["evidence_ref"]
+        for entry in written
+        if stored_evidence(entry["stored"]) != by_ref[entry["evidence_ref"]]["props"]
+    )
+    if mismatched or len(written) != len(creates):
+        raise _RelationshipNotRecordedError(f"mismatched={mismatched} written={len(written)} expected={len(creates)}")
+
+
+async def _apply_versioned_changes(
+    tx: Any,
+    lock: str,
+    apply: str,
+    change_params: dict[str, Any],
+    decided: dict[str, tuple[dict[str, Any], str, Any]],
+) -> None:
+    """Lock, re-read and apply changes; record each change's final outcome in ``decided``.
+
+    Lock first (own statement), then re-read and apply under the lock: a precheck that a
+    concurrent newer change overtook settles as stale / not newer instead of writing (A-1).
+    """
+    changes = change_params["changes"]
+    await (await tx.run(lock, change_params)).consume()
+    applied = await (await tx.run(apply, change_params)).data()
+    if len(applied) != len(changes):
+        raise _RelationshipNotRecordedError(f"changed={len(applied)} expected={len(changes)}")
+    for entry in applied:
+        row, _, _ = decided[entry["evidence_ref"]]
+        outcome = locked_change_outcome(
+            row["op"],
+            row["evidence_version"],
+            applied=bool(entry["applied"]),
+            prior=entry["prior_version"],
+            was_withdrawn=bool(entry["was_withdrawn"]),
+        )
+        stored_now = entry["stored"]
+        if entry["applied"] and (
+            stored_now.get("evidence_version") != row["evidence_version"]
+            or (stored_now.get("_withdrawn") is True) != (row["op"] == "withdraw")
+        ):
+            raise _RelationshipNotRecordedError(f"wrong={entry['evidence_ref']}")
+        decided[entry["evidence_ref"]] = (row, outcome, entry["prior_version"])
+
+
+async def _sync_relationships_versioned(
+    graph_driver: GraphDriver,
+    domain_spec: DomainSpec,
+    endpoint_spec: SyncEndpointSpec,
+    *,
+    entity_type: str,
+    batch: list[Any],
+    tenant: str,
+) -> dict[str, Any]:
+    """Relationship sync under ``relationship_withdrawal_enabled`` (M2-L9, contract v1).
+
+    Same transaction, identity constraint, endpoint checks and conflict refusal as
+    :func:`_sync_relationships` for assertions. A row whose withdrawal keys are
+    malformed is refused alone; every other row gets one outcome in
+    ``relationship_rows``: created, replayed, version_advanced, reinstated,
+    assertion_not_newer, withdrawn, withdrawal_not_newer,
+    withdrawal_evidence_not_found, withdrawal_not_owner or stale_evidence_version.
+    Only created / version_advanced / reinstated / withdrawn rows change the graph,
+    and nothing is ever deleted. The owner is the verified writer node stamped on
+    the edge at creation (``_asserted_by``); an edge without one has no owner check.
+    """
+    from datetime import UTC, datetime
+
+    from engine.sync.writer_context import current_writer_node
+
+    try:
+        declaration = resolve_relationship_declaration(domain_spec, endpoint_spec)
+        # resolve_relationship_declaration refuses an endpoint without targetedge.
+        rows, refusals = admit_versioned_relationship_rows(batch, str(endpoint_spec.targetedge))
+    except ValueError as exc:
+        raise ValidationError(str(exc), action="sync", tenant=tenant) from exc
+
+    acks = [
+        _versioned_ack_row(r.index, r.evidence_ref, r.op, "withdrawal_row_invalid", stored=None, incoming=None)
+        | {"detail": r.detail}
+        for r in refusals
+    ]
+    created = replayed = 0
+    if rows:
+        database = domain_spec.domain.id
+        writer = current_writer_node()
+        now = datetime.now(tz=UTC).isoformat()
+        precheck = relationship_precheck_query(declaration)
+        merge = relationship_versioned_merge_query(declaration)
+        lock = relationship_change_lock_query(declaration)
+        apply = relationship_withdrawal_apply_query(declaration)
+        await _ensure_relationship_identity(graph_driver, declaration, database, tenant)
+
+        async def _write(tx: Any) -> tuple[list[str], list[tuple[dict[str, Any], str, Any]]]:
+            params = {"batch": rows, "tenant": tenant}
+            checks = {check["evidence_ref"]: check for check in await (await tx.run(precheck, params)).data()}
+            defects, decided, creates, changes = _plan_versioned_rows(rows, checks, writer)
+            if defects:
+                # Nothing has been written; the empty transaction commits.
+                return sorted(defects), []
+            if creates:
+                await _write_versioned_creates(tx, merge, {**params, "writer": writer}, creates)
+            if changes:
+                await _apply_versioned_changes(
+                    tx, lock, apply, {"changes": changes, "tenant": tenant, "now": now}, decided
+                )
+            return [], list(decided.values())
+
+        defects, decisions = await _write_relationships_once_retried(graph_driver, _write, database, tenant)
+        if defects:
+            raise ValidationError(
+                f"Relationship sync refused, nothing written: {'; '.join(defects)}",
+                action="sync",
+                tenant=tenant,
+            )
+        acks += [
+            _versioned_ack_row(
+                index, row["evidence_ref"], row["op"], outcome, stored=stored, incoming=row["evidence_version"]
+            )
+            for row, outcome, stored in decisions
+            for index in row["indexes"]
+        ]
+        # A-2: counted per evidence edge, as today's path does, not per input row.
+        created = sum(1 for _, outcome, _ in decisions if outcome == "created")
+        replayed = sum(1 for _, outcome, _ in decisions if outcome == "replayed")
+    return {
+        "status": "success",
+        "entity_type": entity_type,
+        "synced_count": len(batch),
+        "created_count": created,
+        "replayed_count": replayed,
+        "relationship_ack_schema": RELATIONSHIP_WITHDRAWAL_ACK_SCHEMA,
+        "relationship_rows": sorted(acks, key=lambda entry: entry["index"]),
     }
 
 
