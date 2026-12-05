@@ -57,3 +57,33 @@ operational_proof:
 contract_status_is_not_runtime_status: true
 source_code_note: tests/performance/test_query_latency.py contains fixture p95 assertions; they do not measure
   end-to-end Gate score action (not routed).
+# 2026-12-05 update (issue #440; additive and append-only). The keys above are
+# kept as extracted at 3379309. Where this section and `observed` or
+# `blocked_on` above disagree, this section states what exists at main
+# ef798e8. `status` and `operational_proof` are unchanged: no benchmark is a
+# release gate until the owner signs its thresholds.
+update_2026_12_05:
+  issue: Quantum-L9/Cognitive.Engine.Graphs#440
+  exists_at: ef798e8366ea1b39344c71f6ff60ac6a0c887888
+  runner:
+    path: tools/release_benchmark.py
+    command: make bench
+    modes:
+      measure: default; a measured value never fails the run
+      enforce: --thresholds <owner-signed limits file> (BENCH_THRESHOLDS); a breach exits 1
+  ci:
+    workflow: .github/workflows/deep-plan.yml
+    job: Release measure
+    database: ephemeral Neo4j service per runner (neo4j-bench), never shared with the eval or deep jobs
+    mode: measure only (no thresholds passed)
+    measured_run:
+      run_id: 47493435435
+      job_id: 145591135893
+      head: 666afcb123f8cf9a404797baf6ef7abaa641bb81
+      date: 2026-12-05
+      conclusion: success
+      artifact: ceg-release-benchmark
+  still_open:
+  - approved benchmark cohort and owner-signed regression thresholds
+  - enforce-mode CI receipt against those thresholds
+  - status moves to operational_verified only with that receipt and a CI run id
