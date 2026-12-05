@@ -348,9 +348,20 @@ def extract_research_features(root: Path) -> list[SpecFeature]:
     return features
 
 
+# Root-level declaration inputs of the L9 semantic compiler (birth-closure). Their names match the
+# ``*spec*`` glob but they are not engine specs, so they are excluded by exact name.
+COMPILER_INPUT_FILES = frozenset(
+    {"repository-spec.yaml", "workflow-spec.yaml", "product-topology.yaml", "semantics.lock.yaml"}
+)
+
+
 def spec_candidates(root: Path) -> list[Path]:
-    """Root-level spec YAMLs ``main`` auto-detects from, in a stable order (it takes the first)."""
-    return sorted(root.glob("*spec*.yaml")) + sorted(root.glob("*spec*.yml"))
+    """Root-level spec YAMLs ``main`` auto-detects from, in a stable order (it takes the first).
+
+    The semantic compiler's declaration inputs (``COMPILER_INPUT_FILES``) are never candidates.
+    """
+    found = sorted(root.glob("*spec*.yaml")) + sorted(root.glob("*spec*.yml"))
+    return [path for path in found if path.name not in COMPILER_INPUT_FILES]
 
 
 def collect_features(spec: dict, root: Path) -> list[SpecFeature]:

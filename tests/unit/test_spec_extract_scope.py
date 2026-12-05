@@ -172,3 +172,12 @@ def test_research_features_counted_once(tmp_path: Path, monkeypatch: pytest.Monk
     checklist = json.loads((tmp_path / "artifacts" / "spec_checklist.json").read_text(encoding="utf-8"))
     names = [f["name"] for f in checklist if f["category"] == "research_pattern"]
     assert len(names) == len(set(names)) == mapped
+
+
+def test_spec_candidates_exclude_the_compiler_declaration_inputs(tmp_path: Path) -> None:
+    """repository-spec.yaml and its siblings are semantic-compiler inputs, never engine specs (SCE-W4)."""
+    (tmp_path / "graph-cognitive-engine-spec-v1.1.0.yaml").write_text("gatetypes: []\n", encoding="utf-8")
+    for name in ("repository-spec.yaml", "workflow-spec.yaml", "product-topology.yaml", "semantics.lock.yaml"):
+        (tmp_path / name).write_text("schema: x\n", encoding="utf-8")
+    assert [p.name for p in se.spec_candidates(tmp_path)] == ["graph-cognitive-engine-spec-v1.1.0.yaml"]
+    assert {"repository-spec.yaml", "workflow-spec.yaml"} <= se.COMPILER_INPUT_FILES
