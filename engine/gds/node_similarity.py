@@ -55,6 +55,7 @@ from typing import Any
 
 from engine.config.schema import GDSJobSpec, GDSNodeSimilaritySpec
 from engine.utils.security import sanitize_label
+from engine.utils.withdrawn_edges import withdrawn_edges_excluded
 
 NODE_SIMILARITY_ALGORITHM = "nodeSimilarity"
 # Packs spell the algorithm two ways; ``node_similarity`` is a documented alias
@@ -73,6 +74,21 @@ PROJECT_CYPHER = """
 CALL gds.graph.project($graph_name, $node_labels, $edge_types)
 YIELD graphName, nodeCount, relationshipCount
 RETURN graphName, nodeCount, relationshipCount
+"""
+
+# WITHDRAWN-READERS: a native projection cannot test `_withdrawn`; with the filter on, the same
+# labels and types are projected by Cypher aggregation (NATURAL orientation, as the native one).
+LIVE_PROJECT_CYPHER = """
+MATCH (source) WHERE any(label IN labels(source) WHERE label IN $node_labels)
+OPTIONAL MATCH (source)-[r]->(target)
+WHERE type(r) IN $edge_types AND any(label IN labels(target) WHERE label IN $node_labels)
+  AND coalesce(r._withdrawn, false) = false
+WITH gds.graph.project($graph_name, source, target, {
+  sourceNodeLabels: [label IN labels(source) WHERE label IN $node_labels],
+  targetNodeLabels: [label IN labels(target) WHERE label IN $node_labels],
+  relationshipType: type(r)
+}) AS g
+RETURN g.graphName AS graphName, g.nodeCount AS nodeCount, g.relationshipCount AS relationshipCount
 """
 
 WRITE_CYPHER = """
@@ -186,7 +202,9 @@ def build_node_similarity_plan(job_spec: GDSJobSpec) -> NodeSimilarityPlan:
         config["similarityCutoff"] = bounds.similaritycutoff
 
     graph_name = f"{sanitize_label(job_spec.name)}_graph"
+    live = {"project_cypher": LIVE_PROJECT_CYPHER} if withdrawn_edges_excluded() else {}
     return NodeSimilarityPlan(
+        **live,
         graph_name=graph_name,
         node_labels=node_labels,
         edge_types=edge_types,

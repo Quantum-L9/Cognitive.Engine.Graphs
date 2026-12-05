@@ -23,6 +23,7 @@ from engine.config.outcome_vocabulary import declared_outcome_node_label
 from engine.config.schema import DomainSpec, SemanticRegistrySpec
 from engine.graph.driver import GraphDriver
 from engine.utils.security import sanitize_label
+from engine.utils.withdrawn_edges import live_edge, withdrawn_edges_excluded
 
 logger = logging.getLogger(__name__)
 
@@ -213,10 +214,15 @@ class SimilarityScorer:
         # Validated again here so this helper is safe on its own, not only via its callers (C-009).
         label = sanitize_label(label)
         id_prop = sanitize_label(self.id_property(label))
+        # WITHDRAWN-READERS: a neighbour reached only over a withdrawn edge is not shared evidence.
+        live = withdrawn_edges_excluded()
+        rel_a, rel_b = ("-[_wa]-", "-[_wb]-") if live else ("--", "--")
+        where_a = f" WHERE {live_edge('_wa')}" if live else ""
+        where_b = f" WHERE {live_edge('_wb')}" if live else ""
         cypher = f"""
-        MATCH (a:{label} {{{id_prop}: $a_id}})--(neighbor_a)
+        MATCH (a:{label} {{{id_prop}: $a_id}}){rel_a}(neighbor_a){where_a}
         WITH a, collect(DISTINCT id(neighbor_a)) AS neighbors_a
-        MATCH (b:{label} {{{id_prop}: $b_id}})--(neighbor_b)
+        MATCH (b:{label} {{{id_prop}: $b_id}}){rel_b}(neighbor_b){where_b}
         WITH neighbors_a, collect(DISTINCT id(neighbor_b)) AS neighbors_b
         WITH neighbors_a, neighbors_b,
              [x IN neighbors_a WHERE x IN neighbors_b] AS shared
