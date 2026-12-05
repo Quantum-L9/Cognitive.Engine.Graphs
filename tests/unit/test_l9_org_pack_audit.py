@@ -899,6 +899,51 @@ async def test_e3_dimension_refs_respect_the_dimensions_own_path_filters(
     )
 
 
+# ── OUTCOME-BIND (PR #700): a keyed replay cannot silently change the binding ──────────────────
+#
+# OB1. With a caller-supplied outcome_id (FEEDBACK-IDEMP-01) the outcome write is a MERGE whose
+#   binding fields are set ON CREATE only. The replay check compares match_id, candidate_id,
+#   outcome, tenant and (CEG-15) the direction, but not evaluation_id or spec_digest. A replay that
+#   cites another evaluation is reported as a successful replay while the node keeps the first
+#   binding, so the caller is told an outcome is bound to an evaluation it is not bound to. The
+#   handler already refuses a replay that changes the direction ("a replay cannot change it"). A
+#   replay that changes the evaluation it cites should be refused the same way, never accepted
+#   silently.
+
+
+@pytest.mark.integration
+async def test_ob1_a_keyed_replay_citing_another_evaluation_is_refused(
+    engine_deps: Any, graph_driver: Any, clean_db: Any, domain_loader: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.config.settings import settings
+    from engine.handlers import EngineError, handle_outcomes
+
+    orbital = "orbital-logistics"
+    monkeypatch.setattr(settings, "outcome_evaluation_binding_enabled", True)
+    await graph_driver.execute_write(
+        cypher="MERGE (a:OrbitalDepot {entity_id: $aid})", parameters={"aid": "cand-ob1"}, database=orbital
+    )
+    _spec, revision = domain_loader.load_domain_revision(orbital)
+    served = f"sha256:{revision['sha256']}"
+    base = {"outcome_id": "ob1-outcome", "match_id": "q_0123456789ab", "candidate_id": "cand-ob1", "outcome": "success"}
+    first = await handle_outcomes(orbital, {**base, "evaluation_id": "e_" + "a" * 64, "spec_digest": served})
+    assert first["status"] == "recorded", first
+    replay = None
+    try:
+        replay = await handle_outcomes(orbital, {**base, "evaluation_id": "e_" + "b" * 64, "spec_digest": served})
+    except EngineError:
+        return  # refused: the replay could not change the evaluation the outcome cites
+    stored = await graph_driver.execute_query(
+        cypher="MATCH (o {outcome_id: 'ob1-outcome'}) RETURN o.evaluation_id AS evaluation_id",
+        parameters={},
+        database=orbital,
+    )
+    raise AssertionError(
+        f"OB1: a keyed replay citing another evaluation was accepted ({replay}); the node still cites "
+        f"{[row['evaluation_id'] for row in stored]}"
+    )
+
+
 # ── SCE-W6 (PR #681): harness surface vs the D-5 effect classes ───────────────────────────────
 #
 # The auditor re-ran the catalog checks independently. All 56 asserted laws match their CEG source
