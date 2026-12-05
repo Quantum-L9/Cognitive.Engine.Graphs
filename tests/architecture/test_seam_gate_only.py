@@ -385,6 +385,9 @@ async def test_health_assess_binds_domain_to_tenant(
 # so every checked-in deployment must list exactly ACTION_HANDLERS minus `enrich`
 # (what `make dev` derives) — in particular the canonical `health-assess` route.
 # Operator approval 2026-10-22 covers these three protected files.
+# GR-1 `subgraph` is registered but not deployed (CTO ruling on #706): it stays out of the checked-in
+# allowlists until its Gate advertisement and deployment exposure are approved; `make dev` still lists it.
+_NOT_DEPLOYED = {"enrich", "subgraph"}
 
 _ALLOWLIST_FILES = ("docker-compose.yml", "docker-compose.prod.yml", ".env.template")
 
@@ -410,7 +413,7 @@ def test_deployment_allowlist_is_action_handlers_minus_enrich(filename: str):
     from engine.handlers import ACTION_HANDLERS
 
     allowed = _allowed_actions_in(filename)
-    expected = set(ACTION_HANDLERS) - {"enrich"}
+    expected = set(ACTION_HANDLERS) - _NOT_DEPLOYED
     assert allowed == expected, (
         f"{filename}: L9_ALLOWED_ACTIONS {sorted(allowed)} != ACTION_HANDLERS minus enrich {sorted(expected)}; "
         "an advertised action missing here is refused by the SDK inbound policy before its handler runs"

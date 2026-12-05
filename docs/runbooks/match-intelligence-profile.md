@@ -48,7 +48,7 @@ Also out of the profile, because it is a separate read action rather than a `mat
 
 | Flag | Default | Needs | Pack declaration it reads |
 |---|---|---|---|
-| `SUBGRAPH_READ_ENABLED` (+ `SUBGRAPH_MAX_HOPS`, `SUBGRAPH_RESULT_CAP`) | `False` | an explicit `subgraph:read` grant outside dev/local/test | `ontology.edges`, `sync.endpoints[].idproperty`, `capabilities` |
+| `SUBGRAPH_READ_ENABLED` (+ `SUBGRAPH_MAX_HOPS`, `SUBGRAPH_RESULT_CAP`) | `False` | an explicit `subgraph:read` grant outside dev/local/test; unreachable through a deployed SDK until `L9_ALLOWED_ACTIONS` and Gate advertisement are approved | `ontology.edges`, `sync.endpoints[].idproperty`, `capabilities` |
 
 Out of the profile: `SYNC_TAXONOMY_MISSING_TARGET_REFUSED_ENABLED` (default `False`). It changes what a sync
 writes: it refuses a batch whose taxonomy target is missing. Turn it on separately, as a write policy,

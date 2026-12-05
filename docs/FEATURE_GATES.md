@@ -246,6 +246,8 @@ a sync `idproperty`), `subject_id`, `edge_types` (1–16 declared ontology edge 
   Order: hop, then label, id and edge type, so equal requests return equal results.
 - Authorization: `subgraph:read`, which never falls into the public-read default that other `*:read`
   capabilities have when a pack declares none (`engine/auth/capabilities.py` `EXPLICIT_GRANT_READS`).
+- Not deployed: `subgraph` is absent from the checked-in `L9_ALLOWED_ACTIONS`, so the deployed SDK inbound
+  policy refuses it until both that allowlist and Gate advertisement are approved (in-process callers only).
 
 **GR-2** (objective-conditioned view) is this action with an Objective subject, for example
 `{subject_label: Objective, subject_id: OBJ-1, edge_types: [ADVANCES], direction: in, max_hops: 1}`.
