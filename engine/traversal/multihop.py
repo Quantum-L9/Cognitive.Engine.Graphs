@@ -434,6 +434,7 @@ class MultiHopTraverser:
             )
             if 0 <= selected_idx < len(edges):
                 return edges[selected_idx]
+        # broad-except retained (#642): pluggable LLM client; logs and falls back to the first edge
         except Exception:
             logger.warning(
                 "LLM edge evaluation failed, falling back to first edge",

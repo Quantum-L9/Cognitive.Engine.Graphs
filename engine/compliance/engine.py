@@ -112,6 +112,7 @@ class ComplianceEngine:
             return await self.flush_audit()
         try:
             return await self.flush_audit()
+        # broad-except retained (#642): soft audit sink; any sink failure is logged, entries stay buffered
         except Exception as exc:
             logger.warning(
                 "Compliance audit flush failed on the request path (%s); %d entries remain buffered, %d dropped so far",

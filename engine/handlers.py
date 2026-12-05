@@ -1553,7 +1553,7 @@ def _dimension_candidate_reads(domain_spec: DomainSpec) -> dict[str, frozenset[s
             continue
         try:
             compiled = assembler._compile_dimension(dimension)
-        except Exception:  # a refused compilation leaves the read set unknown, never empty
+        except ValueError:  # a refused compilation (every compiler refusal is a ValueError) leaves it unknown
             reads[dimension.name] = None
             continue
         if _CANDIDATE_INDIRECT_READ.search(compiled):

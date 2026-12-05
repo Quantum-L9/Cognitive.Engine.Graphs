@@ -4285,3 +4285,38 @@ Witness: `tests/unit/test_served_revision.py`. It covers four cases:
 - on names the contract version in both subactions;
 - a one-byte change moves `sha256` but not `schema_version`;
 - the flag never reaches the match evaluation.
+
+## Broad excepts narrowed at four sites (RATCHET-EXCEPTS, CEG #642, 2026-12-05)
+
+This is a behavior note, not a flag. The nightly central scan flags every `except Exception`, `except BaseException`
+and bare `except` (`L9-PYTHON-BROAD-EXCEPT`). A flag cannot clear it: keeping the old catch-all
+behavior while the flag is off would itself need a broad except in the source. So these four sites now
+catch only the failures their guarded code meets in operation. A programming error (`TypeError`, `KeyError`,
+`RuntimeError`, ...) propagates instead of being swallowed. Operational failures are handled as before.
+
+| Site | Now catches | A programming error now |
+|---|---|---|
+| `engine/handlers.py` `_dimension_candidate_reads` (M2-L5B) | `ValueError`, the only type the scoring compiler raises (pinned by a test that walks its `raise` statements) | propagates from the match |
+| `engine/gds/scheduler.py` `_drop_projection` (M2-L8) | `GraphDriver.query_failures()` | propagates from the GDS job |
+| `engine/feedback/obligation_recovery.py` `run_pass`, per tenant (M2-L7) | `GraphDriver.query_failures()`, `DomainNotFoundError`, `DomainSpecError`, pydantic `ValidationError` | propagates and ends the recovery task |
+| `engine/feedback/obligation_recovery.py` `recovery_loop` (M2-L7) | the same | ends the recovery task |
+
+`GraphDriver.query_failures()` (`engine/graph/driver.py`, beside `_translate_query_failure`) names every
+failure a statement can leave the driver as:
+- the neo4j `Neo4jError` and `DriverError` it passes through;
+- `CircuitOpenError`;
+- `DatabaseNotProvisionedError` and the engine `ExecutionError` it translates to;
+- `TimeoutError` and `OSError`.
+
+A caller's `ValueError` (a missing or malformed database name) is not in that set.
+
+Recovery:
+- One tenant's operational failure still never stops the other tenants' pass.
+- When a programming error ends the recovery task, `recovery_loop` first logs at ERROR, with the exception, the
+  tenant being recovered and the phrase "recovery loop stopped". A cancellation (shutdown) is not
+  logged that way.
+- No health or readiness detail reports whether the recovery task is running. `EngineState` only holds the
+  task so it can be cancelled.
+
+Witness: `tests/unit/test_ratchet_broad_excepts.py`. Each site is tested with an operational failure and with an
+unexpected one. The tests also cover tenant isolation for every operational type and the ERROR log on a stop.

@@ -664,6 +664,7 @@ class PIIHandler:
                         await conn.fetchval(_SET_TENANT_SQL, tenant)
                     deleted = await conn.fetchval(_GDPR_ERASE_SQL, data_subject_id, performed_by, tenant)
                     summary["packets_deleted"] = int(deleted or 0)
+            # broad-except retained (#642): packet-store erasure; logs the failure, then re-raises it unchanged
             except Exception:
                 logger.exception("GDPR erasure packet-store error")
                 raise
@@ -677,6 +678,7 @@ class PIIHandler:
                 )
                 if result:
                     summary["graph_nodes_deleted"] = result[0].get("deleted", 0)
+            # broad-except retained (#642): graph erasure; logs the failure, then re-raises it unchanged
             except Exception:
                 logger.exception("GDPR erasure graph error")
                 raise
