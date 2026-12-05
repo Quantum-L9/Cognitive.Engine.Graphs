@@ -88,6 +88,7 @@ class ConvergenceLoop:
         async def _stage(name: str, run: Callable[[], Awaitable[Any]]) -> Any:
             try:
                 value = await run()
+            # broad-except retained (#642): FEEDBACK-PARTIAL-01; a failed stage is recorded by class, the rest run
             except Exception as exc:
                 stages[name] = f"failed:{type(exc).__name__}"
                 logger.warning(

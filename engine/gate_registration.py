@@ -51,6 +51,7 @@ async def register_node_with_gate() -> None:
                 "node is unroutable until a re-registration succeeds. "
                 "Check GATE_URL, GATE_ADMIN_TOKEN, and engine/spec.yaml."
             )
+    # broad-except retained (#642): documented never-raises lifecycle call; logged, retried by the re-registration loop
     except Exception as exc:
         logger.warning(
             "gate_registration: unexpected error during registration (non-fatal): %s",

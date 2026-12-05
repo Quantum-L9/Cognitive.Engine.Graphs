@@ -1,0 +1,61 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs, contracts]
+tags: [contracts, exceptions, code-scanning, waivers]
+owner: engine-team
+status: active
+/L9_META -->
+
+# Broad-except boundaries retained in CEG
+
+**Audience:** the owner of the central finding-waiver ledger (Core nightly scan,
+rule `L9-PYTHON-BROAD-EXCEPT`). **Tracking issue:** #642.
+
+This file lists every `except Exception` that CEG keeps on purpose. Each one is
+either an isolation boundary around code whose exceptions cannot be enumerated
+(a plug-in, an external client, a registered domain function, a driver), or a
+handler that acts on any failure and then re-raises it unchanged. Narrowing
+either kind changes runtime behaviour: an unlisted exception would skip the log,
+the audit re-buffer or the fallback the handler exists for. Every site carries
+the in-code marker `# broad-except retained (#642): <reason>` on the line above
+the `except`, so a reader of the code and of this table sees the same decision.
+
+Sites narrowed instead (no behaviour change, proven by type) are not listed:
+#722 (tools/, chassis/auth) and #724 (graph_evidence, units, resolver).
+
+**Append-only.** Add rows in a new dated section; never edit or delete a row.
+When a site moves, add a dated row with the new location rather than rewriting
+the old one. Line numbers are at the revision named in each section.
+
+Handler column: **log** = logs and continues with a fallback; **convert** =
+returns a defined fallback value or shape; **reraise** = acts, then re-raises
+the same exception.
+
+## 2026-12-05: EXCEPTS-ENGINE-A slice A (13 sites)
+
+Line numbers are of the `except` line on the branch that adds the markers
+(base `main` `4c3b730`; each marker adds one line above its `except`).
+
+| # | File:line | Function | What the catch isolates | Why the reaching exceptions can't be enumerated | Handler |
+|---|---|---|---|---|---|
+| A1 | `engine/traversal/pseudo_query.py:343` | `PseudoQueryGenerator.generate_batch` | Query generation for one passage, so one bad passage doesn't fail the batch | `generate` calls the injected pseudo-query generator (an LLM-backed plug-in); its exception set is the plug-in's | log, skip that passage |
+| A2 | `engine/traversal/pseudo_query.py:369` | `PseudoQueryGenerator._enrich_question` | The injected keyword extractor | Plug-in supplied at construction; any implementation is accepted | log, continue with no keywords |
+| A3 | `engine/traversal/pseudo_query.py:376` | `PseudoQueryGenerator._enrich_question` | The injected embedding encoder | Plug-in supplied at construction; any implementation is accepted | log, continue with no embedding |
+| A4 | `engine/traversal/multihop.py:438` | `MultiHopTraverser._select_by_llm` | The injected LLM client's edge evaluation | External client behind a protocol; network, provider and parsing errors are its own | log, fall back to the first edge |
+| A5 | `engine/compliance/pii.py:668` | `PIIHandler.erase_subject` | GDPR erasure in the packet store (pool acquire, RLS session, erase SQL) | Pool, driver and server errors from the injected `db_pool`; the handler must log every failure of an erasure | log, reraise |
+| A6 | `engine/compliance/pii.py:682` | `PIIHandler.erase_subject` | GDPR erasure in the graph (`DETACH DELETE`) | Errors from the injected graph driver; every erasure failure must be logged | log, reraise |
+| A7 | `engine/compliance/engine.py:116` | `ComplianceEngine.flush_audit_for_request` | The audit sink on the request path (RU-065, `compliance_audit_soft_sink`) | Any failure of the soft-dependency pool or its store; the request must not fail on the sink | log, return 0 (entries stay buffered) |
+| A8 | `engine/compliance/audit.py:413` | `AuditLogger.flush_to_store` | Persisting a batch of append-only audit entries | Pool and driver errors from the injected `db_pool`. **Append-only law:** every failure must re-buffer the batch before propagating, or entries are lost | re-buffer, reraise |
+| A9 | `engine/feedback/convergence.py:92` | `ConvergenceLoop._stage` | One feedback stage (FEEDBACK-PARTIAL-01) | Each stage runs driver writes and computations that vary by stage; a failure is recorded by class and the other stages still run | log, record `failed:<class>`, continue |
+| A10 | `engine/feedback/graph_inference_trigger.py:1161` | `deliver` | Recording the disposition of a delivery that has already left CEG | Ordered record, record and scheduling statements against the driver; the packet is sent, so the record must not fail the caller | log, leave pending (a same-key retry is deduped) |
+| A11 | `engine/causal/serializer.py:128` | `CausalSubgraphSerializer.serialize_neighborhood` | The neighbourhood query (C09) | Errors from the injected graph driver; the caller needs the locked response shape either way | log with error class, convert to the empty shape |
+| A12 | `engine/inference_rule_registry.py:127` | `execute_rule` | A registered inference rule function | Rules are registered by domain code; their exception set is open | log, return no inference |
+| A13 | `engine/gate_registration.py:55` | `register_node_with_gate` | Gate registration during lifecycle startup | The SDK's `constellation_node_sdk.register_from_env` (environment parsing and the registration call to Gate), whose exceptions are the SDK's; documented to never raise so startup proceeds | log, retried by `reregister_with_gate_forever` |
+
+## Pending
+
+| # | Scope | Status |
+|---|---|---|
+| B | GAP-4 slice B (`engine/graph/`, `state.py`, `loader.py`, `packet_store.py` and the rest of slice B) | slice B: pending. Rows are appended when that slice decides which sites it retains |
