@@ -146,6 +146,7 @@ Under the strict reading, arm iii is about equal to arms i and ii on correctness
 
 | Deviation | Decision |
 |---|---|
+| Seal committed as a digest, not the map | S4R-PREREG §3 says the seed "is committed with the sealed map before any scoring, as in S4". S4 committed the map itself, inside `S4/blind.jsonl`, so its scorer could read arm identity (audit B1 on #689). On the CTO answer on #689, S4-R committed the seed and the map's sha256 (`e2ed05b6…0a66`) in `blind.jsonl` at `10ce9dc7` before any score, and kept `sealed_map.jsonl` uncommitted. It revealed the map only after the score commit (#701, `921f9ed9`); the revealed map's sha256 equals the committed digest. The map was fixed before scoring, as the pre-registration requires, but it was committed as a digest. |
 | Tenant `l9-org-r` instead of the prompts' "(tenant l9-org)" | `engine/config/loader.py:289` binds a tenant to `spec.domain.id`. Prompt bytes unchanged. CTO decision (a′). |
 | #684 contamination | One 6-word overlap with key Q5(d). CTO ruled it clean on evidence. |
 | Mask extended during the runs (B3, B4, CTO mask rule, verifier sweep) | Applied to every arm alike before relabel. `blind.jsonl` was committed once, at `10ce9dc7`. The rule-derived re-relabel was byte-identical to it. |
