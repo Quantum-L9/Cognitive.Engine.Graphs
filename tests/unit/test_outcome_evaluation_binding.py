@@ -64,7 +64,7 @@ OUTCOME = {
 GOLDEN_MATCH_OFF = "86ce309f6b6e82486c59e25d007f1e057ff6f17469e2743e162defc304f05f1d"
 GOLDEN_OUTCOME_OFF = {
     "plain": "e230031dcd8058f9c15346b6b763dab382f1efafe706bcda2375cc62c475fe7c",
-    "keyed": "4109a1ecdee469d31cd0d7fa313c49f8829c9673e0633e9edc679c45ee904c7a",
+    "idempotent": "4109a1ecdee469d31cd0d7fa313c49f8829c9673e0633e9edc679c45ee904c7a",
 }
 
 
@@ -169,10 +169,10 @@ def _transcript(response: dict[str, Any], driver: _Recorder) -> str:
     return _sha({"calls": _scrub(driver.calls), "response": scrubbed})
 
 
-@pytest.mark.parametrize("mode", ["plain", "keyed"])
+@pytest.mark.parametrize("mode", ["plain", "idempotent"])
 async def test_outcomes_flag_off_is_byte_identical(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     monkeypatch.setattr(settings, FLAG, False)
-    keyed = mode == "keyed"
+    keyed = mode == "idempotent"
     response, driver = await _record(monkeypatch, keyed=keyed)
     assert _transcript(response, driver) == GOLDEN_OUTCOME_OFF[mode]
     # Off, a supplied binding is ignored: nothing is stored or checked.
@@ -182,12 +182,12 @@ async def test_outcomes_flag_off_is_byte_identical(monkeypatch: pytest.MonkeyPat
     assert _transcript(ignored, ignored_driver) == GOLDEN_OUTCOME_OFF[mode]
 
 
-@pytest.mark.parametrize("mode", ["plain", "keyed"])
+@pytest.mark.parametrize("mode", ["plain", "idempotent"])
 async def test_outcomes_flag_on_stores_the_binding(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     monkeypatch.setattr(settings, FLAG, True)
     digest = _served_digest()
     response, driver = await _record(
-        monkeypatch, keyed=mode == "keyed", evaluation_id=EVALUATION_ID, spec_digest=digest
+        monkeypatch, keyed=mode == "idempotent", evaluation_id=EVALUATION_ID, spec_digest=digest
     )
     assert response["status"] == "recorded"
     (write,) = [c for c in driver.calls if "outcome_id" in dict(c["parameters"]) and "evaluation_id" in c["cypher"]]
@@ -199,10 +199,10 @@ async def test_outcomes_flag_on_stores_the_binding(monkeypatch: pytest.MonkeyPat
     assert EVALUATION_ID not in write["cypher"]  # bound, never interpolated
 
 
-@pytest.mark.parametrize("mode", ["plain", "keyed"])
+@pytest.mark.parametrize("mode", ["plain", "idempotent"])
 async def test_outcomes_flag_on_without_a_binding_invents_none(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     monkeypatch.setattr(settings, FLAG, True)
-    response, driver = await _record(monkeypatch, keyed=mode == "keyed")
+    response, driver = await _record(monkeypatch, keyed=mode == "idempotent")
     assert _transcript(response, driver) == GOLDEN_OUTCOME_OFF[mode]
 
 
