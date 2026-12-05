@@ -69,3 +69,31 @@ async def test_bound_outcome_stores_its_evaluation_and_a_stale_one_writes_nothin
     # No pair, no binding: nothing is invented on an outcome recorded without one.
     assert rows[unbound["outcome_id"]]["evaluation_id"] is None
     assert rows[unbound["outcome_id"]]["spec_digest"] is None
+
+
+@pytest.mark.asyncio
+async def test_keyed_replay_cannot_change_or_add_a_binding(
+    engine_deps: Any, graph_driver: Any, clean_db: Any, domain_loader: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.config.settings import settings
+    from engine.handlers import ValidationError, handle_outcomes
+
+    monkeypatch.setattr(settings, "outcome_evaluation_binding_enabled", True)
+    monkeypatch.setattr(settings, "outcome_idempotency_enabled", True)
+    _spec, revision = domain_loader.load_domain_revision(ORBITAL)
+    served = f"sha256:{revision['sha256']}"
+    base = {"match_id": "q_0123456789ab", "candidate_id": "cand-replay", "outcome": "success"}
+    bound = {**base, "outcome_id": "outcome-bound", "evaluation_id": EVALUATION_ID, "spec_digest": served}
+
+    assert (await handle_outcomes(ORBITAL, bound)).get("replayed") is None
+    assert (await handle_outcomes(ORBITAL, bound))["replayed"] is True
+    with pytest.raises(ValidationError, match="different evaluation binding"):
+        await handle_outcomes(ORBITAL, {**bound, "evaluation_id": "e_" + "c" * 64})
+
+    unbound = {**base, "outcome_id": "outcome-unbound"}
+    await handle_outcomes(ORBITAL, unbound)
+    with pytest.raises(ValidationError, match="different evaluation binding"):
+        await handle_outcomes(ORBITAL, {**unbound, "evaluation_id": EVALUATION_ID, "spec_digest": served})
+    rows = {row["outcome_id"]: row for row in await _outcomes(graph_driver)}
+    assert rows["outcome-bound"]["evaluation_id"] == EVALUATION_ID
+    assert rows["outcome-unbound"]["evaluation_id"] is None

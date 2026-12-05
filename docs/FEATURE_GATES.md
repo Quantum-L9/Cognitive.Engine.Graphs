@@ -388,6 +388,9 @@ With the flag on:
   write as the outcome, in both the new and the keyed (`outcome_id`) form, through `$`
   parameters. Both names are reserved outcome properties, so no preference-history write can
   set them.
+- A keyed replay that supplies a pair must name the pair stored with the outcome. A different
+  pair, or a pair for an outcome first recorded without one, raises `ValidationError`: a
+  replay writes nothing, so it could never persist the new pair.
 - No pair supplied: nothing is stored and nothing is checked. A binding is never invented.
 - The sync `outcome` path does not take a binding.
 
