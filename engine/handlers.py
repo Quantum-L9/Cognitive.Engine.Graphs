@@ -1946,6 +1946,8 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                     dimension_scores=_pareto_dims(r),
                 )
                 for i, r in enumerate(results)
+                # GR-KNOWN: an abstained row's utility is unknown, so it is never on the front.
+                if not (isinstance(r, dict) and r.get("knownness_abstained"))
             ]
             # Re-run assembler with Pareto candidates to get front metadata
             _, pareto_metadata = scoring_assembler.assemble_scoring_clause(
