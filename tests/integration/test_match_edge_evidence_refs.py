@@ -134,10 +134,9 @@ async def test_rows_carry_the_refs_of_the_edges_that_admitted_them(
     assert rows["C1"]["evidence_refs_dropped"] == 1
     # Deduplicated and ordered.
     assert rows["C2"]["evidence_refs"] == ["controlled:advances:C2-a", "controlled:advances:C2-b"]
-    # Every gate-admitted traversal row of the candidate counts: C3's step to OBJ-2 passes the
-    # same gates (the objective is bound by the traversal gate and the property gate, not by the
-    # step), so its edge admitted C3 too. The traversal gate alone names only the OBJ-1 edge.
-    assert rows["C3"]["evidence_refs"] == ["controlled:advances:C3", "controlled:advances:C3-other"]
+    # E2 (audit on #690): only edges bound to the request count. C3's step to OBJ-2 passes the
+    # match's gates, but the traversal gate binds ADVANCES to OBJ-1, so that edge is not cited.
+    assert rows["C3"]["evidence_refs"] == ["controlled:advances:C3"]
 
 
 async def test_refs_are_capped_per_row(l9_org: Any, monkeypatch: pytest.MonkeyPatch) -> None:

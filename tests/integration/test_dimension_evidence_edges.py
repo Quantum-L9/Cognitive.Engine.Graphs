@@ -11,8 +11,8 @@ status: active
 
 GR-EVREF option B (F-S4-5, S4-R R3) on real Neo4j: with ``match_dimension_evidence_edges_enabled``
 a feature contribution carries the ``evidence_ref`` of the edges its dimension declares in
-``evidence_edges``, walked from the candidate within ``max_hops``, each hop of a declared type in
-its declared direction.
+``evidence_edges``: the edges on a declared path from the candidate, its steps in order, each a
+declared type in its declared direction, ending on its declared label and filter.
 
 Synthetic fixture: the l9-org pack shape with ``evidence_edges`` declared on ``downstream_reach``
 in a temporary copy (the frozen ``l9-org`` pack is not edited; ``l9-org-r`` is not on main yet),
@@ -39,13 +39,19 @@ __all__ = ["engine"]  # the S3 fixture, imported for use here
 
 TENANT = "l9-org"
 REACH_EDGES = {
-    "edges": [
-        {"type": "RESOLVES", "direction": "out"},
-        {"type": "BLOCKS", "direction": "out"},
-        {"type": "DEPENDS_ON", "direction": "in"},
-        {"type": "DELIVERS", "direction": "out"},
-    ],
-    "max_hops": 5,
+    # Mirrors downstream_reach: an open finding the candidate resolves, the capability it blocks and
+    # its dependents within three hops; or a capability it delivers and its dependents.
+    "paths": [
+        [
+            {"type": "RESOLVES", "direction": "out", "to_label": "Finding", "where": {"finding_state": "open"}},
+            {"type": "BLOCKS", "direction": "out", "to_label": "Capability"},
+            {"type": "DEPENDS_ON", "direction": "in", "to_label": "Capability", "min_hops": 0, "max_hops": 3},
+        ],
+        [
+            {"type": "DELIVERS", "direction": "out", "to_label": "Capability"},
+            {"type": "DEPENDS_ON", "direction": "in", "to_label": "Capability", "min_hops": 0, "max_hops": 3},
+        ],
+    ]
 }
 
 
@@ -121,7 +127,7 @@ async def test_a_contribution_carries_the_refs_of_its_declared_edges(
     await _graph()
     reach = await _reach("C1")
     # C1 -RESOLVES-> F-1 -BLOCKS-> CAP-A <-DEPENDS_ON- CAP-B, and C1 -DELIVERS-> CAP-C.
-    # Not C2's RESOLVES (reached against its direction) and not CAP-A -DEPENDS_ON-> CAP-D.
+    # Not C2's RESOLVES and not CAP-A -DEPENDS_ON-> CAP-D: neither lies on a declared path.
     assert reach["evidence_refs"] == [
         "controlled:blocks:F-1",
         "controlled:delivers:C1",

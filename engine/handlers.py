@@ -882,40 +882,52 @@ def _dimension_evidence_query(
     """GR-EVREF B: one Cypher reading, per returned candidate, each declaring dimension's edge evidence.
 
     For every active dimension that declares ``evidence_edges``, the ``evidence_ref`` of each edge on
-    a walk from the candidate of at most ``max_hops`` hops whose every hop is a declared edge type in
-    its declared direction (``out`` leaves the node reached so far, ``in`` arrives at it). The refs
+    a declared path: one ``MATCH`` per path from the candidate, its steps in order, each step a
+    declared edge type in its declared direction (``out`` leaves the node reached so far, ``in``
+    arrives at it), repeated ``min_hops..max_hops`` times, ending on ``to_label`` with the step's
+    ``where`` equalities, so a declaration mirrors the dimension's own paths and filters. The refs
     are deduplicated, ordered, kept only when they match ``$ev_pattern`` (bound by the caller to
     ``ENTITY_REF_PATTERN``), never rewritten, and capped at ``$ev_cap``; ``dropped`` counts the
-    values that do not match. Edge types, the label and the id property pass ``sanitize_label``;
-    the hop bound is a validated integer; every value is a parameter. None when no active dimension
+    values that do not match. Edge types, labels and properties pass ``sanitize_label``; hop
+    bounds are validated integers; every value is a parameter. None when no active dimension
     declares evidence edges. The caller binds ``$ev_ids``, ``$ev_pattern`` and ``$ev_cap``.
     """
     dims = {d.name: d for d in domain_spec.scoring.dimensions}
     entries: list[str] = []
-    params: dict[str, Any] = {"ev_out": "out"}
+    params: dict[str, Any] = {}
+    valid = "coalesce(ref =~ $ev_pattern, false)"
     for name in dimension_names:
         dim = dims.get(name)
         declared = getattr(dim, "evidence_edges", None)
         if declared is None:
             continue
         index = len(entries)
-        edge_types = list(dict.fromkeys(edge.type for edge in declared.edges))
-        params[f"ev_pairs_{index}"] = [[edge.type, edge.direction] for edge in declared.edges]
-        hop = "relationships(p)[i]"
-        directed = (
-            f"any(pair IN $ev_pairs_{index} WHERE type({hop}) = pair[0] AND "
-            f"((pair[1] = $ev_out AND startNode({hop}) = nodes(p)[i]) "
-            f"OR (pair[1] <> $ev_out AND endNode({hop}) = nodes(p)[i])))"
-        )
-        valid = "coalesce(ref =~ $ev_pattern, false)"
+        branches: list[str] = []
+        for path_index, path in enumerate(declared.paths):
+            pattern = "(candidate)"
+            conditions: list[str] = []
+            for step_index, step in enumerate(path):
+                hops = (
+                    "" if (step.min_hops, step.max_hops) == (1, 1) else f"*{int(step.min_hops)}..{int(step.max_hops)}"
+                )
+                target = f"(n{step_index}:{sanitize_label(step.to_label)})" if step.to_label else f"(n{step_index})"
+                if step.direction == "out":
+                    pattern += f"-[:{sanitize_label(step.type)}{hops}]->{target}"
+                else:
+                    pattern += f"<-[:{sanitize_label(step.type)}{hops}]-{target}"
+                for key_index, (prop, value) in enumerate(sorted((step.where or {}).items())):
+                    param = f"ev_d{index}_p{path_index}_s{step_index}_{key_index}"
+                    params[param] = value
+                    conditions.append(f"n{step_index}.{sanitize_label(prop)} = ${sanitize_label(param)}")
+            where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+            branches.append(
+                f"WITH candidate MATCH p = {pattern}{where} UNWIND relationships(p) AS rel RETURN rel.evidence_ref AS ref"
+            )
         entries.append(
-            f"{sanitize_label(name)}: head([raw IN [COLLECT {{ "
-            f"MATCH p = (candidate)-[:{'|'.join(sanitize_label(edge_type) for edge_type in edge_types)}"
-            f"*1..{int(declared.max_hops)}]-() "
-            f"WHERE all(i IN range(0, size(relationships(p)) - 1) WHERE {directed}) "
-            "UNWIND relationships(p) AS rel WITH DISTINCT rel.evidence_ref AS ref "
-            "WHERE ref IS NOT NULL RETURN ref ORDER BY ref }] | "
-            f"{{refs: [ref IN raw WHERE {valid}][..$ev_cap], dropped: size([ref IN raw WHERE NOT {valid}])}}])"
+            f"{sanitize_label(name)}: head([raw IN [COLLECT {{ CALL {{ "
+            + " UNION ".join(branches)
+            + " } WITH DISTINCT ref WHERE ref IS NOT NULL RETURN ref ORDER BY ref }] | "
+            + f"{{refs: [ref IN raw WHERE {valid}][..$ev_cap], dropped: size([ref IN raw WHERE NOT {valid}])}}])"
         )
     if not entries:
         return None
@@ -1085,6 +1097,35 @@ def _edge_evidence_summary_expression(
     from engine.config.settings import settings as _ev_settings
 
     branches: list[str] = []
+    step_filters: list[str] = []
+    gate_edges: list[tuple[str, str, str]] = []  # (edge type, target label clause, target filter)
+    if _ev_settings.traversal_gate_exists_subquery:
+        for gate in _excluded_gate_list(domain_spec, match_direction):
+            if gate.type != GateType.TRAVERSAL:
+                continue
+            edge_type = sanitize_label(gate.edgetype) if gate.edgetype else "RELATES_TO"
+            label_clause = f":{sanitize_label(gate.tonode)}" if gate.tonode else ""
+            target_filter = ""
+            if gate.candidateprop and gate.queryparam is not None:
+                target_filter = f"t.{sanitize_label(gate.candidateprop)} = {compiler._operand(gate)}"
+            edgepredicates = getattr(gate, "edgepredicates", None)
+            if _ev_settings.buyer_line_identity_enabled and isinstance(edgepredicates, list) and edgepredicates:
+                edge_filter = compiler._edge_predicate_filter(gate)
+                target_filter = f"{target_filter} AND {edge_filter}" if target_filter else edge_filter
+            gate_edges.append((edge_type, label_clause, target_filter))
+            if target_filter:
+                # E2 (audit on #690): a step edge this gate constrains -- its type, leaving the
+                # candidate -- counts only when it satisfies the gate's own target predicate, so a
+                # row cites only the edges bound to the request (e.g. not an edge to another objective).
+                type_param = compiler._bind(gate, "evref_type", edge_type)
+                labels_param = compiler._bind(
+                    gate, "evref_labels", [sanitize_label(gate.tonode)] if gate.tonode else []
+                )
+                step_filters.append(
+                    f"(type(rel) <> {type_param} OR startNode(rel) <> candidate OR "
+                    f"(all(label IN {labels_param} WHERE label IN labels(endNode(rel))) AND "
+                    f"{re.sub(r'\bt\.', 'endNode(rel).', target_filter)}))"
+                )
     if traversal_clauses:
         matches: list[str] = []
         relationships: list[str] = []
@@ -1096,29 +1137,25 @@ def _edge_evidence_summary_expression(
             )
             matches.append(f"{keyword} ev_p{index} = {pattern}")
             relationships.append(f"coalesce(relationships(ev_p{index}), [])")
+        bound = (
+            "".join(
+                f" AND all(rel IN {rels} WHERE {condition})" for rels in relationships for condition in step_filters
+            )
+            if step_filters
+            else ""
+        )
         branches.append(
             "WITH candidate "
             + " ".join(matches)
-            + f" WITH * WHERE {where_clause}"
+            + f" WITH * WHERE {where_clause}{bound}"
             + f" UNWIND {' + '.join(relationships)} AS rel RETURN rel.evidence_ref AS ref"
         )
-    if _ev_settings.traversal_gate_exists_subquery:
-        for gate in _excluded_gate_list(domain_spec, match_direction):
-            if gate.type != GateType.TRAVERSAL:
-                continue
-            edge_type = sanitize_label(gate.edgetype) if gate.edgetype else "RELATES_TO"
-            label_clause = f":{sanitize_label(gate.tonode)}" if gate.tonode else ""
-            target_filter = ""
-            if gate.candidateprop and gate.queryparam is not None:
-                target_filter = f" WHERE t.{sanitize_label(gate.candidateprop)} = {compiler._operand(gate)}"
-            edgepredicates = getattr(gate, "edgepredicates", None)
-            if _ev_settings.buyer_line_identity_enabled and isinstance(edgepredicates, list) and edgepredicates:
-                edge_filter = compiler._edge_predicate_filter(gate)
-                target_filter = f"{target_filter} AND {edge_filter}" if target_filter else f" WHERE {edge_filter}"
-            branches.append(
-                f"WITH candidate MATCH (candidate)-[rel:{edge_type}]->(t{label_clause}){target_filter} "
-                "RETURN rel.evidence_ref AS ref"
-            )
+    for edge_type, label_clause, target_filter in gate_edges:
+        where = f" WHERE {target_filter}" if target_filter else ""
+        branches.append(
+            f"WITH candidate MATCH (candidate)-[rel:{sanitize_label(edge_type)}]->(t{label_clause}){where} "
+            "RETURN rel.evidence_ref AS ref"
+        )
     if not branches:
         return None
     valid = "coalesce(ref =~ ${ev_pattern}, false)"

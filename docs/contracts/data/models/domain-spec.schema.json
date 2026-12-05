@@ -618,24 +618,21 @@
     },
     "DimensionEvidenceEdgesSpec": {
       "additionalProperties": false,
-      "description": "GR-EVREF B: the edges whose ``evidence_ref`` a scoring dimension cites as its evidence.\n\nRead only when ``match_dimension_evidence_edges_enabled`` is on. A walk starts at the\ncandidate, takes at most ``max_hops`` hops, and every hop is one of ``edges`` in its declared\ndirection. It names the edges the dimension may rest on; it does not restate the dimension's\nexpression (filters such as a node state are not re-applied).",
+      "description": "GR-EVREF B: the paths whose edges' ``evidence_ref`` a scoring dimension cites as its evidence.\n\nRead only when ``match_dimension_evidence_edges_enabled`` is on. Each path starts at the\ncandidate and takes its steps in order, so a declaration can mirror the dimension's own\nexpression (the same edges, directions, targets and filters); an edge is cited exactly when it\nlies on a declared path.",
       "properties": {
-        "edges": {
+        "paths": {
           "items": {
-            "$ref": "#/$defs/EvidenceEdgeSpec"
+            "items": {
+              "$ref": "#/$defs/EvidenceStepSpec"
+            },
+            "type": "array"
           },
           "minItems": 1,
-          "title": "Edges",
+          "title": "Paths",
           "type": "array"
-        },
-        "max_hops": {
-          "maximum": 10,
-          "minimum": 1,
-          "title": "Max Hops",
-          "type": "integer"
         }
       },
-      "required": ["edges", "max_hops"],
+      "required": ["paths"],
       "title": "DimensionEvidenceEdgesSpec",
       "type": "object"
     },
@@ -810,23 +807,78 @@
       "title": "EdgeSpec",
       "type": "object"
     },
-    "EvidenceEdgeSpec": {
+    "EvidenceStepSpec": {
       "additionalProperties": false,
-      "description": "GR-EVREF B: one edge type a dimension's evidence walk may take, in one direction.",
+      "description": "GR-EVREF B: one step of a declared evidence path: an edge type, its direction, its target.\n\n``direction`` is relative to the walk (``out`` leaves the node reached so far, ``in`` arrives\nat it). ``min_hops``/``max_hops`` repeat the step (``0..3`` mirrors ``*0..3``). ``to_label`` and\n``where`` (property -> required value, equality only) constrain the node the step ends on, so a\npath can re-state a dimension's own filter (e.g. only an open finding).",
       "properties": {
         "direction": {
           "enum": ["out", "in"],
           "title": "Direction",
           "type": "string"
         },
+        "max_hops": {
+          "default": 1,
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Max Hops",
+          "type": "integer"
+        },
+        "min_hops": {
+          "default": 1,
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Min Hops",
+          "type": "integer"
+        },
+        "to_label": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "To Label"
+        },
         "type": {
           "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
           "title": "Type",
           "type": "string"
+        },
+        "where": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Where"
         }
       },
       "required": ["type", "direction"],
-      "title": "EvidenceEdgeSpec",
+      "title": "EvidenceStepSpec",
       "type": "object"
     },
     "ExplanationCatalogSpec": {

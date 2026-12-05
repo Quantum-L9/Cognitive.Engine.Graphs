@@ -37,13 +37,19 @@ REPO = Path(__file__).resolve().parents[2]
 FEATURE_GATES = REPO / "docs" / "FEATURE_GATES.md"
 SCHEMA = REPO / "contracts" / "payloads" / "match-response.schema.yaml"
 REACH_EDGES = {
-    "edges": [
-        {"type": "RESOLVES", "direction": "out"},
-        {"type": "BLOCKS", "direction": "out"},
-        {"type": "DEPENDS_ON", "direction": "in"},
-        {"type": "DELIVERS", "direction": "out"},
-    ],
-    "max_hops": 5,
+    # Mirrors downstream_reach: an open finding the candidate resolves, the capability it blocks and
+    # its dependents within three hops; or a capability it delivers and its dependents.
+    "paths": [
+        [
+            {"type": "RESOLVES", "direction": "out", "to_label": "Finding", "where": {"finding_state": "open"}},
+            {"type": "BLOCKS", "direction": "out", "to_label": "Capability"},
+            {"type": "DEPENDS_ON", "direction": "in", "to_label": "Capability", "min_hops": 0, "max_hops": 3},
+        ],
+        [
+            {"type": "DELIVERS", "direction": "out", "to_label": "Capability"},
+            {"type": "DEPENDS_ON", "direction": "in", "to_label": "Capability", "min_hops": 0, "max_hops": 3},
+        ],
+    ]
 }
 
 
@@ -86,25 +92,35 @@ def test_evidence_edges_is_optional_and_admitted_on_a_dimension() -> None:
     spec = _with_reach_edges(REACH_EDGES)
     (reach,) = [d for d in spec.scoring.dimensions if d.name == "downstream_reach"]
     assert reach.evidence_edges is not None
-    assert [(e.type, e.direction) for e in reach.evidence_edges.edges] == [
-        ("RESOLVES", "out"),
-        ("BLOCKS", "out"),
-        ("DEPENDS_ON", "in"),
-        ("DELIVERS", "out"),
+    first, second = reach.evidence_edges.paths
+    assert [(step.type, step.direction, step.to_label) for step in first] == [
+        ("RESOLVES", "out", "Finding"),
+        ("BLOCKS", "out", "Capability"),
+        ("DEPENDS_ON", "in", "Capability"),
     ]
-    assert reach.evidence_edges.max_hops == 5
+    assert first[0].where == {"finding_state": "open"}
+    assert (first[2].min_hops, first[2].max_hops) == (0, 3)
+    assert [step.type for step in second] == ["DELIVERS", "DEPENDS_ON"]
 
 
 @pytest.mark.parametrize(
     ("change", "match"),
     [
-        ({"edges": [{"type": "NOT_DECLARED", "direction": "out"}], "max_hops": 1}, "NOT_DECLARED"),
-        ({"edges": [{"type": "RESOLVES", "direction": "sideways"}], "max_hops": 1}, "direction"),
-        ({"edges": [{"type": "RESOLVES", "direction": "out"}], "max_hops": 0}, "max_hops"),
-        ({"edges": [{"type": "RESOLVES", "direction": "out"}], "max_hops": 11}, "max_hops"),
-        ({"edges": [], "max_hops": 1}, "edges"),
-        ({"edges": [{"type": "RESOLVES", "direction": "out", "x": 1}], "max_hops": 1}, "x"),
-        ({"edges": [{"type": "A-B", "direction": "out"}], "max_hops": 1}, "type"),
+        ({"paths": [[{"type": "NOT_DECLARED", "direction": "out"}]]}, "NOT_DECLARED"),
+        ({"paths": [[{"type": "RESOLVES", "direction": "sideways"}]]}, "direction"),
+        ({"paths": [[{"type": "RESOLVES", "direction": "out", "max_hops": 0}]]}, "max_hops"),
+        ({"paths": [[{"type": "RESOLVES", "direction": "out", "min_hops": 2, "max_hops": 1}]]}, "min_hops"),
+        ({"paths": [[{"type": "DEPENDS_ON", "direction": "in", "max_hops": 6}] * 2]}, "max_hop_hard_cap"),
+        ({"paths": []}, "paths"),
+        ({"paths": [[]]}, "at least one step"),
+        ({"paths": [[{"type": "RESOLVES", "direction": "out", "x": 1}]]}, "x"),
+        ({"paths": [[{"type": "A-B", "direction": "out"}]]}, "type"),
+        ({"paths": [[{"type": "RESOLVES", "direction": "out", "where": {"finding_state": "open"}}]]}, "to_label"),
+        ({"paths": [[{"type": "RESOLVES", "direction": "out", "to_label": "Nope"}]]}, "Nope"),
+        (
+            {"paths": [[{"type": "RESOLVES", "direction": "out", "to_label": "Finding", "where": {"nope": 1}}]]},
+            "nope",
+        ),
     ],
 )
 def test_invalid_declarations_are_refused(change: dict, match: str) -> None:
@@ -127,20 +143,23 @@ def test_feature_contribution_dropped_count_is_optional_in_model_and_contract() 
         jsonschema.validate({**entry, "evidence_refs_dropped": -1}, {**item, "properties": props})
 
 
-def test_the_query_walks_only_the_declared_typed_directed_edges() -> None:
+def test_the_query_matches_each_declared_path_in_order() -> None:
     spec = _with_reach_edges(REACH_EDGES)
     built = _dimension_evidence_query(spec, "Intervention", "intervention_id", ["downstream_reach", "readiness"])
     assert built is not None
     cypher, params = built
     assert "UNWIND $ev_ids AS cid" in cypher
     assert "MATCH (candidate:Intervention {intervention_id: cid})" in cypher
-    # One bounded walk over the declared types, every hop checked against a bound (type, direction).
-    assert "[:RESOLVES|BLOCKS|DEPENDS_ON|DELIVERS*1..5]" in cypher
-    assert "startNode(relationships(p)[i]) = nodes(p)[i]" in cypher
-    assert "$ev_pairs_0" in cypher
-    assert params["ev_pairs_0"] == [["RESOLVES", "out"], ["BLOCKS", "out"], ["DEPENDS_ON", "in"], ["DELIVERS", "out"]]
+    # Each declared path is one pattern, steps in order, with the dimension's own filter bound.
+    assert (
+        "MATCH p = (candidate)-[:RESOLVES]->(n0:Finding)-[:BLOCKS]->(n1:Capability)"
+        "<-[:DEPENDS_ON*0..3]-(n2:Capability) WHERE n0.finding_state = $ev_d0_p0_s0_0"
+    ) in cypher
+    assert "MATCH p = (candidate)-[:DELIVERS]->(n0:Capability)<-[:DEPENDS_ON*0..3]-(n1:Capability)" in cypher
+    assert params == {"ev_d0_p0_s0_0": "open"}
+    assert " UNION " in cypher
     # Deduplicated, ordered, validated against a bound pattern, capped by a bound limit.
-    assert "WITH DISTINCT rel.evidence_ref AS ref" in cypher
+    assert "WITH DISTINCT ref WHERE ref IS NOT NULL" in cypher
     assert "ORDER BY ref" in cypher
     assert "=~ $ev_pattern" in cypher
     assert "[..$ev_cap]" in cypher
