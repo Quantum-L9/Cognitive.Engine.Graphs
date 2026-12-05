@@ -23,6 +23,9 @@ workflow:
   version: 1
   status: candidate
   semantic_owner: ceg  # engine/spec.yaml node.owner
+  # Required by l9.schema/workflow-spec@1; resolves to SCE authority/admitted/semantic-compiler-
+  # foundation/semantics/workflow_calculus.yaml (artifact_id l9.workflow-calculus/global@1).
+  calculus_ref: l9.workflow-calculus/global@1
   # D-1 is operator-pending: the canonical product id is not chosen here.
   product_ref: {status: Unknown, decision: SCE-W1 D-1, reason: "canonical product id is operator-pending"}
   repository_ref: Quantum-L9/Cognitive.Engine.Graphs
