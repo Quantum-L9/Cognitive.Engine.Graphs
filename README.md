@@ -51,9 +51,10 @@ git clone <repo-url> && cd l9-engine
 # 3. Seed sample data
 ./scripts/seed.sh plasticos
 
-# 4. Match!
+# 4. Match! (the domain key selects the tenant; plasticos is the sample pack)
+DOMAIN_KEY="${DOMAIN_KEY:-plasticos}"
 curl -X POST http://localhost:8000/v1/match \
-  -H "X-Domain-Key: plasticos" \
+  -H "X-Domain-Key: ${DOMAIN_KEY}" \
   -H "Content-Type: application/json" \
   -d '{"query": {"polymertype": "HDPE", "quantitylbs": 5000, "lat": 33.45, "lon": -84.39}, "top_n": 5}'
 ```

@@ -112,7 +112,9 @@ def write_text_no_follow(directory: Path, child: str, text: str) -> None:
             file_fd = os.open(
                 child,
                 os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
-                0o666,
+                # #642: owner read/write only. Its readers (the CI step and the developer who
+                # ran the tool) are the same user, so no group or world bit is needed.
+                0o600,
                 dir_fd=owned_fds[-1],
             )
         except OSError as exc:
