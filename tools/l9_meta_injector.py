@@ -1040,6 +1040,20 @@ FILE_REGISTRY: list[FileMeta] = [
     FileMeta("chassis/node_app.py", "chassis", ["api"], ["platform", "chassis"], "platform-team"),
     FileMeta("contracts/contract_18.yaml", "l9-template", ["contracts"], ["governance", "compliance"], "platform"),
     FileMeta(
+        "contracts/payloads/subgraph-request.schema.yaml",
+        "engine-specific",
+        ["contracts"],
+        ["subgraph", "gr-1"],
+        "engine-team",
+    ),
+    FileMeta(
+        "contracts/payloads/subgraph-response.schema.yaml",
+        "engine-specific",
+        ["contracts"],
+        ["subgraph", "gr-1"],
+        "engine-team",
+    ),
+    FileMeta(
         "docs/FEATURE_GATES.md", "engine-specific", ["docs"], ["feature-gates", "activation", "runbook"], "engine-team"
     ),
     FileMeta(

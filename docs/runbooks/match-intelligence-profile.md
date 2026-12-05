@@ -46,6 +46,12 @@ upper case. The process builds its settings from the environment at start-up, so
 | 10 | `OUTCOME_EVALUATION_BINDING_ENABLED` | `False` | **#1** for the `evaluation_id` / `spec_digest` a caller passes to `outcomes` (`match_id` alone needs nothing) | `feedbackloop.outcome_node_label`, for `outcomes` to write at all |
 | 11 | `OUTCOME_UNATTACHED_SIGNAL_ENABLED` | `False` | none | `feedbackloop.outcome_node_label`, and the candidate's declared id (`sync.endpoints[].idproperty`) |
 
+Also out of the profile, because it is a separate read action rather than a `match` field:
+
+| Flag | Default | Needs | Pack declaration it reads |
+|---|---|---|---|
+| `SUBGRAPH_READ_ENABLED` (+ `SUBGRAPH_MAX_HOPS`, `SUBGRAPH_RESULT_CAP`) | `False` | an explicit `subgraph:read` grant outside dev/local/test; unreachable through a deployed SDK until `L9_ALLOWED_ACTIONS` and Gate advertisement are approved | `ontology.edges`, `sync.endpoints[].idproperty`, `capabilities` |
+
 Out of the profile: `SYNC_TAXONOMY_MISSING_TARGET_REFUSED_ENABLED` (default `False`). It changes what a sync
 writes: it refuses a batch whose taxonomy target is missing. Turn it on separately, as a write policy,
 once every caller syncs targets first (FEATURE_GATES §39d).

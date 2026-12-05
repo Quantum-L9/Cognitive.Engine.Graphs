@@ -6312,6 +6312,218 @@ async def handle_score_remote(tenant: str, payload: dict[str, Any]) -> dict[str,
     return await handle_score(tenant, payload, binding=binding)
 
 
+# ── GR-1: subject-anchored bounded subgraph read ────────────────────────────
+
+SUBGRAPH_ACTION = "subgraph"
+_SUBGRAPH_KEYS = frozenset({"subject_label", "subject_id", "edge_types", "direction", "max_hops", "limit"})
+# (left arrow, right arrow) around the relationship, read from the anchor's side.
+_SUBGRAPH_ARROWS = {"out": ("-", "->"), "in": ("<-", "-"), "both": ("-", "-")}
+_SUBGRAPH_MAX_ID_LEN = 256
+_SUBGRAPH_MAX_EDGE_TYPES = 16
+
+
+def _subgraph_int(payload: dict[str, Any], key: str, *, low: int, high: int, default: int | None, tenant: str) -> int:
+    value = payload.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        msg = f"{key} must be an integer from {low} to {high}"
+        raise ValidationError(msg, action=SUBGRAPH_ACTION, tenant=tenant)
+    return value
+
+
+def _subgraph_request(payload: dict[str, Any], domain_spec: DomainSpec, tenant: str) -> dict[str, Any]:
+    """GR-1: the validated request. Every check runs before any Cypher; any defect is a ValidationError."""
+    from engine.config.settings import settings as _sg
+
+    def refuse(msg: str) -> ValidationError:
+        return ValidationError(msg, action=SUBGRAPH_ACTION, tenant=tenant)
+
+    if not isinstance(payload, dict):
+        raise refuse("payload must be an object")
+    unknown = sorted(set(payload) - _SUBGRAPH_KEYS)
+    if unknown:
+        raise refuse(f"unknown keys: {unknown}")
+    labels = {node.label for node in domain_spec.ontology.nodes}
+    subject_label = payload.get("subject_label")
+    if not isinstance(subject_label, str) or subject_label not in labels:
+        raise refuse("subject_label must be a node label the pack's ontology declares")
+    id_property = _declared_candidate_identity(domain_spec, subject_label)
+    if id_property is None:
+        raise refuse(f"label {subject_label!r} declares no identity (sync idproperty)")
+    subject_id = payload.get("subject_id")
+    if isinstance(subject_id, bool) or not isinstance(subject_id, (str, int)):
+        raise refuse("subject_id must be a string or an integer")
+    if isinstance(subject_id, str) and not 0 < len(subject_id) <= _SUBGRAPH_MAX_ID_LEN:
+        raise refuse(f"subject_id must be 1 to {_SUBGRAPH_MAX_ID_LEN} characters")
+    declared_types = {edge.type for edge in domain_spec.ontology.edges}
+    edge_types = payload.get("edge_types")
+    if (
+        not isinstance(edge_types, list)
+        or not 0 < len(edge_types) <= _SUBGRAPH_MAX_EDGE_TYPES
+        or len(set(map(str, edge_types))) != len(edge_types)
+        or not all(isinstance(t, str) and t in declared_types for t in edge_types)
+    ):
+        raise refuse(
+            f"edge_types must be 1 to {_SUBGRAPH_MAX_EDGE_TYPES} distinct edge types the pack's ontology declares"
+        )
+    direction = payload.get("direction", "out")
+    if not isinstance(direction, str) or direction not in _SUBGRAPH_ARROWS:
+        raise refuse("direction must be one of out, in, both")
+    hop_cap = min(_sg.subgraph_max_hops, _sg.max_hop_hard_cap)
+    return {
+        "subject_label": subject_label,
+        "id_property": id_property,
+        "subject_id": subject_id,
+        "edge_types": sorted(edge_types),
+        "direction": direction,
+        "max_hops": _subgraph_int(payload, "max_hops", low=1, high=hop_cap, default=None, tenant=tenant),
+        "limit": _subgraph_int(
+            payload, "limit", low=1, high=_sg.subgraph_result_cap, default=_sg.subgraph_result_cap, tenant=tenant
+        ),
+    }
+
+
+def _subgraph_identities(domain_spec: DomainSpec) -> list[list[str]]:
+    """``[[label, id property], ...]`` for every declared label with a declared identity, bound as a parameter."""
+    pairs = []
+    for node in domain_spec.ontology.nodes:
+        identity = _declared_candidate_identity(domain_spec, node.label)
+        if identity is not None:
+            pairs.append([node.label, identity])
+    return pairs
+
+
+def _subgraph_hop_cypher(edge_types: list[str], direction: str, withdrawn: bool) -> str:
+    """One breadth-first hop from ``$frontier`` (element ids). Only sanitized, ontology-declared edge
+    types are interpolated; every value is a parameter. ``withdrawn`` counts the skipped edges instead."""
+    left, right = _SUBGRAPH_ARROWS[direction]
+    types = "|".join(sanitize_label(edge_type) for edge_type in edge_types)
+    head = (
+        "UNWIND $frontier AS fid MATCH (a) WHERE elementId(a) = fid "
+        f"MATCH (a){left}[r:{types}]{right}(b) "
+        "WHERE b._tenant = $tenant AND coalesce(r._tenant, $tenant) = $tenant "
+    )
+    if withdrawn:
+        return head + "AND r._withdrawn = true RETURN collect(DISTINCT elementId(r)) AS withdrawn"
+    return head + (
+        "AND coalesce(r._withdrawn, false) = false "
+        "WITH a, r, b, "
+        "head([p IN $ids WHERE p[0] IN labels(a) | [p[0], toString(a[p[1]])]]) AS aid, "
+        "head([p IN $ids WHERE p[0] IN labels(b) | [p[0], toString(b[p[1]])]]) AS bid "
+        "WHERE aid IS NOT NULL AND aid[1] IS NOT NULL AND bid IS NOT NULL AND bid[1] IS NOT NULL "
+        "RETURN elementId(r) AS rid, type(r) AS type, startNode(r) = a AS forward, r.evidence_ref AS evidence_ref, "
+        "elementId(b) AS bid_element, aid, bid, properties(b) AS props "
+        "ORDER BY bid[0], bid[1], type, aid[0], aid[1], coalesce(evidence_ref, ''), forward DESC, rid "
+        "LIMIT $row_cap"
+    )
+
+
+def _subgraph_properties(domain_spec: DomainSpec, label: str, props: dict[str, Any]) -> dict[str, Any]:
+    declared = {p.name for node in domain_spec.ontology.nodes if node.label == label for p in node.properties}
+    return {k: v for k, v in sorted(props.items()) if k in declared and not k.startswith("_")}
+
+
+def _subgraph_merge(
+    result: dict[str, Any],
+    rows: list[Any],
+    *,
+    hop: int,
+    seen: set[str],
+    edges_seen: set[str],
+    domain_spec: DomainSpec,
+) -> list[str]:
+    """GR-1: add one hop's rows to ``result`` under the node and edge caps; return the next frontier."""
+    limit = result["limits"]["limit"]
+    next_frontier: list[str] = []
+    for row in rows:
+        if row["bid_element"] not in seen:
+            if len(result["nodes"]) >= limit:
+                result["truncated"]["nodes"] = True
+                continue
+            seen.add(row["bid_element"])
+            next_frontier.append(row["bid_element"])
+            node_label, node_id = row["bid"]
+            props = _subgraph_properties(domain_spec, node_label, dict(row["props"] or {}))
+            result["nodes"].append({"label": node_label, "id": node_id, "hop": hop, "properties": props})
+        if row["rid"] in edges_seen:
+            continue
+        if len(result["edges"]) >= limit:
+            result["truncated"]["edges"] = True
+            continue
+        edges_seen.add(row["rid"])
+        a = {"label": row["aid"][0], "id": row["aid"][1]}
+        b = {"label": row["bid"][0], "id": row["bid"][1]}
+        start, end = (a, b) if row["forward"] else (b, a)
+        result["edges"].append(
+            {"type": row["type"], "from": start, "to": end, "hop": hop, "evidence_ref": row["evidence_ref"]}
+        )
+    return next_frontier
+
+
+async def handle_subgraph(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """GR-1: the bounded subgraph around one declared node (FEATURE_GATES "Subgraph read").
+
+    Breadth-first, one query per hop (no variable-length path), over the requested ontology edge
+    types only, in the tenant's database and filtered on ``_tenant``. Withdrawn edges (#666) are
+    never traversed and are counted. At most ``limit`` nodes and ``limit`` edges are returned; a cut
+    is reported in ``truncated``. Results are ordered by hop, then label, id and edge type.
+    """
+    from engine.config.settings import settings as _sg
+
+    if not _sg.subgraph_read_enabled:
+        raise FeatureNotEnabled("Subgraph read", flag="SUBGRAPH_READ_ENABLED", action=SUBGRAPH_ACTION, tenant=tenant)
+    graph_driver, domain_loader = _require_deps()
+    _validate_tenant_access(tenant, SUBGRAPH_ACTION)
+    domain_spec = domain_loader.load_domain(tenant)
+    _enforce_capability(tenant, SUBGRAPH_ACTION, domain_spec)
+    request = _subgraph_request(payload, domain_spec, tenant)
+    database = domain_spec.domain.id
+    limit = request["limit"]
+    label = sanitize_label(request["subject_label"])
+    id_property = sanitize_label(request["id_property"])
+    anchor = await graph_driver.execute_query(
+        cypher=f"MATCH (s:{label} {{{id_property}: $subject_id}}) WHERE s._tenant = $tenant "
+        "RETURN elementId(s) AS eid LIMIT 1",
+        parameters={"subject_id": request["subject_id"], "tenant": tenant},
+        database=database,
+    )
+    subject = {"label": request["subject_label"], "id": str(request["subject_id"]), "found": bool(anchor)}
+    result: dict[str, Any] = {
+        "status": "success",
+        "subject": subject,
+        "nodes": [],
+        "edges": [],
+        "truncated": {"nodes": False, "edges": False, "frontier": False},
+        "hops_reached": 0,
+        "withdrawn_skipped": 0,
+        "limits": {"max_hops": request["max_hops"], "limit": limit},
+    }
+    if not anchor:
+        return result
+    seen = {anchor[0]["eid"]}
+    edges_seen: set[str] = set()
+    withdrawn: set[str] = set()
+    frontier = [anchor[0]["eid"]]
+    ids = _subgraph_identities(domain_spec)
+    cypher = _subgraph_hop_cypher(request["edge_types"], request["direction"], withdrawn=False)
+    count_cypher = _subgraph_hop_cypher(request["edge_types"], request["direction"], withdrawn=True)
+    for hop in range(1, request["max_hops"] + 1):
+        if not frontier:
+            break
+        result["hops_reached"] = hop
+        params = {"frontier": frontier, "tenant": tenant, "ids": ids}
+        skipped = await graph_driver.execute_query(cypher=count_cypher, parameters=params, database=database)
+        withdrawn.update(skipped[0]["withdrawn"] if skipped else [])  # counted once across hops (SG1)
+        result["withdrawn_skipped"] = len(withdrawn)
+        row_cap = 2 * limit - len(result["nodes"]) - len(result["edges"]) + 1
+        rows = await graph_driver.execute_query(
+            cypher=cypher, parameters={**params, "row_cap": row_cap}, database=database
+        )
+        # The extra row is merged too: the caps decide what it adds, and say what was cut.
+        result["truncated"]["frontier"] = result["truncated"]["frontier"] or len(rows) == row_cap
+        frontier = _subgraph_merge(result, rows, hop=hop, seen=seen, edges_seen=edges_seen, domain_spec=domain_spec)
+    return result
+
+
 # CONTRACT-02: single source of truth for the engine's action surface.
 # Both chassis implementations (legacy chassis/actions.py and the SDK-native
 # chassis/handler_registration.py) route off this dict rather than each
@@ -6725,6 +6937,7 @@ ACTION_HANDLERS: dict[str, ActionHandler] = {
     "health-assess": handle_health_assess,
     "enrich": handle_enrich,
     SCORE_ACTION: handle_score_remote,
+    SUBGRAPH_ACTION: handle_subgraph,
 }
 
 

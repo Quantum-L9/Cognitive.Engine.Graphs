@@ -45,6 +45,7 @@ EXPECTED_ACTIONS = {
     "health-assess",
     "enrich",
     "score",
+    "subgraph",  # GR-1, behind SUBGRAPH_READ_ENABLED (default off); not Gate-advertised
 }
 
 

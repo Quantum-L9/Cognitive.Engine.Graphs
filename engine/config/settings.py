@@ -292,6 +292,14 @@ class Settings(BaseSettings):
     dimension_knownness_projection_enabled: bool = True
     strict_null_gates: bool = True  # W1-03: reject gates with null-resolved params
     max_hop_hard_cap: int = 10  # W1-04: maximum hops for traversal patterns
+    # GR-1 (CEG-DOMAIN-NEUTRAL-DOGFOOD CENSUS): the `subgraph` action, a bounded breadth-first read
+    # anchored on one declared node, over ontology-declared edge types only, tenant-scoped, skipping
+    # withdrawn edges. It needs an explicit `subgraph:read` grant outside dev/local/test (never the
+    # public-read default) and is not advertised to Gate. Off: the action is refused before any spec
+    # load or graph read; nothing else changes. FEATURE_GATES "Subgraph read".
+    subgraph_read_enabled: bool = False
+    subgraph_max_hops: int = Field(default=3, ge=1, le=10)  # never above max_hop_hard_cap either
+    subgraph_result_cap: int = Field(default=200, ge=1, le=1000)  # server-owned; a request may lower it
     param_strict_mode: bool = True  # W1-05: raise on derived parameter resolution failures
 
     # --- Wave 6: Dormant Feature Activation ---

@@ -130,6 +130,7 @@ independently of the code default.
 | Match Gate Blocking Nodes (GR-GATEDIAG, F-S4-4) | `MATCH_GATE_BLOCKING_NODES_ENABLED` (`match_gate_blocking_nodes_enabled`) | `False` | unset | inactive; on, together with `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`, each failed **exclusion** gate on a diagnostic row also carries `blocking_nodes` (`node_id`, `label`, `edge_type` of each node the gate's own predicate found, ordered by `node_id`) and `blocking_nodes_truncated`, computed in the diagnostic Cypher. Bounded by `MATCH_GATE_BLOCKING_NODES_LIMIT` (`match_gate_blocking_nodes_limit`, default `10`, 1–100). A traversal-gate failure is a missing path, so it names no node. Off: failed-gate entries carry neither key — see "Gate blocking nodes" |
 | Match Edge Evidence Refs (GR-EVREF, F-S4-5) | `MATCH_EDGE_EVIDENCE_REFS_ENABLED` (`match_edge_evidence_refs_enabled`) | `False` | unset | inactive; on, each returned match row carries `evidence_refs` (the `evidence_ref` of the traversal-step and traversal-gate edges that admitted the candidate, deduplicated, ordered by value) and `evidence_refs_dropped` (stored values that are not a namespaced ref, dropped and never rewritten), computed in the match Cypher after the ranking `LIMIT`. Bounded by `MATCH_EDGE_EVIDENCE_REFS_LIMIT` (`match_edge_evidence_refs_limit`, default `10`, 1–100). Scored-dimension refs are out of scope. Off: rows carry neither key and the query is unchanged — see "Edge evidence refs" |
 | Match Explanation Catalog (GR-3) | `MATCH_EXPLANATION_CATALOG_ENABLED` (`match_explanation_catalog_enabled`) | `False` | unset | inactive; on, and only for a pack that declares `explanations`, every match row (ranked, abstained, gate-excluded) carries `recommended_actions`: the catalog actions whose trigger matches the row, in catalog order, once each, and its `feature_contributions` follow the catalog's `contribution_ordering`. Off, or no catalog: unchanged — see "Explanation catalog" |
+| Subgraph Read (GR-1, GR-2) | `SUBGRAPH_READ_ENABLED` (`subgraph_read_enabled`; + `SUBGRAPH_MAX_HOPS` default `3`, 1–10, and `SUBGRAPH_RESULT_CAP` default `200`, 1–1000) | `False` | unset | inactive; on, the `subgraph` action reads the bounded neighbourhood of one declared node over ontology-declared edge types, tenant-scoped, skipping withdrawn edges. Needs an explicit `subgraph:read` grant outside dev/local/test. Not advertised to Gate. Off: refused before any spec load; nothing else changes — see "Subgraph read" |
 | Sync Row Type Validation | `SYNC_ROW_TYPE_VALIDATION_ENABLED` (`sync_row_type_validation_enabled`) | `True` | unset | active; every node-sync row is validated against the spec's declared types before compliance logging or Cypher; any defect refuses the batch (`SyncRowRejectedError`, nothing written) listing every `row <i> <field>: expected <declared>, got <actual>` — see §31 |
 | Sync Undeclared Property Refusal | `SYNC_UNDECLARED_PROPERTY_REFUSAL_ENABLED` (`sync_undeclared_property_refusal_enabled`) | `False` | unset | staged; off, undeclared row keys are dropped by the projection and counted in `undeclared_properties`; on, they are row defects that refuse the batch — see §31 |
 | Match Dimension Projection | `MATCH_DIMENSION_PROJECTION` (`match_dimension_projection`) | `True` | unset | active (correctness, RU-001); match RETURNs the active dimension scores as `dimension_scores` so Pareto, arbitration and confidence checks see real values; off restores `RETURN candidate, score` |
@@ -225,6 +226,37 @@ in `contracts/payloads/match-response.schema.yaml` and `engine/models/payloads.p
 Witnesses: `tests/integration/test_knownness_abstention.py` (S2 l9-org snapshot: C0 0.75, C1–C3 0.5;
 with a 0.4 bound C1–C3 abstain and C0 is the only ranked row) and
 `tests/unit/test_knownness_abstention.py`.
+
+### Subgraph read (GR-1, GR-2, `SUBGRAPH_READ_ENABLED`, default off)
+
+The `subgraph` action reads the bounded neighbourhood of one node. Request
+(`contracts/payloads/subgraph-request.schema.yaml`): `subject_label` (a declared ontology label with
+a sync `idproperty`), `subject_id`, `edge_types` (1–16 declared ontology edge types), `direction`
+(`out`, `in` or `both`; default `out`), `max_hops` (1 to the lower of `SUBGRAPH_MAX_HOPS` and
+`MAX_HOP_HARD_CAP`) and `limit` (1 to `SUBGRAPH_RESULT_CAP`; default the cap). Any defect is a
+`ValidationError` before any Cypher.
+
+- Breadth-first, one query per hop over the frontier (never a variable-length path). Only sanitized,
+  ontology-declared edge types are interpolated; every value is a parameter.
+- The tenant's database only, and `_tenant` must match on every node and on every edge that carries it.
+- Withdrawn edges (`_withdrawn`, #666) are never traversed; `withdrawn_skipped` counts them.
+- At most `limit` nodes and `limit` edges. A node with no declared identity is not traversed.
+  `truncated` reports a cut: `nodes`, `edges`, or `frontier` (a hop query hit its row cap).
+- Nodes carry only their label's declared properties. Edges carry `evidence_ref` (null for taxonomy edges).
+  Order: hop, then label, id and edge type, so equal requests return equal results.
+- Authorization: `subgraph:read`, which never falls into the public-read default that other `*:read`
+  capabilities have when a pack declares none (`engine/auth/capabilities.py` `EXPLICIT_GRANT_READS`).
+- Not deployed: `subgraph` is absent from the checked-in `L9_ALLOWED_ACTIONS`, so the deployed SDK inbound
+  policy refuses it until both that allowlist and Gate advertisement are approved (in-process callers only).
+
+**GR-2** (objective-conditioned view) is this action with an Objective subject, for example
+`{subject_label: Objective, subject_id: OBJ-1, edge_types: [ADVANCES], direction: in, max_hops: 1}`.
+There is no second action. Per-row scoring context stays with `match` (`match_explanation`, GR-3).
+
+Cost: at most `max_hops` round trips plus one withdrawn count each, each reading at most
+`2 × limit + 1` rows. Measured p95 on the S2R snapshot (every declared edge type, `both`,
+`max_hops` 3, `limit` 200, 20 calls): about 80 ms, recorded, not asserted
+(`tests/integration/test_subgraph_read.py`). Witnesses: that file and `tests/unit/test_subgraph_read.py`.
 
 ### Explanation catalog (GR-3, `MATCH_EXPLANATION_CATALOG_ENABLED`, default off)
 
