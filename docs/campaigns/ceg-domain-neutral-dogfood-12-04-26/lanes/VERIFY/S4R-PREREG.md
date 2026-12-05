@@ -58,8 +58,10 @@ Each repair must be generic. It is specified by an outcome on the S2 snapshot an
 | R1 | C-a | In `executable_now` on the re-materialized S2 snapshot, the row for every candidate excluded by `required_decisions_decided` names each undecided decision node behind it: DQ-3 for C1, DN-D1 for C3. |
 | R2 | C-b | A downstream-reach value is reported as **known** only when the snapshot carries the dependency facts that determine it. On the S2 snapshot, C3's reach is not a known 0.0 unless a lowered record states that C3 unlocks nothing. Any lowering change this needs must be re-lowered, re-replayed and re-receipted as S2 was. |
 | R3 | C-c | Every scored `match` row carries a non-empty `evidence_refs` that resolves to a lowered record, for each dimension with a known value. |
-| R4 | C-d | The `match` response carries the echoed request id, the served DomainSpec version and digest, and the effective weights (GAP-4). |
+| R4 | C-d | With `match_evaluation_coordinates_enabled` on for the S4-R run, the evaluation is reproducible from the response alone. The response carries `evaluation.served_revision`, `evaluation.spec_digest`, and the weights actually applied in a non-empty `scoring_meta.weights_used`. Its `evaluation.evaluation_id` is deterministic: a second identical request returns the same id and the same rows. GAP-4 landed this way as #684 (`2e5eb53`). |
 | — | C-e | #679 on `main`. Already met. |
+
+**R4 alignment (CTO answer on #683).** The first draft asked for an echoed request id. #684 keeps the per-call `query_id` and adds a deterministic `evaluation_id` instead, computed over tenant, spec digest and normalized request. R4's purpose is reproducibility from the response alone, so the acceptance outcome now tests that property against the mechanism that landed. It no longer names one field. The flag is default-off, so the S4-R run records it as set.
 
 **Not a repair.** W1(b) depends on a campaign record giving C1 a readiness value. It is not an engine repair, and S4-R does not wait for it. It stays NOT MET, and that is reported, unless such a record lands before the run.
 
@@ -68,7 +70,7 @@ Each repair must be generic. It is specified by an outcome on the S2 snapshot an
 - The S2 snapshot has been re-lowered and re-materialized at the repaired CEG revision, and replayed by the verifier as in REPLAY.md, with a digest recorded per view.
 - Each repair's acceptance outcome above has been checked and recorded.
 
-## 3. Arms, questions and scoring: unchanged from S4
+## 3. Arms, questions and scoring: unchanged from S4, except the role of Q10
 
 **Arms.** i–iv are as in QUESTIONS.md §1. The prompts are the exact prompt texts in `S4/arms.jsonl`.
 - Arms iii and iv reach the `match` views through the same wrapper, pointed at the repaired engine and the re-materialized snapshot. That target is the only change.
@@ -80,6 +82,26 @@ Each repair must be generic. It is specified by an outcome on the S2 snapshot an
 
 **Contamination control.** The key has been public on `main` since `9e3473f`. Before any arm runs, the verifier checks every repair's diff and records the result. If a diff contains a QUESTIONS.md question id, key-item text, or a value present only in the key, that repair is excluded and S4-R does not run (§5).
 
+**Q10: excluded from the primary verdict.**
+
+*The verifier's judgment on #684:*
+- Its diff contains no QUESTIONS.md question id and no key-item text.
+- Its gap statement ("`weights_used` echoes the request weights") paraphrases AG-04 `GAPS.md` GAP-4 and FIRST-PROOF §6. Those records predate the key, and the key itself cites them.
+- So #684 is **not contaminated**: it was not derived from the key.
+
+*Why Q10 is excluded anyway.* Q10 is confounded.
+- Q10 asks which reproduction fields are "missing today". Its key states the answer at the S4 SHAs: the request id, the served version and digest, and the effective weights.
+- Arms i and ii see only that state.
+- Arms iii and iv also call the repaired engine. With R4 on, its responses carry exactly those coordinates. A CEG-bearing arm can therefore describe the repaired system correctly, and still be scored against a key that records the gap.
+- The difference in Q10 scores would measure which system an arm was shown, not how well it investigated.
+
+Re-keying Q10 would not fix this. Arms i and ii read only the S4 SHAs, so no single key is true for every arm.
+
+*How Q10 is handled:*
+- The **primary verdict**, meaning the claim rule, replacement and incremental comparisons and every threshold in §4, is computed on the macro F1 over the 14 questions Q1–Q9 and Q11–Q15, for every arm.
+- Q10 is still asked, in its place, so the prompts stay unchanged. It is scored blind, and reported per arm with the 15-question correctness, as a secondary figure that never changes the verdict.
+- The S4 comparison is reported on both bases. S4's 14-question medians are recomputed from `S4/scores.jsonl`, so S4 and S4-R are compared on the same 14 questions.
+
 **Scoring.** QUESTIONS.md §3, applied blind.
 - A new relabel seed, `ceg-dn-dogfood-s4r-v1-blind`, is committed with the sealed map before any scoring, as in S4.
 - `S4/score.py` is used unchanged.
@@ -87,7 +109,7 @@ Each repair must be generic. It is specified by an outcome on the S2 snapshot an
 
 **Runs.** Exactly 3 per arm, fixed now.
 
-## 4. Claim rule, bands and what counts as leverage: unchanged
+## 4. Claim rule, bands and what counts as leverage: unchanged (computed on 14 questions)
 
 **Thresholds.** These come from PREREG.md §4, verbatim in effect:
 - **Equal:** correctness within 0.05, and unsupported claims not higher.
@@ -98,7 +120,7 @@ Each repair must be generic. It is specified by an outcome on the S2 snapshot an
 - **Claim rule:** iii vs i **and** iii vs ii.
 - **Replacement:** iii vs ii.
 - **Incremental:** iv vs ii.
-- Verdicts are computed on the medians.
+- Verdicts are computed on the medians of the 14-question correctness (§3, Q10).
 - A comparison whose min–max correctness ranges overlap by more than 0.10 is **inconclusive**.
 
 **Leverage counts only if** arm iii beats both i and ii under those rules. Anything else, including equal correctness without the cost cut, is **no demonstrated leverage**.
