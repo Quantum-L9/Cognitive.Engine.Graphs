@@ -47,8 +47,13 @@ s4.HERE, s4.SEED = HERE, SEED
 # Audit B2 (#689): each name also masks its _suffix variants (evidence_refs_dropped,
 # blocking_nodes_truncated). The GAP-4 coordinates served_revision and spec_digest are masked in
 # every form. Masking applies to every arm alike, and Q10 is outside the primary verdict.
+# Audit B3 (#695, at GO): the S2R Intervention properties reach_modelled, reach_modelled_ref,
+# reach_evidence_ref and record_evidence_ref (#688, #692) show in every row's `candidate` map and
+# exist at none of the S4 read SHAs, so they are arm tags too. Added after round 1 started and before
+# any relabel or score.
 CEG_FIELDS = re.compile(
-    r"`?\b(?:blocking_nodes|evaluation_id|evidence_refs|known_weight_fraction|abstained|served_revision|spec_digest)\w*\b`?"
+    r"`?\b(?:blocking_nodes|evaluation_id|evidence_refs|known_weight_fraction|abstained|served_revision|spec_digest"
+    r"|reach_modelled|reach_evidence_ref|record_evidence_ref)\w*\b`?"
     r"|`evaluation(?:\.\w+)*`|\bevaluation\.\w+(?:\.\w+)*"
 )
 
