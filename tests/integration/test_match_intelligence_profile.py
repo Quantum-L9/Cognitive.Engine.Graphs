@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import shutil
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -86,29 +87,27 @@ BATCHES: list[tuple[str, list[dict[str, Any]]]] = [
 ]
 
 
-@pytest_asyncio.fixture
-async def booted(
-    neo4j_container: dict[str, str], graph_driver: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@asynccontextmanager
+async def _engine(
+    flags: dict[str, bool], neo4j: dict[str, str], driver: Any, root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[dict[str, Any]]:
-    """Boot the engine with every profile flag on, then sync the fixture; yields the task sync response."""
+    """A fresh database and an engine booted with ``flags``, the fixture synced; yields the task sync response."""
     from engine.boot import GraphLifecycle
     from engine.config.settings import Settings, settings
     from engine.handlers import handle_sync
     from engine.state import get_state
 
-    Settings(**PROFILE)  # the whole profile validates together
-    shutil.copytree(FIXTURE, tmp_path / TENANT)
-    await graph_driver.execute_query(
-        cypher=f"CREATE OR REPLACE DATABASE `{TENANT}` WAIT", parameters={}, database="system"
-    )
+    Settings(**flags)  # the flags validate together
+    shutil.copytree(FIXTURE, root / TENANT)
+    await driver.execute_query(cypher=f"CREATE OR REPLACE DATABASE `{TENANT}` WAIT", parameters={}, database="system")
     for name, value in {
-        "neo4j_uri": neo4j_container["uri"],
-        "neo4j_username": neo4j_container["user"],
-        "neo4j_password": neo4j_container["password"],
-        "domains_root": tmp_path,
+        "neo4j_uri": neo4j["uri"],
+        "neo4j_username": neo4j["user"],
+        "neo4j_password": neo4j["password"],
+        "domains_root": root,
         "gds_enabled": False,
         "init_schema_at_boot_enabled": True,
-        **PROFILE,
+        **flags,
     }.items():
         monkeypatch.setattr(settings, name, value)
     for name in PREREQUISITES:
@@ -125,6 +124,30 @@ async def booted(
     finally:
         await lifecycle.shutdown()
         get_state().reset()
+
+
+def _defaults() -> dict[str, bool]:
+    from engine.config.settings import Settings
+
+    return {name: Settings.model_fields[name].default for name in PROFILE}
+
+
+@pytest_asyncio.fixture
+async def booted(
+    neo4j_container: dict[str, str], graph_driver: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[dict[str, Any]]:
+    """The engine booted with every profile flag on."""
+    async with _engine(PROFILE, neo4j_container, graph_driver, tmp_path, monkeypatch) as tasks:
+        yield tasks
+
+
+@pytest_asyncio.fixture
+async def booted_at_defaults(
+    neo4j_container: dict[str, str], graph_driver: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[dict[str, Any]]:
+    """An independent engine booted with every profile flag at its default: the profile never enabled."""
+    async with _engine(_defaults(), neo4j_container, graph_driver, tmp_path, monkeypatch) as tasks:
+        yield tasks
 
 
 async def _match() -> dict[str, Any]:
@@ -199,24 +222,21 @@ async def test_dimension_refs_need_the_consumer_contract(
 
 
 async def test_rollback_is_byte_identical_to_a_run_that_never_enabled_it(
-    booted: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+    booted_at_defaults: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from engine.config.settings import Settings, settings
+    from engine.config.settings import settings
 
+    # Baseline from an engine booted with the profile off, before anything enabled it.
+    never_enabled = _stable(await _match())
+    for name, value in PROFILE.items():
+        monkeypatch.setattr(settings, name, value)
     profile_on = _stable(await _match())
-    defaults = {name: Settings.model_fields[name].default for name in PROFILE}
-    for name, value in defaults.items():
+    assert profile_on != never_enabled
+    for name, value in _defaults().items():  # rollback: every flag back at its default
         monkeypatch.setattr(settings, name, value)
     rolled_back = _stable(await _match())
-    assert rolled_back != profile_on
-
-    # Never enabled: a fresh Settings at its defaults, read flag by flag.
-    for name in PROFILE:
-        assert getattr(settings, name) == getattr(Settings(), name), name
-    never_enabled = _stable(await _match())
     assert json.dumps(rolled_back, sort_keys=True) == json.dumps(never_enabled, sort_keys=True)
-    for key in ("evaluation",):
-        assert key not in rolled_back
+    assert "evaluation" not in rolled_back
     for row in rolled_back["candidates"]:
         for key in ("evidence_refs", "known_weight_fraction", "abstained", "recommended_actions"):
             assert key not in row, (key, row["candidate"])
