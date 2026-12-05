@@ -10,7 +10,7 @@ status: active
 
 # VERIFY: S4-R pre-registration (a re-measurement after generic repairs)
 
-**Status: PROPOSED.** This document is a new hypothesis. Under FIRST-PROOF §7, no demonstrated leverage stops Track C and Track E for the L9 domain "until a new hypothesis is admitted". It authorizes nothing until the operator admits it. Admission is recorded by amending this line, in a separate commit, with the operator's decision id.
+**Status: ADMITTED (operator decision D18 = A, 2026-12-05).** This document is a new hypothesis. Under FIRST-PROOF §7, no demonstrated leverage stops Track C and Track E for the L9 domain "until a new hypothesis is admitted". It authorizes nothing until the operator admits it. Admission is recorded by amending this line, in a separate commit, with the operator's decision id: D18 = A. Nothing else in this document changed on admission.
 
 **Verifier.** The independent verifier named by operator decision D2. It authors no repair in this campaign. It writes the measurement only.
 
