@@ -603,6 +603,13 @@ class Settings(BaseSettings):
     # property the gate tests is null. Off: no such key; which candidates pass,
     # their scores and order never depend on it. FEATURE_GATES "Null-pass gate marker".
     match_null_pass_gate_marker_enabled: bool = False
+    # CEG-DOMAIN-NEUTRAL-DOGFOOD GAP-4: a match response carries its evaluation
+    # coordinates. `evaluation` names the served spec revision and its digest and a
+    # deterministic `evaluation_id` over (tenant, spec digest, normalized request);
+    # `scoring_meta.weights_used` is the per-dimension weight scoring applied. The
+    # per-call `query_id` is kept. Off: response unchanged (`weights_used` is the
+    # request weights, no `evaluation` key). FEATURE_GATES "Match evaluation coordinates".
+    match_evaluation_coordinates_enabled: bool = False
     # Sync ingress validation: every node-endpoint row is checked against the
     # tenant spec's declared types (SyncRowContract) before compliance logs the
     # request or any Cypher runs; any defect refuses the whole batch, listing

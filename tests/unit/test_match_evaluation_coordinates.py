@@ -28,6 +28,7 @@ Fixture: the S1 l9-org design pack (tests/fixtures/design_packs/l9-org/), served
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import shutil
 from pathlib import Path
@@ -85,7 +86,8 @@ def _pack_root(tmp_path: Path, name: str, *, edit: str | None = None) -> Path:
 
 
 def _payload() -> dict[str, Any]:
-    return {"query": {}, "match_direction": DIRECTION, "top_n": 5}
+    """The recorded S3 request (lanes/S3/REPRODUCTION.json `requests.executable_now`)."""
+    return {"query": {"objective_id": "OBJ-1"}, "match_direction": DIRECTION, "top_n": 10}
 
 
 def _spec_digest(root: Path) -> str:
@@ -102,38 +104,51 @@ def _declared_weights() -> dict[str, float]:
     }
 
 
-async def test_flag_off_response_is_unchanged(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Off: the keys and values are exactly those the handler returned before GAP-4."""
+# The flag-off response of this request on origin/main before GAP-4 (volatile keys removed),
+# serialized with json.dumps defaults. Captured from that tree, not from this change.
+BASELINE_OFF = (
+    '{"status": "success", "candidates": [{"candidate": {"intervention_id": "C0"}, "score": 0.25, '
+    '"confidence_flag": [], "eligible": true, "rank": 1, "score_scale": "0_to_1", "failed_gates": [], '
+    '"feature_contributions": [], "missing_evidence": ["downstream_reach", "readiness", "effort_efficiency"]}, '
+    '{"candidate": {"intervention_id": "C2"}, "score": 0.1667, "confidence_flag": [], "eligible": true, '
+    '"rank": 2, "score_scale": "0_to_1", "failed_gates": [], "feature_contributions": [], '
+    '"missing_evidence": ["downstream_reach", "readiness", "effort_efficiency"]}], '
+    '"match_direction": "executable_now", "direction": "executable_now", "total_candidates": 2, '
+    '"scoring_meta": {"weights_used": {}, "normalization_applied": false, "raw_max": 0.25, "raw_min": 0.1667}, '
+    '"pareto": {"front_size": 2, "total_candidates": 2, "non_dominated_ids": ["C0", "C2"], "dimension_names": []}}'
+)
+BASELINE_KEYS = [
+    "status",
+    "candidates",
+    "query_id",
+    "match_direction",
+    "direction",
+    "total_candidates",
+    "execution_time_ms",
+    "scoring_meta",
+    "pareto",
+]
+
+
+async def test_flag_off_response_is_byte_identical(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Off: the response serializes to the same bytes the handler produced before GAP-4."""
     monkeypatch.setattr(settings, FLAG, False)
-    _wire(_pack_root(tmp_path, "off"))
+    loader = _wire(_pack_root(tmp_path, "off"))
+    calls: list[str] = []
+    original = loader.load_domain_revision
+
+    def _spy(domain_id: str) -> Any:
+        calls.append(domain_id)
+        return original(domain_id)
+
+    monkeypatch.setattr(loader, "load_domain_revision", _spy)
     response = await handle_match(TENANT, _payload())
 
+    assert list(response) == BASELINE_KEYS
     assert re.fullmatch(r"q_[0-9a-f]{12}", response["query_id"])
     stable = {k: v for k, v in response.items() if k not in VOLATILE}
-    assert stable == {
-        "status": "success",
-        "candidates": [{**row, "candidate": dict(row["candidate"])} for row in ROWS],
-        "match_direction": DIRECTION,
-        "direction": DIRECTION,
-        "total_candidates": len(ROWS),
-        "scoring_meta": {
-            "weights_used": {},
-            "normalization_applied": False,
-            "raw_max": 0.25,
-            "raw_min": 0.1667,
-        },
-    }
-    assert list(response) == [
-        "status",
-        "candidates",
-        "query_id",
-        "match_direction",
-        "direction",
-        "total_candidates",
-        "execution_time_ms",
-        "scoring_meta",
-    ]
-    assert list(response["scoring_meta"]) == ["weights_used", "normalization_applied", "raw_max", "raw_min"]
+    assert json.dumps(stable) == BASELINE_OFF
+    assert calls == [], "flag off must keep the load_domain path"
 
 
 async def test_flag_on_response_carries_its_evaluation_coordinates(
@@ -159,16 +174,12 @@ async def test_flag_on_response_carries_its_evaluation_coordinates(
     assert weights_used == _declared_weights()
 
 
-async def test_flag_on_weights_used_follows_a_request_override(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+async def test_flag_on_weights_used_follows_a_request_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(settings, FLAG, True)
     _wire(_pack_root(tmp_path, "override"))
     raw = yaml.safe_load((PACK / "spec.yaml").read_text(encoding="utf-8"))
     dim = next(
-        d
-        for d in raw["scoring"]["dimensions"]
-        if not d.get("matchdirections") or DIRECTION in d["matchdirections"]
+        d for d in raw["scoring"]["dimensions"] if not d.get("matchdirections") or DIRECTION in d["matchdirections"]
     )
     response = await handle_match(TENANT, {**_payload(), "weights": {dim["weightkey"]: 0.1}})
     weights_used = response["scoring_meta"]["weights_used"]
