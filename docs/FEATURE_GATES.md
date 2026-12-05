@@ -30,6 +30,12 @@ and rollback procedure.
 > (code) ships dormant. The *policy* (operator decision) activates it via
 > environment variables. Nothing activates by default.
 
+> **Enabling the match intelligence profile together** (evaluation coordinates, knownness
+> coverage and abstention, edge and dimension evidence refs, gate exclusion diagnostics and
+> blocking nodes, explanation catalog, sync taxonomy probe): see the operator runbook
+> [`docs/runbooks/match-intelligence-profile.md`](runbooks/match-intelligence-profile.md) for the
+> dependencies, pack declarations, response fields, enable order and rollback.
+
 ---
 
 ## Quick Reference
@@ -360,6 +366,37 @@ contributions are byte-identical. The keys are optional in `ScoringDimensionSpec
 `match-response.schema.yaml` and `FeatureContribution`. Witnesses:
 `tests/integration/test_dimension_evidence_edges.py`, `tests/unit/test_dimension_evidence_edges.py`
 and the auditor's E1-E3 in `tests/unit/test_l9_org_pack_audit.py`.
+
+### Outcome evaluation binding (OUTCOME-BIND, `OUTCOME_EVALUATION_BINDING_ENABLED`, default off)
+
+`outcome_evaluation_binding_enabled` is `False` by default. Without it, `outcomes` takes a
+caller-supplied `match_id` that the `match` response does not carry, and nothing ties a
+recorded outcome to the evaluation it answers (campaign CEG-DOMAIN-NEUTRAL-DOGFOOD,
+`lanes/VERIFY/PREREG.md` F4; needed for S5, `FIRST-PROOF.md` §8).
+
+With the flag on:
+- `match` adds `match_id`, equal to its per-call `query_id`.
+- `outcomes` accepts `evaluation_id` and `spec_digest`, copied from the match response's
+  `evaluation` block (turn on "Match evaluation coordinates" for it). They are a pair:
+  - one without the other, a non-string, or a malformed value (`e_<64 hex>`, `sha256:<64 hex>`)
+    raises `ValidationError`;
+  - a `spec_digest` that is not the tenant's served revision raises
+    `OutcomeEvaluationMismatchError` (detail `outcome_evaluation_spec_mismatch`).
+
+  Both checks run before any write. The spec and the revision are taken from one load.
+- An accepted pair is stored on the outcome node (`evaluation_id`, `spec_digest`) in the same
+  write as the outcome, in both the new and the keyed (`outcome_id`) form, through `$`
+  parameters. Both names are reserved outcome properties, so no preference-history write can
+  set them.
+- A keyed replay that supplies a pair must name the pair stored with the outcome. A different
+  pair, or a pair for an outcome first recorded without one, raises `ValidationError`: a
+  replay writes nothing, so it could never persist the new pair.
+- No pair supplied: nothing is stored and nothing is checked. A binding is never invented.
+- The sync `outcome` path does not take a binding.
+
+Off, both handlers are byte-identical and the two keys are ignored. Witness:
+`tests/unit/test_outcome_evaluation_binding.py` (goldens taken before the change) and
+`tests/integration/test_outcome_evaluation_binding_real_graph.py`.
 
 ### Match evaluation coordinates (GAP-4, `MATCH_EVALUATION_COORDINATES_ENABLED`, default off)
 

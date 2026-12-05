@@ -23,6 +23,11 @@ properties:
   query_id:
     type: string
     minLength: 1
+  match_id:
+    type: string
+    minLength: 1
+    description: OUTCOME-BIND (outcome_evaluation_binding_enabled); the per-call query_id,
+      named as the match_id `outcomes` takes. Absent when the flag is off.
   direction:
     $ref: ./common.schema.yaml#/$defs/identifier
     description: Must be one of the domain spec's queryschema.matchdirections.

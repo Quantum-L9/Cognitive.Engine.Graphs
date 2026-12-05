@@ -25,6 +25,20 @@ return {
 ```
 
 
+## Flag-gated additive fields
+
+A default-off flag may add a key to a success return. Off, the return is byte-identical to the
+return without the flag, and no existing key changes meaning.
+
+| Action | Key | Flag | Value |
+|---|---|---|---|
+| `match` | `match_id` | `OUTCOME_EVALUATION_BINDING_ENABLED` | The per-call `query_id`, under the name `outcomes` takes |
+
+`outcomes` under `OUTCOME_EVALUATION_BINDING_ENABLED` adds no return key. A binding it refuses
+is raised, never returned: `ValidationError` for a partial or malformed pair, and
+`OutcomeEvaluationMismatchError` (a `ValidationError`) for a `spec_digest` that is not the
+served revision.
+
 ## Error Propagation
 
 Handlers raise exceptions. They do NOT return error dicts.

@@ -426,6 +426,80 @@ def test_s4r_1_cost_reduction_branch_keeps_the_prereg_tolerance() -> None:
     )
 
 
+# ── S4-R blind scores (PR #701): the S4 citation rule must carry over ──────────────────────
+#
+# S4R-PREREG §3 (Scoring): "The same consistent scoring rules recorded in S4 apply", and S4 and
+# S4-R are compared on the same 14 questions. QUESTIONS.md §3.1 checks claims "at the PREREG
+# SHAs", and S4R-PREREG §3 has every arm read "the repositories at the same SHAs as S4".
+# BS1 (precedent, expected to pass). The S4 blind scores forgave a wrong line number. Claims whose
+#     citation points past the end of DEPENDENCY-ORDER.md (68 lines at 0c0a3d9) were counted as
+#     matched, with no unsupported claim on that question (for example S4 blind B10 Q15, ":142").
+# BS2. S4-R's committed scores.jsonl applies the opposite, strict reading to the same pattern
+#     (SCORING-NOTES "Sensitivity": B04, B07, B08 and B10 lose 0.08-0.14). The reading that is
+#     consistent with S4 is the one SCORING-NOTES reports as "lenient"; scores.jsonl must carry it.
+# BS3. Citation checks were made at CEG 0345b074, not at the S4 SHA 0c0a3d9. DEPENDENCY-ORDER.md
+#     and DECISION-WORLD-MODEL-OWNERSHIP.md differ between the two (68 vs 69 and 117 vs 121
+#     lines; the realization gate reads "S3" at 0c0a3d9 and "S4" at 0345b074).
+
+VERIFY_S4R = CAMPAIGN / "lanes/VERIFY/S4R"
+_S4_DEPENDENCY_ORDER_LINES = 68  # DEPENDENCY-ORDER.md at CEG 0c0a3d9, the S4 evidence SHA
+
+
+def _s4_answers_by_blind_id() -> dict[str, dict[int, str]]:
+    out: dict[str, dict[int, str]] = {}
+    for rec in _jsonl_records(VERIFY_S4 / "blind.jsonl"):
+        if "blind_id" not in rec:
+            continue
+        parts = re.split(r"(?m)^Q(\d+)\s*$", rec["answer"])
+        out[rec["blind_id"]] = {int(parts[i]): parts[i + 1] for i in range(1, len(parts) - 1, 2)}
+    return out
+
+
+@pytest.mark.unit
+def test_bs1_s4_counted_out_of_range_line_citations_as_matched() -> None:
+    scores = {r["run"]: r for r in _jsonl_records(VERIFY_S4 / "scores.jsonl") if "run" in r}
+    forgiven: list[str] = []
+    for bid, sections in _s4_answers_by_blind_id().items():
+        for q, text in sections.items():
+            lines = [int(n) for n in re.findall(r"DEPENDENCY-ORDER\.md:(\d+)", text)]
+            if any(n > _S4_DEPENDENCY_ORDER_LINES for n in lines):
+                row = scores[bid]
+                if row["matched"][q - 1] > 0 and row["unsupported"].get(str(q), 0) == 0:
+                    forgiven.append(f"{bid} Q{q}")
+    assert "B10 Q15" in forgiven, f"BS1: S4 B10 Q15 (DEPENDENCY-ORDER.md:142) not matched: {forgiven}"
+    assert len(forgiven) >= 10, f"BS1: expected S4 to match claims citing past the file's end: {forgiven}"
+
+
+@pytest.mark.unit
+def test_bs2_s4r_scores_apply_the_s4_citation_rule() -> None:
+    import json
+
+    notes = (VERIFY_S4R / "SCORING-NOTES.md").read_text(encoding="utf-8")
+    row = next(line for line in notes.splitlines() if line.startswith("| lenient |"))
+    consistent = [float(x) for x in row.strip("| ").split("|")[1:]]
+    committed = [
+        json.loads(line)["correctness"]
+        for line in (VERIFY_S4R / "scores.jsonl").read_text(encoding="utf-8").splitlines()
+        if '"run"' in line
+    ]
+    assert committed == consistent, (
+        "BS2: S4R-PREREG §3 applies the scoring rules recorded in S4, and S4 matched claims whose "
+        "only defect was the line number (BS1). scores.jsonl holds the strict reading instead: "
+        f"committed {committed}, S4-consistent {consistent}"
+    )
+
+
+@pytest.mark.unit
+def test_bs3_citations_are_checked_at_the_s4_evidence_sha() -> None:
+    notes = (VERIFY_S4R / "SCORING-NOTES.md").read_text(encoding="utf-8")
+    method = notes.split("**Source reference.**", 1)[1].split("\n- **", 1)[0]
+    assert "0c0a3d9" in method, (
+        "BS3: QUESTIONS.md §3.1 checks claims at the PREREG SHAs and S4R-PREREG §3 keeps every arm "
+        "on the S4 SHAs (CEG 0c0a3d9). The citation checks name a different reference: "
+        f"{' '.join(method.split())[:200]}"
+    )
+
+
 # ── S3 evaluation (PR #672) ────────────────────────────────────────────────────
 #
 # G1. FIRST-PROOF §5 W1 requires that, once DQ-3 is decided, "C1 passes the executable_now gate,
@@ -960,6 +1034,51 @@ async def test_e3_dimension_refs_respect_the_dimensions_own_path_filters(
     assert reach["evidence_refs"] == ["controlled:blocks:open", "controlled:resolves:open"], (
         "E3: downstream_reach counts only paths through an open finding, but its evidence cites the "
         f"closed finding's edges too: {reach['evidence_refs']}"
+    )
+
+
+# ── OUTCOME-BIND (PR #700): a keyed replay cannot silently change the binding ──────────────────
+#
+# OB1. With a caller-supplied outcome_id (FEEDBACK-IDEMP-01) the outcome write is a MERGE whose
+#   binding fields are set ON CREATE only. The replay check compares match_id, candidate_id,
+#   outcome, tenant and (CEG-15) the direction, but not evaluation_id or spec_digest. A replay that
+#   cites another evaluation is reported as a successful replay while the node keeps the first
+#   binding, so the caller is told an outcome is bound to an evaluation it is not bound to. The
+#   handler already refuses a replay that changes the direction ("a replay cannot change it"). A
+#   replay that changes the evaluation it cites should be refused the same way, never accepted
+#   silently.
+
+
+@pytest.mark.integration
+async def test_ob1_a_keyed_replay_citing_another_evaluation_is_refused(
+    engine_deps: Any, graph_driver: Any, clean_db: Any, domain_loader: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.config.settings import settings
+    from engine.handlers import EngineError, handle_outcomes
+
+    orbital = "orbital-logistics"
+    monkeypatch.setattr(settings, "outcome_evaluation_binding_enabled", True)
+    await graph_driver.execute_write(
+        cypher="MERGE (a:OrbitalDepot {entity_id: $aid})", parameters={"aid": "cand-ob1"}, database=orbital
+    )
+    _spec, revision = domain_loader.load_domain_revision(orbital)
+    served = f"sha256:{revision['sha256']}"
+    base = {"outcome_id": "ob1-outcome", "match_id": "q_0123456789ab", "candidate_id": "cand-ob1", "outcome": "success"}
+    first = await handle_outcomes(orbital, {**base, "evaluation_id": "e_" + "a" * 64, "spec_digest": served})
+    assert first["status"] == "recorded", first
+    replay = None
+    try:
+        replay = await handle_outcomes(orbital, {**base, "evaluation_id": "e_" + "b" * 64, "spec_digest": served})
+    except EngineError:
+        return  # refused: the replay could not change the evaluation the outcome cites
+    stored = await graph_driver.execute_query(
+        cypher="MATCH (o {outcome_id: 'ob1-outcome'}) RETURN o.evaluation_id AS evaluation_id",
+        parameters={},
+        database=orbital,
+    )
+    raise AssertionError(
+        f"OB1: a keyed replay citing another evaluation was accepted ({replay}); the node still cites "
+        f"{[row['evaluation_id'] for row in stored]}"
     )
 
 

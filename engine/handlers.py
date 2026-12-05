@@ -163,6 +163,14 @@ class ExecutionError(EngineError):
     """Neo4j or runtime execution failure."""
 
 
+class OutcomeEvaluationMismatchError(ValidationError):
+    """OUTCOME-BIND: an outcome names a ``spec_digest`` that is not the tenant's served revision.
+
+    Its own class so a failure packet names the cause: the evaluation the outcome cites
+    was made under another spec revision. Nothing is written.
+    """
+
+
 class OutcomeVocabularyUndeclaredError(ValidationError):
     """An outcome write or read on a domain that declares no ``feedbackloop.outcome_node_label``.
 
@@ -1201,6 +1209,135 @@ def _edge_evidence_summary_expression(
     )
 
 
+def _gate_exclusion_checks(compiler: GateCompiler, gates: list[Any], match_direction: str) -> list[str]:
+    """One Cypher check per gate: null when the gate passes, else its index (null fails)."""
+    # The same direction-scoped compile ``compile_all_gates`` uses for ranking, so a
+    # direction-sensitive gate (e.g. a freshness cutoff's date/datetime choice) is identical.
+    return [
+        f"CASE WHEN coalesce(({compiler._compile_for(gate, match_direction)}), false) THEN null ELSE {index} END"
+        for index, gate in enumerate(gates)
+    ]
+
+
+def _gate_exclusion_cypher(
+    *,
+    candidate_label: str,
+    traversal_clauses: list[str],
+    gate_row_boundary: str,
+    checks: list[str],
+    blocking: dict[int, Any],
+    gate_count: int,
+) -> str:
+    """The exclusion query with ``{id_ref}``, ``{limit_param}`` and blocking placeholders unbound."""
+    blocking_return = ""
+    if blocking:
+        blocking_return = (
+            ", [" + ", ".join(blocking[i][0] if i in blocking else "null" for i in range(gate_count)) + "] AS blocking"
+        )
+    return (
+        f"MATCH (candidate:{sanitize_label(candidate_label)})\n"
+        + "\n".join(traversal_clauses)
+        + "\n"
+        + gate_row_boundary
+        + f"WITH candidate, [x IN [{', '.join(checks)}] WHERE x IS NOT NULL] AS failed\n"
+        + "WITH candidate, collect(failed) AS per_row\n"
+        + "WHERE all(f IN per_row WHERE size(f) > 0)\n"
+        + "WITH candidate, reduce(best = head(per_row), f IN per_row | "
+        + "CASE WHEN size(f) < size(best) THEN f ELSE best END) AS failed\n"
+        + "RETURN candidate, failed"
+        + blocking_return
+        + " ORDER BY {id_ref} ASC LIMIT ${limit_param}"
+    )
+
+
+def _bind_gate_exclusion_params(
+    cypher: str,
+    parameters: dict[str, Any],
+    *,
+    id_ref: str,
+    limit: int,
+    blocking: dict[int, Any],
+    blocking_limit: int,
+) -> str:
+    """Bind the placeholders to fresh parameter names, adding their values to ``parameters``."""
+    limit_param = _unbound_param_name("gate_exclusion_limit", set(parameters))
+    cypher = cypher.replace("{id_ref}", id_ref).replace("{limit_param}", limit_param)
+    parameters[limit_param] = limit
+    if not blocking:
+        return cypher
+    # One more than the cap, so a capped list is reported as truncated.
+    cap_param = _unbound_param_name("gate_blocking_cap", set(parameters))
+    cypher = cypher.replace("{blocking_cap}", cap_param)
+    parameters[cap_param] = blocking_limit + 1
+    for index, (_, _, pairs) in blocking.items():
+        ids_param = _unbound_param_name(f"gate_blocking_ids_{index}", set(parameters))
+        cypher = cypher.replace(f"{{blocking_ids_{index}}}", ids_param)
+        parameters[ids_param] = pairs
+    return cypher
+
+
+def _attach_blocking_nodes(
+    failed_gates: list[dict[str, Any]],
+    failed: list[int],
+    found_per_gate: list[Any],
+    blocking: dict[int, Any],
+    blocking_limit: int,
+) -> None:
+    """GATEDIAG: name the capped blocking nodes on each failed exclusion gate entry."""
+    for entry, index in zip(failed_gates, failed, strict=True):
+        if index not in blocking:
+            continue  # not an exclusion gate: a failed traversal is a missing path, no node
+        found = found_per_gate[index] or []
+        entry["blocking_nodes"] = [
+            {"node_id": str(item["node_id"]), "label": str(item["label"]), "edge_type": blocking[index][1]}
+            for item in found[:blocking_limit]
+        ]
+        entry["blocking_nodes_truncated"] = len(found) > blocking_limit
+
+
+def _gate_exclusion_row(
+    record: Any,
+    gates: list[Any],
+    domain_spec: DomainSpec,
+    *,
+    id_property: str,
+    active_dimensions: list[str],
+    normalized: bool,
+    blocking: dict[int, Any],
+    blocking_limit: int,
+) -> dict[str, Any]:
+    """One excluded candidate as an ineligible MatchCandidate-shaped row."""
+    full = dict(record["candidate"]) if record["candidate"] is not None else {}
+    # A row the match filtered out carries its identity only, never its other properties.
+    node = {id_property: full.get(id_property)}
+    if "entity_ref" in full:
+        node["entity_ref"] = full["entity_ref"]
+    failed_gates = [
+        {
+            "gate_id": gates[index].name,
+            "reason": f"{gates[index].type.value} gate '{gates[index].name}' not satisfied",
+            "evidence_refs": _gate_evidence_refs(domain_spec, gates[index].name, full),
+        }
+        for index in record["failed"]
+    ]
+    if blocking:
+        _attach_blocking_nodes(failed_gates, record["failed"], record["blocking"], blocking, blocking_limit)
+    row: dict[str, Any] = {
+        "candidate": node,
+        "score": None,
+        "eligible": False,
+        "rank": None,
+        "score_scale": _match_score_scale(None, normalized=normalized),
+        "failed_gates": failed_gates,
+        "feature_contributions": [],
+        "missing_evidence": list(active_dimensions),
+    }
+    entity_ref = _namespaced_entity_ref(node.get("entity_ref")) or _namespaced_entity_ref(node.get(id_property))
+    if entity_ref is not None:
+        row["entity_ref"] = entity_ref
+    return row
+
+
 async def _gate_exclusion_rows(
     graph_driver: GraphDriver,
     domain_spec: DomainSpec,
@@ -1229,13 +1366,7 @@ async def _gate_exclusion_rows(
     if not gates:
         return []
     compiler = GateCompiler(domain_spec)
-    # The same direction-scoped compile ``compile_all_gates`` uses for ranking, so a
-    # direction-sensitive gate (e.g. a freshness cutoff's date/datetime choice) is identical.
-    checks = [
-        f"CASE WHEN coalesce(({compiler._compile_for(gate, match_direction)}), false) THEN null ELSE {index} END"
-        for index, gate in enumerate(gates)
-    ]
-    id_ref = f"candidate.{sanitize_label(id_property)}"
+    checks = _gate_exclusion_checks(compiler, gates, match_direction)
     from engine.config.settings import settings as _diag_settings
 
     blocking_limit = int(_diag_settings.match_gate_blocking_nodes_limit)
@@ -1244,79 +1375,37 @@ async def _gate_exclusion_rows(
         if _diag_settings.match_gate_blocking_nodes_enabled
         else {}
     )
-    blocking_return = ""
-    if blocking:
-        blocking_return = (
-            ", [" + ", ".join(blocking[i][0] if i in blocking else "null" for i in range(len(gates))) + "] AS blocking"
-        )
-    cypher = (
-        f"MATCH (candidate:{sanitize_label(candidate_label)})\n"
-        + "\n".join(traversal_clauses)
-        + "\n"
-        + gate_row_boundary
-        + f"WITH candidate, [x IN [{', '.join(checks)}] WHERE x IS NOT NULL] AS failed\n"
-        + "WITH candidate, collect(failed) AS per_row\n"
-        + "WHERE all(f IN per_row WHERE size(f) > 0)\n"
-        + "WITH candidate, reduce(best = head(per_row), f IN per_row | "
-        + "CASE WHEN size(f) < size(best) THEN f ELSE best END) AS failed\n"
-        + "RETURN candidate, failed"
-        + blocking_return
-        + " ORDER BY {id_ref} ASC LIMIT ${limit_param}"
+    cypher = _gate_exclusion_cypher(
+        candidate_label=candidate_label,
+        traversal_clauses=traversal_clauses,
+        gate_row_boundary=gate_row_boundary,
+        checks=checks,
+        blocking=blocking,
+        gate_count=len(gates),
     )
     parameters: dict[str, Any] = {**resolved_query, **compiler.last_query_params}
-    limit_param = _unbound_param_name("gate_exclusion_limit", set(parameters))
-    cypher = cypher.replace("{id_ref}", id_ref).replace("{limit_param}", limit_param)
-    parameters[limit_param] = limit
-    if blocking:
-        # One more than the cap, so a capped list is reported as truncated.
-        cap_param = _unbound_param_name("gate_blocking_cap", set(parameters))
-        cypher = cypher.replace("{blocking_cap}", cap_param)
-        parameters[cap_param] = blocking_limit + 1
-        for index, (_, _, pairs) in blocking.items():
-            ids_param = _unbound_param_name(f"gate_blocking_ids_{index}", set(parameters))
-            cypher = cypher.replace(f"{{blocking_ids_{index}}}", ids_param)
-            parameters[ids_param] = pairs
+    cypher = _bind_gate_exclusion_params(
+        cypher,
+        parameters,
+        id_ref=f"candidate.{sanitize_label(id_property)}",
+        limit=limit,
+        blocking=blocking,
+        blocking_limit=blocking_limit,
+    )
     records = await graph_driver.execute_query(cypher=cypher, parameters=parameters, database=domain_spec.domain.id)
-    rows: list[dict[str, Any]] = []
-    for record in records:
-        full = dict(record["candidate"]) if record["candidate"] is not None else {}
-        # A row the match filtered out carries its identity only, never its other properties.
-        node = {id_property: full.get(id_property)}
-        if "entity_ref" in full:
-            node["entity_ref"] = full["entity_ref"]
-        failed_gates = [
-            {
-                "gate_id": gates[index].name,
-                "reason": f"{gates[index].type.value} gate '{gates[index].name}' not satisfied",
-                "evidence_refs": _gate_evidence_refs(domain_spec, gates[index].name, full),
-            }
-            for index in record["failed"]
-        ]
-        if blocking:
-            for entry, index in zip(failed_gates, record["failed"], strict=True):
-                if index not in blocking:
-                    continue  # not an exclusion gate: a failed traversal is a missing path, no node
-                found = record["blocking"][index] or []
-                entry["blocking_nodes"] = [
-                    {"node_id": str(item["node_id"]), "label": str(item["label"]), "edge_type": blocking[index][1]}
-                    for item in found[:blocking_limit]
-                ]
-                entry["blocking_nodes_truncated"] = len(found) > blocking_limit
-        row: dict[str, Any] = {
-            "candidate": node,
-            "score": None,
-            "eligible": False,
-            "rank": None,
-            "score_scale": _match_score_scale(None, normalized=normalized),
-            "failed_gates": failed_gates,
-            "feature_contributions": [],
-            "missing_evidence": list(active_dimensions),
-        }
-        entity_ref = _namespaced_entity_ref(node.get("entity_ref")) or _namespaced_entity_ref(node.get(id_property))
-        if entity_ref is not None:
-            row["entity_ref"] = entity_ref
-        rows.append(row)
-    return rows
+    return [
+        _gate_exclusion_row(
+            record,
+            gates,
+            domain_spec,
+            id_property=id_property,
+            active_dimensions=active_dimensions,
+            normalized=normalized,
+            blocking=blocking,
+            blocking_limit=blocking_limit,
+        )
+        for record in records
+    ]
 
 
 def _reconcile_weighted_contributions(
@@ -1376,13 +1465,11 @@ def _apply_knownness(candidates: list[Any], *, coverage: bool, abstain: bool) ->
 def _apply_explanation_catalog(candidates: list[Any], domain_spec: DomainSpec) -> None:
     """GR-3: render the pack's explanation catalog onto every row (ranked, abstained, gate-excluded).
 
-    Only a pack that declares ``explanations`` is touched. Each row gets ``recommended_actions``: the
-    catalog's actions, in catalog order and once each, whose trigger matches the row - ``missing_evidence``
-    (non-empty ``missing_evidence``), ``failed_gate`` (non-empty ``failed_gates``), ``ineligible``
-    (``eligible`` false). ``low_score`` has no threshold anywhere, so it never fires. Its
-    ``feature_contributions`` are ordered by the catalog's ``contribution_ordering``.
+    Only a pack that declares ``explanations`` is touched. Each row gets ``recommended_actions`` from
+    ``engine.config.explanations.recommended_actions``, the one semantics for the catalog's actions,
+    and its ``feature_contributions`` are ordered by the catalog's ``contribution_ordering``.
     """
-    from engine.config.explanations import order_feature_contributions
+    from engine.config.explanations import order_feature_contributions, recommended_actions
 
     if "explanations" not in domain_spec.model_fields_set:
         return
@@ -1390,18 +1477,7 @@ def _apply_explanation_catalog(candidates: list[Any], domain_spec: DomainSpec) -
     for row in candidates:
         if not isinstance(row, dict):
             continue
-        fired = {
-            "missing_evidence": bool(row.get("missing_evidence")),
-            "failed_gate": bool(row.get("failed_gates")),
-            "ineligible": row.get("eligible") is False,
-        }
-        seen: set[str] = set()
-        actions: list[dict[str, str]] = []
-        for action in catalog.recommended_actions:
-            if fired.get(action.when) and action.action_id not in seen:
-                seen.add(action.action_id)
-                actions.append({"action_id": action.action_id, "when": action.when, "message": action.message})
-        row["recommended_actions"] = actions
+        row["recommended_actions"] = recommended_actions(catalog, row)
         contributions = row.get("feature_contributions")
         if isinstance(contributions, list):
             row["feature_contributions"] = order_feature_contributions(contributions, catalog)
@@ -2532,6 +2608,9 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         "execution_time_ms": round(execution_time_ms, 2),
         "scoring_meta": scoring_meta,
     }
+    if settings.outcome_evaluation_binding_enabled:
+        # OUTCOME-BIND (PREREG F4): the id a caller passes back to `outcomes` as `match_id`.
+        response["match_id"] = response["query_id"]
     if served_revision is not None:
         response["evaluation"] = _match_evaluation_coordinates(
             tenant,
@@ -4692,6 +4771,7 @@ def _build_outcome_write(
     fingerprint: Any,
     create_resulted_in: bool,
     keyed: bool = False,
+    binding: dict[str, str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The one outcome-record writer (handle_outcomes; sync ``outcome`` under RU-006).
 
@@ -4699,7 +4779,8 @@ def _build_outcome_write(
     fingerprint and a RESULTED_IN edge from the candidate found by its declared
     id (RU-002). With ``outcome_schema_unified`` the node also carries
     ``dimension_scores`` (JSON) and ``was_selected`` for score_feedback and
-    discover_weights. Raises ValueError for a malformed fingerprint.
+    discover_weights. Raises ValueError for a malformed fingerprint. OUTCOME-BIND:
+    ``binding`` (``evaluation_id``, ``spec_digest``) is stored on the node when given.
     """
     from engine.config.settings import settings as _outcome_settings
     from engine.models.outcomes import encode_outcome_map
@@ -4735,6 +4816,7 @@ def _build_outcome_write(
         match_direction: $match_direction,
         candidate_count: $candidate_count"""
         f"{feedback_props}"
+        f"{_binding_props(binding)}"
         """
     })
     WITH o
@@ -4747,7 +4829,7 @@ def _build_outcome_write(
     )
 
     if keyed:
-        cypher = _keyed_outcome_write_cypher(outcome_label, unified)
+        cypher = _keyed_outcome_write_cypher(outcome_label, unified, binding=binding is not None)
 
     # RU-005 / CEG-COR-056: one decodable encoding (JSON) for the map-valued
     # fingerprint field; off restores the Python repr writer.
@@ -4782,7 +4864,46 @@ def _build_outcome_write(
         parameters["request_token"] = uuid.uuid4().hex
     if feedback_fields is not None:
         parameters["dimension_scores"], parameters["was_selected"] = feedback_fields
+    if binding is not None:
+        parameters.update({name: binding[name] for name in _OUTCOME_BINDING_FIELDS})
     return cypher, parameters
+
+
+_OUTCOME_BINDING_FIELDS = ("evaluation_id", "spec_digest")
+_EVALUATION_ID_PATTERN = re.compile(r"^e_[0-9a-f]{64}$")
+_SPEC_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def _binding_props(binding: dict[str, str] | None) -> str:
+    """OUTCOME-BIND: the CREATE-map entries for a binding; empty without one."""
+    if binding is None:
+        return ""
+    return "".join(f",\n        {sanitize_label(name)}: ${sanitize_label(name)}" for name in _OUTCOME_BINDING_FIELDS)
+
+
+def _outcome_binding_request(payload: dict[str, Any], tenant: str) -> dict[str, str] | None:
+    """OUTCOME-BIND: the caller's ``evaluation_id`` / ``spec_digest`` pair, validated.
+
+    None when the flag is off or the caller supplied neither key: no binding is invented.
+    Supplying one without the other, or either malformed, is a ValidationError.
+    """
+    from engine.config.settings import settings as _bind_settings
+
+    if not _bind_settings.outcome_evaluation_binding_enabled:
+        return None
+    if not any(name in payload for name in _OUTCOME_BINDING_FIELDS):
+        return None
+    evaluation_id, spec_digest = payload.get("evaluation_id"), payload.get("spec_digest")
+    if not isinstance(evaluation_id, str) or not isinstance(spec_digest, str):
+        msg = "evaluation_id and spec_digest must be supplied together, as strings"
+        raise ValidationError(msg, action="outcomes", tenant=tenant)
+    if _EVALUATION_ID_PATTERN.fullmatch(evaluation_id) is None:
+        msg = "evaluation_id must be a match evaluation id (e_<64 hex>)"
+        raise ValidationError(msg, action="outcomes", tenant=tenant)
+    if _SPEC_DIGEST_PATTERN.fullmatch(spec_digest) is None:
+        msg = "spec_digest of the evaluation must be sha256:<64 hex>"
+        raise ValidationError(msg, action="outcomes", tenant=tenant)
+    return {"evaluation_id": evaluation_id, "spec_digest": spec_digest}
 
 
 _OUTCOME_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,127}$")
@@ -4797,6 +4918,7 @@ _OUTCOME_REPLAY_FIELDS = ("match_id", "candidate_id", "outcome", "tenant", "matc
 _PREFERENCE_RESERVED_OUTCOME_FIELDS = frozenset(
     (
         *_OUTCOME_STORED_FIELDS,
+        *_OUTCOME_BINDING_FIELDS,
         "outcome_id",
         "value",
         "created_at",
@@ -4845,7 +4967,7 @@ def _outcome_id_constraint_query(outcome_label: str) -> str:
     return f"CREATE CONSTRAINT ceg_outcome_id_{label} IF NOT EXISTS FOR (o:{label}) REQUIRE o.outcome_id IS UNIQUE"
 
 
-def _keyed_outcome_write_cypher(outcome_label: str, unified: bool) -> str:
+def _keyed_outcome_write_cypher(outcome_label: str, unified: bool, binding: bool = False) -> str:
     """MERGE form of the outcome write for a caller-supplied outcome_id.
 
     The node is created once; a replay matches it and changes nothing.
@@ -4870,8 +4992,12 @@ def _keyed_outcome_write_cypher(outcome_label: str, unified: bool) -> str:
     ]
     if unified:
         fields += ["dimension_scores", "was_selected"]
-    assignments = ",\n        ".join(f"o.{name} = ${name}" for name in fields)
-    stored = ", ".join(f"o.{name} AS stored_{name}" for name in _OUTCOME_REPLAY_FIELDS)
+    if binding:
+        fields += list(_OUTCOME_BINDING_FIELDS)
+    # Property and parameter names are code constants; sanitize_label keeps them identifiers (C-009).
+    assignments = ",\n        ".join(f"o.{sanitize_label(name)} = ${sanitize_label(name)}" for name in fields)
+    replay_fields = (*_OUTCOME_REPLAY_FIELDS, *_OUTCOME_BINDING_FIELDS) if binding else _OUTCOME_REPLAY_FIELDS
+    stored = ", ".join(f"o.{sanitize_label(name)} AS stored_{sanitize_label(name)}" for name in replay_fields)
     return f"""
     MERGE (o:{label} {{outcome_id: $outcome_id}})
     ON CREATE SET
@@ -4922,6 +5048,19 @@ def _keyed_outcome_replayed(
         raise ValidationError(
             f"outcome_id {expected['outcome_id']!r} is already recorded under match direction "
             f"{stored_direction!r}; a replay cannot change it",
+            action="outcomes",
+            tenant=tenant,
+        )
+    # OUTCOME-BIND: a replay that cites an evaluation must cite the one stored with the outcome
+    # (an outcome first recorded without one included); a replay writes nothing, so a different
+    # binding would be acknowledged without being persisted.
+    binding_conflicts = sorted(
+        name for name in _OUTCOME_BINDING_FIELDS if name in expected and row.get(f"stored_{name}") != expected[name]
+    )
+    if binding_conflicts:
+        raise ValidationError(
+            f"outcome_id {expected['outcome_id']!r} is already recorded with a different evaluation binding "
+            f"({', '.join(binding_conflicts)}); a replay cannot change it",
             action="outcomes",
             tenant=tenant,
         )
@@ -5287,8 +5426,20 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
             tenant=tenant,
         )
 
-    domain_spec = domain_loader.load_domain(tenant)
+    # OUTCOME-BIND: a binding is checked against the revision loaded with the spec.
+    binding = _outcome_binding_request(payload, tenant)
+    if binding is None:
+        domain_spec = domain_loader.load_domain(tenant)
+    else:
+        domain_spec, served = domain_loader.load_domain_revision(tenant)
     _enforce_capability(tenant, "outcomes", domain_spec)
+    if binding is not None and binding["spec_digest"] != f"sha256:{served['sha256']}":
+        raise OutcomeEvaluationMismatchError(
+            "Outcome cites an evaluation whose spec_digest is not the tenant's served revision",
+            action="outcomes",
+            tenant=tenant,
+            detail="outcome_evaluation_spec_mismatch",
+        )
     from engine.config.settings import settings as _idempotency_settings
 
     # FEEDBACK-IDEMP-01: a caller-supplied outcome_id is the replay key.
@@ -5319,6 +5470,7 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
             fingerprint=fingerprint,
             create_resulted_in=create_resulted_in,
             keyed=keyed,
+            binding=binding,
         )
     except ValueError as exc:
         raise ValidationError(str(exc), action="outcomes", tenant=tenant) from exc

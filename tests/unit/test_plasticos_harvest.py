@@ -9,7 +9,7 @@ import pytest
 from engine.config.explanations import (
     assert_no_tensor_runtime,
     order_feature_contributions,
-    recommended_actions_for,
+    recommended_actions,
 )
 from engine.config.loader import DomainPackLoader
 from engine.gates.compiler import GateCompiler
@@ -86,8 +86,14 @@ def test_explanation_ordering_is_deterministic() -> None:
 
 
 def test_recommended_actions_deterministic() -> None:
+    # CATALOG-ONE: the one semantics match rows use (GR-3, #693): catalog order, once per action_id.
     spec = _spec()
-    a = recommended_actions_for(spec=spec, missing_evidence=["facility.capacity.available_lbs_month"], eligible=False)
-    b = recommended_actions_for(spec=spec, missing_evidence=["facility.capacity.available_lbs_month"], eligible=False)
-    assert a == b
-    assert a
+    row = {"missing_evidence": ["facility.capacity.available_lbs_month"], "failed_gates": [], "eligible": False}
+    a = recommended_actions(spec.explanations, row)
+    assert a == recommended_actions(spec.explanations, dict(row))
+    assert [x["action_id"] for x in a] == [
+        "request_capacity_evidence",
+        "request_contamination_evidence",
+        "exclude_ineligible",
+    ]
+    assert all(set(x) == {"action_id", "when", "message"} for x in a)
