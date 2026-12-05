@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from constellation_node_sdk import register_handler
 
+from engine import __version__
 from engine.config.settings import settings
 from engine.handlers import ACTION_HANDLERS
 from engine.packet.chassis_contract import deflate_egress, inflate_ingress
@@ -45,7 +46,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-_ENGINE_VERSION = "1.1.0"
+_ENGINE_VERSION = __version__  # CONTRACT-ENVELOPE: the one engine version source
 _RESPONDING_NODE = "graph-engine"
 
 

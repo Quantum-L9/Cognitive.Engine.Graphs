@@ -51,10 +51,14 @@ def test_match_response_fixture_validates() -> None:
     assert model.candidates[0].entity_ref == "res.partner:102"
 
 
-def test_response_rejects_candidate_missing_entity_ref() -> None:
+def test_response_admits_a_candidate_without_entity_ref_and_refuses_a_malformed_one() -> None:
+    # CONTRACT-ENVELOPE (CTO-approved): a row's entity_ref is present only when a namespaced ref is
+    # stored, so its absence is admitted; a value that is not a namespaced ref is still refused.
     payload = _load("match_response.json")
     del payload["candidates"][0]["entity_ref"]
-    with pytest.raises(ValidationError):
+    assert MatchResponse.model_validate(payload, context=CTX).candidates[0].entity_ref is None
+    payload["candidates"][0]["entity_ref"] = "not a ref"
+    with pytest.raises(ValidationError, match="entity_ref"):
         MatchResponse.model_validate(payload, context=CTX)
 
 

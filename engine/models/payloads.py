@@ -347,7 +347,8 @@ class ConfidenceDetail(BaseModel):
 
 class MatchCandidate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    entity_ref: str = Field(pattern=ENTITY_REF_PATTERN)
+    # CONTRACT-ENVELOPE: present only when a namespaced ref is stored; never derived or invented.
+    entity_ref: str | None = Field(default=None, pattern=ENTITY_REF_PATTERN)
     eligible: bool
     score: float | None
     score_scale: ScoreScale

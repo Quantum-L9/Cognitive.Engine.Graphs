@@ -1927,6 +1927,23 @@ def _match_request_as_legacy(tenant: str, payload: dict[str, Any], domain_loader
     return {"query": dict(request.query.facts), "match_direction": request.direction, "top_n": request.top_n}
 
 
+def _match_response_envelope(contract_version: str, domain_spec: DomainSpec) -> dict[str, str]:
+    """CONTRACT-ENVELOPE: the draft envelope's identity fields for a contract-form request's response.
+
+    ``contract_version`` echoes the admitted request's; ``domain`` and ``domain_spec_version`` are
+    the served spec's ``domain.id`` and ``domain.version``; ``model_version`` is the engine version,
+    the one versioned scoring source (no separate scoring-model constant exists).
+    """
+    from engine import __version__
+
+    return {
+        "contract_version": contract_version,
+        "domain": domain_spec.domain.id,
+        "domain_spec_version": domain_spec.domain.version,
+        "model_version": f"ceg-{__version__}",
+    }
+
+
 def _match_evaluation_coordinates(
     tenant: str, served_revision: ServedRevision, request: dict[str, Any]
 ) -> dict[str, Any]:
@@ -1953,6 +1970,8 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     _validate_tenant_access(tenant, "match")
     start_time = time.monotonic()
 
+    # CONTRACT-ENVELOPE: the form the request arrived in, before it is mapped onto the legacy keys.
+    request_contract_version = payload.get("contract_version") if isinstance(payload, dict) else None
     payload = _match_request_as_legacy(tenant, payload, domain_loader)
     query = _require_key(payload, "query", "match", tenant)
     match_direction = _require_key(payload, "match_direction", "match", tenant)
@@ -2619,6 +2638,8 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         )
     if pareto_metadata:
         response["pareto"] = pareto_metadata
+    if settings.match_response_contract_envelope_enabled and isinstance(request_contract_version, str):
+        response.update(_match_response_envelope(request_contract_version, domain_spec))
 
     # Flush audit entries (currently logs warning since db_pool=None;
     # will persist to PostgreSQL once provisioned)

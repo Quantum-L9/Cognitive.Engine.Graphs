@@ -33,6 +33,7 @@ return without the flag, and no existing key changes meaning.
 | Action | Key | Flag | Value |
 |---|---|---|---|
 | `match` | `match_id` | `OUTCOME_EVALUATION_BINDING_ENABLED` | The per-call `query_id`, under the name `outcomes` takes |
+| `match` | `contract_version`, `domain`, `domain_spec_version`, `model_version` | `MATCH_RESPONSE_CONTRACT_ENVELOPE_ENABLED` | Only for a contract-form request (one carrying `contract_version`, admitted as `MatchRequest`): the request's `contract_version`, the served spec's `domain.id` and `domain.version`, and `"ceg-" + engine.__version__`. A legacy-form request's return is unchanged |
 | `outcomes` | `outcome_not_attached` | `OUTCOME_UNATTACHED_SIGNAL_ENABLED` | `true` when the causal gate allowed `RESULTED_IN` but the recorded outcome has no such edge (its `candidate_id` matched no candidate). Absent otherwise, including on a causal rejection (`rejected_count`). A keyed replay reports the first write's value, judged by the candidate edge count and causal decision stored with the outcome. A preference-history edge is not an attachment |
 
 `outcomes` under `OUTCOME_EVALUATION_BINDING_ENABLED` adds no return key. A binding it refuses

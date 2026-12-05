@@ -45,6 +45,7 @@ upper case. The process builds its settings from the environment at start-up, so
 | 9 | `SYNC_TAXONOMY_UNLINKED_REPORT_ENABLED` | **`True`** | none | `sync.endpoints[].taxonomyedges` |
 | 10 | `OUTCOME_EVALUATION_BINDING_ENABLED` | `False` | **#1** for the `evaluation_id` / `spec_digest` a caller passes to `outcomes` (`match_id` alone needs nothing) | `feedbackloop.outcome_node_label`, for `outcomes` to write at all |
 | 11 | `OUTCOME_UNATTACHED_SIGNAL_ENABLED` | `False` | none | `feedbackloop.outcome_node_label`, and the candidate's declared id (`sync.endpoints[].idproperty`) |
+| 12 | `MATCH_RESPONSE_CONTRACT_ENVELOPE_ENABLED` | `False` | `MATCH_REQUEST_CONTRACT_ADMISSION` (ships `True`): applies only to contract-form requests | none |
 
 Out of the profile: `SYNC_TAXONOMY_MISSING_TARGET_REFUSED_ENABLED` (default `False`). It changes what a sync
 writes: it refuses a batch whose taxonomy target is missing. Turn it on separately, as a write policy,
@@ -69,6 +70,7 @@ to the flag being off. For example, #8 on a pack without `explanations`, or #5 w
 | 9 | sync result | `taxonomy_unlinked: {<EDGE_TYPE>: <count>}` when non-zero; `taxonomy_unlinked_unavailable: true` if the check failed | §39d |
 | 10 | `match` response; `outcomes` | `match` adds `match_id` (= `query_id`). `outcomes` accepts `evaluation_id` + `spec_digest` from #1's `evaluation` as a pair and stores both on the outcome node. A `spec_digest` that is not the served revision raises `OutcomeEvaluationMismatchError` (detail `outcome_evaluation_spec_mismatch`); a partial or malformed pair, or a keyed replay that changes or adds a pair, raises `ValidationError`. Nothing is written on a refusal. | "Outcome evaluation binding" |
 | 11 | `outcomes` | `outcome_not_attached: true` when the causal gate allowed `RESULTED_IN` but the outcome has none (its `candidate_id` matched no candidate by the declared id). The outcome is still recorded. A causal rejection keeps `rejected_count` and gets no signal; a keyed replay reports the first write's state, from the candidate edge count and causal decision a keyed write stores (`resulted_in_candidate_edges`, `resulted_in_permitted`). | "Outcome unattached signal" |
+| 12 | `match` response to a contract-form request | `contract_version`, `domain`, `domain_spec_version`, `model_version` (the draft envelope's identity fields; a legacy-form request is unchanged) | "Match response contract envelope" |
 
 With the whole profile on, a response lists rows in this order: ranked rows, then abstained rows, then
 gate-excluded diagnostic rows. The witness shows how the flags interact on those rows:

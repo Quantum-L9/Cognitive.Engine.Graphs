@@ -183,7 +183,6 @@ properties:
       type: object
       additionalProperties: false
       required:
-      - entity_ref
       - eligible
       - score
       - score_scale
@@ -193,6 +192,8 @@ properties:
       properties:
         entity_ref:
           $ref: ./common.schema.yaml#/$defs/entity_ref
+          description: Present only when a namespaced ref is stored for the candidate (its
+            entity_ref, or a namespaced id); never derived or invented (CONTRACT-ENVELOPE).
         eligible:
           type: boolean
         score:
