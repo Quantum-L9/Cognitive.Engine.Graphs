@@ -873,6 +873,34 @@ def test_hy1_a_rewritten_output_is_owner_only(tmp_path: Path) -> None:
     assert mode == 0o600, f"HY1: a rewritten tool output keeps mode {oct(mode)}; #642 requires owner-only"
 
 
+# ── SCANNER-CLASSIFY (PR #725): a clean scan's counts must agree with what it lists ───────────────
+#
+# SC1. ggshield v1.53.0 (verticals/secret/output/secret_json_output_handler.py) sets each collection's
+#      `total_incidents` to the number of incidents it lists under `entities_with_incidents`
+#      (len of each result's ignore-sha groups) plus its nested scans' totals. A report whose
+#      `total_incidents` exceeds the incidents it lists therefore names findings that cannot be
+#      checked for `ignore_reason`; _unignored_incidents counts only listed incidents and calls such
+#      a report SCANNED_CLEAN. Fail closed: it is not the schema's shape.
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "report",
+    [
+        '{"total_incidents": 2}',
+        '{"total_incidents": 1, "entities_with_incidents": []}',
+        '{"total_incidents": 0, "scans": [{"total_incidents": 5}]}',
+    ],
+)
+def test_sc1_unlisted_incidents_are_not_a_clean_scan(report: str) -> None:
+    from tools.scanner_outcomes import GitGuardianOutcome, classify_gitguardian
+
+    result = classify_gitguardian(key_present=True, exit_code=0, output="", report=report)
+    assert result.outcome is not GitGuardianOutcome.SCANNED_CLEAN, (
+        f"SC1: {report} counts incidents it does not list, so none can be shown ignored; got {result}"
+    )
+
+
 # ── GR-KNOWN (PR #687): abstained rows leave the ranking, and every ranking-derived field ───────
 #
 # The auditor re-ran the lane's tests on real Neo4j. They pass, and the integration tests fail at
