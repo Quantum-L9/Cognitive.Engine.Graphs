@@ -59,6 +59,23 @@ def test_ceg_only_field_names_are_masked(leak: str) -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "leak",
+    [
+        "the tenant is l9-org-r",
+        "the row cites curated:ADVANCES:C0->OBJ-1",
+        "evaluation e_c05b20f904c88be7353aa4a1d277aacbac06e119614744030f8c2de81281a1ff",
+        "spec sha256:ac03b89b06d658f051c4caa22bf8fab45e7143f550d0e956b81f22f28323664b",
+    ],
+)
+def test_ceg_only_values_are_masked(leak: str) -> None:
+    blind = _load(VERIFY / "S4R/blind.py", "s4r_blind_values")
+    masked = blind.mask(f"Q2\n- {leak}")
+    for token in ("l9-org-r", "curated:", "e_c05b20f9", "ac03b89b"):
+        assert token not in masked
+
+
+@pytest.mark.unit
 def test_plain_word_evaluation_and_s4_tags_behave_as_specified() -> None:
     blind = _load(VERIFY / "S4R/blind.py", "s4r_blind_mask_plain")
     masked = blind.mask("Q3\n- the outcome links to the evaluation [ceg-match:executable_now]")

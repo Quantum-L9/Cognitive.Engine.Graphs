@@ -52,10 +52,16 @@ CEG_FIELDS = re.compile(
     r"|`evaluation(?:\.\w+)*`|\bevaluation\.\w+(?:\.\w+)*"
 )
 
+# Values only the repaired CEG responses carry (fixed at GO, before any run): the tenant l9-org-r,
+# the S2R `curated:` evidence refs, `e_<hex>` evaluation ids, and the S2R spec digest. None of
+# them exists at the S4 read SHAs, so no other arm can produce one.
+CEG_VALUES = re.compile(r"\bl9-org-r\b|\bcurated:[^\s,;)\]`]+|\be_[0-9a-f]{16,}\b|\b(?:sha256:)?ac03b89b[0-9a-f]*")
+
 
 def mask(answer: str) -> str:
     """S4 citation tags, then CEG-only field names, then the SOURCES section, all removed."""
-    return CEG_FIELDS.sub("[…]", s4.ARM_TAG.sub("[…]", answer.partition("\nSOURCES")[0]))
+    text = s4.ARM_TAG.sub("[…]", answer.partition("\nSOURCES")[0])
+    return CEG_VALUES.sub("[…]", CEG_FIELDS.sub("[…]", text))
 
 
 def relabel() -> None:
