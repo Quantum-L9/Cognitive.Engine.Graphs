@@ -25,6 +25,7 @@ Each subcommand reads its inputs from the environment.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -72,7 +73,6 @@ _GGSHIELD_SECRETS_FOUND = 1
 _SCOPE_MARKER = "missing the required scope"
 _CI_CONTEXT_MARKER = "should only be used in a ci environment"
 _SERVER_SKIP_MARKER = "skipping ggshield checks"
-_CLEAN_MARKERS = ("no secrets have been found", "no new secrets have been found")
 
 # What ggshield needs to recognise GitHub Actions from inside the container
 # (ggshield/cmd/secret/scan/ci.py and core/git_hooks/ci/, v1.53.0): `CI` or it
@@ -103,12 +103,88 @@ class GitGuardianResult:
         return self.outcome in BLOCKING_GITGUARDIAN
 
 
-def classify_gitguardian(*, key_present: bool, exit_code: int | None, output: str) -> GitGuardianResult:
-    """Name what the scan did from the key, the `docker run` exit code and its output.
+def _unignored_incidents(report: str) -> tuple[int, list[str]] | None:
+    """Count the incidents in a `--json` report that ggshield did not itself ignore.
 
-    The exit code decides. Output text only refines an exit code that is
-    already known, because `docker run` prints "Unable to find image ...
-    locally" before every successful cold pull.
+    The field relied on is ``ignore_reason`` on each incident under
+    ``entities_with_incidents[].incidents[]`` of every scan collection
+    (ggshield v1.53.0, ``verticals/secret/output/schemas.py``
+    ``JSONScanCollectionSchema``). ggshield sets it to an object such as
+    ``{"kind": "not_introduced", "detail": null}`` for a finding it ignored,
+    for example a known secret on a line the commit removes, and to null for
+    a finding it reports. Without ``--all-secrets`` it omits ignored findings
+    altogether, so a clean report usually lists none.
+
+    A collection is the schema's shape: ``total_incidents`` (its one required
+    field) is an integer; ``entities_with_incidents``, ``errors`` and nested
+    ``scans`` are lists when present. ggshield omits ``entities_with_incidents``
+    for a commit with no file results (a merge commit, for one). A collection
+    that reports ``errors`` was not fully scanned.
+
+    The counts must agree with what is listed (``secret_json_output_handler.py``
+    ``create_scan_dict``): an entity's ``total_incidents`` is the number of
+    incidents it lists, and a collection's is the sum of its entities' plus
+    its nested scans' totals. A report that counts an incident it does not list
+    names a finding no ``ignore_reason`` can be read from, so it fails closed.
+
+    Returns the number of incidents with no ``ignore_reason`` and the ignore
+    kinds of the rest, or None when the report is not that shape, its counts
+    disagree with its lists, or it reports a scan error.
+    """
+    try:
+        data = json.loads(report)
+    except ValueError:
+        return None
+    unignored = 0
+    ignored_kinds: list[str] = []
+    pending: list[object] = [data]
+    while pending:
+        collection = pending.pop()
+        if not isinstance(collection, dict) or type(collection.get("total_incidents")) is not int:
+            return None
+        entities = collection.get("entities_with_incidents", [])
+        errors = collection.get("errors", [])
+        scans = collection.get("scans", [])
+        if not (isinstance(entities, list) and isinstance(errors, list) and isinstance(scans, list)) or errors:
+            return None
+        pending.extend(scans)
+        nested = 0
+        for scan in scans:
+            total = scan.get("total_incidents") if isinstance(scan, dict) else None
+            if type(total) is not int:
+                return None
+            nested += total
+        listed = 0
+        for entity in entities:
+            incidents = entity.get("incidents") if isinstance(entity, dict) else None
+            if not isinstance(incidents, list) or not all(isinstance(incident, dict) for incident in incidents):
+                return None
+            if entity.get("total_incidents", len(incidents)) != len(incidents):
+                return None
+            listed += len(incidents)
+            for incident in incidents:
+                reason = incident.get("ignore_reason")
+                if reason is None:
+                    unignored += 1
+                elif isinstance(reason, dict) and isinstance(reason.get("kind"), str) and reason["kind"]:
+                    ignored_kinds.append(reason["kind"])
+                else:
+                    return None
+        if collection["total_incidents"] != listed + nested:
+            return None
+    return unignored, ignored_kinds
+
+
+def classify_gitguardian(
+    *, key_present: bool, exit_code: int | None, output: str, report: str = ""
+) -> GitGuardianResult:
+    """Name what the scan did from the key, the `docker run` exit code, its output and its report.
+
+    The exit code decides. Output text (stderr and stdout) only refines an exit
+    code that is already known, because `docker run` prints "Unable to find
+    image ... locally" before every successful cold pull. An exit 0 is a clean
+    scan only when *report*, ggshield's `--json` stdout, parses and lists no
+    incident without an ``ignore_reason`` (see ``_unignored_incidents``).
     """
     if not key_present:
         return GitGuardianResult(GitGuardianOutcome.KEY_ABSENT, "GITGUARDIAN_API_KEY is not set in this context")
@@ -123,9 +199,24 @@ def classify_gitguardian(*, key_present: bool, exit_code: int | None, output: st
             return GitGuardianResult(
                 GitGuardianOutcome.SCANNER_FAILED, "ggshield exited 0 after skipping its checks (server unavailable)"
             )
-        if any(marker in text for marker in _CLEAN_MARKERS):
-            return GitGuardianResult(GitGuardianOutcome.SCANNED_CLEAN, "ggshield scanned the commit range")
-        return GitGuardianResult(GitGuardianOutcome.SCANNER_FAILED, "ggshield exited 0 without reporting a scan result")
+        counted = _unignored_incidents(report)
+        if counted is None:
+            return GitGuardianResult(
+                GitGuardianOutcome.SCANNER_FAILED, "ggshield exited 0 without a readable JSON scan report"
+            )
+        unignored, ignored_kinds = counted
+        if unignored:
+            return GitGuardianResult(
+                GitGuardianOutcome.SECRET_DETECTED,
+                f"ggshield exited 0 but reported {unignored} incident(s) it did not ignore",
+            )
+        if ignored_kinds:
+            return GitGuardianResult(
+                GitGuardianOutcome.SCANNED_CLEAN,
+                "ggshield scanned the commit range; every finding it listed is one it ignored "
+                f"({', '.join(sorted(set(ignored_kinds)))})",
+            )
+        return GitGuardianResult(GitGuardianOutcome.SCANNED_CLEAN, "ggshield scanned the commit range")
     if _SCOPE_MARKER in text:
         return GitGuardianResult(GitGuardianOutcome.TOKEN_LACKS_SCOPE, "the API token is missing a required scope")
     if exit_code == _GGSHIELD_SECRETS_FOUND:
@@ -165,7 +256,7 @@ def gitguardian_docker_argv(image: str, workdir: Path) -> list[str]:
     argv = ["docker", "run", "--rm", "--entrypoint", "ggshield", "-e", "GITGUARDIAN_API_KEY"]
     for name in GGSHIELD_CI_ENV:
         argv += ["-e", name]
-    argv += ["-v", f"{workdir}:/src", "-w", "/src", image, "secret", "scan", "ci"]
+    argv += ["-v", f"{workdir}:/src", "-w", "/src", image, "secret", "scan", "ci", "--json"]
     return argv
 
 
@@ -197,19 +288,21 @@ def run_gitguardian_scan() -> int:
         return 2
     key_present = bool(os.environ.get("GITGUARDIAN_API_KEY"))
     exit_code: int | None = None
-    output = ""
+    output = report = ""
     if key_present and shutil.which("docker"):
+        # stdout is ggshield's JSON report; docker's pull progress and ggshield's
+        # messages go to stderr, so the two are kept apart.
         completed = subprocess.run(
             gitguardian_docker_argv(image, Path.cwd()),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+            capture_output=True,
             text=True,
             check=False,
         )
-        exit_code, output = completed.returncode, completed.stdout
+        exit_code, report = completed.returncode, completed.stdout
+        output = completed.stderr + completed.stdout
         sys.stdout.write(output if output.endswith("\n") or not output else output + "\n")
 
-    result = classify_gitguardian(key_present=key_present, exit_code=exit_code, output=output)
+    result = classify_gitguardian(key_present=key_present, exit_code=exit_code, output=output, report=report)
     _write_outputs({"outcome": result.outcome.value, "executed": str(result.executed).lower(), "reason": result.reason})
     _write_summary(gitguardian_report(result))
     title = f"GitGuardian {result.outcome.value}"
