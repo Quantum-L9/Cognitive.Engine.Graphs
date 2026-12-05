@@ -25,6 +25,7 @@ import hashlib
 import importlib.util
 import json
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -38,6 +39,21 @@ s4 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(s4)
 s4.HERE, s4.SEED = HERE, SEED
 
+# CTO note #689: response fields only the CEG-bearing arms see (R1, R3, R4 and the AG-04R flags).
+# A field name in an answer would reveal the arm, so it is masked before relabelling, as the S4
+# citation tags are. The bare English word "evaluation" is not masked, because answers without
+# CEG use it too (the key's Q3 does). Only its code forms are masked: `evaluation`,
+# evaluation.<field> and evaluation_id.
+CEG_FIELDS = re.compile(
+    r"`?\b(?:blocking_nodes(?:_truncated)?|evaluation_id|evidence_refs|known_weight_fraction|abstained)\b`?"
+    r"|`evaluation(?:\.\w+)*`|\bevaluation\.\w+(?:\.\w+)*"
+)
+
+
+def mask(answer: str) -> str:
+    """S4 citation tags, then CEG-only field names, then the SOURCES section, all removed."""
+    return CEG_FIELDS.sub("[…]", s4.ARM_TAG.sub("[…]", answer.partition("\nSOURCES")[0]))
+
 
 def relabel() -> None:
     runs = s4.rows(s4.HERE / "runs.jsonl")
@@ -49,7 +65,7 @@ def relabel() -> None:
     digest = "sha256:" + hashlib.sha256(map_text.encode()).hexdigest()
     lines = [head, json.dumps({"seed": s4.SEED}), json.dumps({"sealed_map_sha256": digest})]
     for n, i in enumerate(order):
-        text = s4.ARM_TAG.sub("[…]", runs[i]["answer"].split("\nSOURCES")[0])
+        text = mask(runs[i]["answer"])
         lines.append(json.dumps({"blind_id": f"B{n + 1:02d}", "answer": text}, ensure_ascii=False))
     (s4.HERE / "blind.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
     (s4.HERE / "sealed_map.jsonl").write_text(map_text, encoding="utf-8")

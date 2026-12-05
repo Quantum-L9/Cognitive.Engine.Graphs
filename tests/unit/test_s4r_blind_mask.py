@@ -1,0 +1,84 @@
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [test]
+tags: [test, unit, campaign, verify, s4r]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+S4-R blinding: no CEG-only response field can reveal an arm (CTO note on #689), and the S4 blinding
+is unchanged.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+VERIFY = Path(__file__).resolve().parents[2] / "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/VERIFY"
+
+
+def _load(path: Path, name: str) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "leak",
+    [
+        "the failed gate lists blocking_nodes DQ-3",
+        "blocking_nodes_truncated is false",
+        "the response carries `evaluation` with a served revision",
+        "evaluation.spec_digest is present",
+        "evaluation_id is deterministic",
+        "every row has evidence_refs",
+        "known_weight_fraction is 0.5",
+        "the row is abstained",
+    ],
+)
+def test_ceg_only_field_names_are_masked(leak: str) -> None:
+    blind = _load(VERIFY / "S4R/blind.py", "s4r_blind_mask")
+    masked = blind.mask(f"Q10\n- {leak}\nSOURCES\n- bin/arm-ceg-match")
+    for field in ("blocking_nodes", "evaluation_id", "evaluation.", "`evaluation`", "evidence_refs"):
+        assert field not in masked
+    for field in ("known_weight_fraction", "abstained"):
+        assert field not in masked
+    assert "SOURCES" not in masked
+
+
+@pytest.mark.unit
+def test_plain_word_evaluation_and_s4_tags_behave_as_specified() -> None:
+    blind = _load(VERIFY / "S4R/blind.py", "s4r_blind_mask_plain")
+    masked = blind.mask("Q3\n- the outcome links to the evaluation [ceg-match:executable_now]")
+    assert "the evaluation" in masked
+    assert "ceg-match" not in masked
+
+
+@pytest.mark.unit
+def test_relabel_masks_fields_and_s4_blinding_is_unchanged(tmp_path: Path) -> None:
+    blind = _load(VERIFY / "S4R/blind.py", "s4r_blind_relabel")
+    head = json.dumps({"_l9_meta": {"status": "active"}})
+    run = json.dumps({"run": "iii-1", "answer": "Q1\n- evidence_refs point at records"})
+    (tmp_path / "runs.jsonl").write_text(f"{head}\n{run}\n", encoding="utf-8")
+    original = blind.s4.HERE
+    blind.s4.HERE = tmp_path
+    try:
+        blind.s4.relabel()
+    finally:
+        blind.s4.HERE = original
+    assert "evidence_refs" not in (tmp_path / "blind.jsonl").read_text(encoding="utf-8")
+    s4 = _load(VERIFY / "S4/blind.py", "s4_blind_untouched")
+    assert s4.SEED == "ceg-dn-dogfood-s4-v1-blind"
+    assert not hasattr(s4, "mask")
