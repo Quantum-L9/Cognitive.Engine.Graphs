@@ -4198,9 +4198,8 @@ version orders before every version. `expires_at` is unchanged: expiry is not
 withdrawal.
 
 Readers that traverse spec-declared edge types without reading the evidence schema
-skip a withdrawn edge only under `withdrawn_edges_excluded_enabled` (below). Not yet
-covered by it: causal attribution, resolve degree and structural similarity, and the
-GDS projections and jobs (M2-L9 step 4); they are the second WITHDRAWN-READERS change.
+skip a withdrawn edge only under `withdrawn_edges_excluded_enabled` (below), the GDS
+projections and jobs (M2-L9 step 4) included.
 
 ### Withdrawn edges excluded (WITHDRAWN-READERS, `WITHDRAWN_EDGES_EXCLUDED_ENABLED`, default off)
 
@@ -4222,6 +4221,12 @@ With both on, each of these readers skips an edge whose `_withdrawn` is true, in
 | dimension evidence paths (`evidence_edges.paths`) | a path over it cites nothing |
 | `preference_attention` outcome history | takes no sample slot (filtered before `LIMIT`) |
 | causal serializer (`match_explanation`) | a path over it is dropped before the `max_nodes` cut |
+| causal attribution (`outcomes`, `attribution`) | a path over it attributes nothing |
+| resolve degree (canonical choice, both forms) | adds nothing to an entity's degree |
+| structural similarity (resolution) | a neighbour reached only over it is not shared |
+| GDS Louvain projection | not projected; the native projection routes to the Cypher one, which can test the mark |
+| GDS nodeSimilarity projection | not projected (a Cypher aggregation projection of the same labels and types) |
+| GDS co-occurrence, reinforcement, temporal recency (both writers), causal-chain scoring | not read from the job's `sourceedge` / causal types |
 
 A strictly newer re-assertion removes the mark (`reinstated`), and the edge counts again. An edge
 never withdrawn has no `_withdrawn` property and always passes.
@@ -4235,12 +4240,20 @@ Not filtered:
 - a `customcypher` scoring expression: it is pack-authored Cypher;
 - the legacy `exists(...)` traversal predicate (`traversal_gate_exists_subquery=false`, the C-21
   rollback that Neo4j 5 cannot run);
-- engine-written edges (outcome `RESULTED_IN`, preference history): they never carry the mark;
+- behavioral similarity (resolution): it reads only the outcome edges the `outcomes` handler
+  writes, and relationship sync never marks an engine-written edge;
 - `subgraph`, which already skips withdrawn edges;
 - graph-evidence scoring, which already reads `_withdrawn`.
 
+`preference_attention` is filtered all the same. Its history edges are engine-written, so the filter
+is a no-op on them. It takes effect only when a pack names a relationship-synced edge type as its
+`outcome_relation`.
+
 Off (either flag), every query is byte-identical. Witness: `tests/unit/test_withdrawn_edges_excluded.py`
-(goldens taken before the change) and `tests/integration/test_withdrawn_edges_excluded_real_graph.py`.
+and `tests/unit/test_withdrawn_edges_excluded_gds.py` (goldens taken before each change),
+`tests/integration/test_withdrawn_edges_excluded_real_graph.py` and
+`tests/integration/m2_gds/test_withdrawn_edges.py` (a withdrawn relationship shapes no Louvain
+community and is not in the nodeSimilarity projection until reinstated).
 
 Tests: `tests/unit/test_m2_relationship_withdrawal_contract.py`,
 `tests/integration/m2_relationship_withdrawal/test_withdrawal_real_graph.py`.

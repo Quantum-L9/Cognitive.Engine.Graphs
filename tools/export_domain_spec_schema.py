@@ -29,6 +29,7 @@ formatter run leaves the artifact byte-identical.
 from __future__ import annotations
 
 import argparse
+import ast
 import difflib
 import hashlib
 import json
@@ -136,6 +137,58 @@ def version_defects(
             "Bump DOMAIN_SPEC_SCHEMA_VERSION, append the new version and this digest to "
             "DOMAIN_SPEC_SCHEMA_LEDGER (never edit an existing entry) and regenerate the artifact."
         )
+    return defects
+
+
+LEDGER_RELPATH = "engine/config/domain_spec_schema_version.py"
+LEDGER_NAME = "DOMAIN_SPEC_SCHEMA_LEDGER"
+
+
+def parse_ledger_source(source: str) -> dict[str, str]:
+    """Return the ledger literal in *source* (the version module's text), without executing it.
+
+    A module that predates the ledger yields ``{}``. A ledger that is present but
+    not a literal ``MappingProxyType({...})`` or ``{...}`` of strings raises
+    ``ValueError``: the history check must never pass on an entry it could not read.
+    """
+    for node in ast.parse(source).body:
+        target = node.target if isinstance(node, ast.AnnAssign) else None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+        if not (isinstance(target, ast.Name) and target.id == LEDGER_NAME):
+            continue
+        value = node.value if isinstance(node, ast.Assign | ast.AnnAssign) else None
+        if isinstance(value, ast.Call) and len(value.args) == 1 and not value.keywords:
+            value = value.args[0]
+        try:
+            ledger = ast.literal_eval(value) if value is not None else None
+        except ValueError as exc:
+            msg = f"{LEDGER_NAME} is not a literal mapping"
+            raise ValueError(msg) from exc
+        if not isinstance(ledger, dict) or not all(
+            isinstance(key, str) and isinstance(item, str) for key, item in ledger.items()
+        ):
+            msg = f"{LEDGER_NAME} is not a mapping of str to str"
+            raise ValueError(msg)
+        return dict(ledger)
+    return {}
+
+
+def ledger_history_defects(published: Mapping[str, str], current: Mapping[str, str]) -> list[str]:
+    """Return every published entry *current* removed or changed; empty when it only appends.
+
+    *published* is the ledger at the merge base with main. A published version
+    must keep its digest and its place: new entries go after the last one.
+    """
+    defects = [
+        f"published ledger entry {version} -> {digest} was removed"
+        if version not in current
+        else f"published ledger entry {version} changed: {digest} -> {current[version]}"
+        for version, digest in published.items()
+        if current.get(version) != digest
+    ]
+    if not defects and list(current)[: len(published)] != list(published):
+        defects.append(f"published ledger entries were reordered: {list(published)} is not a prefix of {list(current)}")
     return defects
 
 

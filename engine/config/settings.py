@@ -753,8 +753,10 @@ class Settings(BaseSettings):
     # WITHDRAWN-READERS (contract v1, CEG readers): with relationship_withdrawal_enabled
     # also on, every reader that traverses a declared edge skips one marked `_withdrawn`,
     # in Cypher (`coalesce(r._withdrawn, false) = false`): traversal and exclusion
-    # gates, traversal steps, the evidence mirrors, preference_attention and the causal
-    # serializer. A reinstated edge counts again. Requires relationship_withdrawal_enabled.
+    # gates, traversal steps, the evidence mirrors, preference_attention, the causal
+    # serializer and attribution, resolve degree and structural similarity, and the GDS
+    # projections and jobs (a native projection routes to the Cypher one). A reinstated
+    # edge counts again. Requires relationship_withdrawal_enabled.
     # Off: every query is byte-identical. FEATURE_GATES "Withdrawn edges excluded".
     withdrawn_edges_excluded_enabled: bool = False
     # GATE-KEY-01: SDK /v1/execute accepts a Gate-claiming packet only when it is

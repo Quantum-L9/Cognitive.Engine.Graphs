@@ -33,8 +33,10 @@ the sha256 of the contract it published (the sorted
 ``DomainSpec.model_json_schema()``, without ``$id``, header or comment). The
 same check fails when the contract's digest is not the current version's
 entry, so a field change cannot ship under an unchanged version. Entries are
-append-only: a new version adds a line, an old line is never edited. Whether
-the bump is major, minor or patch stays a review decision.
+append-only: a new version adds a line, an old line is never edited.
+``tests/contracts/test_domain_spec_schema_ledger_history.py`` enforces that
+against the ledger at the merge base with main. Whether the bump is major,
+minor or patch stays a review decision.
 """
 
 from __future__ import annotations

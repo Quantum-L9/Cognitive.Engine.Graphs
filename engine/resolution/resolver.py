@@ -36,6 +36,7 @@ from engine.config.schema import DomainSpec, SemanticRegistrySpec
 from engine.graph.driver import GraphDriver
 from engine.resolution.similarity import SimilarityScorer
 from engine.utils.security import sanitize_label
+from engine.utils.withdrawn_edges import live_edge, withdrawn_edges_excluded
 
 logger = logging.getLogger(__name__)
 
@@ -445,6 +446,9 @@ class EntityResolver:
         """
         label = sanitize_label(entity_label)
         id_prop = sanitize_label(self._scorer.id_property(label))
+        # WITHDRAWN-READERS: a withdrawn edge adds nothing to an entity's degree.
+        live_and = f"AND {live_edge('r')}\n        " if withdrawn_edges_excluded() else ""
+        live_where = f" WHERE {live_edge('r')}" if withdrawn_edges_excluded() else ""
         if _merge_integrity():
             cypher = f"""
         UNWIND $entity_ids AS eid
@@ -452,7 +456,7 @@ class EntityResolver:
         WHERE NOT EXISTS {{ (e)-[:RESOLVED_FROM]->() }}
         OPTIONAL MATCH (e)-[r]-()
         WHERE type(r) <> 'RESOLVED_FROM'
-        WITH e.{id_prop} AS entity_id, count(r) AS degree
+        {live_and}WITH e.{id_prop} AS entity_id, count(r) AS degree
         ORDER BY degree DESC, entity_id ASC
         LIMIT 1
         RETURN entity_id
@@ -468,7 +472,7 @@ class EntityResolver:
         cypher = f"""
         UNWIND $entity_ids AS eid
         MATCH (e:{label} {{{id_prop}: eid}})
-        OPTIONAL MATCH (e)-[r]-()
+        OPTIONAL MATCH (e)-[r]-(){live_where}
         WITH e.{id_prop} AS entity_id, count(r) AS degree
         ORDER BY degree DESC
         LIMIT 1
