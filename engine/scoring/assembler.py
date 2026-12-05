@@ -30,6 +30,7 @@ from engine.config.schema import (
 )
 from engine.graph.driver import GraphDriver
 from engine.utils.security import cypher_number, sanitize_label
+from engine.utils.withdrawn_edges import WITHDRAWN_REL, live_edge, withdrawn_edges_excluded
 
 logger = logging.getLogger(__name__)
 
@@ -1069,10 +1070,15 @@ class ScoringAssembler:
         member_var = f"pa_m_{safe_dim}"
         # Labels and relationship type above passed sanitize_label() (C-9).
         success_path = f"(qe)-[:{outcome_rel}]->({outcome_var}:{outcome_node})"
+        success_where = f"{outcome_var}.{success_prop} = ${success_key}"
+        if withdrawn_edges_excluded():
+            # WITHDRAWN-READERS: a withdrawn history edge takes no sample slot (filtered before the LIMIT).
+            success_path = f"(qe)-[{WITHDRAWN_REL}:{outcome_rel}]->({outcome_var}:{outcome_node})"
+            success_where = f"{success_where} AND {live_edge()}"
         return (
             f"[{sample_var} IN [COLLECT {{ "
             f"MATCH {success_path} "
-            f"WHERE {outcome_var}.{success_prop} = ${success_key} "
+            f"WHERE {success_where} "
             f"RETURN {outcome_var} "
             f"ORDER BY {outcome_var}.created_at IS NULL, {outcome_var}.created_at DESC, elementId({outcome_var}) "
             f"LIMIT ${sample_key} }}] | "

@@ -27,6 +27,7 @@ from engine.config.schema import DomainSpec
 from engine.config.settings import settings
 from engine.graph.driver import GraphDriver
 from engine.utils.security import sanitize_label
+from engine.utils.withdrawn_edges import live_path, withdrawn_edges_excluded
 
 logger = structlog.get_logger(__name__)
 
@@ -90,6 +91,10 @@ class CausalSubgraphSerializer:
             rel_pattern = "[r]"
 
         path_node_id = self._path_node_id_expression(safe_label, safe_id)
+        # WITHDRAWN-READERS: a path over a withdrawn edge is dropped before the $max_nodes cut.
+        depth_filter = "depth <= $max_depth"
+        if withdrawn_edges_excluded():
+            depth_filter = f"{depth_filter} AND {live_path('path')}"
         cypher = f"""
         MATCH (start:{safe_label})
         WHERE start.{safe_id} = $node_id
@@ -97,7 +102,7 @@ class CausalSubgraphSerializer:
             WITH start
             MATCH path = (start)-{rel_pattern}->(neighbor)
             WITH path, length(path) AS depth
-            WHERE depth <= $max_depth
+            WHERE {depth_filter}
             RETURN path, depth
             ORDER BY depth ASC
             LIMIT $max_nodes

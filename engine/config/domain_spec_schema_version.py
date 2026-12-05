@@ -27,10 +27,27 @@ change. Semver of the *schema contract*, not of any domain spec:
 - patch: no validation change (titles, descriptions, defaults shown).
 
 The drift check (``tools/export_domain_spec_schema.py --check``) fails when the
-artifact no longer matches ``schema.py``; it cannot tell that the version was
-left unchanged, so the bump itself is a review rule.
+artifact no longer matches ``schema.py``. The bump is enforced by
+``DOMAIN_SPEC_SCHEMA_LEDGER``: one entry per published version, mapping it to
+the sha256 of the contract it published (the sorted
+``DomainSpec.model_json_schema()``, without ``$id``, header or comment). The
+same check fails when the contract's digest is not the current version's
+entry, so a field change cannot ship under an unchanged version. Entries are
+append-only: a new version adds a line, an old line is never edited. Whether
+the bump is major, minor or patch stays a review decision.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from types import MappingProxyType
+
 DOMAIN_SPEC_SCHEMA_VERSION = "1.7.0"
+
+# Append-only: version -> sha256 of the contract that version published.
+# The ledger starts at 1.7.0; earlier versions predate it.
+DOMAIN_SPEC_SCHEMA_LEDGER: Mapping[str, str] = MappingProxyType(
+    {
+        "1.7.0": "sha256:213a8b8ad0c44671652cb34646b723c8c36bd1cce793e78ee416f9e79cba15db",
+    }
+)

@@ -496,6 +496,13 @@ FILE_REGISTRY: list[FileMeta] = [
         ["tests", "contracts", "domain-spec", "json-schema"],
         "engine-team",
     ),
+    FileMeta(
+        "tests/contracts/test_domain_spec_schema_version_ledger.py",
+        "engine-specific",
+        ["tests"],
+        ["tests", "contracts", "domain-spec", "schema-version"],
+        "engine-team",
+    ),
     FileMeta("engine/gates/__init__.py", "engine-specific", ["config"], ["gates"], "engine-team"),
     FileMeta("engine/gates/compiler.py", "engine-specific", ["config"], ["gates", "compiler", "cypher"], "engine-team"),
     FileMeta(

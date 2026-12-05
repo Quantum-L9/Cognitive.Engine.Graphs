@@ -186,9 +186,10 @@ unrelated to any spec's own `domain.version`.
 |---|---|
 | Authority | `engine/config/schema.py` (`DomainSpec`) |
 | Declared version | `engine/config/domain_spec_schema_version.py` (`DOMAIN_SPEC_SCHEMA_VERSION`) |
+| Version ledger | `engine/config/domain_spec_schema_version.py` (`DOMAIN_SPEC_SCHEMA_LEDGER`, append-only) |
 | Generated artifact | `docs/contracts/data/models/domain-spec.schema.json` |
 | Generator and drift check | `tools/export_domain_spec_schema.py` (`--check`) |
-| Test | `tests/contracts/test_domain_spec_schema_export.py` (unit, runs in `make test`) |
+| Tests | `tests/contracts/test_domain_spec_schema_export.py`, `tests/contracts/test_domain_spec_schema_version_ledger.py` (unit, run in `make test`) |
 
 The artifact's `$id` ends in `domain-spec/<version>/domain-spec.schema.json`.
 The generator prints the artifact's sha256; a consumer pins the version and
@@ -196,8 +197,9 @@ that digest together. The artifact is generated, never edited by hand.
 
 **Bump rule.** Any field change in `engine/config/schema.py` that changes the
 generated schema requires, in the same change, a bump of
-`DOMAIN_SPEC_SCHEMA_VERSION` and a regenerated artifact
-(`python tools/export_domain_spec_schema.py`).
+`DOMAIN_SPEC_SCHEMA_VERSION`, a new last entry in `DOMAIN_SPEC_SCHEMA_LEDGER`
+mapping that version to the contract digest the check prints, and a
+regenerated artifact (`python tools/export_domain_spec_schema.py`).
 
 | Change to the schema | Bump |
 |---|---|
@@ -205,9 +207,14 @@ generated schema requires, in the same change, a bump of
 | Every spec that validated still validates: new optional field, widened type or enum | minor |
 | No validation change: titles, descriptions, displayed defaults | patch |
 
-The drift check fails when the artifact no longer matches `schema.py`. It does
-not detect a regenerated artifact whose version was left unchanged, so the bump
-itself is checked in review. The pinned Pydantic version in `uv.lock` is an
+`--check` fails in two cases. The artifact no longer matches `schema.py`
+(drift). Or the contract digest (sha256 of the sorted
+`DomainSpec.model_json_schema()`, without `$id`, header or comment) is not the
+ledger entry of the declared version, so a regenerated artifact under an
+unchanged version is refused too. The ledger must end at the declared version
+and ascend by semver. Entries are append-only; editing an existing one is a
+review finding, not something the check can detect. Choosing major, minor or
+patch stays a review decision. The pinned Pydantic version in `uv.lock` is an
 input of the export: an upgrade that changes the output also needs a
 regeneration and at least a patch bump.
 

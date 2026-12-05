@@ -17,6 +17,10 @@ import logging
 import re
 
 from engine.config.schema import DomainSpec
+from engine.utils.withdrawn_edges import live_path, withdrawn_edges_excluded
+
+# WITHDRAWN-READERS: reserved path variables of the traversal steps (``_tp0``, ``_tp1``, ...).
+TRAVERSAL_PATH_PREFIX = "_tp"
 
 logger = logging.getLogger(__name__)
 
@@ -193,6 +197,12 @@ class TraversalAssembler:
             # Build MATCH or OPTIONAL MATCH
             match_keyword = "MATCH" if step.required else "OPTIONAL MATCH"
             clause = f"{match_keyword} {validated_pattern}"
+            if withdrawn_edges_excluded():
+                # WITHDRAWN-READERS: bind the step's path and attach the filter to this (OPTIONAL)
+                # MATCH, so a path over a withdrawn edge is not matched (an optional step yields nulls
+                # and keeps the row). Spec patterns carry no WHERE or variables of their own.
+                path_var = f"{TRAVERSAL_PATH_PREFIX}{len(clauses)}"
+                clause = f"{match_keyword} {path_var} = {validated_pattern} WHERE {live_path(path_var)}"
 
             clauses.append(clause)
             logger.debug(f"Added traversal step '{step.name}': {clause}")

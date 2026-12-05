@@ -45,6 +45,7 @@ upper case. The process builds its settings from the environment at start-up, so
 | 9 | `SYNC_TAXONOMY_UNLINKED_REPORT_ENABLED` | **`True`** | none | `sync.endpoints[].taxonomyedges` |
 | 10 | `OUTCOME_EVALUATION_BINDING_ENABLED` | `False` | **#1** for the `evaluation_id` / `spec_digest` a caller passes to `outcomes` (`match_id` alone needs nothing) | `feedbackloop.outcome_node_label`, for `outcomes` to write at all |
 | 11 | `OUTCOME_UNATTACHED_SIGNAL_ENABLED` | `False` | none | `feedbackloop.outcome_node_label`, and the candidate's declared id (`sync.endpoints[].idproperty`) |
+| 12 | `WITHDRAWN_EDGES_EXCLUDED_ENABLED` | `False` | `RELATIONSHIP_WITHDRAWAL_ENABLED` (the settings refuse #12 without it) | edges written by **relationship** sync, which can be withdrawn |
 | 12 | `MATCH_RESPONSE_CONTRACT_ENVELOPE_ENABLED` | `False` | `MATCH_REQUEST_CONTRACT_ADMISSION` (ships `True`): applies only to contract-form requests | none |
 
 Also out of the profile, because it is a separate read action rather than a `match` field:
@@ -76,6 +77,7 @@ to the flag being off. For example, #8 on a pack without `explanations`, or #5 w
 | 9 | sync result | `taxonomy_unlinked: {<EDGE_TYPE>: <count>}` when non-zero; `taxonomy_unlinked_unavailable: true` if the check failed | §39d |
 | 10 | `match` response; `outcomes` | `match` adds `match_id` (= `query_id`). `outcomes` accepts `evaluation_id` + `spec_digest` from #1's `evaluation` as a pair and stores both on the outcome node. A `spec_digest` that is not the served revision raises `OutcomeEvaluationMismatchError` (detail `outcome_evaluation_spec_mismatch`); a partial or malformed pair, or a keyed replay that changes or adds a pair, raises `ValidationError`. Nothing is written on a refusal. | "Outcome evaluation binding" |
 | 11 | `outcomes` | `outcome_not_attached: true` when the causal gate allowed `RESULTED_IN` but the outcome has none (its `candidate_id` matched no candidate by the declared id). The outcome is still recorded. A causal rejection keeps `rejected_count` and gets no signal; a keyed replay reports the first write's state, from the candidate edge count and causal decision a keyed write stores (`resulted_in_candidate_edges`, `resulted_in_permitted`). | "Outcome unattached signal" |
+| 12 | no new field | A withdrawn edge stops counting in gates, traversal steps, #4's and #5's evidence refs, #7's blocking nodes, `preference_attention` and the causal serializer; a reinstated one counts again. Rows can change eligibility, rank and score. | "Withdrawn edges excluded" |
 | 12 | `match` response to a contract-form request | `contract_version`, `domain`, `domain_spec_version`, `model_version` (the draft envelope's identity fields; a legacy-form request is unchanged) | "Match response contract envelope" |
 
 With the whole profile on, a response lists rows in this order: ranked rows, then abstained rows, then
@@ -108,8 +110,53 @@ ranked set, so watch consumers that read `rank` or `total_candidates`.
 7. **Outcome attachment:** #11, on a pack that declares `feedbackloop.outcome_node_label`. It only
    adds a key, and only to an outcome that has no `RESULTED_IN` edge. Read the signal as a caller
    sending an id the graph does not hold under the candidate's declared id property.
+8. **Withdrawn edges:** #12, with `RELATIONSHIP_WITHDRAWAL_ENABLED` on and once the writers send
+   withdrawals. Like step 5 it can change ranking: a candidate admitted or bound only by a withdrawn
+   edge changes. Before it, compare a match with and without #12 on a tenant that has withdrawals.
 
 #9 already ships on. Leave it on.
+
+## Activation plan (2026-12-05)
+
+This plan applies the enable order above to a real deployment. It changes no default and no code: every
+flag below still ships as listed in "The profile". **Measured** costs come from DIAG-BENCH
+([`docs/benchmarks/match-intelligence-2026-12-05.md`](../benchmarks/match-intelligence-2026-12-05.md): one
+shared 4-CPU container, `top_n` 10, 1k / 10k / 50k candidates). Read its ratios, not its milliseconds.
+**Estimated** costs come from the query shape and were not benchmarked.
+
+Every step is a restart with one more variable set. In the verification column, `R` is the JSON response of one
+known `match` for the pack (the same request each time), and `O` is the response of one known `outcomes` call.
+Roll back a step by unsetting its variable (or setting it to its default) and restarting.
+
+### Set 1: ready now
+
+Each item only adds fields, never changes which rows rank or their order, and costs nothing that grows with
+the tenant. Turn them on in this order.
+
+| Step | Env var | Cost | Verification | Rollback |
+|---|---|---|---|---|
+| 1 | `MATCH_EVALUATION_COORDINATES_ENABLED=true` | No Cypher. One served-revision digest at spec load (estimated: negligible). | `R.evaluation.evaluation_id` matches `^e_[0-9a-f]{64}$`; the same request twice gives the same `evaluation_id`; `R.scoring_meta.weights_used` lists the active dimensions. | Unset; `evaluation` disappears and `weights_used` is the request's weights again. |
+| 2 | `MATCH_RESPONSE_CONTRACT_ENVELOPE_ENABLED=true` | No Cypher; four keys, only on contract-form requests (estimated: negligible). | A request with `contract_version` returns `contract_version`, `domain`, `domain_spec_version`, `model_version` (`ceg-<engine version>`); a legacy request returns none of them. | Unset; contract-form responses lose the four keys. |
+| 3 | `MATCH_KNOWNNESS_COVERAGE_ENABLED=true` | One inline expression per row in the match Cypher, no subquery (estimated: negligible). | Every row has `known_weight_fraction` in [0, 1]. Record the distribution per pack: step 2 of Set 2 needs it. | Unset; the key disappears. |
+| 4 | `MATCH_EXPLANATION_CATALOG_ENABLED=true` | Python only, over the returned rows (estimated: negligible). | On a pack with `explanations`, every row has `recommended_actions`; on a pack without, the response is unchanged. | Unset; the key disappears and `feature_contributions` return to their previous order. |
+| 5 | `MATCH_EDGE_EVIDENCE_REFS_ENABLED=true` | One `COLLECT` subquery per returned row, after `LIMIT`, so bounded by `top_n` (estimated: of the order of the measured one-hop dimension-edge cost, +6–26 ms). | Ranked rows carry `evidence_refs` (`[]` for a taxonomy-only traversal) and `evidence_refs_dropped`; a non-zero `evidence_refs_dropped` names stored refs that are not namespaced. | Unset; both keys disappear and the query is unchanged. |
+| 6 | `OUTCOME_EVALUATION_BINDING_ENABLED=true` | `match`: one key. `outcomes`: two node properties and one comparison (estimated: negligible). After step 1. | `R.match_id == R.query_id`. An `outcomes` call sending `R.evaluation.evaluation_id` and `R.evaluation.spec_digest` succeeds; then in Cypher: `MATCH (o:<outcome_node_label>) WHERE o.evaluation_id IS NOT NULL RETURN count(o)` > 0. | Unset; outcomes already written keep the two properties, which nothing reads with the flag off. |
+| 7 | `OUTCOME_UNATTACHED_SIGNAL_ENABLED=true` | `outcomes` only: a count it already has, plus two properties on a keyed write (estimated: negligible). | An `outcomes` call whose `candidate_id` matches no candidate returns `O.outcome_not_attached == true`; one that matches returns no such key. | Unset; keyed outcomes keep `resulted_in_permitted` and `resulted_in_candidate_edges`, which nothing reads with it off. |
+
+### Set 2: conditional
+
+| Step | Env var | Cost | Condition before turning it on | Verification | Rollback |
+|---|---|---|---|---|---|
+| 1 | `MATCH_DIMENSION_EVIDENCE_EDGES_ENABLED=true` | **Measured.** One-hop path: p95 1.25× / 1.76× / 1.37× at 1k / 10k / 50k (+6–26 ms). Three-hop path at constant fan-out (about 50 per hop): 4.15× / 3.86× / 1.75× (+37–45 ms p50 at every size). Bounded by the returned rows, not the tenant. | Only on packs that declare `evidence_edges`. **Hub fan-out:** the cost grows with fan-out per hop, which the bench held fixed. For each node type a declared path passes through, check the largest degree on the declared edge type: `MATCH (n:<Label>)-[r:<TYPE>]-() WITH n, count(r) AS d RETURN max(d)`. A hub far above ~50 on a multi-hop path needs its own measurement first. | `feature_contributions[].evidence_refs` is non-empty for a known dimension that walks an edge; p95 compared against the pre-change baseline. | Unset; contributions return to their previous refs. |
+| 2 | `MATCH_KNOWNNESS_ABSTAIN_ENABLED=true` with `MATCH_KNOWNNESS_MAX_UNKNOWN_WEIGHT=<per pack>` | One inline expression per row; changes `ORDER BY` (estimated: negligible). | **Changes ranking.** Choose the bound per pack from Set 1 step 3's `known_weight_fraction` distribution. Get each consumer's acknowledgement that rows can come back `eligible: false`, `rank: null`, `abstained: "insufficient_evidence"`, and that `total_candidates` counts ranked rows only. | The rows over the bound come after every ranked row, with `abstained` set; ranked rows are numbered from 1. | Unset; ranking returns to the previous order. |
+
+### Hold
+
+| Item | Env var | Why held | Release condition | Then |
+|---|---|---|---|---|
+| Gate exclusion diagnostics and `blocking_nodes` | `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`, `MATCH_GATE_BLOCKING_NODES_ENABLED` | **Measured:** p95 2.11× / 3.74× / 7.88× at 1k / 10k / 50k (`blocking_nodes` adds 0–15 % on top). The cost grows linearly with tenant size, not `top_n`: the query aggregates every candidate before its `LIMIT`. | The bound on the diagnostic query lands and is re-measured with DIAG-BENCH. | Diagnostics first, then `blocking_nodes` (it needs the diagnostics). Verify: appended rows with `eligible: false` and `failed_gates[].blocking_nodes` on exclusion gates. |
+| Relationship withdrawal | `RELATIONSHIP_WITHDRAWAL_ENABLED` (paired with EIE #548) | Gates, traversal steps and GDS projections still traverse a `_withdrawn` edge (FEATURE_GATES "Relationship-evidence withdrawal": "Not covered"). | WITHDRAWN-READERS lands. | **CEG before EIE**: until CEG's flag is on, a withdrawal row is an unknown key and refuses its batch. Verify: a withdrawal row is acknowledged `withdrawn` in `relationship_rows`, and the edge carries `_withdrawn: true`. |
+| `subgraph` read | `SUBGRAPH_READ_ENABLED` | A separate action, not deployed: unreachable through a deployed SDK. | `L9_ALLOWED_ACTIONS` includes it and Gate advertisement is approved; an explicit `subgraph:read` grant per tenant outside dev/local/test. | Verify a bounded read on one declared node; rollback unsets the flag (the action is refused before any spec load). |
 
 ## Verification
 
@@ -122,7 +169,7 @@ whole profile, run the witness:
 
 ## Rollback
 
-Set each flag back to its default from the profile table: `False` for #1–#8, #10 and #11, `True` for #9, and
+Set each flag back to its default from the profile table: `False` for #1–#8 and #10–#12, `True` for #9, and
 restart the process. With every flag back at its default, a match response is byte-identical
 to a process that never enabled the profile, except for the per-call `query_id` and `execution_time_ms`.
 This is asserted by `test_rollback_is_byte_identical_to_a_run_that_never_enabled_it`. No data is written by
@@ -133,3 +180,7 @@ exactly as before, and `match` no longer returns `match_id`. #11 writes two prop
 outcomes recorded while it was on keep `resulted_in_permitted` and `resulted_in_candidate_edges`,
 which nothing reads with it off. Off,
 `outcomes` returns no `outcome_not_attached` key and its Cypher is byte-identical.
+#12 only reads: with it off every reader traverses withdrawn edges again, exactly as before, and the
+withdrawal marks relationship sync wrote stay on the edges. Its witness is
+`tests/integration/test_withdrawn_edges_excluded_real_graph.py`; it is not in the profile witness,
+because it needs `RELATIONSHIP_WITHDRAWAL_ENABLED`.
