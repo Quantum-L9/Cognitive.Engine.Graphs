@@ -627,6 +627,46 @@ def test_s4r_b3_s2r_only_candidate_properties_are_masked(field: str) -> None:
     assert field not in masked, f"B3: the S2R-only property name {field!r} survives masking: {masked!r}"
 
 
+# B4 (#695 at 0b32b9b). The auditor ran VERIFY's own replay_s2r.py on a testcontainers Neo4j. It
+#   collected every key and string value in the real S2R match responses, under the recorded run
+#   flags, and checked each against the five S4-SHA checkouts: CEG 0c0a3d9, Gate 1b599af,
+#   EIE 856901f, Topology 1adca2d and Meta 540e13f. 36 are absent from all five, and 13 of those
+#   survive mask(). Only a CEG-bearing arm can name them, so each is an arm tag. None of them
+#   appears in QUESTIONS.md's key, so masking costs no key match. VERIFY's own sweep names six of
+#   them as pending a CTO answer. The other seven are new: OBJ-1, REQUIRES_DECISION, the gate name
+#   required_decisions_decided and its reason text, no_intervention, and the two curated
+#   record_ref paths.
+
+_B4_S2R_ONLY = [
+    "downstream_reach",
+    "effort_efficiency",
+    "intervention_id",
+    "intervention_kind",
+    "objective_id",
+    "source_class",
+    "OBJ-1",
+    "REQUIRES_DECISION",
+    "required_decisions_decided",
+    "no_intervention",
+    "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/FIRST-PROOF.md#2-candidates",
+    "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S1/EVIDENCE.md#modelling-lane-local-decisions",
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("token", _B4_S2R_ONLY)
+def test_s4r_b4_every_s2r_only_response_token_is_masked(token: str) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("s4r_blind_b4", _S4R_DIR / "blind.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    masked = module.mask(f"Q13\n- the response names {token} for C1")
+    assert token not in masked, f"B4: the S2R-only response token {token!r} survives masking: {masked!r}"
+
+
 # ── SCE-W5 (PR #682): workflow-spec.yaml against the admitted l9.workflow-spec/v1 schema ────────
 #
 # The auditor re-ran Stage 1 (passes.validate.validate_seed) at SCE main e0f9e67 and 6bc49d8. It
