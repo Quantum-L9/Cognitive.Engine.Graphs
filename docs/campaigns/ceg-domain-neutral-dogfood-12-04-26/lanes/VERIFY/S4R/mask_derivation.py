@@ -23,7 +23,7 @@ on "->", whitespace and punctuation, and each part is split again on ":". Arms q
 follow the S4 precedent, recorded in protocol.jsonl.
 
 For each token absent from the five checkouts (git grep -F at HEAD of each) and not in the key, the
-output reports whether S4R/blind.py's mask() removes it. Exit status 1 means at least one token
+output ("term", "masked") reports whether S4R/blind.py's mask() removes it. Exit status 1 means at least one token
 survives.
 
 Usage: python <this file> <src root> > S4R/mask_derivation.jsonl
@@ -94,7 +94,7 @@ def main(src: Path) -> int:
             continue
         masked = token not in blind.mask(f"x {token} y")
         survivors += not masked
-        sys.stdout.write(json.dumps({"token": token, "masked": masked}, sort_keys=True) + "\n")
+        sys.stdout.write(json.dumps({"masked": masked, "term": token}, sort_keys=True) + "\n")
     return 1 if survivors else 0
 
 
