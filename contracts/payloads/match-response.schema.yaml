@@ -76,6 +76,27 @@ properties:
                 type: array
                 items:
                   $ref: ./common.schema.yaml#/$defs/entity_ref
+              blocking_nodes:
+                description: >-
+                  Exclusion gates only, with match_gate_blocking_nodes_enabled: the nodes that
+                  blocked the candidate, ordered by node_id and capped.
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                  - node_id
+                  - label
+                  - edge_type
+                  properties:
+                    node_id:
+                      type: string
+                    label:
+                      type: string
+                    edge_type:
+                      type: string
+              blocking_nodes_truncated:
+                type: boolean
         feature_contributions:
           type: array
           items:
@@ -98,6 +119,20 @@ properties:
           items:
             type: string
           uniqueItems: true
+        evidence_refs:
+          description: >-
+            Only with match_edge_evidence_refs_enabled: the evidence_ref of the traversal-step and
+            traversal-gate edges that admitted the candidate, deduplicated, ordered and capped.
+          type: array
+          items:
+            $ref: ./common.schema.yaml#/$defs/entity_ref
+          uniqueItems: true
+        evidence_refs_dropped:
+          description: >-
+            Only with match_edge_evidence_refs_enabled: how many stored evidence_ref values of
+            those edges were not a namespaced ref and were dropped (never rewritten).
+          type: integer
+          minimum: 0
         explanation:
           type:
           - string

@@ -11,7 +11,9 @@ status: active
 
 M2-L5B (CEG-M2B-EVIDENCE-INTEGRITY, census row M2-P04 gap 2): conflict carrier v1, CEG side.
 
-Contract v1 (CEG v0 + EIE's three amendments, EIE D16 = A): an enriched node row may carry, for a
+Contract v1 (CEG v0 + EIE's three amendments): the CEG side is accepted and the CEG implementation
+is verified; joint CEG/EIE admission is pending authoritative confirmation (operator D10 = B). An
+enriched node row may carry, for a
 provenance-governed field ``F``, ``F_state`` (``known`` | ``conflicting`` | ``unknown``) and, with
 ``conflicting`` only, ``F_conflict`` (2..8 candidates, each a scalar value of at most 256
 characters, a source and a confidence in [0, 1], plus an optional ``evidence_ref``).

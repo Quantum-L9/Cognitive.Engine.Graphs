@@ -507,6 +507,16 @@ class Settings(BaseSettings):
     # line with a form, and that two lines are not one directionless edge.
     # Off: the relationship is unkeyed and edgepredicates are not compiled.
     buyer_line_identity_enabled: bool = True
+    # F-S4-6 (CEG-DOMAIN-NEUTRAL-DOGFOOD S4 finding): a node sync's taxonomy
+    # edge whose target node does not exist links nothing (the OPTIONAL MATCH
+    # finds no target). Report (ships on): before the write, one read-only check
+    # per taxonomy edge, and the edges not written per type in
+    # `taxonomy_unlinked`. Off: no check runs and the sync path is exactly the
+    # previous one. Refusal (ships off): such a batch is refused before anything
+    # is written, so the caller syncs the targets first; it runs the checks
+    # whatever the report flag says. Off: the write is unchanged.
+    sync_taxonomy_unlinked_report_enabled: bool = True
+    sync_taxonomy_missing_target_refused_enabled: bool = False
     # Value provenance precedence (#351 revision, operator-approved 2026-11-24).
     # EIE syncs consumer-observed and enriched values; a pack declares each
     # governed property X beside X_provenance: enum[observed|enriched]. On: the
@@ -588,11 +598,35 @@ class Settings(BaseSettings):
     match_gate_exclusion_diagnostics_enabled: bool = False
     # Most excluded candidates one match reports (bounded; ordered by candidate id).
     match_gate_exclusion_diagnostics_limit: int = Field(default=20, ge=1, le=1000)
+    # GR-GATEDIAG (F-S4-4): with the exclusion diagnostics on, each failed *exclusion* gate also
+    # names the nodes that blocked the candidate (`blocking_nodes`: node_id, label, edge_type,
+    # ordered by node id) and whether the list was capped (`blocking_nodes_truncated`). Computed
+    # in the diagnostic Cypher. A traversal-gate failure is a missing path, so it has no blocking
+    # node. Off: failed-gate entries carry neither key (FEATURE_GATES "Gate blocking nodes").
+    match_gate_blocking_nodes_enabled: bool = False
+    # Most blocking nodes one failed gate reports (bounded).
+    match_gate_blocking_nodes_limit: int = Field(default=10, ge=1, le=100)
+    # GR-EVREF (F-S4-5): each returned match row carries `evidence_refs`, the `evidence_ref` of the
+    # traversal-step and traversal-gate edges that admitted the candidate (every traversal row of it
+    # that passes the match's gates, and the edges a traversal gate itself binds), deduplicated,
+    # ordered and capped, plus `evidence_refs_dropped`, the count of stored values that are not a
+    # namespaced ref (never rewritten). Computed in the match Cypher after the ranking LIMIT.
+    # Off: rows carry neither key and the query is unchanged (FEATURE_GATES "Edge evidence refs").
+    match_edge_evidence_refs_enabled: bool = False
+    # Most evidence refs one match row reports (bounded).
+    match_edge_evidence_refs_limit: int = Field(default=10, ge=1, le=100)
     # M2-L5A (M2-P04 gap 3): each ranked match row lists, in `null_passed_gates`,
     # the gates with null behaviour PASS that it passed because a candidate
     # property the gate tests is null. Off: no such key; which candidates pass,
     # their scores and order never depend on it. FEATURE_GATES "Null-pass gate marker".
     match_null_pass_gate_marker_enabled: bool = False
+    # CEG-DOMAIN-NEUTRAL-DOGFOOD GAP-4: a match response carries its evaluation
+    # coordinates. `evaluation` names the served spec revision and its digest and a
+    # deterministic `evaluation_id` over (tenant, spec digest, normalized request);
+    # `scoring_meta.weights_used` is the per-dimension weight scoring applied. The
+    # per-call `query_id` is kept. Off: response unchanged (`weights_used` is the
+    # request weights, no `evaluation` key). FEATURE_GATES "Match evaluation coordinates".
+    match_evaluation_coordinates_enabled: bool = False
     # Sync ingress validation: every node-endpoint row is checked against the
     # tenant spec's declared types (SyncRowContract) before compliance logs the
     # request or any Cypher runs; any defect refuses the whole batch, listing
@@ -1369,7 +1403,9 @@ class Settings(BaseSettings):
     # two-writer contract (precedence and the writer-scoped line contract);
     # start-up refuses otherwise. Off: `withdrawn_fields` is an undeclared key.
     sync_enriched_withdrawal_enabled: bool = False
-    # M2-L5B (CEG-M2B-EVIDENCE-INTEGRITY, M2-P04 gap 2, conflict carrier contract v1, EIE D16 = A):
+    # M2-L5B (CEG-M2B-EVIDENCE-INTEGRITY, M2-P04 gap 2, conflict carrier contract v1: CEG side
+    # accepted, CEG implementation verified, joint CEG/EIE admission pending authoritative
+    # confirmation, operator D10 = B):
     # an enriched row's `F_state` (known | conflicting | unknown) and, with conflicting,
     # `F_conflict` (2..8 candidates) for a provenance-governed F are stored beside F as an
     # annotation, never over an observed F; only a strictly newer enriched row replaces or resets

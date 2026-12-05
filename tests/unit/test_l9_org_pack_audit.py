@@ -314,6 +314,118 @@ def test_b3_lower_receipt_names_the_conflicting_dq3_record() -> None:
     assert "D19" in receipt, message
 
 
+# ── F-S4-6 taxonomy-target report (PR #679) ────────────────────────────────────
+#
+# C1. Spec (CTO, from S4-RESULT.md:189): "default write semantics unchanged beyond reporting". The
+#     taxonomy-target check runs on every node sync whatever the flag says, and a failure of that
+#     read-only check raises ExecutionError before the write. So with the flag off, a sync that
+#     succeeded before can now fail and write nothing because of the report alone. The report may
+#     be unavailable; the write must not depend on it while the flag is off.
+
+
+@pytest.mark.unit
+async def test_c1_flag_off_a_failed_taxonomy_check_does_not_block_the_write() -> None:
+    from unittest.mock import AsyncMock, MagicMock
+
+    from engine.config.settings import settings
+    from engine.handlers import handle_sync, init_dependencies
+    from engine.state import get_state
+
+    assert settings.sync_taxonomy_missing_target_refused_enabled is False
+    writes: list[str] = []
+
+    async def execute_query(*, cypher: str, parameters: dict[str, Any], database: str) -> list[Any]:
+        if "AS missing" in cypher:
+            raise RuntimeError("transient read failure in the report-only check")
+        writes.append(cypher)
+        return []
+
+    driver = MagicMock()
+    driver.execute_query = AsyncMock(side_effect=execute_query)
+    loader = MagicMock()
+    loader.load_domain.return_value = _spec()
+    get_state().reset()
+    try:
+        init_dependencies(driver, loader)
+        row = {"intervention_id": "C9", "objective_id": "OBJ-1", "intervention_kind": "change"}
+        result = await handle_sync(DOMAIN_ID, {"entity_type": "interventions", "batch": [row]})
+    finally:
+        get_state().reset()
+    assert any("MERGE (n:Intervention" in cypher for cypher in writes), (
+        "C1: with the flag off, a failed report-only taxonomy check prevented the write"
+    )
+    assert result.get("status") == "success", result
+
+
+# ── VERIFY S4 (PR #674): conformance to the pre-registration, not a re-score ─────
+#
+# The auditor does not re-score the arms; scoring is the verifier's. These checks pin two
+# disclosed deviations (S4-RESULT §5) where the execution did not conform to the pre-registration.
+# V1. QUESTIONS.md §3: "The verifier scores blind to arm identity: answers are relabelled with
+#     random ids before scoring." The scores were produced with arm identity visible (deviation 1).
+# V2. REPLAY.md §3 step 3: re-run each recorded request "and each witness variant W1-W7", rebuilt
+#     by the verifier. Only the base snapshot and one insertion-order permutation were replayed.
+# Whether to accept either deviation, or to redo the step, is the CTO's or the operator's call.
+
+VERIFY_S4 = CAMPAIGN / "lanes/VERIFY/S4"
+
+
+def _jsonl_records(path: Path) -> list[dict[str, Any]]:
+    import json
+
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()[1:]]
+
+
+@pytest.mark.unit
+def test_v1_scores_were_produced_blind_to_arm_identity() -> None:
+    runs = [r["run"] for r in _jsonl_records(VERIFY_S4 / "scores.jsonl") if "run" in r]
+    labelled = [r for r in runs if re.fullmatch(r"(i|ii|iii|iv)-\d+", r)]
+    assert labelled == [], (
+        f"V1: QUESTIONS.md §3 requires blind scoring (random ids); scores are keyed by arm: {labelled}"
+    )
+
+
+@pytest.mark.unit
+def test_v2_replay_reruns_every_witness_variant() -> None:
+    names = " ".join(r.get("name", "") for r in _jsonl_records(VERIFY_S4 / "replay.jsonl")).lower()
+    # A permuted insertion-order replay (S4-RESULT §1.2, "seed 7") counts as W6.
+    covered = {"w6"} if "seed" in names else set()
+    missing = [w for w in ("w1", "w2", "w3", "w4", "w5", "w6", "w7") if w not in names and w not in covered]
+    assert missing == [], f"V2: REPLAY.md §3 re-runs each witness variant W1-W7; not replayed: {missing}"
+
+
+# ── VERIFY S4-R (PR #683): pre-registration keeps the PREREG §4 bands ──────────────────────
+#
+# The auditor checked S4R-PREREG.md against FIRST-PROOF §7, PREREG §4, QUESTIONS §4 and S4-RESULT.
+# Every S4 fact it cites matches: the medians, the 1-of-3 Q13 match, the 0.500 order agreement,
+# the DQ-3 / DN-D1 exclusions, the 45-call budget, the blind seed pattern and key commit 9e3473f.
+# The isolation statement holds: no R1-R4 change was on main or open when it was committed. The
+# claim rule, the equal and beats bands, the inconclusive rule and k* > 20 are unchanged. Exactly 3
+# runs tightens "at least 3", and that is stated.
+#
+# S4R-1. §4 says the bands come from PREREG §4 "verbatim in effect". Its cost-reduction branch reads
+#   "tool calls and wall time not greater" and drops PREREG's "both with the 5 % tolerance". That is
+#   a change to a pre-registered band, and it gives no justification. It tightens the band rather
+#   than loosens it, but a comparison PREREG would call "not greater" can now fail. Restore the
+#   tolerance, or state and justify the change.
+
+_S4R_PREREG = (
+    Path(__file__).resolve().parents[2]
+    / "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/VERIFY/S4R-PREREG.md"
+)
+
+
+@pytest.mark.unit
+def test_s4r_1_cost_reduction_branch_keeps_the_prereg_tolerance() -> None:
+    text = _S4R_PREREG.read_text(encoding="utf-8")
+    branch = re.search(r"^- \*\*Cost-reduction branch:\*\*.*$", text, flags=re.M)
+    assert branch, "S4R-1: the cost-reduction branch is not stated"
+    assert re.search(r"5\s*%|toleran", branch.group(0)), (
+        "S4R-1: the cost-reduction branch drops PREREG §4's 5 % tolerance on tool calls and wall "
+        f"time, while §4 claims the bands are unchanged: {branch.group(0)!r}"
+    )
+
+
 # ── S3 evaluation (PR #672) ────────────────────────────────────────────────────
 #
 # G1. FIRST-PROOF §5 W1 requires that, once DQ-3 is decided, "C1 passes the executable_now gate,
@@ -415,6 +527,51 @@ async def test_g1_real_graph_w1_makes_c1_readiness_known(engine: Any) -> None:  
     assert c1["dimension_known"]["readiness"] is True, "G1: W1(b) NOT MET: C1's readiness stays unknown"
 
 
+# ── SCE-W5 (PR #682): workflow-spec.yaml against the admitted l9.workflow-spec/v1 schema ────────
+#
+# The auditor re-ran Stage 1 (passes.validate.validate_seed) at SCE main e0f9e67 and 6bc49d8. It
+# passes. It also checked every implementation_evidence path::symbol (all exist), the admission
+# order per handler, the ingress fields, and D-4/D-9. Stage 1 checks only six top-level keys. The
+# admitted schema the file names (SCE authority/admitted/semantic-compiler-foundation/semantics/
+# workflow_spec.schema.yaml, artifact l9.schema/workflow-spec@1) requires more. W5-1 checks those
+# required fields.
+#
+# W5-1. workflow.calculus_ref is required. The file omits it, so the schema's semantic rule
+#   calculus_ref_must_resolve has nothing to resolve, and blank_or_omitted_values_must_not_be_
+#   silently_defaulted is breached. The calculus it would name exists: SCE workflow_calculus.yaml
+#   declares artifact_id l9.workflow-calculus/global@1, and SCE's own workflow-spec.yaml binds it.
+
+_W5_WORKFLOW_SPEC = Path(__file__).resolve().parents[2] / "workflow-spec.yaml"
+# Copied from l9.schema/workflow-spec@1 (SCE e0f9e67 and 6bc49d8; identical at both).
+_W5_REQUIRED = {
+    "": ["schema", "workflow", "purpose", "authority", "inputs", "preconditions", "state_machine",
+         "passes", "transitions", "failure_semantics", "recovery", "outputs", "receipts",
+         "validation", "provenance", "unknowns"],
+    "workflow": ["id", "name", "version", "status", "semantic_owner", "calculus_ref"],
+    "purpose": ["statement"],
+    "state_machine": ["initial_state", "terminal_states", "states"],
+    "unknowns": ["material", "non_material"],
+}  # fmt: skip
+
+
+@pytest.mark.unit
+def test_w5_1_workflow_spec_carries_every_field_its_admitted_schema_requires() -> None:
+    import yaml
+
+    spec = yaml.safe_load(_W5_WORKFLOW_SPEC.read_text(encoding="utf-8"))
+    assert spec["schema"] == "l9.workflow-spec/v1"
+    missing = [
+        f"{section}.{field}" if section else field
+        for section, fields in _W5_REQUIRED.items()
+        for field in fields
+        if field not in (spec.get(section) if section else spec)
+    ]
+    assert missing == [], (
+        f"W5-1: workflow-spec.yaml omits fields l9.schema/workflow-spec@1 requires: {missing}; "
+        "Stage 1 validate_seed checks only six keys, so it passes regardless"
+    )
+
+
 # ── RECON (PR #673, operator D10 = B / D8 = B) ─────────────────────────────────
 #
 # The auditor checked every CEG and EIE file:line citation in DECISION-RECONCILIATION-D15-D19.md
@@ -445,3 +602,75 @@ def test_h2_recon_claims_no_admission() -> None:
     text = " ".join(RECON.read_text(encoding="utf-8").split()).lower()
     asserted = re.findall(r"(?<!\")(?<!not )(?<!never )admitted on both sides(?![^\"]*\")", text)
     assert asserted == [], asserted
+
+
+# ── SCE-W6 (PR #681): harness surface vs the D-5 effect classes ───────────────────────────────
+#
+# The auditor re-ran the catalog checks independently. All 56 asserted laws match their CEG source
+# on raw bytes and at their YAML pointer. The compiler's _verify_law (SCE e0f9e67) accepts all 56,
+# and harness_surface_violations reports 0. These two checks cover what still does not hold.
+#
+# W6-1. D-5 gives three subject actions a write effect class: sync (graph upsert), outcomes (outcome
+#   node and RESULTED_IN edge) and resolve (RESOLVED_FROM edge). The harness surface declares no
+#   observation of any of those effects. It records no typed Unknown for them either. A fixture
+#   case (W7) for a write action has nothing to observe its declared effect through, and nothing
+#   says so. The State specimen observes its write effect (OperationReceiptCount).
+# W6-2. U-W6-1 says the packet-pair observation is not declared because the packet store has no
+#   port (D-6). l9.harness-surface/v1 requires target_port_ref only of a fault_injection control.
+#   An observation takes none (GateRegistration here declares none), so that reason does not hold.
+
+_W6_SURFACE = Path(__file__).resolve().parents[2] / "contracts/CEG_HARNESS_SURFACE.yaml"
+_W6_WRITE_ACTIONS = ("sync", "outcomes", "resolve")  # SCE-W1 D-5: effect class "write"
+
+
+def _w6_typed_unknowns(text: str) -> dict[str, str]:
+    """The surface's typed-Unknown entries (`# - <id>: ...`, continued on indented comment lines)."""
+    entries: dict[str, str] = {}
+    current: str | None = None
+    for line in text.splitlines():
+        if not line.startswith("#"):
+            current = None
+            continue
+        body = line[1:]
+        head = re.match(r"\s*-\s*([\w-]+):\s*(.*)", body)
+        if head:
+            current = head.group(1)
+            entries[current] = head.group(2)
+        elif current and body.startswith("   "):
+            entries[current] += " " + body.strip()
+        else:
+            current = None
+    return entries
+
+
+@pytest.mark.unit
+def test_w6_1_every_d5_write_effect_is_observable_or_a_typed_unknown() -> None:
+    import yaml
+
+    text = _W6_SURFACE.read_text(encoding="utf-8")
+    observations = yaml.safe_load(text)["harness_observations"]
+    observed = " ".join(f"{o['observation_ref']} {o['result_contract_ref']}" for o in observations).lower()
+    unknowns = " ".join(_w6_typed_unknowns(text).values()).lower()
+    uncovered = [
+        action
+        for action in _W6_WRITE_ACTIONS
+        if not re.search(rf"\b{action}\b", observed) and not re.search(rf"\b{action}\b", unknowns)
+    ]
+    assert uncovered == [], (
+        "W6-1: the harness surface neither observes nor records as a typed Unknown the D-5 write "
+        f"effect of {uncovered}; a W7 fixture case for these actions has no declared way to observe it"
+    )
+
+
+@pytest.mark.unit
+def test_w6_2_no_observation_is_withheld_for_want_of_a_port() -> None:
+    unknowns = _w6_typed_unknowns(_W6_SURFACE.read_text(encoding="utf-8"))
+    withheld = {
+        uid: entry
+        for uid, entry in unknowns.items()
+        if re.search(r"\bobservation\b", entry, re.I) and re.search(r"\bport\b", entry, re.I)
+    }
+    assert withheld == {}, (
+        "W6-2: an observation is withheld because a store has no port, but l9.harness-surface/v1 "
+        f"requires target_port_ref only of a fault_injection control: {withheld}"
+    )

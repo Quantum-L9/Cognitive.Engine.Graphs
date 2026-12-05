@@ -193,7 +193,9 @@ def withdrawal_enabled() -> bool:
     return bool(settings.sync_enriched_withdrawal_enabled)
 
 
-# M2-L5B (conflict carrier contract v1, EIE D16 = A; sync_conflict_marker_enabled): an enriched row
+# M2-L5B (conflict carrier contract v1: CEG side accepted, CEG implementation verified, joint
+# CEG/EIE admission pending authoritative confirmation, operator D10 = B;
+# sync_conflict_marker_enabled): an enriched row
 # may carry, for a provenance-governed field F, ``F_state`` and (with ``conflicting`` only)
 # ``F_conflict``. They are stored beside F as an annotation (``F_conflict`` as canonical JSON, a
 # Neo4j property holds no map) and replaced or reset only by a strictly newer enriched row.

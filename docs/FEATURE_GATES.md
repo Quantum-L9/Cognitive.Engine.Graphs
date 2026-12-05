@@ -119,6 +119,8 @@ independently of the code default.
 | Match Consumer Weighted Contribution (AG-04R GAP-5) | `MATCH_CONSUMER_WEIGHTED_CONTRIBUTION_ENABLED` (`match_consumer_weighted_contribution_enabled`) | `False` | unset | inactive; on, `feature_contributions[].contribution` is effective weight × dimension value (the amount that enters `score`); `dimension_scores` keeps the raw value. Off: the raw dimension value |
 | Match Consumer Evidence Refs (AG-04R GAP-2) | `MATCH_CONSUMER_EVIDENCE_REFS_ENABLED` (`match_consumer_evidence_refs_enabled`) | `False` | unset | inactive; on, `feature_contributions[].evidence_refs` carry the candidate's reference from the property the feature catalog entry names (`evidence_ref_property`), validated against `ENTITY_REF_PATTERN`; a missing or invalid reference is never emitted, and a feature with `evidence_required` and no valid reference is listed in `missing_evidence`. Off, or no property declared: `evidence_refs` stay `[]` |
 | Match Gate Exclusion Diagnostics (AG-04R GAP-3) | `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` (`match_gate_exclusion_diagnostics_enabled`) | `False` | unset | inactive; on, one bounded diagnostic query reports candidates every traversal row of which fails a gate, appended to `candidates` after every ranked row with `eligible: false`, `rank: null`, `score: null`, `failed_gates` (`gate_id`, `reason`, `evidence_refs`) and only the candidate's identity (id, `entity_ref`), never its other properties; a candidate already ranked is never re-reported. Ranked rows, their order, rank, score, `top_n` and `total_candidates` are unchanged. Bounded by `MATCH_GATE_EXCLUSION_DIAGNOSTICS_LIMIT` (`match_gate_exclusion_diagnostics_limit`, default `20`, 1–1000; ordered by candidate id). Off: no diagnostic query runs |
+| Match Gate Blocking Nodes (GR-GATEDIAG, F-S4-4) | `MATCH_GATE_BLOCKING_NODES_ENABLED` (`match_gate_blocking_nodes_enabled`) | `False` | unset | inactive; on, together with `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`, each failed **exclusion** gate on a diagnostic row also carries `blocking_nodes` (`node_id`, `label`, `edge_type` of each node the gate's own predicate found, ordered by `node_id`) and `blocking_nodes_truncated`, computed in the diagnostic Cypher. Bounded by `MATCH_GATE_BLOCKING_NODES_LIMIT` (`match_gate_blocking_nodes_limit`, default `10`, 1–100). A traversal-gate failure is a missing path, so it names no node. Off: failed-gate entries carry neither key — see "Gate blocking nodes" |
+| Match Edge Evidence Refs (GR-EVREF, F-S4-5) | `MATCH_EDGE_EVIDENCE_REFS_ENABLED` (`match_edge_evidence_refs_enabled`) | `False` | unset | inactive; on, each returned match row carries `evidence_refs` (the `evidence_ref` of the traversal-step and traversal-gate edges that admitted the candidate, deduplicated, ordered by value) and `evidence_refs_dropped` (stored values that are not a namespaced ref, dropped and never rewritten), computed in the match Cypher after the ranking `LIMIT`. Bounded by `MATCH_EDGE_EVIDENCE_REFS_LIMIT` (`match_edge_evidence_refs_limit`, default `10`, 1–100). Scored-dimension refs are out of scope. Off: rows carry neither key and the query is unchanged — see "Edge evidence refs" |
 | Sync Row Type Validation | `SYNC_ROW_TYPE_VALIDATION_ENABLED` (`sync_row_type_validation_enabled`) | `True` | unset | active; every node-sync row is validated against the spec's declared types before compliance logging or Cypher; any defect refuses the batch (`SyncRowRejectedError`, nothing written) listing every `row <i> <field>: expected <declared>, got <actual>` — see §31 |
 | Sync Undeclared Property Refusal | `SYNC_UNDECLARED_PROPERTY_REFUSAL_ENABLED` (`sync_undeclared_property_refusal_enabled`) | `False` | unset | staged; off, undeclared row keys are dropped by the projection and counted in `undeclared_properties`; on, they are row defects that refuse the batch — see §31 |
 | Match Dimension Projection | `MATCH_DIMENSION_PROJECTION` (`match_dimension_projection`) | `True` | unset | active (correctness, RU-001); match RETURNs the active dimension scores as `dimension_scores` so Pareto, arbitration and confidence checks see real values; off restores `RETURN candidate, score` |
@@ -189,6 +191,66 @@ independently of the code default.
 | Legacy Chassis Auth | `LEGACY_CHASSIS_AUTH_ENABLED` (`legacy_chassis_auth_enabled`) | `True` | unset | active (hardening, dev/test-only legacy chassis); with `L9_API_KEY` set, `chassis_app.create_app` registers `BearerAuthMiddleware` (`/v1/health` public) and POST `/v1/execute` returns 403 for a tenant outside the token's `allowed_tenants` while `TENANT_AUTH_ENABLED`; the factory also refuses to build outside dev/local/test while `REQUIRE_SDK_CHASSIS_IN_PROD` (RU-082 / CEG-COR-039); off restores the unauthenticated factory — see §11 |
 | Legacy Chassis Status Mapping | `LEGACY_CHASSIS_STATUS_MAPPING_ENABLED` (`legacy_chassis_status_mapping_enabled`) | `True` | unset | active (correctness, dev/test-only legacy chassis); `chassis.actions.execute_action` attaches an HTTP status hint that POST `/v1/execute` honours: circuit open → 503 + `Retry-After`, `ChassisError` (e.g. `FeatureNotEnabled`) → its `status_code`, engine `ValidationError` → 422, other `EngineError` → 500 with its message, anything else → 500 `Internal server error` (the exception text stays in logs and the persisted response packet) (RU-083 / CEG-COR-087 / CEG-COR-088); off restores 200 for circuit open and the keyword mapping with the raw exception text — see §11 |
 
+### Gate blocking nodes (GR-GATEDIAG, `MATCH_GATE_BLOCKING_NODES_ENABLED`, default off)
+
+`match_gate_blocking_nodes_enabled` is `False` by default. The gate-exclusion diagnostic
+(AG-04R GAP-3, `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`) names the gate a candidate failed, but not which
+node made it fail (finding F-S4-4: "which decision blocks C1" was answerable only from the
+records).
+
+With both flags on, every failed **exclusion** gate on a diagnostic row carries:
+- `blocking_nodes`: `{node_id, label, edge_type}` for each node the gate's own predicate found:
+  the same candidate-anchored edge, target property and operand as the compiled
+  `NOT EXISTS { MATCH (candidate)-[:EDGE]->(excluded) WHERE excluded.<prop> = <operand> }`.
+  `node_id` is the target label's declared id property, `label` the declared target label the
+  node carries. Ordered by `node_id`.
+- `blocking_nodes_truncated`: `true` when more nodes blocked than
+  `match_gate_blocking_nodes_limit` (default `10`, 1–100) reports.
+
+Both are computed in the diagnostic Cypher (a `COLLECT {}` subquery evaluated only for a failed
+exclusion gate); every value is a parameter and every identifier passes `sanitize_label`.
+
+A traversal gate fails because a required path is **missing**, so it has no blocking node; its
+entry carries neither key, and neither does any other gate type. Ranked rows are untouched.
+With the flag off, failed-gate entries are byte-identical to before. The keys are optional in
+`contracts/payloads/match-response.schema.yaml` and `engine/models/payloads.py::FailedGate`.
+Witnesses: `tests/integration/test_gate_blocking_nodes.py` (S2 l9-org snapshot: C1 is blocked by
+`DQ-3`, C3 by `DN-D1`) and `tests/unit/test_gate_blocking_nodes.py`.
+
+### Edge evidence refs (GR-EVREF, `MATCH_EDGE_EVIDENCE_REFS_ENABLED`, default off)
+
+`match_edge_evidence_refs_enabled` is `False` by default. A ranked match row named no evidence an
+agent could follow (finding F-S4-5: every `evidence_refs` was `[]`; ACCEPTANCE-MATRIX row 10,
+PREREG B6), although relationship sync stores an `evidence_ref` on every edge it writes.
+
+With the flag on, every returned (ranked) row carries:
+- `evidence_refs`: the `evidence_ref` of the edges that admitted the candidate, deduplicated,
+  ordered by value and capped at `match_edge_evidence_refs_limit` (default `10`, 1–100):
+  - every traversal step, re-bound under a path variable and filtered by the very gate `WHERE`
+    the match applies, so an edge counts when it lies on a traversal row of the candidate that
+    passes every gate. A candidate admitted by several traversal rows reports the edges of each
+    of them, not only those of the row it was ranked by;
+  - every top-level traversal gate of the direction, mirrored with a relationship variable and
+    the gate's own bound operand, so an edge counts when it is one the gate's `EXISTS` found.
+- `evidence_refs_dropped`: how many stored values of those edges are not a namespaced ref
+  (`ENTITY_REF_PATTERN`). They are dropped, never rewritten. A capped valid ref is not counted.
+
+Both are computed in the match Cypher (a `COLLECT {}` subquery over a `UNION`), after the
+ranking `ORDER BY ... LIMIT $top_n`, so only kept rows pay for it; the pattern and the cap are
+parameters and every identifier passes `sanitize_label`. No Python filter runs: the handler only
+lifts the result onto the row. Gate-then-score is unchanged.
+
+Out of scope: scored-dimension refs (`feature_contributions[].evidence_refs` stays as
+`MATCH_CONSUMER_EVIDENCE_REFS_ENABLED` sets it), exclusion-gate and property-gate edges, and
+gate-excluded diagnostic rows. An edge written by node sync as a taxonomy edge carries no
+`evidence_ref`, so it contributes nothing: on the S2 l9-org snapshot, whose `ADVANCES` is a
+taxonomy edge, every row reports `[]`. With the flag off, rows carry neither key and the query is
+byte-identical to before. The keys are optional in
+`contracts/payloads/match-response.schema.yaml` and `engine/models/payloads.py::MatchCandidate`.
+Witnesses: `tests/integration/test_match_edge_evidence_refs.py` (l9-org pack shape with
+`ADVANCES` by relationship sync; S2 snapshot byte-identity) and
+`tests/unit/test_match_edge_evidence_refs.py`.
+
 ### Null-pass gate marker (M2-L5A, `MATCH_NULL_PASS_GATE_MARKER_ENABLED`, default off)
 
 `match_null_pass_gate_marker_enabled` is `False` by default. A gate with null behaviour PASS lets a
@@ -214,6 +276,32 @@ The flag only adds the key. Which candidates pass, their scores and their order 
 and with the flag off the response has no such key. Witnesses:
 `tests/integration/m2_knownness/test_knownness_real_graph.py` and
 `tests/unit/test_m2_p04_knownness.py`.
+
+### Match evaluation coordinates (GAP-4, `MATCH_EVALUATION_COORDINATES_ENABLED`, default off)
+
+`match_evaluation_coordinates_enabled` is `False` by default. Without it a match result cannot be
+reproduced or proven from the response alone: `query_id` is minted per call and
+`scoring_meta.weights_used` echoes the request weights (`{}` when none are sent), so a spec swap
+between two calls is undetectable (campaign CEG-DOMAIN-NEUTRAL-DOGFOOD,
+`lanes/VERIFY/S4-RESULT.md` "GAP-4 limitation").
+
+With the flag on:
+- The spec is loaded with `DomainPackLoader.load_domain_revision`, the same admission as
+  `load_domain`, so the revision describes the spec the match evaluated.
+- The response carries `evaluation`: `served_revision` (the `ServedRevision` that admin
+  `get_domain` reports: `tenant_id`, `sha256`, `version`, `stage`, `source`), `spec_digest`
+  (`sha256:<hex>` of that revision) and `evaluation_id` (`e_` + sha256 of the canonical JSON of
+  tenant, spec digest and the normalized request: `match_direction`, the resolved query with
+  declared defaults, the clamped `top_n` and the request `weights`).
+- `scoring_meta.weights_used` is the coefficient per active dimension that the score expression
+  uses (`ScoringAssembler.last_effective_weights`: request override or spec default, times any
+  learned adjustment), keyed by dimension name.
+- `query_id` is unchanged: one per call. Two identical calls against the same revision share
+  `evaluation_id`; a different spec revision or request changes it.
+
+Off, the response is byte-identical to the response before the flag existed: no `evaluation` key,
+and `weights_used` is the request weights. Witness: `tests/unit/test_match_evaluation_coordinates.py`
+(S1 l9-org design pack).
 
 ### Conflict carrier v1 (M2-L5B, `SYNC_CONFLICT_MARKER_ENABLED` / `MATCH_CONSUMER_CONFLICTING_EVIDENCE_ENABLED`, default off)
 
@@ -3821,6 +3909,41 @@ Tests: `tests/unit/test_unlive_contract_refusal.py`,
 the flag-off witnesses `test_precedence_off_and_refusal_off_keeps_last_write_wins`
 (`tests/integration/test_sync_provenance_precedence.py`) and
 `test_flag_off_keeps_todays_delete_and_ack` (`tests/integration/test_two_writer_lines.py`).
+
+## 39d. Taxonomy edges to an absent target (F-S4-6, CEG-DOMAIN-NEUTRAL-DOGFOOD)
+
+`sync_taxonomy_unlinked_report_enabled` (env `SYNC_TAXONOMY_UNLINKED_REPORT_ENABLED`, default
+**`True`**) and `sync_taxonomy_missing_target_refused_enabled` (env
+`SYNC_TAXONOMY_MISSING_TARGET_REFUSED_ENABLED`, default **`False`**).
+
+**Why.** A node sync links each declared taxonomy edge with an `OPTIONAL MATCH` on the target node
+(`engine/sync/generator.py`, `_taxonomy_clauses`). When the target does not exist yet, the edge is
+not written, and nothing said so: the batch still reported plain success. The S4 verification
+found interventions synced before their objective, with no `ADVANCES` edge written and `match`
+returning no row
+(`docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/VERIFY/S4-RESULT.md:189`). A later sync
+of the target does not repair the link.
+
+**Reporting (`sync_taxonomy_unlinked_report_enabled`, ships on).** Before the write, `handle_sync` runs one read-only statement per
+taxonomy edge (`SyncGenerator.taxonomy_target_probes`) over the exact `$batch` the write reads,
+and looks the target up exactly as the write does. The result gains
+`taxonomy_unlinked: {<EDGE_TYPE>: <count>}`, naming the edges not written, only when a count is
+non-zero. A row whose taxonomy field is null or absent names no target and is not counted. The
+count is of what the row sends: a provenance-governed field that keeps its stored value, or a row
+refused as stale, may link differently. An endpoint without taxonomy edges sends no extra query.
+A failed check never blocks the write while refusal is off: the batch is written and the result
+gains `taxonomy_unlinked_unavailable: true` (the report is unknown, not zero). With refusal on, a
+failed check is an `ExecutionError`, and nothing is written.
+
+**Refusal (flag on).** When any count is non-zero, the batch is refused before anything is
+written, with `ValidationError`
+`Sync refused, nothing written: taxonomy edge targets do not exist (<EDGE>=<n>, ...); sync the target nodes first`.
+Sync the targets first, then the batch.
+
+**Off.** With both flags off, no check runs and the sync path is exactly the previous one. With
+only the report on, the write and its Cypher are unchanged and only the `taxonomy_unlinked`
+report is added. The refusal flag runs the checks whatever the report flag says.
+Witness: `tests/integration/test_sync_taxonomy_target_missing.py` (l9-org pack, real Neo4j).
 
 ## Resolution on the declared identity (CEG-NATIVE-CLOSURE-001, A1 / L-RES)
 

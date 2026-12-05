@@ -38,10 +38,10 @@ Records searched:
 
 | Decision | Subject | Class |
 |---|---|---|
-| D15 | Joint retraction contract v1 (CEG M2-L3, EIE N17) | **UNRESOLVED** |
+| D15 | Joint retraction contract v1 (CEG M2-L3, EIE N17) | **RULED-NOT-RECORDED**: ruled per the EIE CTO attestation; not in any ledger; EIE `v1` ↔ CEG "Option A" mapping UNKNOWN |
 | D16 | Joint conflict carrier contract v1 (CEG M2-L5B, EIE N20) | **RULED-NOT-RECORDED**: never ruled (operator D10 = B) |
-| D17 | none found | **UNRESOLVED** |
-| D18 | none found | **UNRESOLVED** |
+| D17 | none found | **NEVER ASKED** (EIE CTO attestation: "NEVER ASKED / UNKNOWN") |
+| D18 | none found | **NEVER ASKED** (EIE CTO attestation: "NEVER ASKED / UNKNOWN") |
 | D19 | Joint relationship-evidence withdrawal v1 (CEG M2-L9 / #666, EIE N21 / #548) | **RULED-NOT-RECORDED**: never ruled (operator D8 = B) |
 
 ## D15: joint retraction contract v1
@@ -129,8 +129,50 @@ Records searched:
 - `engine/config/settings.py:1365`, `engine/sync/row_contract.py:196`, `tests/unit/test_m2_p04_conflict_marker.py:14`: comment and docstring claims "EIE D16 = A". They need a code-scoped lane.
 - The D15 claims listed under D15 wait on question 1 below.
 
+## EIE CTO attestation (2026-12-04, 6:51 PM ET)
+
+**Source:** EIE dogfood CTO session `session_017xwbxytQWLeJ4JTAqPtu8n`, relayed by the CEG CTO (RECON-2). It is based on a git grep of EIE `origin/main` and EIE records only.
+
+**Scope:** the attestation comes from the dogfood CTO, not from the Realization campaign. That lane's author may hold records outside the tree.
+
+| Decision | Attested class | Basis |
+|---|---|---|
+| D15 | **RULED-NOT-RECORDED** | See the D15 notes below. |
+| D17 | **NEVER ASKED / UNKNOWN** | No reference on EIE main. |
+| D18 | **NEVER ASKED / UNKNOWN** | No reference on EIE main. |
+
+**D15 notes:**
+- EIE `decisions.json` stops at D13.
+- The ruling is cited at EIE `docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/N17_RETRACTION_EMITTER.md:3`: "Operator decision D15 v1 (2026-12-03 18:51 EST). CTO ASSIGN N17". The timestamp matches the CEG citations.
+- It is implemented as joint retraction v1 Half B. The attestation named EIE #545 / `9c40f4f7`. EIE history attributes Half B to #541 / `fbe46a6`, and #545 is a follow-up (see the RECON-3 change note).
+- The mapping between EIE `v1` and CEG "Option A (accept the amended contract)" is **UNKNOWN**: EIE holds no verbatim operator text.
+
+**Verification by this lane** (read-only, EIE `main` @ `3c58141`):
+- The N17 line above reads exactly as quoted.
+- `git grep` finds no EIE-ledger `D17` or `D18` on EIE main (CEG `last-mile` ids excluded).
+- EIE main history holds `fbe46a6` "N17: EIE retraction emitter, joint retraction v1 Half B (D15)" (#541) and `9c40f4f` "N17b: …" (#545).
+
 ## Questions for the operator (UNRESOLVED)
 
-1. Did you rule EIE D15 (joint retraction contract v1), and if so, was the answer "Option A (accept the amended contract)" on 2026-12-03 at 18:51 EST?
-2. Was an EIE decision D17 ever asked, and if so, what was it and how was it answered?
-3. Was an EIE decision D18 ever asked, and if so, what was it and how was it answered?
+1. EIE D15: the ruling itself is attested (EIE CTO attestation above); the mapping between EIE `v1` and CEG "Option A (accept the amended contract)" is unconfirmed. Was your D15 answer the amended contract, recorded by EIE as `v1` and by CEG as "Option A"?
+2. EIE D17: resolved by EIE-CTO attestation: never asked.
+3. EIE D18: resolved by EIE-CTO attestation: never asked.
+
+## Change note (RECON-3, 2026-12-05)
+
+Append-only. The sections above keep the class each one had when it was written. This note records what changed and why.
+
+**Summary table.** The table now reflects the EIE CTO attestation. Before this change, D15, D17 and D18 read **UNRESOLVED**.
+- D15 is now **RULED-NOT-RECORDED**. The ruling is attested, but no ledger records it, and the EIE `v1` ↔ CEG "Option A" mapping is still UNKNOWN (operator question 1).
+- D17 and D18 are now **NEVER ASKED**, per the attestation.
+- D16 (never ruled, operator D10 = B) and D19 (never ruled, operator D8 = B) are unchanged.
+- No decision is marked ruled beyond what the record shows.
+
+**Half B attribution.** EIE `main` @ `3c58141`, read with git (`git show --stat`):
+
+| Commit | Subject | Size | Role |
+|---|---|---|---|
+| `fbe46a6f8cd8a71a7c6c9f95beeee729a2d31018` (#541, 2026-12-03 22:33 −05:00) | "N17: EIE retraction emitter, joint retraction v1 Half B (D15), behind L9_GRAPH_RETRACTION_ENABLED" | 20 files, +3347/−58. Adds `app/engines/retraction_wire.py`, migration `007_graph_retraction.py`, and the N17 lane doc and tests. | **The Half B implementation** |
+| `9c40f4f76070adf57d223aca4e43e05550f33f5b` (#545, 2026-12-03 23:49 −05:00) | "N17b: a retraction names the asserting packet's idempotency key (CEG wire key), not an output member" | 6 files, +163/−45, all of them files #541 created or changed | A follow-up correction to Half B's retraction key |
+
+The attestation's "#545 / `9c40f4f7`" therefore names the follow-up. Half B is #541 / `fbe46a6`, and #545 amends it.

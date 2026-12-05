@@ -16,6 +16,8 @@ Handlers receive (tenant: str, payload: dict) and return dict.
 from __future__ import annotations
 
 import functools
+import hashlib
+import json
 import logging
 import math
 import re
@@ -42,7 +44,7 @@ from engine.auth.capabilities import (
     get_capability_validator,
 )
 from engine.compliance.engine import ComplianceEngine
-from engine.config.loader import DomainPackLoader
+from engine.config.loader import DomainPackLoader, ServedRevision
 from engine.config.schema import DomainSpec, SyncEndpointSpec, SyncStrategy
 from engine.gates.compiler import GateCompiler
 from engine.gds.scheduler import GDSScheduler
@@ -910,6 +912,124 @@ def _gate_evidence_refs(domain_spec: DomainSpec, gate_name: str, node: dict[str,
     return []
 
 
+def _blocking_node_expressions(
+    domain_spec: DomainSpec, gates: list[Any], compiler: GateCompiler, candidate_label: str
+) -> dict[int, tuple[str, str, list[list[str]]]]:
+    """GR-GATEDIAG: per exclusion gate index, the Cypher listing the nodes that block it, and its edge type.
+
+    Each expression mirrors the gate's own compiled predicate (``_compile_exclusion``): the same
+    candidate-anchored edge, the same target property and the same operand, so a node is named
+    exactly when it is one the gate's ``NOT EXISTS`` found. It is evaluated only for a failed gate,
+    ordered by node id and capped at ``${blocking_cap}`` (bound by the caller to the limit plus one).
+    The caller binds ``${blocking_ids_<index>}`` to ``[[label, id property], ...]`` for each declared
+    target label of the edge: a node is named by the declared label it carries and *that* label's id
+    property, never another target label's (a node of none of them, or without its id, is not named).
+    Edge type and target property are spec identifiers passed through ``sanitize_label``; every
+    value, the label/id-property pairs included, is a parameter.
+    """
+    from engine.config.schema import GateType
+
+    edges = getattr(getattr(domain_spec, "ontology", None), "edges", None) or []
+    result: dict[int, tuple[str, str, list[list[str]]]] = {}
+    for index, gate in enumerate(gates):
+        if gate.type != GateType.EXCLUSION or not gate.edgetype:
+            continue
+        edge_type = sanitize_label(gate.edgetype)
+        targets = sorted({e.to for e in edges if e.type == gate.edgetype and e.from_ == candidate_label})
+        if not targets:
+            continue
+        pairs = [[label, _candidate_id_property(domain_spec, label)] for label in targets]
+        where = ""
+        if gate.queryparam is not None and gate.candidateprop:
+            where = f" WHERE excluded.{sanitize_label(gate.candidateprop)} = {compiler._operand(gate)}"
+        expression = (
+            f"CASE WHEN {index} IN failed THEN COLLECT {{ "
+            f"MATCH (candidate)-[:{edge_type}]->(excluded){where} "
+            f"WITH DISTINCT head([pair IN ${{blocking_ids_{index}}} WHERE pair[0] IN labels(excluded) "
+            "| [pair[0], toString(excluded[pair[1]])]]) AS hit "
+            "WHERE hit IS NOT NULL AND hit[1] IS NOT NULL "
+            "WITH hit[1] AS node_id, hit[0] AS label "
+            "ORDER BY node_id, label LIMIT ${blocking_cap} "
+            "RETURN {node_id: node_id, label: label} } ELSE null END"
+        )
+        result[index] = (expression, edge_type, pairs)
+    return result
+
+
+def _edge_evidence_summary_expression(
+    domain_spec: DomainSpec,
+    compiler: GateCompiler,
+    match_direction: str,
+    traversal_clauses: list[str],
+    where_clause: str,
+) -> str | None:
+    """GR-EVREF (F-S4-5): the Cypher map ``{refs, dropped}`` for one returned match row.
+
+    ``refs`` are the ``evidence_ref`` values of the edges that admitted ``candidate``:
+
+    * every traversal step, re-bound under a path variable (``ev_p<i>``) and filtered by the very
+      ``where_clause`` the match applies, so an edge counts exactly when it lies on a traversal row
+      of the candidate that passes every gate;
+    * every top-level traversal gate of the direction, mirrored from ``GateCompiler`` with a
+      relationship variable and the same bound operand, so an edge counts exactly when it is one
+      the gate's ``EXISTS`` found.
+
+    The values are deduplicated and ordered, only namespaced refs (``${ev_pattern}``, bound by the
+    caller to ``ENTITY_REF_PATTERN``) are kept, never rewritten, and the list is capped at
+    ``${ev_cap}``; ``dropped`` counts the stored values that are not namespaced refs. Edge types,
+    labels and properties pass ``sanitize_label``; every value is a parameter. None when the
+    direction has neither a traversal step nor a traversal gate (no edge admits a candidate).
+    """
+    from engine.config.schema import GateType
+    from engine.config.settings import settings as _ev_settings
+
+    branches: list[str] = []
+    if traversal_clauses:
+        matches: list[str] = []
+        relationships: list[str] = []
+        for index, clause in enumerate(traversal_clauses):
+            keyword, pattern = (
+                ("OPTIONAL MATCH", clause[len("OPTIONAL MATCH ") :])
+                if clause.startswith("OPTIONAL MATCH ")
+                else ("MATCH", clause[len("MATCH ") :])
+            )
+            matches.append(f"{keyword} ev_p{index} = {pattern}")
+            relationships.append(f"coalesce(relationships(ev_p{index}), [])")
+        branches.append(
+            "WITH candidate "
+            + " ".join(matches)
+            + f" WITH * WHERE {where_clause}"
+            + f" UNWIND {' + '.join(relationships)} AS rel RETURN rel.evidence_ref AS ref"
+        )
+    if _ev_settings.traversal_gate_exists_subquery:
+        for gate in _excluded_gate_list(domain_spec, match_direction):
+            if gate.type != GateType.TRAVERSAL:
+                continue
+            edge_type = sanitize_label(gate.edgetype) if gate.edgetype else "RELATES_TO"
+            label_clause = f":{sanitize_label(gate.tonode)}" if gate.tonode else ""
+            target_filter = ""
+            if gate.candidateprop and gate.queryparam is not None:
+                target_filter = f" WHERE t.{sanitize_label(gate.candidateprop)} = {compiler._operand(gate)}"
+            edgepredicates = getattr(gate, "edgepredicates", None)
+            if _ev_settings.buyer_line_identity_enabled and isinstance(edgepredicates, list) and edgepredicates:
+                edge_filter = compiler._edge_predicate_filter(gate)
+                target_filter = f"{target_filter} AND {edge_filter}" if target_filter else f" WHERE {edge_filter}"
+            branches.append(
+                f"WITH candidate MATCH (candidate)-[rel:{edge_type}]->(t{label_clause}){target_filter} "
+                "RETURN rel.evidence_ref AS ref"
+            )
+    if not branches:
+        return None
+    valid = "coalesce(ref =~ ${ev_pattern}, false)"
+    return (
+        "head([raw IN [COLLECT { CALL { "
+        + " UNION ".join(branches)
+        + " } WITH DISTINCT ref WHERE ref IS NOT NULL RETURN ref ORDER BY ref }] | "
+        + f"{{refs: [ref IN raw WHERE {valid}][..${{ev_cap}}], "
+        + f"dropped: size([ref IN raw WHERE NOT {valid}])}}])"
+    )
+
+
 async def _gate_exclusion_rows(
     graph_driver: GraphDriver,
     domain_spec: DomainSpec,
@@ -945,6 +1065,19 @@ async def _gate_exclusion_rows(
         for index, gate in enumerate(gates)
     ]
     id_ref = f"candidate.{sanitize_label(id_property)}"
+    from engine.config.settings import settings as _diag_settings
+
+    blocking_limit = int(_diag_settings.match_gate_blocking_nodes_limit)
+    blocking = (
+        _blocking_node_expressions(domain_spec, gates, compiler, candidate_label)
+        if _diag_settings.match_gate_blocking_nodes_enabled
+        else {}
+    )
+    blocking_return = ""
+    if blocking:
+        blocking_return = (
+            ", [" + ", ".join(blocking[i][0] if i in blocking else "null" for i in range(len(gates))) + "] AS blocking"
+        )
     cypher = (
         f"MATCH (candidate:{sanitize_label(candidate_label)})\n"
         + "\n".join(traversal_clauses)
@@ -955,12 +1088,23 @@ async def _gate_exclusion_rows(
         + "WHERE all(f IN per_row WHERE size(f) > 0)\n"
         + "WITH candidate, reduce(best = head(per_row), f IN per_row | "
         + "CASE WHEN size(f) < size(best) THEN f ELSE best END) AS failed\n"
-        + "RETURN candidate, failed ORDER BY {id_ref} ASC LIMIT ${limit_param}"
+        + "RETURN candidate, failed"
+        + blocking_return
+        + " ORDER BY {id_ref} ASC LIMIT ${limit_param}"
     )
     parameters: dict[str, Any] = {**resolved_query, **compiler.last_query_params}
     limit_param = _unbound_param_name("gate_exclusion_limit", set(parameters))
     cypher = cypher.replace("{id_ref}", id_ref).replace("{limit_param}", limit_param)
     parameters[limit_param] = limit
+    if blocking:
+        # One more than the cap, so a capped list is reported as truncated.
+        cap_param = _unbound_param_name("gate_blocking_cap", set(parameters))
+        cypher = cypher.replace("{blocking_cap}", cap_param)
+        parameters[cap_param] = blocking_limit + 1
+        for index, (_, _, pairs) in blocking.items():
+            ids_param = _unbound_param_name(f"gate_blocking_ids_{index}", set(parameters))
+            cypher = cypher.replace(f"{{blocking_ids_{index}}}", ids_param)
+            parameters[ids_param] = pairs
     records = await graph_driver.execute_query(cypher=cypher, parameters=parameters, database=domain_spec.domain.id)
     rows: list[dict[str, Any]] = []
     for record in records:
@@ -977,6 +1121,16 @@ async def _gate_exclusion_rows(
             }
             for index in record["failed"]
         ]
+        if blocking:
+            for entry, index in zip(failed_gates, record["failed"], strict=True):
+                if index not in blocking:
+                    continue  # not an exclusion gate: a failed traversal is a missing path, no node
+                found = record["blocking"][index] or []
+                entry["blocking_nodes"] = [
+                    {"node_id": str(item["node_id"]), "label": str(item["label"]), "edge_type": blocking[index][1]}
+                    for item in found[:blocking_limit]
+                ]
+                entry["blocking_nodes_truncated"] = len(found) > blocking_limit
         row: dict[str, Any] = {
             "candidate": node,
             "score": None,
@@ -1434,6 +1588,26 @@ def _match_request_as_legacy(tenant: str, payload: dict[str, Any], domain_loader
     return {"query": dict(request.query.facts), "match_direction": request.direction, "top_n": request.top_n}
 
 
+def _match_evaluation_coordinates(
+    tenant: str, served_revision: ServedRevision, request: dict[str, Any]
+) -> dict[str, Any]:
+    """GAP-4: where a match was evaluated, reproducible from the response alone.
+
+    ``evaluation_id`` is the sha256 of the canonical JSON of (tenant, served spec
+    digest, normalized request). Two calls with the same request against the same
+    spec revision share it; a different spec revision or request changes it. It
+    complements the per-call ``query_id`` and does not replace it.
+    """
+    spec_digest = f"sha256:{served_revision['sha256']}"
+    identity = {"tenant": tenant, "spec_digest": spec_digest, "request": request}
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return {
+        "evaluation_id": f"e_{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}",
+        "spec_digest": spec_digest,
+        "served_revision": dict(served_revision),
+    }
+
+
 async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Gate-then-score graph traversal."""
     graph_driver, domain_loader = _require_deps()
@@ -1465,7 +1639,13 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     if validate_weights and not effective_weight_check:
         _validate_match_weights(weights, tenant)
 
-    domain_spec = domain_loader.load_domain(tenant)
+    # GAP-4: under match_evaluation_coordinates_enabled the spec and the revision
+    # it was admitted from come from one load, so the coordinates describe it.
+    served_revision: ServedRevision | None = None
+    if settings.match_evaluation_coordinates_enabled:
+        domain_spec, served_revision = domain_loader.load_domain_revision(tenant)
+    else:
+        domain_spec = domain_loader.load_domain(tenant)
     _enforce_capability(tenant, "match", domain_spec)
 
     # RU-009 / CEG-COR-018: validate the weights scoring will actually apply for
@@ -1557,6 +1737,8 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     if _feedback_effective(domain_spec) and domain_spec.feedbackloop.signal_weights.enabled:
         await scoring_assembler.load_learned_weights()
     scoring_clause, pareto_metadata = scoring_assembler.assemble_scoring_clause(match_direction, weights)
+    # GAP-4: the coefficient per active dimension this query's score expression uses.
+    applied_weights = scoring_assembler.last_effective_weights
 
     candidate_labels = [c.label for c in domain_spec.matchentities.candidate if c.matchdirection == match_direction]
     if not candidate_labels:
@@ -1686,6 +1868,17 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 # SCR-04: a penalty never raises a score (a negative one, clamp off).
                 penalised = f"CASE WHEN {penalised} < score THEN {penalised} ELSE score END"
             arbitration_clause += f"WITH candidate{passthrough}, {penalised} AS score\n"
+    # GR-EVREF (F-S4-5): rank and cut first, then read the admitting edges' refs per kept row.
+    edge_evidence = (
+        _edge_evidence_summary_expression(domain_spec, gate_compiler, match_direction, traversal_clauses, where_clause)
+        if _match_settings.match_edge_evidence_refs_enabled
+        else None
+    )
+    tail = f"{final_order}\n" + "LIMIT $top_n"
+    if edge_evidence is not None:
+        head, _, projected = return_line.rpartition("RETURN ")
+        return_line = f"{head}WITH {projected}"
+        tail += f"\nRETURN *, {edge_evidence} AS evidence_ref_summary\n{final_order}"
     cypher = (
         f"MATCH (candidate:{sanitize_label(candidate_labels[0])})\n"
         + "\n".join(traversal_clauses)
@@ -1695,8 +1888,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         + f"{scoring_clause}\n"
         + arbitration_clause
         + return_line
-        + f"{final_order}\n"
-        + "LIMIT $top_n"
+        + tail
     )
 
     try:
@@ -1709,6 +1901,14 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             **scoring_assembler.last_query_params,
             **arbitration_params,
         }
+        if edge_evidence is not None:
+            from engine.models.payloads import ENTITY_REF_PATTERN
+
+            pattern_param = _unbound_param_name("ev_pattern", set(parameters))
+            parameters[pattern_param] = ENTITY_REF_PATTERN
+            cap_param = _unbound_param_name("ev_cap", set(parameters) | {pattern_param})
+            parameters[cap_param] = int(_match_settings.match_edge_evidence_refs_limit)
+            cypher = cypher.replace("{ev_pattern}", pattern_param).replace("{ev_cap}", cap_param)
         results = await graph_driver.execute_query(
             cypher=cypher,
             parameters=parameters,
@@ -1831,7 +2031,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
 
     candidates_out = list(results)
     scoring_meta: dict[str, Any] = {
-        "weights_used": weights,
+        "weights_used": applied_weights if served_revision is not None else weights,
         "normalization_applied": False,
     }
 
@@ -1927,6 +2127,14 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                     )
                     c["match_explanation"] = explanation
 
+    if edge_evidence is not None:
+        # GR-EVREF: the Cypher selected, validated and capped the refs; this only lifts them onto the row.
+        for row in candidates_out:
+            if isinstance(row, dict):
+                summary = row.pop("evidence_ref_summary", None)
+                summary = summary if isinstance(summary, dict) else {}
+                row["evidence_refs"] = list(summary.get("refs") or [])
+                row["evidence_refs_dropped"] = int(summary.get("dropped") or 0)
     if candidates_out and _w2_settings.match_consumer_contract_enabled:
         _attach_match_consumer_fields(
             candidates_out,
@@ -1997,6 +2205,12 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         "execution_time_ms": round(execution_time_ms, 2),
         "scoring_meta": scoring_meta,
     }
+    if served_revision is not None:
+        response["evaluation"] = _match_evaluation_coordinates(
+            tenant,
+            served_revision,
+            {"match_direction": match_direction, "query": resolved_query, "top_n": top_n, "weights": weights},
+        )
     if pareto_metadata:
         response["pareto"] = pareto_metadata
 
@@ -2348,6 +2562,31 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 ", ".join(f"{name}={count}" for name, count in undeclared.items()),
             )
 
+    # F-S4-6: taxonomy edges whose target node does not exist link nothing; say so.
+    report_unlinked = _projection_settings.sync_taxonomy_unlinked_report_enabled
+    refuse_unlinked = _projection_settings.sync_taxonomy_missing_target_refused_enabled
+    taxonomy_unlinked: dict[str, int] = {}
+    taxonomy_check_failed = False
+    if report_unlinked or refuse_unlinked:
+        try:
+            taxonomy_unlinked = await _taxonomy_unlinked_counts(
+                graph_driver, generator, endpoint_spec, write_batch, domain_spec.domain.id, tenant=tenant
+            )
+        except ExecutionError:
+            # Refusal depends on the check, so it fails closed; a report alone never blocks the write.
+            if refuse_unlinked:
+                raise
+            taxonomy_check_failed = True
+            logger.warning("sync %s: taxonomy target check failed; writing without the report", entity_type)
+    if taxonomy_unlinked and refuse_unlinked:
+        missing = ", ".join(f"{edge_type}={count}" for edge_type, count in taxonomy_unlinked.items())
+        raise ValidationError(
+            f"Sync refused, nothing written: taxonomy edge targets do not exist ({missing}); "
+            "sync the target nodes first",
+            action="sync",
+            tenant=tenant,
+        )
+
     try:
         write_rows = await graph_driver.execute_query(
             cypher=cypher,
@@ -2370,6 +2609,10 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     }
     if undeclared:
         result["undeclared_properties"] = undeclared
+    if taxonomy_unlinked and report_unlinked:
+        result["taxonomy_unlinked"] = taxonomy_unlinked
+    if taxonomy_check_failed:
+        result["taxonomy_unlinked_unavailable"] = True
     from engine.config.schema import SyncStrategy
     from engine.config.settings import settings as _sync_settings
 
@@ -2401,6 +2644,35 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     _count_graph_application(tenant, result)
     await _schedule_graph_inference(graph_driver, domain_spec, endpoint_spec, batch, tenant=tenant)
     return result
+
+
+async def _taxonomy_unlinked_counts(
+    graph_driver: GraphDriver,
+    generator: SyncGenerator,
+    endpoint_spec: SyncEndpointSpec,
+    batch: list[Any],
+    database: str,
+    *,
+    tenant: str | None = None,
+) -> dict[str, int]:
+    """F-S4-6: per taxonomy edge type, the edges a node sync will not write because the target is absent.
+
+    Read-only, before the write, over the exact ``$batch`` the write reads. Only
+    non-zero counts are returned; an endpoint without taxonomy edges sends no query.
+    """
+    counts: dict[str, int] = {}
+    for edge_type, cypher in generator.taxonomy_target_probes(endpoint_spec):
+        try:
+            rows = await graph_driver.execute_query(cypher=cypher, parameters={"batch": batch}, database=database)
+        except Exception as exc:
+            raise ExecutionError(
+                "Sync taxonomy target check failed", action="sync", tenant=tenant or database, detail=str(exc)
+            ) from exc
+        first = rows[0] if isinstance(rows, list) and rows else None
+        missing = first.get("missing") if isinstance(first, dict) else None
+        if isinstance(missing, int) and not isinstance(missing, bool) and missing > 0:
+            counts[edge_type] = counts.get(edge_type, 0) + missing
+    return counts
 
 
 def _count_graph_application(tenant: str, result: dict[str, Any]) -> None:
