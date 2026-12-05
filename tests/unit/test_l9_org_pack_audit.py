@@ -603,6 +603,30 @@ def test_s4r_b2_every_ceg_only_response_field_is_masked(field: str) -> None:
     assert field not in masked, f"B2: the CEG-only field name {field!r} survives masking: {masked!r}"
 
 
+# B3 (#695, at GO). S4-R serves the l9-org-r pack. Its Intervention nodes carry properties that exist
+#   nowhere at the S4 read SHAs: reach_modelled, reach_modelled_ref, reach_evidence_ref and
+#   record_evidence_ref (#688, #692; CEG 0c0a3d9 has none). Every row's `candidate` map in an arm
+#   iii/iv response shows them. Only a CEG-bearing arm can name one, so each is an arm tag. The GO
+#   mask covers l9-org-r, curated: refs, e_ ids and the spec digest, but not these names.
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "field",
+    ["reach_modelled", "reach_modelled_ref", "reach_evidence_ref", "record_evidence_ref"],
+)
+def test_s4r_b3_s2r_only_candidate_properties_are_masked(field: str) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(f"s4r_blind_b3_{field}", _S4R_DIR / "blind.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    masked = module.mask(f"Q14\n- C0 carries `{field}` and {field}: true on its candidate")
+    assert field not in masked, f"B3: the S2R-only property name {field!r} survives masking: {masked!r}"
+
+
 # ── SCE-W5 (PR #682): workflow-spec.yaml against the admitted l9.workflow-spec/v1 schema ────────
 #
 # The auditor re-ran Stage 1 (passes.validate.validate_seed) at SCE main e0f9e67 and 6bc49d8. It
