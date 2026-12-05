@@ -98,7 +98,10 @@ def _decode_jwt_payload(token: str) -> dict[str, Any]:
         claims = json.loads(decoded)
         if isinstance(claims, dict):
             return claims
-    except Exception:
+    except (ValueError, RecursionError):
+        # ValueError covers every decode failure of this input: binascii.Error
+        # (bad base64), a non-ASCII str, UnicodeDecodeError and JSONDecodeError.
+        # RecursionError is json.loads on pathologically nested JSON (CEG #642).
         logger.debug("Failed to decode JWT claims from token", exc_info=True)
     return {}
 

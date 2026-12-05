@@ -17,6 +17,7 @@ import ast
 import re
 
 from tools.auditors.base import (
+    UNREADABLE_SOURCE,
     AuditorScope,
     AuditResult,
     AuditTier,
@@ -151,7 +152,7 @@ class QueryPerformanceAuditor(BaseAuditor):
                     src = f.read()
                 tree = ast.parse(src)
                 lines = src.split("\n")
-            except Exception:
+            except UNREADABLE_SOURCE:
                 continue
             rel = str(pf.relative_to(repo_root))
             self._scan_n_plus_one(tree, rel, result, counter)
