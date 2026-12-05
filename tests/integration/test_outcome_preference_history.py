@@ -212,6 +212,20 @@ async def test_a_replayed_outcome_links_its_query_entity_once(graph: GraphDriver
     assert len(await _history(graph)) == 1
 
 
+async def test_unattached_signal_ignores_the_query_entitys_history_edge(
+    graph: GraphDriver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OUTCOME-UNATTACHED (Codex, #705): the history edge is not the candidate's attachment."""
+    monkeypatch.setattr(settings, "outcome_unattached_signal_enabled", True)
+    monkeypatch.setattr(settings, "outcome_idempotency_enabled", True)
+    first = await _record("window-1", "depot-missing", "success", outcome_id="out-unattached-1")
+    replay = await _record("window-1", "depot-missing", "success", outcome_id="out-unattached-1")
+    assert [row["window"] for row in await _history(graph)] == ["window-1"]  # the history edge exists
+    assert first["outcome_not_attached"] is True
+    assert replay["replayed"] is True
+    assert replay["outcome_not_attached"] is True
+
+
 async def test_an_unknown_query_entity_links_nothing(graph: GraphDriver) -> None:
     result = await _record("window-9", "depot-a", "success")
     assert result["status"] == "recorded"

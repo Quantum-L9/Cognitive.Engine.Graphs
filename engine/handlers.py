@@ -4728,6 +4728,55 @@ def _resulted_in_permitted(domain_spec: DomainSpec, record: dict[str, Any]) -> b
     return True
 
 
+# OUTCOME-UNATTACHED: ``resulted_in_edges`` is the number of candidate-to-outcome edges
+# the write that created the outcome made, summed over the matched candidate rows. Other
+# edges into the outcome (a query entity's preference history) are not counted. The keyed writer stores that count (``resulted_in_candidate_edges``) and the
+# causal decision (``resulted_in_permitted``) on the outcome, and a replay returns the
+# stored values: its own causal inputs are not part of the outcome's identity.
+_RESULTED_IN_PERMITTED_FIELD = "resulted_in_permitted"
+_RESULTED_IN_EDGES_FIELD = "resulted_in_candidate_edges"
+_PLAIN_RETURN = "RETURN o.outcome_id AS outcome_id"
+_KEYED_RETURN = "RETURN DISTINCT o.outcome_id AS outcome_id, created,"
+_KEYED_CREATED_AT = "o.created_at = datetime(),"
+
+
+def _with_resulted_in_count(cypher: str, *, keyed: bool) -> str:
+    """Return the candidate edges a write created as ``resulted_in_edges`` (stored on keyed outcomes)."""
+    anchors = (_KEYED_RETURN, _KEYED_CREATED_AT) if keyed else (_PLAIN_RETURN,)
+    if any(cypher.count(anchor) != 1 for anchor in anchors):
+        msg = "outcome write has no single anchor to extend"
+        raise RuntimeError(msg)
+    if not keyed:
+        created = "sum(CASE WHEN c IS NOT NULL AND $create_resulted_in THEN 1 ELSE 0 END)"
+        return cypher.replace(
+            _PLAIN_RETURN, f"WITH o, {created} AS resulted_in_edges\n    {_PLAIN_RETURN}, resulted_in_edges"
+        )
+    permitted = sanitize_label(_RESULTED_IN_PERMITTED_FIELD)
+    edges = sanitize_label(_RESULTED_IN_EDGES_FIELD)
+    created = "sum(CASE WHEN created AND c IS NOT NULL AND $create_resulted_in THEN 1 ELSE 0 END)"
+    cypher = cypher.replace(_KEYED_CREATED_AT, f"o.{permitted} = $create_resulted_in,\n        {_KEYED_CREATED_AT}")
+    return cypher.replace(
+        _KEYED_RETURN,
+        f"WITH o, created, {created} AS created_edges\n"
+        f"    FOREACH (_ IN CASE WHEN created THEN [1] ELSE [] END | SET o.{edges} = created_edges)\n"
+        f"    RETURN DISTINCT o.outcome_id AS outcome_id, o.{edges} AS resulted_in_edges, "
+        f"o.{permitted} AS stored_{permitted}, created,",
+    )
+
+
+def _outcome_not_attached(rows: list[dict[str, Any]], create_resulted_in: bool, *, replayed: bool) -> bool:
+    """True when the causal gate allowed the candidate edge and the outcome has none.
+
+    Only a returned count of 0 is evidence; a row without the count claims nothing. A replay
+    uses the decision stored by the first write; an outcome stored without one claims nothing.
+    """
+    if not rows or rows[0].get("resulted_in_edges") != 0:
+        return False
+    if replayed:
+        return rows[0].get(f"stored_{_RESULTED_IN_PERMITTED_FIELD}") is True
+    return create_resulted_in
+
+
 def _outcome_feedback_fields(fingerprint: dict[str, Any]) -> tuple[str | None, bool | None]:
     """RU-006: optional ``fingerprint.dimension_scores`` / ``was_selected``.
 
@@ -4845,6 +4894,8 @@ def _build_outcome_write(
             "OPTIONAL MATCH (c {entity_id: $candidate_id})",
             f"OPTIONAL MATCH (c) WHERE {outcome_candidate_predicate}",
         )
+    if _outcome_settings.outcome_unattached_signal_enabled:
+        cypher = _with_resulted_in_count(cypher, keyed=keyed)
     parameters: dict[str, Any] = {
         "outcome_id": outcome_id,
         "match_id": match_id,
@@ -4919,6 +4970,8 @@ _PREFERENCE_RESERVED_OUTCOME_FIELDS = frozenset(
     (
         *_OUTCOME_STORED_FIELDS,
         *_OUTCOME_BINDING_FIELDS,
+        _RESULTED_IN_PERMITTED_FIELD,
+        _RESULTED_IN_EDGES_FIELD,
         "outcome_id",
         "value",
         "created_at",
@@ -5561,6 +5614,10 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
         logger.info("Outcome replay tenant=%s outcome_id=%s", tenant, outcome_id)
     elif not create_resulted_in:
         response["rejected_count"] = 1
+    if _idempotency_settings.outcome_unattached_signal_enabled and _outcome_not_attached(
+        write_rows, create_resulted_in, replayed=replayed
+    ):
+        response["outcome_not_attached"] = True
 
     # Feedback loop: propagate outcome to signal weights and score adjustments
     # (FEEDBACK-01: same predicate as every other feedback site).

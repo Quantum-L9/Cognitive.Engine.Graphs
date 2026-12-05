@@ -194,6 +194,19 @@ keys are ignored and the write is byte-identical.
 }
 ```
 
+Response (`OUTCOME_UNATTACHED_SIGNAL_ENABLED`, default off): the outcome is linked with
+`RESULTED_IN` from the candidate whose declared id equals `candidate_id`. When the causal gate
+allows that edge but no candidate matches, the outcome is still recorded and the response adds
+`outcome_not_attached: true`. A causal rejection keeps `rejected_count: 1` and no signal. A keyed
+write stores its candidate edge count and causal decision on the outcome
+(`resulted_in_candidate_edges`, `resulted_in_permitted`), and a keyed replay is judged by them, so it reports the first write's signal whatever causal inputs the replay sends.
+Flag off: no key, and the write is byte-identical.
+
+```python
+# candidate_id names no node: recorded, not linked
+{"status": "recorded", "outcome_id": "out_0123456789ab", "outcome_not_attached": True}
+```
+
 `query_entity_id` (optional, additive; `OUTCOME_PREFERENCE_HISTORY_ENABLED`,
 default on, FEATURE_GATES §30a): the declared id of the query entity the
 outcome answers, on the `fingerprint.match_direction`'s `queryentity` label (or
