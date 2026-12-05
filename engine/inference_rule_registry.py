@@ -123,6 +123,7 @@ def execute_rule(
     fn = get_rule(rule_name)
     try:
         result = fn(entity, context)
+    # broad-except retained (#642): registered domain rule function; logs and returns no inference
     except Exception:
         logger.exception("Inference rule '%s' raised during execution", rule_name)
         return None

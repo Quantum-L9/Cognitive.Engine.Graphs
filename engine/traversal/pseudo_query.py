@@ -339,6 +339,7 @@ class PseudoQueryGenerator:
                     m_outgoing=m_outgoing,
                 )
                 results.append(pq)
+            # broad-except retained (#642): one passage's pluggable query generator; logs and skips that passage
             except Exception:
                 logger.exception("Failed to generate queries for passage %s", pid)
 
@@ -364,12 +365,14 @@ class PseudoQueryGenerator:
         if self._keyword_extractor is not None:
             try:
                 keywords = self._keyword_extractor.extract(question)
+            # broad-except retained (#642): pluggable keyword extractor; logs and continues without keywords
             except Exception:
                 logger.warning("Keyword extraction failed for question", exc_info=True)
 
         if self._embedding_encoder is not None:
             try:
                 embedding = self._embedding_encoder.encode(question)
+            # broad-except retained (#642): pluggable embedding encoder; logs and continues without an embedding
             except Exception:
                 logger.warning("Embedding encoding failed for question", exc_info=True)
 

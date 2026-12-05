@@ -124,6 +124,7 @@ class CausalSubgraphSerializer:
                 },
                 database=self._db,
             )
+        # broad-except retained (#642): C09; any query failure returns the locked empty shape with its error class
         except Exception as exc:
             # C09: a failed query is distinguishable from an empty neighborhood
             # (which logs nothing) by this event and its error class; the

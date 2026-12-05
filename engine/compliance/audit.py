@@ -409,6 +409,7 @@ class AuditLogger:
             ]
             async with db_pool.acquire() as conn:
                 await conn.executemany(insert_sql, batch_data)
+        # broad-except retained (#642): append-only audit; any persist failure re-buffers the batch, then re-raises
         except Exception:
             logger.exception("Failed to persist audit entries")
             async with self._buffer_lock:

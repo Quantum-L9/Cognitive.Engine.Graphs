@@ -1157,6 +1157,7 @@ async def deliver(
                 wire_key=wire_key or pending.pending_key,
                 sent_outputs_digest=outputs_digest(pending.outputs) if sent else None,
             )
+    # broad-except retained (#642): sent delivery; any record failure leaves it pending for a deduped retry
     except Exception:
         # Sent but unrecorded: stays pending; a same-key retry is deduped.
         logger.warning("graph inference: delivery disposition not recorded for %s", pending.pending_key, exc_info=True)
