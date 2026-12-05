@@ -50,7 +50,7 @@ _FETCH_DEPTH = "200"
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
     git = shutil.which("git")
     if git is None:
-        pytest.fail("git is not on PATH: the published ledger cannot be read")
+        raise pytest.fail.Exception("git is not on PATH: the published ledger cannot be read")
     return subprocess.run(  # noqa: S603 -- resolved git binary; arguments are fixed by this module
         [git, *args], cwd=REPO_ROOT, capture_output=True, text=True, check=False, timeout=120
     )
@@ -65,7 +65,7 @@ def resolve_base() -> tuple[str, str]:
     """Return ``(commit, how)`` for the merge base with main, or fail the test naming every attempt."""
     attempts: list[str] = []
     if _git("rev-parse", "--is-inside-work-tree").returncode != 0:
-        pytest.fail(f"{REPO_ROOT} is not a git work tree: the published ledger cannot be read")
+        raise pytest.fail.Exception(f"{REPO_ROOT} is not a git work tree: the published ledger cannot be read")
 
     if _git("rev-parse", "--verify", "--quiet", "origin/main^{commit}").returncode == 0:
         base = _merge_base_with("origin/main")
@@ -89,7 +89,7 @@ def resolve_base() -> tuple[str, str]:
     else:
         attempts.append(f"git fetch origin main failed: {fetch.stderr.strip() or fetch.returncode}")
 
-    pytest.fail(
+    raise pytest.fail.Exception(
         "Cannot find the merge base with main, so the published DOMAIN_SPEC_SCHEMA_LEDGER cannot be checked. "
         "Fetch main (git fetch origin main) or deepen the clone. Tried: " + "; ".join(attempts)
     )
@@ -100,11 +100,11 @@ def published_ledger(base: str) -> dict[str, str]:
     spec = f"{base}:{exporter.LEDGER_RELPATH}"
     if _git("cat-file", "-e", spec).returncode != 0:
         if _git("cat-file", "-e", f"{base}^{{commit}}").returncode != 0:
-            pytest.fail(f"merge base {base} is not a local commit")
+            raise pytest.fail.Exception(f"merge base {base} is not a local commit")
         return {}
     shown = _git("show", spec)
     if shown.returncode != 0:
-        pytest.fail(f"git show {spec} failed: {shown.stderr.strip()}")
+        raise pytest.fail.Exception(f"git show {spec} failed: {shown.stderr.strip()}")
     return exporter.parse_ledger_source(shown.stdout)
 
 
