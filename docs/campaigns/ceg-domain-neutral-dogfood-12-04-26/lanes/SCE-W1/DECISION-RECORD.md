@@ -121,7 +121,7 @@ This record is the W1 item of the compiler work order. It records evidence and a
 **Ground truth.** No action declares an effect class anywhere in CEG. The table below is read from the handlers at `0345b074`.
 
 Common to every action:
-- When packet audit is enabled, the registration wrapper writes a request/response packet pair (`chassis/handler_registration.py:52-60`, `:175`) to an append-only audit table (`engine/packet/packet_store.sql:133-137`).
+- The registration wrapper persists the request/response packet pair after the handler finishes (`chassis/handler_registration.py:67-114`, `:175`), backed by an append-only audit table (`engine/packet/packet_store.sql:133-137`). The write is best-effort: a store failure is a warning, never a failed call (`:164-169`).
 - Tenant access is checked first (`_validate_tenant_access`, for example `engine/handlers.py:1433`).
 - Typed refusals include `ValidationError` (`engine/handlers.py:98`) and `FeatureNotEnabled` (`chassis/errors.py:106`).
 
@@ -209,11 +209,11 @@ Common to every action:
 - The executed lifecycle for every action is:
   1. Gate-only ingress check (`chassis/node_app.py:114-117`);
   2. SDK dispatch to the registered handler (`chassis/handler_registration.py:172-175`);
-  3. request packet audited (`chassis/handler_registration.py:52-60`);
-  4. tenant access check (`engine/handlers.py:1433`, and the same at the top of each handler);
-  5. handler runs;
-  6. response packet audited;
-  7. result or typed refusal returned.
+  3. tenant access check (`engine/handlers.py:1433`, and the same at the top of each handler);
+  4. handler runs (`chassis/handler_registration.py:70`);
+  5. the request and response packets are persisted together, after execution, on success (`:114`), failure (`:103`) and, when `packet_audit_on_cancel_enabled` is on, cancellation (`:78-88`);
+  6. result or typed refusal returned.
+- Persistence is best-effort. `_persist` logs a store failure as a warning and never fails the call (`chassis/handler_registration.py:164-169`). No ingress audit record exists while the handler runs, and none exists if the process dies mid-execution.
 
 **Recommendation.**
 - `workflow-spec.yaml` declares that one per-request lifecycle: `received → ingress_verified → dispatched → executed → (completed | refused)`, with refusals typed by the errors in D-5.
