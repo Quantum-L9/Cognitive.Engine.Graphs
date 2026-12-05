@@ -62,11 +62,32 @@ CEG_FIELDS = re.compile(
 # them exists at the S4 read SHAs, so no other arm can produce one.
 CEG_VALUES = re.compile(r"\bl9-org-r\b|\bcurated:[^\s,;)\]`]+|\be_[0-9a-f]{16,}\b|\b(?:sha256:)?ac03b89b[0-9a-f]*")
 
+# Audit B4 (#695 at 0b32b9b): further keys and values of the real S2R match responses that exist at
+# none of the five S4 read SHAs, in neither the question sheet nor the key. They survived the masks
+# above, so only a CEG-bearing arm could name them. The verifier confirmed each against the key, the
+# question sheet and the five checkouts before adding it. Added during the runs, before any relabel
+# or score. Longest first, so a record_ref path is masked whole.
+_S2R_ONLY_TOKENS = (
+    "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S1/EVIDENCE.md#modelling-lane-local-decisions",
+    "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/FIRST-PROOF.md#2-candidates",
+    "required_decisions_decided",
+    "REQUIRES_DECISION",
+    "downstream_reach",
+    "effort_efficiency",
+    "intervention_kind",
+    "intervention_id",
+    "no_intervention",
+    "objective_id",
+    "source_class",
+    "OBJ-1",
+)
+CEG_TOKENS = re.compile("|".join(rf"`?{re.escape(t)}`?" for t in _S2R_ONLY_TOKENS))
+
 
 def mask(answer: str) -> str:
-    """S4 citation tags, then CEG-only field names, then the SOURCES section, all removed."""
+    """S4 citation tags, then CEG-only tokens, field names and values, then the SOURCES section, all removed."""
     text = s4.ARM_TAG.sub("[…]", answer.partition("\nSOURCES")[0])
-    return CEG_VALUES.sub("[…]", CEG_FIELDS.sub("[…]", text))
+    return CEG_VALUES.sub("[…]", CEG_FIELDS.sub("[…]", CEG_TOKENS.sub("[…]", text)))
 
 
 def relabel() -> None:
