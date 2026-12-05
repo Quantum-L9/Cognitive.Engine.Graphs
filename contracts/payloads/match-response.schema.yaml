@@ -28,6 +28,77 @@ properties:
     minLength: 1
     description: OUTCOME-BIND (outcome_evaluation_binding_enabled); the per-call query_id,
       named as the match_id `outcomes` takes. Absent when the flag is off.
+  evaluation:
+    type: object
+    description: GAP-4 (match_evaluation_coordinates_enabled); the coordinates of this evaluation
+      (engine/handlers.py _match_evaluation_coordinates). Absent when the flag is off.
+    additionalProperties: false
+    required:
+    - served_revision
+    - spec_digest
+    - evaluation_id
+    properties:
+      served_revision:
+        type: object
+        description: The admitted spec revision the match evaluated (engine/config/loader.py ServedRevision).
+        additionalProperties: false
+        required:
+        - tenant_id
+        - sha256
+        - version
+        - stage
+        - source
+        properties:
+          tenant_id:
+            $ref: ./common.schema.yaml#/$defs/domain
+          sha256:
+            type: string
+            pattern: ^[0-9a-f]{64}$
+          version:
+            type: string
+            minLength: 1
+          stage:
+            description: The domain.version stage suffix, or null when unsuffixed.
+            oneOf:
+            - type: string
+              enum: [seed, discovered, inferred, proposed, reviewed, production]
+            - type: 'null'
+          source:
+            type: string
+            enum: [receipt, plain]
+      spec_digest:
+        type: string
+        description: sha256 of the served revision; what `outcomes` binds (OUTCOME-BIND).
+        pattern: ^sha256:[0-9a-f]{64}$
+      evaluation_id:
+        type: string
+        description: e_ plus the sha256 of the canonical JSON of tenant, spec digest and the
+          normalized request; equal for identical requests against one revision.
+        pattern: ^e_[0-9a-f]{64}$
+  scoring_meta:
+    type: object
+    description: How the returned scores were produced. Emitted on every match.
+    additionalProperties: false
+    required:
+    - weights_used
+    - normalization_applied
+    properties:
+      weights_used:
+        type: object
+        description: Per-dimension weights keyed by dimension name. With
+          match_evaluation_coordinates_enabled, the coefficient the score expression applied to
+          each active dimension (request override or spec default, times any learned
+          adjustment). With it off, the request's weights as sent ({} when none).
+        additionalProperties:
+          type: number
+      normalization_applied:
+        type: boolean
+      raw_max:
+        type: number
+        description: Largest finite raw score before normalization (0.0 when none).
+      raw_min:
+        type: number
+        description: Smallest finite raw score before normalization (0.0 when none).
   direction:
     $ref: ./common.schema.yaml#/$defs/identifier
     description: Must be one of the domain spec's queryschema.matchdirections.

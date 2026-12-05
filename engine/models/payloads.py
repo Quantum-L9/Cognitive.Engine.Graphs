@@ -405,6 +405,36 @@ class MatchCandidate(BaseModel):
         return self
 
 
+class ServedRevisionPayload(BaseModel):
+    """GAP-4: the admitted spec revision a match evaluated (``engine.config.loader.ServedRevision``)."""
+
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: str = Field(pattern=DOMAIN_ID_PATTERN)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    version: str = Field(min_length=1)
+    stage: Literal["seed", "discovered", "inferred", "proposed", "reviewed", "production"] | None
+    source: Literal["receipt", "plain"]
+
+
+class MatchEvaluation(BaseModel):
+    """GAP-4 (``match_evaluation_coordinates_enabled``): the coordinates of one match evaluation."""
+
+    model_config = ConfigDict(extra="forbid")
+    served_revision: ServedRevisionPayload
+    spec_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    evaluation_id: str = Field(pattern=r"^e_[0-9a-f]{64}$")
+
+
+class ScoringMeta(BaseModel):
+    """How a match's scores were produced; ``weights_used`` is applied weights under GAP-4."""
+
+    model_config = ConfigDict(extra="forbid")
+    weights_used: dict[str, float]
+    normalization_applied: bool
+    raw_max: float | None = None
+    raw_min: float | None = None
+
+
 class MatchResponse(PayloadBase):
     contract_version: Literal["1.0.0-draft"]
     query_id: str = Field(min_length=1)
@@ -417,6 +447,9 @@ class MatchResponse(PayloadBase):
     domain_spec_version: str = Field(min_length=1)
     model_version: str = Field(min_length=1)
     projection_version: str | None = Field(default=None, min_length=1)
+    # GAP-4: present only under match_evaluation_coordinates_enabled.
+    evaluation: MatchEvaluation | None = None
+    scoring_meta: ScoringMeta | None = None
 
     def _admit(self, contract: DomainContract) -> None:
         contract.require_direction(self.direction)
