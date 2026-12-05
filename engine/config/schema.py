@@ -779,6 +779,61 @@ def dimension_metadata(dim: Any) -> Any:
     return raw
 
 
+class EvidenceStepSpec(BaseModel):
+    """GR-EVREF B: one step of a declared evidence path: an edge type, its direction, its target.
+
+    ``direction`` is relative to the walk (``out`` leaves the node reached so far, ``in`` arrives
+    at it). ``min_hops``/``max_hops`` repeat the step (``0..3`` mirrors ``*0..3``). ``to_label`` and
+    ``where`` (property -> required value, equality only) constrain the node the step ends on, so a
+    path can re-state a dimension's own filter (e.g. only an open finding).
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    type: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    direction: Literal["out", "in"]
+    to_label: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    where: dict[str, StrictInt | float | bool | str] | None = None
+    min_hops: int = Field(default=1, ge=0, le=10)
+    max_hops: int = Field(default=1, ge=1, le=10)
+
+    @model_validator(mode="after")
+    def _bounds(self) -> EvidenceStepSpec:
+        if self.min_hops > self.max_hops:
+            msg = f"evidence step {self.type}: min_hops {self.min_hops} exceeds max_hops {self.max_hops}"
+            raise ValueError(msg)
+        for key in self.where or {}:
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+                msg = f"evidence step {self.type}: where property {key!r} is not an identifier"
+                raise ValueError(msg)
+        if self.where and self.to_label is None:
+            msg = f"evidence step {self.type}: where needs to_label (properties are declared per label)"
+            raise ValueError(msg)
+        return self
+
+
+class DimensionEvidenceEdgesSpec(BaseModel):
+    """GR-EVREF B: the paths whose edges' ``evidence_ref`` a scoring dimension cites as its evidence.
+
+    Read only when ``match_dimension_evidence_edges_enabled`` is on. Each path starts at the
+    candidate and takes its steps in order, so a declaration can mirror the dimension's own
+    expression (the same edges, directions, targets and filters); an edge is cited exactly when it
+    lies on a declared path.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    paths: list[list[EvidenceStepSpec]] = Field(min_length=1)
+
+    @field_validator("paths")
+    @classmethod
+    def _non_empty(cls, paths: list[list[EvidenceStepSpec]]) -> list[list[EvidenceStepSpec]]:
+        if any(not path for path in paths):
+            msg = "evidence_edges paths: a path needs at least one step"
+            raise ValueError(msg)
+        return paths
+
+
 class ScoringDimensionSpec(BaseModel):
     """Scoring dimension definition."""
 
@@ -814,6 +869,8 @@ class ScoringDimensionSpec(BaseModel):
     soft_match: bool = False  # S2-17: graduated community scoring (communitymatch only)
     # Computation-specific declarations (preference_attention, community_bridge).
     metadata: ScoringDimensionMetadata | None = None
+    # GR-EVREF B: edges whose evidence_ref this dimension cites (match_dimension_evidence_edges_enabled).
+    evidence_edges: DimensionEvidenceEdgesSpec | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -1829,6 +1886,39 @@ def _no_producer(spec: DomainSpec, dim: ScoringDimensionSpec) -> str | None:
     return None
 
 
+def _validate_evidence_edges(spec: DomainSpec) -> None:
+    """GR-EVREF B: evidence paths name declared edge types, labels and properties, within the hop cap."""
+    from engine.config.settings import settings
+
+    edge_types = {e.type for e in spec.ontology.edges}
+    properties = {n.label: {p.name for p in n.properties} for n in spec.ontology.nodes}
+    for dim in spec.scoring.dimensions:
+        if dim.evidence_edges is None:
+            continue
+        for path in dim.evidence_edges.paths:
+            for step in path:
+                if step.type not in edge_types:
+                    msg = f"Scoring dimension '{dim.name}': evidence_edges names undeclared edge type '{step.type}'"
+                    raise ValueError(msg)
+                if step.to_label is not None and step.to_label not in properties:
+                    msg = f"Scoring dimension '{dim.name}': evidence_edges names undeclared label '{step.to_label}'"
+                    raise ValueError(msg)
+                undeclared = sorted(set(step.where or {}) - properties.get(step.to_label or "", set()))
+                if undeclared:
+                    msg = (
+                        f"Scoring dimension '{dim.name}': evidence_edges filters undeclared "
+                        f"{step.to_label} propert(ies) {undeclared}"
+                    )
+                    raise ValueError(msg)
+            hops = sum(step.max_hops for step in path)
+            if hops > settings.max_hop_hard_cap:
+                msg = (
+                    f"Scoring dimension '{dim.name}': an evidence_edges path of up to {hops} hops "
+                    f"exceeds max_hop_hard_cap {settings.max_hop_hard_cap}"
+                )
+                raise ValueError(msg)
+
+
 class DomainSpec(BaseModel):
     """Complete domain pack specification."""
 
@@ -2042,6 +2132,7 @@ class DomainSpec(BaseModel):
         if not _scoring_strict():
             return self
         declared = {dim.name for dim in self.scoring.dimensions}
+        _validate_evidence_edges(self)
         unknown = sorted({c.dimension for c in self.decision_arbitration.constraints if c.dimension not in declared})
         if unknown:
             msg = f"decision_arbitration constraint(s) name undeclared scoring dimension(s): {unknown}"

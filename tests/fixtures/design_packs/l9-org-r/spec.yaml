@@ -162,6 +162,17 @@ scoring:
         | CASE WHEN cid IN seen THEN seen ELSE seen + cid END)))) END
       weightkey: w_reach
       defaultweight: 0.5
+      # GR-EVREF B (#690): the paths this reach walks, cited as its evidence when
+      # match_dimension_evidence_edges_enabled is on. Mirrors the expression: an open finding the
+      # candidate resolves, the capability it blocks and its dependents within three hops; or a
+      # capability it delivers and its dependents.
+      evidence_edges:
+        paths:
+          - - {type: RESOLVES, direction: out, to_label: Finding, where: {finding_state: open}}
+            - {type: BLOCKS, direction: out, to_label: Capability}
+            - {type: DEPENDS_ON, direction: in, to_label: Capability, min_hops: 0, max_hops: 3}
+          - - {type: DELIVERS, direction: out, to_label: Capability}
+            - {type: DEPENDS_ON, direction: in, to_label: Capability, min_hops: 0, max_hops: 3}
     - name: readiness
       description: Declared readiness in [0, 1]; unknown behind an undecided required decision or out of range.
       source: computed

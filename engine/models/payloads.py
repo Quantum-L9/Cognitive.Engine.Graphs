@@ -316,6 +316,15 @@ class FeatureContribution(BaseModel):
     feature_id: str
     contribution: float
     evidence_refs: list[str] = Field(default_factory=list)
+    # GR-EVREF B: only with match_dimension_evidence_edges_enabled, for a dimension declaring evidence_edges.
+    evidence_refs_dropped: int | None = Field(default=None, ge=0)
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_dropped(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.evidence_refs_dropped is None:
+            data.pop("evidence_refs_dropped", None)
+        return data
 
 
 class MatchCandidate(BaseModel):

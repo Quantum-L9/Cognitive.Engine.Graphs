@@ -126,6 +126,7 @@ independently of the code default.
 | Sync Row Type Validation | `SYNC_ROW_TYPE_VALIDATION_ENABLED` (`sync_row_type_validation_enabled`) | `True` | unset | active; every node-sync row is validated against the spec's declared types before compliance logging or Cypher; any defect refuses the batch (`SyncRowRejectedError`, nothing written) listing every `row <i> <field>: expected <declared>, got <actual>` — see §31 |
 | Sync Undeclared Property Refusal | `SYNC_UNDECLARED_PROPERTY_REFUSAL_ENABLED` (`sync_undeclared_property_refusal_enabled`) | `False` | unset | staged; off, undeclared row keys are dropped by the projection and counted in `undeclared_properties`; on, they are row defects that refuse the batch — see §31 |
 | Match Dimension Projection | `MATCH_DIMENSION_PROJECTION` (`match_dimension_projection`) | `True` | unset | active (correctness, RU-001); match RETURNs the active dimension scores as `dimension_scores` so Pareto, arbitration and confidence checks see real values; off restores `RETURN candidate, score` |
+| Match Dimension Evidence Edges (GR-EVREF B, F-S4-5, S4-R R3) | `MATCH_DIMENSION_EVIDENCE_EDGES_ENABLED` (`match_dimension_evidence_edges_enabled`) | `False` | unset | inactive; on, with the match consumer contract, a feature contribution of a dimension that declares `evidence_edges` also carries the `evidence_ref` of the edges on its declared paths from the candidate (steps in order, each a declared type and direction, optional target label and equality filter, so the dimension's own filters are re-stated), deduplicated, ordered and validated against `ENTITY_REF_PATTERN`, plus `evidence_refs_dropped` (non-namespaced values, dropped and never rewritten), read by one bounded Cypher query over the returned rows. Bounded by `MATCH_DIMENSION_EVIDENCE_EDGES_LIMIT` (`match_dimension_evidence_edges_limit`, default `10`, 1–100). Off, or no dimension declares `evidence_edges`: contributions are unchanged — see "Dimension evidence edges" |
 | Gate WHERE Row Scope | `GATE_WHERE_ROW_SCOPE` (`gate_where_row_scope`) | `True` | unset | active (correctness, RU-011); match emits `WITH *` before the gate `WHERE` so gates remove candidate rows even after a trailing `OPTIONAL MATCH`; off restores `WHERE` directly after the traversal |
 | Match Collapse Traversal Rows | `MATCH_COLLAPSE_TRAVERSAL_ROWS` (`match_collapse_traversal_rows`) | `True` | unset | active (correctness, RU-036); match keeps each candidate's best-scoring traversal row before `ORDER BY … LIMIT $top_n`, so `top_n` counts distinct candidates; off restores one row per path |
 | Monoculture Weighted Contribution | `MONOCULTURE_WEIGHTED_CONTRIBUTION` (`monoculture_weighted_contribution`) | `True` | unset | active (correctness, RU-032); the monoculture confidence check measures `weight × value` per dimension; dimensional agreement and the returned `dimension_scores` stay raw; off restores raw-value monoculture |
@@ -255,8 +256,10 @@ With the flag on, every returned (ranked) row carries:
   ordered by value and capped at `match_edge_evidence_refs_limit` (default `10`, 1–100):
   - every traversal step, re-bound under a path variable and filtered by the very gate `WHERE`
     the match applies, so an edge counts when it lies on a traversal row of the candidate that
-    passes every gate. A candidate admitted by several traversal rows reports the edges of each
-    of them, not only those of the row it was ranked by;
+    passes every gate. An edge a traversal gate constrains (its type, leaving the candidate) counts
+    only when it also satisfies that gate's target predicate, so a row cites only edges bound to
+    the request: an `OBJ-1` request does not cite the candidate's `ADVANCES` edge to `OBJ-2`
+    (audit E2 on #690). Other gate-admitted traversal rows of the candidate still count;
   - every top-level traversal gate of the direction, mirrored with a relationship variable and
     the gate's own bound operand, so an edge counts when it is one the gate's `EXISTS` found.
 - `evidence_refs_dropped`: how many stored values of those edges are not a namespaced ref
@@ -303,6 +306,43 @@ The flag only adds the key. Which candidates pass, their scores and their order 
 and with the flag off the response has no such key. Witnesses:
 `tests/integration/m2_knownness/test_knownness_real_graph.py` and
 `tests/unit/test_m2_p04_knownness.py`.
+
+### Dimension evidence edges (GR-EVREF B, `MATCH_DIMENSION_EVIDENCE_EDGES_ENABLED`, default off)
+
+`match_dimension_evidence_edges_enabled` is `False` by default. A feature contribution could cite
+only a candidate property (`evidence_ref_property`, AG-04R GAP-2), so a graph-computed dimension
+cited nothing, although relationship sync stores an `evidence_ref` on every edge (F-S4-5; S4-R R3).
+A scoring dimension may optionally declare the paths its expression walks (`l9-org-r`'s reach):
+
+```yaml
+evidence_edges:
+  paths:                          # one or more paths from the candidate, steps taken in order
+    - - {type: RESOLVES, direction: out, to_label: Finding, where: {finding_state: open}}
+      - {type: BLOCKS, direction: out, to_label: Capability}
+      - {type: DEPENDS_ON, direction: in, to_label: Capability, min_hops: 0, max_hops: 3}
+    - - {type: DELIVERS, direction: out, to_label: Capability}
+      - {type: DEPENDS_ON, direction: in, to_label: Capability, min_hops: 0, max_hops: 3}
+```
+
+Each step is a declared edge type in a direction relative to the walk (`out` leaves the node
+reached so far, `in` arrives at it), repeated `min_hops..max_hops` times (default `1..1`), ending
+on an optional declared `to_label` with optional `where` equalities on its declared properties;
+a path takes at most `max_hop_hard_cap` hops. The dimension's filters are thus re-stated: a closed
+finding's edges are never cited (audit E3 on #690), nor is another candidate's `RESOLVES`.
+
+With the flag and the match consumer contract on, such a dimension's contribution carries
+`evidence_refs` (its property refs, then the `evidence_ref` of every edge on a declared path,
+deduplicated, ordered, capped at `match_dimension_evidence_edges_limit`, default `10`, 1–100; an
+edge ref counts as evidence for a required feature) and `evidence_refs_dropped` (stored values that
+are not a namespaced ref, dropped and never rewritten). One bounded Cypher query over the returned
+rows reads them, one `MATCH` per path; identifiers pass `sanitize_label`, every value is a
+parameter, and no Python filter runs. A property-computed dimension keeps `evidence_ref_property`.
+
+Flag off, or no active dimension declaring `evidence_edges` (the frozen `l9-org` declares none):
+contributions are byte-identical. The keys are optional in `ScoringDimensionSpec`,
+`match-response.schema.yaml` and `FeatureContribution`. Witnesses:
+`tests/integration/test_dimension_evidence_edges.py`, `tests/unit/test_dimension_evidence_edges.py`
+and the auditor's E1-E3 in `tests/unit/test_l9_org_pack_audit.py`.
 
 ### Match evaluation coordinates (GAP-4, `MATCH_EVALUATION_COORDINATES_ENABLED`, default off)
 

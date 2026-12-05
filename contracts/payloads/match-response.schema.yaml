@@ -114,6 +114,13 @@ properties:
                 type: array
                 items:
                   $ref: ./common.schema.yaml#/$defs/entity_ref
+              evidence_refs_dropped:
+                description: >-
+                  Only with match_dimension_evidence_edges_enabled, for a dimension declaring
+                  evidence_edges: stored evidence_ref values of those edges that were not a
+                  namespaced ref and were dropped (never rewritten).
+                type: integer
+                minimum: 0
         missing_evidence:
           type: array
           items:

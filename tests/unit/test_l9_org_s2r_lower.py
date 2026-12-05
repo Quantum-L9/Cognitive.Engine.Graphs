@@ -177,7 +177,21 @@ def test_pack_revision_changes_only_what_r2_and_r3_need() -> None:
     assert reach(revision)["expression"] == (
         f"CASE WHEN candidate.reach_modelled IS NULL THEN null ELSE {reach(frozen)['expression']} END"
     )
-    ignored = {"description", "expression"}
+    # GR-EVREF B (#690): the reach also declares the paths its expression walks, as its evidence.
+    assert reach(revision)["evidence_edges"] == {
+        "paths": [
+            [
+                {"type": "RESOLVES", "direction": "out", "to_label": "Finding", "where": {"finding_state": "open"}},
+                {"type": "BLOCKS", "direction": "out", "to_label": "Capability"},
+                {"type": "DEPENDS_ON", "direction": "in", "to_label": "Capability", "min_hops": 0, "max_hops": 3},
+            ],
+            [
+                {"type": "DELIVERS", "direction": "out", "to_label": "Capability"},
+                {"type": "DEPENDS_ON", "direction": "in", "to_label": "Capability", "min_hops": 0, "max_hops": 3},
+            ],
+        ]
+    }
+    ignored = {"description", "expression", "evidence_edges"}
     assert {k: v for k, v in reach(revision).items() if k not in ignored} == {
         k: v for k, v in reach(frozen).items() if k not in ignored
     }
@@ -210,7 +224,7 @@ def test_pack_revision_changes_only_what_r2_and_r3_need() -> None:
         for dim in spec["scoring"]["dimensions"]:
             if dim["name"] == "downstream_reach":
                 for key in ignored:
-                    dim.pop(key)
+                    dim.pop(key, None)  # evidence_edges is on the revision only
         return json.loads(json.dumps(spec).replace('"l9-org-r"', '"l9-org"'))
 
     assert normalized(revision) == normalized(frozen)
