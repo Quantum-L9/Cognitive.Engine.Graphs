@@ -3823,7 +3823,8 @@ the flag-off witnesses `test_precedence_off_and_refusal_off_keeps_last_write_win
 
 ## 39d. Taxonomy edges to an absent target (F-S4-6, CEG-DOMAIN-NEUTRAL-DOGFOOD)
 
-`sync_taxonomy_missing_target_refused_enabled` (env
+`sync_taxonomy_unlinked_report_enabled` (env `SYNC_TAXONOMY_UNLINKED_REPORT_ENABLED`, default
+**`True`**) and `sync_taxonomy_missing_target_refused_enabled` (env
 `SYNC_TAXONOMY_MISSING_TARGET_REFUSED_ENABLED`, default **`False`**).
 
 **Why.** A node sync links each declared taxonomy edge with an `OPTIONAL MATCH` on the target node
@@ -3834,7 +3835,7 @@ returning no row
 (`docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/VERIFY/S4-RESULT.md:189`). A later sync
 of the target does not repair the link.
 
-**Reporting (always on).** Before the write, `handle_sync` runs one read-only statement per
+**Reporting (`sync_taxonomy_unlinked_report_enabled`, ships on).** Before the write, `handle_sync` runs one read-only statement per
 taxonomy edge (`SyncGenerator.taxonomy_target_probes`) over the exact `$batch` the write reads,
 and looks the target up exactly as the write does. The result gains
 `taxonomy_unlinked: {<EDGE_TYPE>: <count>}`, naming the edges not written, only when a count is
@@ -3848,7 +3849,9 @@ written, with `ValidationError`
 `Sync refused, nothing written: taxonomy edge targets do not exist (<EDGE>=<n>, ...); sync the target nodes first`.
 Sync the targets first, then the batch.
 
-**Off.** The write and its Cypher are unchanged; only the `taxonomy_unlinked` report is added.
+**Off.** With both flags off, no check runs and the sync path is exactly the previous one. With
+only the report on, the write and its Cypher are unchanged and only the `taxonomy_unlinked`
+report is added. The refusal flag runs the checks whatever the report flag says.
 Witness: `tests/integration/test_sync_taxonomy_target_missing.py` (l9-org pack, real Neo4j).
 
 ## Resolution on the declared identity (CEG-NATIVE-CLOSURE-001, A1 / L-RES)

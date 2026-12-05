@@ -150,7 +150,27 @@ async def test_flag_on_refuses_the_batch_and_writes_nothing(l9_org: Any, monkeyp
     assert await _advances(l9_org) == 2
 
 
-def test_flag_defaults_off() -> None:
+@pytest.mark.asyncio
+async def test_report_flag_off_runs_no_check_and_restores_the_previous_path(
+    l9_org: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.config.settings import settings
+    from engine.sync.generator import SyncGenerator
+
+    def _no_probe(*_args: Any, **_kwargs: Any) -> list[tuple[str, str]]:
+        msg = "taxonomy probe ran with sync_taxonomy_unlinked_report_enabled off"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(settings, "sync_taxonomy_unlinked_report_enabled", False)
+    monkeypatch.setattr(SyncGenerator, "taxonomy_target_probes", _no_probe)
+    result = await _sync("interventions", INTERVENTIONS)
+    assert result["status"] == "success"
+    assert "taxonomy_unlinked" not in result
+    assert await _advances(l9_org) == 0
+
+
+def test_flag_defaults() -> None:
     from engine.config.settings import Settings
 
+    assert Settings.model_fields["sync_taxonomy_unlinked_report_enabled"].default is True
     assert Settings.model_fields["sync_taxonomy_missing_target_refused_enabled"].default is False

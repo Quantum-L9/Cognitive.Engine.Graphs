@@ -2342,10 +2342,14 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             )
 
     # F-S4-6: taxonomy edges whose target node does not exist link nothing; say so.
-    taxonomy_unlinked = await _taxonomy_unlinked_counts(
-        graph_driver, generator, endpoint_spec, write_batch, domain_spec.domain.id, tenant=tenant
-    )
-    if taxonomy_unlinked and _projection_settings.sync_taxonomy_missing_target_refused_enabled:
+    report_unlinked = _projection_settings.sync_taxonomy_unlinked_report_enabled
+    refuse_unlinked = _projection_settings.sync_taxonomy_missing_target_refused_enabled
+    taxonomy_unlinked: dict[str, int] = {}
+    if report_unlinked or refuse_unlinked:
+        taxonomy_unlinked = await _taxonomy_unlinked_counts(
+            graph_driver, generator, endpoint_spec, write_batch, domain_spec.domain.id, tenant=tenant
+        )
+    if taxonomy_unlinked and refuse_unlinked:
         missing = ", ".join(f"{edge_type}={count}" for edge_type, count in taxonomy_unlinked.items())
         raise ValidationError(
             f"Sync refused, nothing written: taxonomy edge targets do not exist ({missing}); "
@@ -2376,7 +2380,7 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     }
     if undeclared:
         result["undeclared_properties"] = undeclared
-    if taxonomy_unlinked:
+    if taxonomy_unlinked and report_unlinked:
         result["taxonomy_unlinked"] = taxonomy_unlinked
     from engine.config.schema import SyncStrategy
     from engine.config.settings import settings as _sync_settings
