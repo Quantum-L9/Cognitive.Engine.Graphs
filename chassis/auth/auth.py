@@ -98,11 +98,13 @@ def _decode_jwt_payload(token: str) -> dict[str, Any]:
         claims = json.loads(decoded)
         if isinstance(claims, dict):
             return claims
-    except (ValueError, RecursionError):
+    except (ValueError, RecursionError) as exc:
         # ValueError covers every decode failure of this input: binascii.Error
         # (bad base64), a non-ASCII str, UnicodeDecodeError and JSONDecodeError.
         # RecursionError is json.loads on pathologically nested JSON (CEG #642).
-        logger.debug("Failed to decode JWT claims from token", exc_info=True)
+        # AUTH-LOG-REDACT (#642 #1135): the type name only. The message and the
+        # traceback of a decode error quote the token's bytes, so neither is logged.
+        logger.debug("Failed to decode JWT claims from token (%s)", type(exc).__name__)
     return {}
 
 
@@ -180,7 +182,9 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         # Validate Bearer scheme
         parts = auth_header.split(" ", 1)
         if len(parts) != 2 or parts[0].lower() != "bearer":
-            logger.warning("Malformed Authorization header: scheme=%r", parts[0] if parts else "empty")
+            # AUTH-LOG-REDACT: never the scheme text. A header without a space is the token
+            # itself (``Authorization: <key>``), so only the part count is logged.
+            logger.warning("Malformed Authorization header: expected 'Bearer <token>' (%d part(s))", len(parts))
             return JSONResponse(
                 status_code=401,
                 content={

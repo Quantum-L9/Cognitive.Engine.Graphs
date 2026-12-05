@@ -59,7 +59,8 @@ def test_canonical_rejects_transport_field() -> None:
 @pytest.mark.unit
 def test_outcome_rejects_unknown_type() -> None:
     data = _load(NEGATIVES / "outcome-feedback-unknown-type.json")
-    with pytest.raises(ValidationError):
+    # The example fails for its outcome_type alone (#642: its idempotency_key is a placeholder).
+    with pytest.raises(ValidationError, match="outcome_type 'won_deal' is not declared by domain 'plasticos'"):
         OutcomeFeedback.model_validate(data, context=CTX)
 
 
@@ -68,9 +69,9 @@ def test_outcome_feedback_idempotent_replay() -> None:
     feedback = OutcomeFeedback.model_validate(_load(EXAMPLES / "outcome-feedback.json"), context=CTX)
     store = OutcomeFeedbackStore()
     first = store.apply(feedback)
-    assert first.accepted == ["match-501-accepted-20260802"]
+    assert first.accepted == ["example-idempotency-key-accepted"]
     assert first.reused == []
     second = store.apply(feedback)
     assert second.accepted == []
-    assert second.reused == ["match-501-accepted-20260802"]
-    assert store.get("match-501-accepted-20260802") is not None
+    assert second.reused == ["example-idempotency-key-accepted"]
+    assert store.get("example-idempotency-key-accepted") is not None

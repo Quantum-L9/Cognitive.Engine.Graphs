@@ -58,7 +58,7 @@ Line numbers are of the `except` line on the branch that adds the markers
 
 | # | Scope | Status |
 |---|---|---|
-| B | GAP-4 slice B (`engine/graph/`, `state.py`, `loader.py`, `packet_store.py` and the rest of slice B) | slice B: pending. Rows are appended when that slice decides which sites it retains |
+| B | 2026-12-05: EXCEPTS-ENGINE-B decided (#728) | 12 sites retained, 0 narrowed; see the slice B section below. `engine/graph/circuit_breaker.py` `CircuitBreaker.call` left undecided (open design question) |
 
 ## 2026-12-05: chassis (2 sites, LEDGER-CHASSIS)
 
@@ -71,6 +71,36 @@ exception set is open, and both act on every failure before re-raising it.
 |---|---|---|---|---|---|
 | C1 | `chassis/chassis_app.py:233` | `_resolve_hook` | Resolving the operator-named `L9_LIFECYCLE_HOOK` (`module:Class`): `rsplit`, `importlib.import_module`, `getattr`, the class constructor and the `LifecycleHook` type check | `import_module` executes the named module and the constructor runs operator code; either can raise anything | log naming the hook, reraise |
 | C2 | `chassis/handler_registration.py:94` | `_with_packet_audit.audited` | Any failure of the wrapped engine handler | The wrapper fronts every registered action handler; their exception sets are open. Every failure must persist the failed request/response audit pair before the SDK builds the failure packet, or the audit trail is lossy | persist failed audit pair, reraise |
+
+## 2026-12-05: EXCEPTS-ENGINE-B slice B (12 sites, #728)
+
+Line numbers are of the `except` line on the #728 branch after merging
+`main` `7fe0c13` (each marker adds one line above its `except`). No site in
+this slice could be narrowed without a behaviour change, so none was.
+
+| # | File:line | Function | What the catch isolates | Why the reaching exceptions can't be enumerated | Handler |
+|---|---|---|---|---|---|
+| B1 | `engine/graph/driver.py:333` | `GraphDriver.execute_query` | A Cypher statement run through the circuit breaker | Errors from the neo4j driver (server, network, session) and from the provisioning precheck; the absent-database translation matches on any error's message, not only `Neo4jError` | convert (absent database, transaction timeout), reraise |
+| B2 | `engine/graph/driver.py:367` | `GraphDriver._classified` | A query or transaction run so an expected answer reaches the breaker as neither outcome | `func` is any read or write transaction, including the caller's transaction function; the caller's predicate decides what is expected | reraise, or convert an expected answer (`_BreakerNeutral`, `_AnsweredOnProbe`) |
+| B3 | `engine/graph/driver.py:417` | `GraphDriver.execute_read` | A managed READ transaction through the breaker | As B1: neo4j driver errors, translated by message | convert (absent database, transaction timeout), reraise |
+| B4 | `engine/graph/driver.py:614` | `GraphDriver._provision_database` | `CREATE DATABASE ... IF NOT EXISTS WAIT` on `system` | Driver, network, edition (Community refuses the command) and privilege errors; any of them means the database is not provisioned | log, return False |
+| B5 | `engine/graph/driver.py:743` | `GraphDriver.execute_write` | A write transaction through the breaker | As B1, plus the caller's transaction function, which may raise anything (`ExpectedWriteOutcome`, a `ConstraintError`, a bug) | convert (absent database, transaction timeout), reraise |
+| B6 | `engine/state.py:230` | `EngineState.shutdown` | Stopping one domain's GDS scheduler | APScheduler's shutdown and the scheduler's own jobs; one failure must not skip the remaining closes | log, continue |
+| B7 | `engine/state.py:245` | `EngineState.shutdown` | Closing the graph driver | The neo4j driver's close (pool, network); the pool close and state reset must still run | log, continue |
+| B8 | `engine/state.py:253` | `EngineState.shutdown` | Closing the Postgres pool (compliance audit flush) | asyncpg pool close and the audit flush it triggers; the state reset must still run | log, continue |
+| B9 | `engine/config/loader.py:378` | `validate_authoring_file` | W1-04 traversal validation (`TraversalAssembler.validate_traversal`) | The validator's explicit raises are `ValueError`, but other errors (`re.error`, for one) reach the catch; each must still be a FAIL row | convert to a FAIL row |
+| B10 | `engine/config/loader.py:386` | `validate_authoring_file` | W3-02 prohibited-factor validation (`ProhibitedFactorValidator`) | As B9 | convert to a FAIL row |
+| B11 | `engine/config/loader.py:462` | `_authoring_gate_results` | W1-03 gate compilation (`GateCompiler.compile_all_gates`) | As B9 | convert to a FAIL row |
+| B12 | `engine/packet/packet_store.py:480` | `PacketStore.record_outcome` | Writing a match outcome to the packet store | asyncpg pool, driver and server errors; recording an outcome is non-fatal by contract | log, return False |
+
+Not decided in this slice: `engine/graph/circuit_breaker.py` `CircuitBreaker.call`
+counts every `Exception` from the guarded call as a failure (or neutral through
+`is_failure`). Narrowing it to the Neo4j error classes needs a rule for other
+errors, such as recording them as neutral so a HALF_OPEN probe slot is not
+held; that is a separate design decision.
+
+`tests/unit/test_broad_except_retained_engine.py` keeps the B1-B12 markers and
+counts true, and pins B9-B11's FAIL rows for a non-`ValueError` error.
 
 ## 2026-12-05: chassis (8 sites, LEDGER-CHASSIS-2)
 
