@@ -16,6 +16,8 @@ Handlers receive (tenant: str, payload: dict) and return dict.
 from __future__ import annotations
 
 import functools
+import hashlib
+import json
 import logging
 import math
 import re
@@ -42,7 +44,7 @@ from engine.auth.capabilities import (
     get_capability_validator,
 )
 from engine.compliance.engine import ComplianceEngine
-from engine.config.loader import DomainPackLoader
+from engine.config.loader import DomainPackLoader, ServedRevision
 from engine.config.schema import DomainSpec, SyncEndpointSpec, SyncStrategy
 from engine.gates.compiler import GateCompiler
 from engine.gds.scheduler import GDSScheduler
@@ -1427,6 +1429,26 @@ def _match_request_as_legacy(tenant: str, payload: dict[str, Any], domain_loader
     return {"query": dict(request.query.facts), "match_direction": request.direction, "top_n": request.top_n}
 
 
+def _match_evaluation_coordinates(
+    tenant: str, served_revision: ServedRevision, request: dict[str, Any]
+) -> dict[str, Any]:
+    """GAP-4: where a match was evaluated, reproducible from the response alone.
+
+    ``evaluation_id`` is the sha256 of the canonical JSON of (tenant, served spec
+    digest, normalized request). Two calls with the same request against the same
+    spec revision share it; a different spec revision or request changes it. It
+    complements the per-call ``query_id`` and does not replace it.
+    """
+    spec_digest = f"sha256:{served_revision['sha256']}"
+    identity = {"tenant": tenant, "spec_digest": spec_digest, "request": request}
+    canonical = json.dumps(identity, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
+    return {
+        "evaluation_id": f"e_{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}",
+        "spec_digest": spec_digest,
+        "served_revision": dict(served_revision),
+    }
+
+
 async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Gate-then-score graph traversal."""
     graph_driver, domain_loader = _require_deps()
@@ -1458,7 +1480,13 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     if validate_weights and not effective_weight_check:
         _validate_match_weights(weights, tenant)
 
-    domain_spec = domain_loader.load_domain(tenant)
+    # GAP-4: under match_evaluation_coordinates_enabled the spec and the revision
+    # it was admitted from come from one load, so the coordinates describe it.
+    served_revision: ServedRevision | None = None
+    if settings.match_evaluation_coordinates_enabled:
+        domain_spec, served_revision = domain_loader.load_domain_revision(tenant)
+    else:
+        domain_spec = domain_loader.load_domain(tenant)
     _enforce_capability(tenant, "match", domain_spec)
 
     # RU-009 / CEG-COR-018: validate the weights scoring will actually apply for
@@ -1550,6 +1578,8 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     if _feedback_effective(domain_spec) and domain_spec.feedbackloop.signal_weights.enabled:
         await scoring_assembler.load_learned_weights()
     scoring_clause, pareto_metadata = scoring_assembler.assemble_scoring_clause(match_direction, weights)
+    # GAP-4: the coefficient per active dimension this query's score expression uses.
+    applied_weights = scoring_assembler.last_effective_weights
 
     candidate_labels = [c.label for c in domain_spec.matchentities.candidate if c.matchdirection == match_direction]
     if not candidate_labels:
@@ -1824,7 +1854,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
 
     candidates_out = list(results)
     scoring_meta: dict[str, Any] = {
-        "weights_used": weights,
+        "weights_used": applied_weights if served_revision is not None else weights,
         "normalization_applied": False,
     }
 
@@ -1990,6 +2020,12 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         "execution_time_ms": round(execution_time_ms, 2),
         "scoring_meta": scoring_meta,
     }
+    if served_revision is not None:
+        response["evaluation"] = _match_evaluation_coordinates(
+            tenant,
+            served_revision,
+            {"match_direction": match_direction, "query": resolved_query, "top_n": top_n, "weights": weights},
+        )
     if pareto_metadata:
         response["pareto"] = pareto_metadata
 

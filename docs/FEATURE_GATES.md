@@ -215,6 +215,32 @@ and with the flag off the response has no such key. Witnesses:
 `tests/integration/m2_knownness/test_knownness_real_graph.py` and
 `tests/unit/test_m2_p04_knownness.py`.
 
+### Match evaluation coordinates (GAP-4, `MATCH_EVALUATION_COORDINATES_ENABLED`, default off)
+
+`match_evaluation_coordinates_enabled` is `False` by default. Without it a match result cannot be
+reproduced or proven from the response alone: `query_id` is minted per call and
+`scoring_meta.weights_used` echoes the request weights (`{}` when none are sent), so a spec swap
+between two calls is undetectable (campaign CEG-DOMAIN-NEUTRAL-DOGFOOD,
+`lanes/VERIFY/S4-RESULT.md` "GAP-4 limitation").
+
+With the flag on:
+- The spec is loaded with `DomainPackLoader.load_domain_revision`, the same admission as
+  `load_domain`, so the revision describes the spec the match evaluated.
+- The response carries `evaluation`: `served_revision` (the `ServedRevision` that admin
+  `get_domain` reports: `tenant_id`, `sha256`, `version`, `stage`, `source`), `spec_digest`
+  (`sha256:<hex>` of that revision) and `evaluation_id` (`e_` + sha256 of the canonical JSON of
+  tenant, spec digest and the normalized request: `match_direction`, the resolved query with
+  declared defaults, the clamped `top_n` and the request `weights`).
+- `scoring_meta.weights_used` is the coefficient per active dimension that the score expression
+  uses (`ScoringAssembler.last_effective_weights`: request override or spec default, times any
+  learned adjustment), keyed by dimension name.
+- `query_id` is unchanged: one per call. Two identical calls against the same revision share
+  `evaluation_id`; a different spec revision or request changes it.
+
+Off, the response is byte-identical to the response before the flag existed: no `evaluation` key,
+and `weights_used` is the request weights. Witness: `tests/unit/test_match_evaluation_coordinates.py`
+(S1 l9-org design pack).
+
 ### Conflict carrier v1 (M2-L5B, `SYNC_CONFLICT_MARKER_ENABLED` / `MATCH_CONSUMER_CONFLICTING_EVIDENCE_ENABLED`, default off)
 
 The CEG side of conflict carrier contract v1 (CEG v0 plus EIE's three amendments; EIE D16 = A;
