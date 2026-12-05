@@ -106,6 +106,7 @@ async def execute_action(
     try:
         engine_data = await handler(tenant, payload)
         status = "success"
+    # broad-except retained (#642): any engine handler failure; classified into a failed or 503 response packet
     except Exception as e:
         # W4-02: Circuit breaker open → 503 Service Unavailable
         from engine.graph.circuit_breaker import CircuitOpenError
@@ -140,6 +141,7 @@ async def execute_action(
         from engine.packet.packet_store import get_packet_store
 
         await get_packet_store().persist(request_packet, _response_packet)
+    # broad-except retained (#642): packet-store persist; any store failure is logged, the response still returns
     except Exception as store_exc:
         logger.warning("PacketStore.persist failed (non-fatal): %s", store_exc)
 

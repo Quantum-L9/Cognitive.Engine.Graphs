@@ -128,6 +128,7 @@ class HealthAggregator:
             latency = (time.perf_counter() - start) * 1000
             logger.warning("Health probe %s timed out after %.0fms", name, latency)
             return ProbeResult(name=name, healthy=False, latency_ms=round(latency, 2), detail="timeout")
+        # broad-except retained (#642): registered health probe function; any failure becomes an unhealthy result
         except Exception as exc:
             latency = (time.perf_counter() - start) * 1000
             logger.warning("Health probe %s failed: %s", name, exc)

@@ -398,6 +398,7 @@ async def _execute_under_trace(
         raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # broad-except retained (#642): HTTP boundary of /v1/execute; any unexpected failure becomes a logged 500
     except Exception as exc:
         logger.exception("Execute failed: %s", exc)
         raise HTTPException(status_code=500, detail="Internal server error") from exc
@@ -439,6 +440,7 @@ async def _health_route(request: Request, hook: LifecycleHook) -> JSONResponse:
             result.pop(key, None)
         status_code = 200 if result.get("data", {}).get("status") == "healthy" else 503
         return JSONResponse(content=result, status_code=status_code)
+    # broad-except retained (#642): lifecycle hook health(); any failure becomes a logged 503 unhealthy body
     except Exception as exc:
         logger.exception("Health check failed: %s", exc)
         return JSONResponse(
