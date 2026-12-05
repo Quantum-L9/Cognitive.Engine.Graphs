@@ -996,6 +996,7 @@ async def _dimension_evidence(
     )
     try:
         records = await graph_driver.execute_query(cypher=cypher, parameters=params, database=domain_spec.domain.id)
+    # broad-except retained (#642): any driver error becomes the handler's ExecutionError failure contract
     except Exception as exc:
         raise ExecutionError(
             "Match dimension evidence query failed", action="match", tenant=tenant, detail=str(exc)
@@ -2350,6 +2351,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             parameters=parameters,
             database=domain_spec.domain.id,
         )
+    # broad-except retained (#642): any match-query failure is logged and becomes ExecutionError (failure contract)
     except Exception as exc:
         logger.exception("Match query failed for tenant=%s", tenant)
         raise ExecutionError(
@@ -2636,6 +2638,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 normalized=bool(scoring_meta["normalization_applied"]),
                 limit=int(_w2_settings.match_gate_exclusion_diagnostics_limit),
             )
+        # broad-except retained (#642): any diagnostics failure is logged and becomes ExecutionError (failure contract)
         except Exception as exc:
             logger.exception("Gate exclusion diagnostics failed for tenant=%s", tenant)
             raise ExecutionError(
@@ -2737,6 +2740,7 @@ async def _sync_outcomes_unified(
             continue
         try:
             await graph_driver.execute_query(cypher=cypher, parameters=parameters, database=domain_spec.domain.id)
+        # broad-except retained (#642): one outcome's sync failure is logged and skipped; the others still sync
         except Exception:
             logger.warning("Failed to sync outcome for match_id=%s", match_id, exc_info=True)
             continue
@@ -2889,6 +2893,7 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                     database=domain_spec.domain.id,
                 )
                 synced += 1
+            # broad-except retained (#642): one outcome's sync failure is logged and skipped; the others still sync
             except Exception:
                 logger.warning("Failed to sync outcome for match_id=%s", match_id, exc_info=True)
         return {"status": "success", "entity_type": "outcome", "synced_count": synced}
@@ -3066,6 +3071,7 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             parameters={"batch": write_batch, "tenant": tenant, **generator.query_parameters()},
             database=domain_spec.domain.id,
         )
+    # broad-except retained (#642): any sync write failure becomes ExecutionError (failure contract)
     except Exception as exc:
         raise ExecutionError(
             "Sync query execution failed",
@@ -3137,6 +3143,7 @@ async def _taxonomy_unlinked_counts(
     for edge_type, cypher in generator.taxonomy_target_probes(endpoint_spec):
         try:
             rows = await graph_driver.execute_query(cypher=cypher, parameters={"batch": batch}, database=database)
+        # broad-except retained (#642): any taxonomy-probe failure becomes ExecutionError (failure contract)
         except Exception as exc:
             raise ExecutionError(
                 "Sync taxonomy target check failed", action="sync", tenant=tenant or database, detail=str(exc)
@@ -3309,6 +3316,7 @@ async def _extensions_report(
                     )
     except EngineError:
         raise
+    # broad-except retained (#642): any extensions-report failure becomes ExecutionError (failure contract)
     except Exception as exc:
         raise ExecutionError(
             "Failed to read captured extensions", action="admin", tenant=tenant, detail=str(exc)
@@ -3354,6 +3362,7 @@ async def _schedule_graph_inference(
             graph_driver, domain_spec, tenant=tenant, label=endpoint_spec.targetnode, report=report
         )
         logger.info("graph inference after sync tenant=%s: %s", tenant, report.decisions)
+    # broad-except retained (#642): inference after a sync never fails the sync; any failure is logged
     except Exception:
         logger.warning("graph inference after sync tenant=%s not evaluated", tenant, exc_info=True)
 
@@ -3499,6 +3508,7 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 parameters={"tenant": tenant},
                 database=spec.domain.id,
             )
+        # broad-except retained (#642): any score_feedback read failure becomes ExecutionError (failure contract)
         except Exception as exc:
             raise ExecutionError(
                 "Failed to read outcomes for feedback",
@@ -3723,6 +3733,7 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 parameters={"idx": index_name},
                 database=domain_id,
             )
+        # broad-except retained (#642): any vector-index check failure becomes ExecutionError naming the index
         except Exception as exc:
             msg = f"KGE not activated: vector index check for '{index_name}' failed: {exc}"
             raise ExecutionError(msg, action="admin", tenant=tenant) from exc
@@ -3754,6 +3765,7 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                         "embeddingdim": spec.kge.embeddingdim,
                         "training_relations": list(spec.kge.trainingrelations),
                     }
+            # broad-except retained (#642): any kge_status spec load failure is reported in kge_config, not raised
             except Exception:
                 kge_config_info = {"error": f"Could not load domain '{domain_id}'"}
         return {
@@ -3797,6 +3809,7 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                     database=domain_id,
                 )
                 node_count = count_result[0]["cnt"] if count_result else 0
+            # broad-except retained (#642): any dry-run node count failure reports node_count -1, not an error
             except Exception:
                 node_count = -1
             # RU-066 follow-up: the dry run also scopes the packet step — the
@@ -3810,6 +3823,7 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
 
                     dry_pool = await get_packet_store().get_pool()
                     packet_count = await pii_handler.count_subject_packets(data_subject_id, dry_pool, tenant=tenant)
+                # broad-except retained (#642): any dry-run packet count failure is logged and reports -1
                 except Exception:
                     logger.exception("GDPR dry-run packet-store count failed")
                     packet_count = -1
@@ -3852,6 +3866,7 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 # RU-066 follow-up: packets are erased for this tenant only.
                 tenant=tenant,
             )
+        # broad-except retained (#642): any erasure failure becomes ExecutionError (failure contract)
         except Exception as exc:
             raise ExecutionError(
                 "GDPR erasure failed",
@@ -4034,6 +4049,7 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 parameters={"tenant": tenant},
                 database=spec.domain.id,
             )
+        # broad-except retained (#642): any calibration-pair read failure becomes ExecutionError (failure contract)
         except Exception as exc:
             raise ExecutionError(
                 "Failed to read outcomes for calibration pair generation",
@@ -4078,6 +4094,7 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 parameters={},
                 database=spec.domain.id,
             )
+        # broad-except retained (#642): any density-report read failure becomes ExecutionError (failure contract)
         except Exception as exc:
             raise ExecutionError(
                 "Failed to read graph statistics",
@@ -4176,6 +4193,7 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 parameters={"tenant": tenant},
                 database=spec.domain.id,
             )
+        # broad-except retained (#642): any discover_weights read failure becomes ExecutionError (failure contract)
         except Exception as exc:
             raise ExecutionError(
                 "Failed to read outcomes for weight discovery",
@@ -4496,6 +4514,7 @@ async def _handle_evaluate(
             match_result = await handle_match(
                 tenant if _eval_settings.admin_tenant_bound_domain else domain_id, match_payload
             )
+        # broad-except retained (#642): one evaluation case's failure is recorded on that case; the others still run
         except Exception as exc:
             per_case_results.append({"case_index": case_idx, "error": str(exc)})
             continue
@@ -4648,6 +4667,7 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
                 raise RuntimeError(refusal)
             try:
                 await driver.execute_query(cypher, database=db)
+            # broad-except retained (#642): classifies any schema DDL failure: transient retries, anything else re-raised
             except Exception as exc:
                 transient = isinstance(exc, _SchemaTransientError) or isinstance(exc.__cause__, _SchemaTransientError)
                 if not transient or attempt == attempts - 1:
@@ -4670,6 +4690,7 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
         try:
             rows = await driver.execute_query("CALL dbms.components() YIELD edition RETURN edition", database=db)
             edition = str(rows[0].get("edition", "")).lower() if rows and isinstance(rows[0], dict) else ""
+        # broad-except retained (#642): any edition-probe failure is logged; schema init continues
         except Exception as exc:
             logger.warning("init_schema: Neo4j edition probe failed for %s: %s", db, exc)
     if edition == "community":
@@ -4684,6 +4705,7 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
             try:
                 await ensure(cypher)
                 count += 1
+            # broad-except retained (#642): any existence-constraint failure is logged and listed in failed
             except Exception as exc:
                 logger.warning("Constraint failed for %s.%s: %s", label, name, exc)
                 failed.append(f"{label}.{name} IS NOT NULL: {type(exc).__name__}: {exc}")
@@ -4711,6 +4733,7 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
             try:
                 await ensure(cypher)
                 count += 1
+            # broad-except retained (#642): any uniqueness-constraint failure is logged and listed in failed
             except Exception as exc:
                 logger.warning("Uniqueness constraint failed %s.%s: %s", label, prop.name, exc)
                 failed.append(f"{label}.{prop.name} IS UNIQUE: {type(exc).__name__}: {exc}")
@@ -4728,6 +4751,7 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
         try:
             await ensure(obligation_constraint_cypher())
             count += 1
+        # broad-except retained (#642): any obligation-constraint failure is re-raised (strict) or logged and listed
         except Exception as exc:
             if not strict:
                 raise
@@ -4739,6 +4763,7 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
 
         try:
             await ensure(obligation_sweep_index_cypher())  # an index, not one of the constraints counted
+        # broad-except retained (#642): any obligation sweep index failure is logged; the index is optional
         except Exception as exc:
             logger.warning("Obligation sweep index failed in %s: %s", db, exc)
     if strict and failed:
@@ -5613,6 +5638,7 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
                 ),
                 database=domain_spec.domain.id,
             )
+        # broad-except retained (#642): any outcome write failure becomes ExecutionError (failure contract)
         except Exception as exc:
             raise ExecutionError(
                 "Outcome write could not enforce outcome_id uniqueness; nothing written",
@@ -5646,6 +5672,7 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
             )
     except _OutcomeWriteRefused as refused:
         raise refused.error from None
+    # broad-except retained (#642): any preference-update failure becomes ExecutionError (failure contract)
     except Exception as exc:
         raise ExecutionError(
             "Outcome write failed",
@@ -5677,6 +5704,7 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
                 outcome_label=_outcome_label(domain_spec, tenant, "outcomes", "counterfactual generation"),  # RU-075
             )
             await generator.generate_for_outcome(outcome_id)
+        # broad-except retained (#642): counterfactual generation is non-fatal for an outcome; any failure is logged
         except Exception:
             logger.warning("Counterfactual generation failed for %s", outcome_id, exc_info=True)
 
@@ -5770,6 +5798,7 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
                         },
                         database=domain_spec.domain.id,
                     )
+                # broad-except retained (#642): causal edge creation is non-fatal for an outcome; any failure is logged
                 except Exception:
                     logger.warning("Causal edge creation failed for outcome=%s", outcome_id, exc_info=True)
 
@@ -5781,6 +5810,7 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
             try:
                 attribution = await attr_calc.compute_attribution(outcome_id)
                 response["attribution"] = attribution
+            # broad-except retained (#642): attribution is non-fatal for an outcome; any failure is logged
             except Exception:
                 logger.warning("Attribution calculation failed for outcome=%s", outcome_id, exc_info=True)
 
@@ -5825,6 +5855,7 @@ async def handle_resolve(tenant: str, payload: dict[str, Any]) -> dict[str, Any]
                     entity_label=entity_type,
                     threshold=payload.get("threshold"),
                 )
+            # broad-except retained (#642): any batch-resolution failure becomes ExecutionError (failure contract)
             except Exception as exc:
                 raise ExecutionError(
                     "Batch entity resolution failed",
@@ -5842,6 +5873,7 @@ async def handle_resolve(tenant: str, payload: dict[str, Any]) -> dict[str, Any]
                 entity_id=source_id,
                 entity_label=entity_type,
             )
+        # broad-except retained (#642): any entity-resolution failure becomes ExecutionError (failure contract)
         except Exception as exc:
             raise ExecutionError(
                 "Entity resolution failed",
@@ -5885,6 +5917,7 @@ async def handle_resolve(tenant: str, payload: dict[str, Any]) -> dict[str, Any]
             },
             database=domain_spec.domain.id,
         )
+    # broad-except retained (#642): any resolution write failure becomes ExecutionError (failure contract)
     except Exception as exc:
         raise ExecutionError(
             "Entity resolution failed",
@@ -5931,6 +5964,7 @@ async def handle_health(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         # Query the 'neo4j' default database — 'system' only accepts DDL (SHOW/CREATE DATABASE)
         await graph_driver.execute_query("RETURN 1 AS ping", database="neo4j")
         checks["neo4j"] = _HEALTH_OK
+    # broad-except retained (#642): any Neo4j ping failure is the health check's failed state, not an error
     except Exception:
         checks["neo4j"] = _HEALTH_NEO4J_CONN_FAILED
 
@@ -5953,6 +5987,7 @@ async def handle_health(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 checks["domain_spec"] = f"{_HEALTH_DOMAIN_TENANT_MISSING}: {available}"
         else:
             checks["domain_spec"] = _HEALTH_DOMAIN_NO_PACKS
+    # broad-except retained (#642): any domain load failure is the health check's invalid state, not an error
     except Exception:
         # Unexpected loader error — real configuration problem, not just missing tenant
         checks["domain_spec"] = _HEALTH_DOMAIN_CONFIG_INVALID
@@ -6681,6 +6716,7 @@ async def _run_relationship_write(
             tenant=tenant,
             detail=exc.detail,
         ) from exc
+    # broad-except retained (#642): any relationship write failure becomes ExecutionError (failure contract)
     except Exception as exc:
         raise ExecutionError("Relationship sync failed", action="sync", tenant=tenant, detail=str(exc)) from exc
     return result
@@ -6793,6 +6829,7 @@ async def _ensure_relationship_identity(
         await graph_driver.execute_query(
             cypher=relationship_uniqueness_constraint_query(declaration), database=database
         )
+    # broad-except retained (#642): any relationship-identity failure becomes ExecutionError (failure contract)
     except Exception as exc:
         raise ExecutionError(
             "Relationship sync could not enforce evidence identity (the per-type uniqueness "
