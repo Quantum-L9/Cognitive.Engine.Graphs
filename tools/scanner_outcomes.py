@@ -119,9 +119,17 @@ def _unignored_incidents(report: str) -> tuple[int, list[str]] | None:
     field) is an integer; ``entities_with_incidents``, ``errors`` and nested
     ``scans`` are lists when present. ggshield omits ``entities_with_incidents``
     for a commit with no file results (a merge commit, for one). A collection
-    that reports ``errors`` was not fully scanned. Returns the number of
-    incidents with no ``ignore_reason`` and the ignore kinds of the rest, or
-    None when the report is not that shape or reports a scan error.
+    that reports ``errors`` was not fully scanned.
+
+    The counts must agree with what is listed (``secret_json_output_handler.py``
+    ``create_scan_dict``): an entity's ``total_incidents`` is the number of
+    incidents it lists, and a collection's is the sum of its entities' plus
+    its nested scans' totals. A report that counts an incident it does not list
+    names a finding no ``ignore_reason`` can be read from, so it fails closed.
+
+    Returns the number of incidents with no ``ignore_reason`` and the ignore
+    kinds of the rest, or None when the report is not that shape, its counts
+    disagree with its lists, or it reports a scan error.
     """
     try:
         data = json.loads(report)
@@ -140,10 +148,20 @@ def _unignored_incidents(report: str) -> tuple[int, list[str]] | None:
         if not (isinstance(entities, list) and isinstance(errors, list) and isinstance(scans, list)) or errors:
             return None
         pending.extend(scans)
+        nested = 0
+        for scan in scans:
+            total = scan.get("total_incidents") if isinstance(scan, dict) else None
+            if type(total) is not int:
+                return None
+            nested += total
+        listed = 0
         for entity in entities:
             incidents = entity.get("incidents") if isinstance(entity, dict) else None
             if not isinstance(incidents, list) or not all(isinstance(incident, dict) for incident in incidents):
                 return None
+            if entity.get("total_incidents", len(incidents)) != len(incidents):
+                return None
+            listed += len(incidents)
             for incident in incidents:
                 reason = incident.get("ignore_reason")
                 if reason is None:
@@ -152,6 +170,8 @@ def _unignored_incidents(report: str) -> tuple[int, list[str]] | None:
                     ignored_kinds.append(reason["kind"])
                 else:
                     return None
+        if collection["total_incidents"] != listed + nested:
+            return None
     return unignored, ignored_kinds
 
 

@@ -356,6 +356,12 @@ def test_a_clean_report_of_ignored_findings_names_the_ignore_kind() -> None:
         ),
         json.dumps({"scans": [], "errors": [{"files": [], "description": "scan failed"}], "total_incidents": 0}),
         json.dumps({"scans": [], "errors": {}, "total_incidents": 0}),
+        json.dumps(
+            {
+                "scans": [{"entities_with_incidents": [{"incidents": [], "total_incidents": 1}], "total_incidents": 1}],
+                "total_incidents": 1,
+            }
+        ),
         _report(_incident({"detail": None})),
         _report(_incident({"kind": ""})),
         _report(_incident("not_introduced")),
@@ -377,6 +383,7 @@ def test_a_clean_report_of_ignored_findings_names_the_ignore_kind() -> None:
         "incident-not-object",
         "scan-error",
         "errors-not-list",
+        "entity-counts-unlisted-incident",
         "reason-without-kind",
         "reason-empty-kind",
         "reason-string",
