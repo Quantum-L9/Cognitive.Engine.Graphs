@@ -102,4 +102,3 @@ results table gives 37.1 ms (1k: 52.0 − 14.9), 45.3 ms (10k: 68.0 − 22.7) an
 46.6) over the 3-hop baseline, so the correct range is **about 37–45 ms (p50)**. The measurements and
 the conclusion (bounded by the returned rows, growing with fan-out per hop) are unchanged. Found by
 AUDIT on #709; the runbook's figure is corrected in the same change.
-

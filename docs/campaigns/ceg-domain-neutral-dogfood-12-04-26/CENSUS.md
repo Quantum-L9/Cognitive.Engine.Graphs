@@ -183,4 +183,3 @@ Appended; earlier rows and sections are not edited.
 |---|---|---|
 | GR-1 | **Closed** (#706) | The `subgraph` action: a subject-anchored, bounded breadth-first read over ontology-declared edge types, tenant-scoped, skipping withdrawn edges; behind `subgraph_read_enabled` (default off). Registered, not deployed (allowlist and Gate approval pending). |
 | GR-2 | **Closed** (#706) | The objective-conditioned view is the same `subgraph` action with an Objective subject (`docs/FEATURE_GATES.md`, "Subgraph read"). |
-
