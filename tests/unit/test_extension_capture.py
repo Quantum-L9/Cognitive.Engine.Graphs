@@ -61,6 +61,8 @@ ADMITTED_SINCE_SHA256 = {
     # l9-org revision whose Intervention also carries reach_modelled / reach_modelled_ref, and whose
     # interventions endpoint no longer writes the ADVANCES taxonomy edge (synced as evidence instead).
     "l9-org-r": "f181386b48e692f6ee8b68a343be57924c4cf4866b2e5bcedc7fda9cacfcaf5a",
+    # CEG-DOMAIN-NEUTRAL-DOGFOOD S5-OUT (tests/fixtures/design_packs/l9-org-s5): the l9-org-r overlay.
+    "l9-org-s5": "fd70ef35912a10150bd68e57314ac134b7e4190ad494dd0abba1ee23336edf4d",
 }
 
 

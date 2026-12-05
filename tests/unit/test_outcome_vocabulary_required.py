@@ -80,6 +80,8 @@ def test_every_served_pack_declares_its_outcome_label() -> None:
         "l9-org": None,
         # CEG-DOMAIN-NEUTRAL-DOGFOOD S2R / S4R-PREREG R2: the l9-org revision, same feedback loop (off).
         "l9-org-r": None,
+        # CEG-DOMAIN-NEUTRAL-DOGFOOD S5-OUT: the l9-org-r overlay that S5 records outcomes on.
+        "l9-org-s5": "InterventionOutcome",
         "mortgage-brokerage": "TransactionOutcome",
         "plasticos": "TransactionOutcome",
     }
