@@ -18,6 +18,7 @@ subject, shown on the S2R snapshot (read only), where the p95 latency is also me
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -191,4 +192,6 @@ async def test_gr2_objective_view_matches_the_s2r_candidates_and_records_latency
         timings.append((time.perf_counter() - start) * 1000)
     p95 = sorted(timings)[18]
     record_property("subgraph_p95_ms", round(p95, 1))
-    print(f"GR-1 subgraph p95 on the S2R snapshot (max_hops 3, limit 200, n=20): {p95:.1f} ms")  # noqa: T201
+    logging.getLogger(__name__).warning(
+        "GR-1 subgraph p95 on the S2R snapshot (max_hops 3, limit 200, n=20): %.1f ms", p95
+    )
