@@ -20,6 +20,7 @@ on PATH. No scan is sent to the vendor.
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 import subprocess
@@ -49,7 +50,32 @@ COLD_PULL = (
     "v0.0.0: Pulling from gitguardian/ggshield\n"
     "Status: Downloaded newer image for gitguardian/ggshield:v0.0.0\n"
 )
-CLEAN = COLD_PULL + "\nNo secrets have been found\n"
+
+
+def _report(*incidents: dict[str, object]) -> str:
+    """A ggshield v1.53.0 `secret scan ci --json` report with *incidents* in one file of one commit."""
+    entity = {"mode": "MODIFY", "filename": "tools/fixture.sh", "incidents": list(incidents)}
+    scan = {"id": "0" * 40, "type": "commit", "entities_with_incidents": [entity]}
+    return json.dumps({"id": "report", "type": "commit-range", "scans": [scan], "total_incidents": len(incidents)})
+
+
+def _incident(ignore_reason: object) -> dict[str, object]:
+    # ggshield masks the match; this is its report shape, not a credential.
+    return {
+        "policy": "Secrets detection",
+        "type": "Bearer Token",
+        "occurrences": [{"match": "inv***********345", "type": "apikey", "line_start": 225, "line_end": 225}],
+        "known_secret": True,
+        "ignore_reason": ignore_reason,
+    }
+
+
+# A known secret on a line the commit removes, as ggshield 1.53.0 reported it for
+# CEG #723 with --all-secrets: kept in the report, marked ignored, not introduced.
+REMOVED = _incident({"kind": "not_introduced", "detail": None})
+UNIGNORED = _incident(None)
+CLEAN = _report()
+CLEAN_WITH_REMOVED_SECRET = _report(REMOVED)
 # ggshield masks the match; this is its report shape, not a credential.
 INCIDENT = (
     COLD_PULL + "commit 0000000\n>>> Incident 1(Secrets detection): Generic High Entropy Secret\n"
@@ -64,17 +90,29 @@ SERVER_SKIP = COLD_PULL + "Error: GitGuardian server is not responding.\nSkippin
 
 
 def _run_scan(
-    tmp_path: Path, *, docker_rc: int | None, docker_out: str = "", key: str | None = "stand-in-key"
+    tmp_path: Path,
+    *,
+    docker_rc: int | None,
+    docker_out: str = "",
+    docker_err: str = "",
+    key: str | None = "stand-in-key",
 ) -> tuple[int, dict[str, str], str, str, list[str]]:
-    """Run the workflow's entry point with a stand-in docker. Returns rc, outputs, summary, stdout, docker argv."""
+    """Run the workflow's entry point with a stand-in docker. Returns rc, outputs, summary, stdout, docker argv.
+
+    Like `docker run`, the stand-in writes *docker_out* (the container's stdout,
+    ggshield's report) to stdout and *docker_err* (pull progress, ggshield's
+    messages) to stderr.
+    """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     argv_log = tmp_path / "docker.argv"
     if docker_rc is not None:
         (tmp_path / "docker.out").write_text(docker_out)
+        (tmp_path / "docker.err").write_text(docker_err)
         docker = bin_dir / "docker"
         docker.write_text(
-            f'#!/bin/sh\nprintf \'%s\\n\' "$@" > "{argv_log}"\ncat "{tmp_path / "docker.out"}"\nexit {docker_rc}\n'
+            f'#!/bin/sh\nprintf \'%s\\n\' "$@" > "{argv_log}"\ncat "{tmp_path / "docker.out"}"\n'
+            f'cat "{tmp_path / "docker.err"}" >&2\nexit {docker_rc}\n'
         )
         docker.chmod(docker.stat().st_mode | stat.S_IXUSR)
     env = {
@@ -105,15 +143,24 @@ def _run_scan(
 # ── T01: the five witnesses, through the entry point the workflow calls ──────
 
 
-def test_witness_clean_scan(tmp_path: Path) -> None:
-    rc, outputs, summary, stdout, argv = _run_scan(tmp_path, docker_rc=0, docker_out=CLEAN)
+@pytest.mark.parametrize("report", [CLEAN, CLEAN_WITH_REMOVED_SECRET], ids=["no-finding", "removed-known-secret"])
+def test_witness_clean_scan(tmp_path: Path, report: str) -> None:
+    rc, outputs, summary, stdout, argv = _run_scan(tmp_path, docker_rc=0, docker_out=report, docker_err=COLD_PULL)
     assert rc == 0
     assert outputs["outcome"] == "SCANNED_CLEAN"
     assert outputs["executed"] == "true"
     assert "EXECUTED: scanned, no secret found" in summary
     assert "::warning::" not in stdout
     assert "::error::" not in stdout
-    assert argv[-4:] == [IMAGE, "secret", "scan", "ci"]
+    assert argv[-5:] == [IMAGE, "secret", "scan", "ci", "--json"]
+
+
+def test_witness_report_mixed_into_pull_text_fails_closed(tmp_path: Path) -> None:
+    """The report is read from the container's stdout alone; anything else there makes it unreadable."""
+    rc, outputs, _, stdout, _ = _run_scan(tmp_path, docker_rc=0, docker_out=COLD_PULL + CLEAN)
+    assert rc == 1
+    assert outputs["outcome"] == "SCANNER_FAILED"
+    assert "::error::GitGuardian SCANNER_FAILED: ggshield exited 0 without a readable JSON scan report" in stdout
 
 
 def test_witness_missing_ci_context_fails_and_is_not_a_scan(tmp_path: Path) -> None:
@@ -191,8 +238,6 @@ def test_container_receives_the_ci_context_ggshield_requires(tmp_path: Path) -> 
 @pytest.mark.parametrize(
     ("key_present", "exit_code", "output", "outcome", "executed", "blocking"),
     [
-        (True, 0, CLEAN, GG.SCANNED_CLEAN, True, False),
-        (True, 0, COLD_PULL + "\nNo new secrets have been found\n", GG.SCANNED_CLEAN, True, False),
         (True, 1, INCIDENT, GG.SECRET_DETECTED, True, True),
         (False, None, "", GG.KEY_ABSENT, False, False),
         (True, 128, MISSING_SCOPE, GG.TOKEN_LACKS_SCOPE, False, False),
@@ -204,8 +249,9 @@ def test_container_receives_the_ci_context_ggshield_requires(tmp_path: Path) -> 
         (True, 3, COLD_PULL + "Error: Invalid API key.\n", GG.SCANNER_FAILED, False, True),
         (True, 4, COLD_PULL + "Error: GitGuardian server is not responding.\n", GG.SCANNER_FAILED, False, True),
         (True, 128, SCANNER_CRASH, GG.SCANNER_FAILED, False, True),
-        # Exit 0 is not a scan unless ggshield said it scanned.
+        # Exit 0 is not a scan unless ggshield reported one.
         (True, 0, SERVER_SKIP, GG.SCANNER_FAILED, False, True),
+        (True, 0, COLD_PULL + "\nNo secrets have been found\n", GG.SCANNER_FAILED, False, True),
         (True, 0, COLD_PULL, GG.SCANNER_FAILED, False, True),
         (True, 0, "", GG.SCANNER_FAILED, False, True),
     ],
@@ -221,6 +267,94 @@ def test_classify_gitguardian(  # noqa: PLR0917 -- one parametrized row per outc
     result = so.classify_gitguardian(key_present=key_present, exit_code=exit_code, output=output)
     assert (result.outcome, result.executed, result.blocking) == (outcome, executed, blocking)
     assert result.reason
+
+
+# ── SCANNER-CLASSIFY: an exit 0 is clean only on a report whose findings ggshield ignored ──
+#
+# The field is `ignore_reason` on each incident (ggshield v1.53.0 `--json`).
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "report", "outcome"),
+    [
+        (0, CLEAN, GG.SCANNED_CLEAN),
+        (0, CLEAN_WITH_REMOVED_SECRET, GG.SCANNED_CLEAN),
+        (0, _report(REMOVED, _incident({"kind": "ignored_in_config", "detail": None})), GG.SCANNED_CLEAN),
+        # An unignored finding still fails, whatever the exit code says.
+        (0, _report(UNIGNORED), GG.SECRET_DETECTED),
+        # Mixed ignored and unignored findings fail.
+        (0, _report(REMOVED, UNIGNORED), GG.SECRET_DETECTED),
+        (0, _report(UNIGNORED, REMOVED), GG.SECRET_DETECTED),
+        # A nonzero exit still fails, even with a report of ignored findings only.
+        (1, CLEAN_WITH_REMOVED_SECRET, GG.SECRET_DETECTED),
+        (2, CLEAN_WITH_REMOVED_SECRET, GG.SCANNER_FAILED),
+        (128, CLEAN, GG.SCANNER_FAILED),
+    ],
+    ids=[
+        "clean",
+        "removed-secret-only",
+        "two-ignored",
+        "unignored",
+        "ignored-then-unignored",
+        "unignored-then-ignored",
+        "exit-1",
+        "exit-2",
+        "exit-128",
+    ],
+)
+def test_classify_gitguardian_json_report(exit_code: int, report: str, outcome: so.GitGuardianOutcome) -> None:
+    result = so.classify_gitguardian(key_present=True, exit_code=exit_code, output="", report=report)
+    assert result.outcome == outcome
+    assert result.blocking is (outcome is not GG.SCANNED_CLEAN)
+
+
+def test_a_clean_report_of_ignored_findings_names_the_ignore_kind() -> None:
+    result = so.classify_gitguardian(key_present=True, exit_code=0, output="", report=CLEAN_WITH_REMOVED_SECRET)
+    assert result.outcome is GG.SCANNED_CLEAN
+    assert "not_introduced" in result.reason
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        "",
+        "No secrets have been found",
+        "{",
+        "[]",
+        "null",
+        json.dumps({"type": "commit-range"}),
+        json.dumps({"scans": {}}),
+        json.dumps({"scans": ["commit"]}),
+        json.dumps({"scans": [{"id": "c"}]}),
+        json.dumps({"scans": [{"entities_with_incidents": [{"filename": "f"}]}]}),
+        json.dumps({"scans": [{"entities_with_incidents": [{"incidents": ["finding"]}]}]}),
+        _report(_incident({"detail": None})),
+        _report(_incident({"kind": ""})),
+        _report(_incident("not_introduced")),
+        _report(_incident(True)),
+    ],
+    ids=[
+        "empty",
+        "text",
+        "truncated",
+        "list",
+        "null",
+        "no-scans",
+        "scans-not-list",
+        "scan-not-object",
+        "no-entities",
+        "no-incidents",
+        "incident-not-object",
+        "reason-without-kind",
+        "reason-empty-kind",
+        "reason-string",
+        "reason-true",
+    ],
+)
+def test_an_unreadable_exit_0_report_fails_closed(report: str) -> None:
+    result = so.classify_gitguardian(key_present=True, exit_code=0, output="", report=report)
+    assert result.outcome is GG.SCANNER_FAILED
+    assert result.blocking
 
 
 def test_every_gitguardian_outcome_has_exactly_one_policy() -> None:

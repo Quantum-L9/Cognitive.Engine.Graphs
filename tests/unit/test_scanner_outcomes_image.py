@@ -69,7 +69,7 @@ def test_the_workflow_image_is_admitted() -> None:
 def test_a_pinned_image_reaches_argv_as_one_positional_argument(tmp_path: Path) -> None:
     argv = so.gitguardian_docker_argv(PINNED, tmp_path)
     assert argv.count(PINNED) == 1
-    assert argv[argv.index(PINNED) + 1 :] == ["secret", "scan", "ci"]
+    assert argv[argv.index(PINNED) + 1 :] == ["secret", "scan", "ci", "--json"]
 
 
 @pytest.mark.parametrize("image", HOSTILE)
