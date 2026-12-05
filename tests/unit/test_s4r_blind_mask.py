@@ -124,3 +124,24 @@ def test_scorer_reader_needs_only_the_blinded_file(tmp_path: Path, capsys: pytes
     assert out.startswith("Q1\n- answer ")
     assert "i-1" not in out
     assert "iii-1" not in out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("cap", ["ceg:relationship-evidence-withdrawal", "ceg:contextual-views"])
+def test_capability_ids_quoted_out_of_curated_refs_are_masked(cap: str) -> None:
+    blind = _load(VERIFY / "S4R/blind.py", f"s4r_blind_cap_{cap}")
+    masked = blind.mask(f"Q4\n- C1 resolves M2-L9, which blocks capability `{cap}` (reach 1/3)")
+    assert cap not in masked
+    assert "M2-L9" in masked
+
+
+@pytest.mark.unit
+def test_edge_types_spec_paths_and_case_variants_are_masked_but_english_verbs_kept() -> None:
+    blind = _load(VERIFY / "S4R/blind.py", "s4r_blind_edge_types")
+    masked = blind.mask(
+        "Q12\n- Downstream_reach: C1 RESOLVES M2-L9; C2 ADVANCES it; see scoring.readiness. GAP-4 resolves A20."
+    )
+    for token in ("Downstream_reach", "RESOLVES", "ADVANCES", "scoring.readiness"):
+        assert token not in masked
+    assert "resolves A20" in masked
+    assert "M2-L9" in masked

@@ -67,9 +67,15 @@ CEG_VALUES = re.compile(r"\bl9-org-r\b|\bcurated:[^\s,;)\]`]+|\be_[0-9a-f]{16,}\
 # above, so only a CEG-bearing arm could name them. The verifier confirmed each against the key, the
 # question sheet and the five checkouts before adding it. Added during the runs, before any relabel
 # or score. Longest first, so a record_ref path is masked whole.
+# The two capability ids come from inside the masked curated:BLOCKS refs, which arms quote in part.
+# The verifier's sweep of the relabelled answers found them (S2R-only, absent from the key and the
+# five checkouts); they were added before blind.jsonl was committed, with scoring.readiness (a pack
+# spec path), the RESOLVES and ADVANCES edge types and case-insensitive matching.
 _S2R_ONLY_TOKENS = (
     "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S1/EVIDENCE.md#modelling-lane-local-decisions",
     "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/FIRST-PROOF.md#2-candidates",
+    "ceg:relationship-evidence-withdrawal",
+    "ceg:contextual-views",
     "required_decisions_decided",
     "REQUIRES_DECISION",
     "downstream_reach",
@@ -79,15 +85,20 @@ _S2R_ONLY_TOKENS = (
     "no_intervention",
     "objective_id",
     "source_class",
+    "scoring.readiness",
     "OBJ-1",
 )
-CEG_TOKENS = re.compile("|".join(rf"`?{re.escape(t)}`?" for t in _S2R_ONLY_TOKENS))
+# Case-insensitive: an arm writes "Downstream_reach" at the start of a bullet.
+CEG_TOKENS = re.compile("|".join(rf"`?{re.escape(t)}`?" for t in _S2R_ONLY_TOKENS), re.IGNORECASE)
+# The S2R relationship types RESOLVES and ADVANCES exist at none of the S4 read SHAs. Upper case only,
+# so the English verbs "resolves" and "advances", which any arm may use, are kept.
+CEG_EDGE_TYPES = re.compile(r"`?\b(?:RESOLVES|ADVANCES)\b`?")
 
 
 def mask(answer: str) -> str:
     """S4 citation tags, then CEG-only tokens, field names and values, then the SOURCES section, all removed."""
     text = s4.ARM_TAG.sub("[…]", answer.partition("\nSOURCES")[0])
-    return CEG_VALUES.sub("[…]", CEG_FIELDS.sub("[…]", CEG_TOKENS.sub("[…]", text)))
+    return CEG_VALUES.sub("[…]", CEG_FIELDS.sub("[…]", CEG_EDGE_TYPES.sub("[…]", CEG_TOKENS.sub("[…]", text))))
 
 
 def relabel() -> None:
