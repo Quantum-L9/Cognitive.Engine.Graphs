@@ -52,6 +52,8 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
+from tools.path_policy import PathPolicyError, resolve_root, resolve_under_root, write_text_no_follow
+
 logger = logging.getLogger("match_intelligence_bench")
 
 TENANT = "match-profile"
@@ -336,16 +338,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--neo4j-uri", default=None, help="use this Neo4j instead of a testcontainer")
     parser.add_argument("--neo4j-user", default="neo4j")
     parser.add_argument("--neo4j-password", default="password")
-    parser.add_argument("--json", default=None, help="also write the raw results here")
+    parser.add_argument("--json", default=None, help="also write the raw results here (under --root)")
+    parser.add_argument("--root", default=".", help="allowed root for --json (default: current directory)")
     args = parser.parse_args(argv)
+    json_path: Path | None = None
+    if args.json:
+        try:
+            json_path = resolve_under_root(args.json, resolve_root(args.root), option="--json")
+        except PathPolicyError as exc:
+            parser.error(str(exc))
     logging.basicConfig(level=logging.WARNING)
     logging.getLogger("engine").setLevel(logging.ERROR)  # per-call audit-flush noise, not results
     results, meta = asyncio.run(_main(args))
     sys.stdout.write(render_markdown(results, meta))
-    if args.json:
-        path = Path(args.json)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"meta": meta, "results": results}, indent=2) + "\n", encoding="utf-8")
+    if json_path is not None:
+        payload = json.dumps({"meta": meta, "results": results}, indent=2) + "\n"
+        write_text_no_follow(json_path.parent, json_path.name, payload)
     return 0
 
 
