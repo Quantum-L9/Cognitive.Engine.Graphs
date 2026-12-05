@@ -123,4 +123,3 @@ and D-4 are EIE-side obligations on #548. **What it does not do:** it does not a
 merge (that needs D-2, D-3 and D-4 implemented and audited), it does not change either flag's
 default (both stay off), and it replaces the "operator decision D19 A" citation (§7) as #548's
 authority. #666 merges only after its audit passes and EIE #558 is on EIE main.
-
