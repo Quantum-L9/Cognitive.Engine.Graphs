@@ -23,7 +23,7 @@ from typing import Any
 from neo4j import AsyncDriver, AsyncGraphDatabase, Query, unit_of_work
 from neo4j import exceptions as neo4j_exceptions
 
-from engine.graph.circuit_breaker import BreakerState, CircuitBreaker
+from engine.graph.circuit_breaker import BreakerState, CircuitBreaker, CircuitOpenError
 from engine.utils.security import sanitize_database_name
 
 logger = logging.getLogger(__name__)
@@ -495,6 +495,31 @@ class GraphDriver:
             parameters=parameters,
             database=database,
             **kwargs,
+        )
+
+    @staticmethod
+    def query_failures() -> tuple[type[Exception], ...]:
+        """RATCHET-EXCEPTS (#642): the operational failures a statement can leave the driver as.
+
+        Every type ``execute_query`` / ``execute_write`` raise for a statement that could not run, kept
+        beside ``_translate_query_failure`` so the two change together: the raw neo4j errors it passes
+        through (``Neo4jError``, ``DriverError``, which covers ``ServiceUnavailable`` and
+        ``SessionExpired``), ``CircuitOpenError`` from the breaker, ``DatabaseNotProvisionedError`` and
+        the engine ``ExecutionError`` it translates to, and the transport's ``TimeoutError`` and
+        ``OSError``. A caller's ``ValueError`` (no or a malformed database name) is not one of them:
+        it is a caller error. ``ExecutionError`` is imported here because ``engine.handlers`` imports
+        this module.
+        """
+        from engine.handlers import ExecutionError
+
+        return (
+            neo4j_exceptions.Neo4jError,
+            neo4j_exceptions.DriverError,
+            CircuitOpenError,
+            DatabaseNotProvisionedError,
+            ExecutionError,
+            TimeoutError,
+            OSError,
         )
 
     @classmethod

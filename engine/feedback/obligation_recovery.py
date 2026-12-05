@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -166,10 +167,33 @@ async def _evaluate_and_deliver(
         report.count(result)
 
 
+def _recoverable() -> tuple[type[Exception], ...]:
+    """RATCHET-EXCEPTS (#642): the failures a pass absorbs and the next pass retries.
+
+    The driver's operational failures (``GraphDriver.query_failures``) and the loader's refusals of a
+    pack (``DomainNotFoundError``, ``DomainSpecError``, pydantic ``ValidationError``). Anything else
+    is a programming error: it propagates, and ``recovery_loop`` logs that it stopped.
+    """
+    from pydantic import ValidationError
+
+    from engine.config.loader import DomainNotFoundError, DomainSpecError
+    from engine.graph.driver import GraphDriver
+
+    return (*GraphDriver.query_failures(), DomainNotFoundError, DomainSpecError, ValidationError)
+
+
 async def run_pass(
-    driver: Any, domain_loader: Any, *, cursors: dict[tuple[str, str, str], Any] | None = None
+    driver: Any,
+    domain_loader: Any,
+    *,
+    cursors: dict[tuple[str, str, str], Any] | None = None,
+    progress: dict[str, str | None] | None = None,
 ) -> list[RecoveryPass]:
-    """One recovery pass over every served domain whose graph-read trigger is active."""
+    """One recovery pass over every served domain whose graph-read trigger is active.
+
+    ``progress["tenant"]`` names the tenant being recovered, for the log of a loop an unexpected
+    failure stops.
+    """
     from engine.state import get_state
 
     limit = int(settings.graph_inference_recovery_batch_size)
@@ -180,6 +204,8 @@ async def run_pass(
         tenant = str(domain_id)
         if allowlist is not None and tenant not in allowlist:
             continue
+        if progress is not None:
+            progress["tenant"] = tenant
         try:
             domain_spec = domain_loader.load_domain(domain_id)
             if not trigger.trigger_active(settings, domain_spec):
@@ -189,7 +215,7 @@ async def run_pass(
             await reconcile_evaluations(driver, domain_spec, tenant=tenant, limit=limit, cursors=cursors, report=report)
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except _recoverable():  # one tenant's operational failure never stops the others (#642)
             logger.warning(
                 "graph inference recovery: pass failed for tenant=%s; next pass retries", tenant, exc_info=True
             )
@@ -210,14 +236,26 @@ async def run_pass(
 async def recovery_loop(driver: Any, domain_loader: Any) -> None:
     """A pass now, then one every ``graph_inference_recovery_interval_seconds``, until cancelled."""
     cursors: dict[tuple[str, str, str], Any] = {}
-    while True:
-        try:
-            await run_pass(driver, domain_loader, cursors=cursors)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.warning("graph inference recovery: pass failed; next pass retries", exc_info=True)
-        await asyncio.sleep(int(settings.graph_inference_recovery_interval_seconds))
+    progress: dict[str, str | None] = {"tenant": None}
+    try:
+        while True:
+            try:
+                await run_pass(driver, domain_loader, cursors=cursors, progress=progress)
+            except asyncio.CancelledError:
+                raise
+            except _recoverable():
+                logger.warning("graph inference recovery: pass failed; next pass retries", exc_info=True)
+            progress["tenant"] = None
+            await asyncio.sleep(int(settings.graph_inference_recovery_interval_seconds))
+    finally:
+        # #642: a programming error is not absorbed; it ends the task, and an operator sees why.
+        stopped = sys.exception()
+        if stopped is not None and not isinstance(stopped, asyncio.CancelledError):
+            logger.error(
+                "graph inference recovery loop stopped by an unexpected failure (tenant=%s)",
+                progress["tenant"],
+                exc_info=stopped,
+            )
 
 
 def start_recovery(driver: Any, domain_loader: Any) -> asyncio.Task[None] | None:
