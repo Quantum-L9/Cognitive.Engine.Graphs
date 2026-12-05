@@ -191,6 +191,24 @@ candidates. If `excluded` is below the limit, the walk reads the whole tenant wh
 which is the benchmark's "most pass" row. Check the constraints with `SHOW CONSTRAINTS` on the
 candidate label's id property.
 
+**With withdrawn edges excluded (2026-12-05).** When `WITHDRAWN_EDGES_EXCLUDED_ENABLED` is on (Set 2
+step 3), the gates skip an edge marked `_withdrawn`, so the check must skip it too. Otherwise it counts
+a candidate admitted, or excluded, only through a withdrawn edge, and mis-estimates the ratio.
+
+- Bind every relationship the `<gate predicate>` traverses.
+- Add `coalesce(<rel>._withdrawn, false) = false` to its `WHERE`.
+
+For the same example:
+
+```cypher
+EXISTS { MATCH (c)-[r:SERVES]->(:Goal {goal_id: 'G1'}) WHERE coalesce(r._withdrawn, false) = false }
+AND NOT EXISTS { MATCH (c)-[r:NEEDS_APPROVAL]->(a) WHERE a.granted = false AND coalesce(r._withdrawn, false) = false }
+```
+
+For a multi-hop pattern, bind the path, `p = (c)-[...]->(...)`, and require
+`all(x IN relationships(p) WHERE coalesce(x._withdrawn, false) = false)`. With the flag off, use the
+predicate above unchanged.
+
 ### Hold
 
 | Item | Env var | Why held | Release condition | Then |
