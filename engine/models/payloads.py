@@ -287,11 +287,23 @@ class MatchRequest(PayloadBase):
         contract.require_direction(self.direction)
 
 
+class BlockingNode(BaseModel):
+    """GR-GATEDIAG: a node that made an exclusion gate fail for a candidate."""
+
+    model_config = ConfigDict(extra="forbid")
+    node_id: str
+    label: str
+    edge_type: str
+
+
 class FailedGate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     gate_id: str
     reason: str
     evidence_refs: list[str] = Field(default_factory=list)
+    # Only with match_gate_blocking_nodes_enabled, and only for an exclusion gate.
+    blocking_nodes: list[BlockingNode] | None = None
+    blocking_nodes_truncated: bool | None = None
 
     @field_validator("evidence_refs")
     @classmethod

@@ -119,6 +119,7 @@ independently of the code default.
 | Match Consumer Weighted Contribution (AG-04R GAP-5) | `MATCH_CONSUMER_WEIGHTED_CONTRIBUTION_ENABLED` (`match_consumer_weighted_contribution_enabled`) | `False` | unset | inactive; on, `feature_contributions[].contribution` is effective weight × dimension value (the amount that enters `score`); `dimension_scores` keeps the raw value. Off: the raw dimension value |
 | Match Consumer Evidence Refs (AG-04R GAP-2) | `MATCH_CONSUMER_EVIDENCE_REFS_ENABLED` (`match_consumer_evidence_refs_enabled`) | `False` | unset | inactive; on, `feature_contributions[].evidence_refs` carry the candidate's reference from the property the feature catalog entry names (`evidence_ref_property`), validated against `ENTITY_REF_PATTERN`; a missing or invalid reference is never emitted, and a feature with `evidence_required` and no valid reference is listed in `missing_evidence`. Off, or no property declared: `evidence_refs` stay `[]` |
 | Match Gate Exclusion Diagnostics (AG-04R GAP-3) | `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` (`match_gate_exclusion_diagnostics_enabled`) | `False` | unset | inactive; on, one bounded diagnostic query reports candidates every traversal row of which fails a gate, appended to `candidates` after every ranked row with `eligible: false`, `rank: null`, `score: null`, `failed_gates` (`gate_id`, `reason`, `evidence_refs`) and only the candidate's identity (id, `entity_ref`), never its other properties; a candidate already ranked is never re-reported. Ranked rows, their order, rank, score, `top_n` and `total_candidates` are unchanged. Bounded by `MATCH_GATE_EXCLUSION_DIAGNOSTICS_LIMIT` (`match_gate_exclusion_diagnostics_limit`, default `20`, 1–1000; ordered by candidate id). Off: no diagnostic query runs |
+| Match Gate Blocking Nodes (GR-GATEDIAG, F-S4-4) | `MATCH_GATE_BLOCKING_NODES_ENABLED` (`match_gate_blocking_nodes_enabled`) | `False` | unset | inactive; on, together with `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`, each failed **exclusion** gate on a diagnostic row also carries `blocking_nodes` (`node_id`, `label`, `edge_type` of each node the gate's own predicate found, ordered by `node_id`) and `blocking_nodes_truncated`, computed in the diagnostic Cypher. Bounded by `MATCH_GATE_BLOCKING_NODES_LIMIT` (`match_gate_blocking_nodes_limit`, default `10`, 1–100). A traversal-gate failure is a missing path, so it names no node. Off: failed-gate entries carry neither key — see "Gate blocking nodes" |
 | Sync Row Type Validation | `SYNC_ROW_TYPE_VALIDATION_ENABLED` (`sync_row_type_validation_enabled`) | `True` | unset | active; every node-sync row is validated against the spec's declared types before compliance logging or Cypher; any defect refuses the batch (`SyncRowRejectedError`, nothing written) listing every `row <i> <field>: expected <declared>, got <actual>` — see §31 |
 | Sync Undeclared Property Refusal | `SYNC_UNDECLARED_PROPERTY_REFUSAL_ENABLED` (`sync_undeclared_property_refusal_enabled`) | `False` | unset | staged; off, undeclared row keys are dropped by the projection and counted in `undeclared_properties`; on, they are row defects that refuse the batch — see §31 |
 | Match Dimension Projection | `MATCH_DIMENSION_PROJECTION` (`match_dimension_projection`) | `True` | unset | active (correctness, RU-001); match RETURNs the active dimension scores as `dimension_scores` so Pareto, arbitration and confidence checks see real values; off restores `RETURN candidate, score` |
@@ -188,6 +189,32 @@ independently of the code default.
 | Health Priority Staleness | `HEALTH_PRIORITY_STALENESS_ENABLED` (`health_priority_staleness_enabled`) | — | — | **retired 2026-11-15** with the enrichment priority it tuned (the trigger moved to EIE) — see §15 |
 | Legacy Chassis Auth | `LEGACY_CHASSIS_AUTH_ENABLED` (`legacy_chassis_auth_enabled`) | `True` | unset | active (hardening, dev/test-only legacy chassis); with `L9_API_KEY` set, `chassis_app.create_app` registers `BearerAuthMiddleware` (`/v1/health` public) and POST `/v1/execute` returns 403 for a tenant outside the token's `allowed_tenants` while `TENANT_AUTH_ENABLED`; the factory also refuses to build outside dev/local/test while `REQUIRE_SDK_CHASSIS_IN_PROD` (RU-082 / CEG-COR-039); off restores the unauthenticated factory — see §11 |
 | Legacy Chassis Status Mapping | `LEGACY_CHASSIS_STATUS_MAPPING_ENABLED` (`legacy_chassis_status_mapping_enabled`) | `True` | unset | active (correctness, dev/test-only legacy chassis); `chassis.actions.execute_action` attaches an HTTP status hint that POST `/v1/execute` honours: circuit open → 503 + `Retry-After`, `ChassisError` (e.g. `FeatureNotEnabled`) → its `status_code`, engine `ValidationError` → 422, other `EngineError` → 500 with its message, anything else → 500 `Internal server error` (the exception text stays in logs and the persisted response packet) (RU-083 / CEG-COR-087 / CEG-COR-088); off restores 200 for circuit open and the keyword mapping with the raw exception text — see §11 |
+
+### Gate blocking nodes (GR-GATEDIAG, `MATCH_GATE_BLOCKING_NODES_ENABLED`, default off)
+
+`match_gate_blocking_nodes_enabled` is `False` by default. The gate-exclusion diagnostic
+(AG-04R GAP-3, `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`) names the gate a candidate failed, but not which
+node made it fail (finding F-S4-4: "which decision blocks C1" was answerable only from the
+records).
+
+With both flags on, every failed **exclusion** gate on a diagnostic row carries:
+- `blocking_nodes`: `{node_id, label, edge_type}` for each node the gate's own predicate found:
+  the same candidate-anchored edge, target property and operand as the compiled
+  `NOT EXISTS { MATCH (candidate)-[:EDGE]->(excluded) WHERE excluded.<prop> = <operand> }`.
+  `node_id` is the target label's declared id property, `label` the declared target label the
+  node carries. Ordered by `node_id`.
+- `blocking_nodes_truncated`: `true` when more nodes blocked than
+  `match_gate_blocking_nodes_limit` (default `10`, 1–100) reports.
+
+Both are computed in the diagnostic Cypher (a `COLLECT {}` subquery evaluated only for a failed
+exclusion gate); every value is a parameter and every identifier passes `sanitize_label`.
+
+A traversal gate fails because a required path is **missing**, so it has no blocking node; its
+entry carries neither key, and neither does any other gate type. Ranked rows are untouched.
+With the flag off, failed-gate entries are byte-identical to before. The keys are optional in
+`contracts/payloads/match-response.schema.yaml` and `engine/models/payloads.py::FailedGate`.
+Witnesses: `tests/integration/test_gate_blocking_nodes.py` (S2 l9-org snapshot: C1 is blocked by
+`DQ-3`, C3 by `DN-D1`) and `tests/unit/test_gate_blocking_nodes.py`.
 
 ### Null-pass gate marker (M2-L5A, `MATCH_NULL_PASS_GATE_MARKER_ENABLED`, default off)
 
