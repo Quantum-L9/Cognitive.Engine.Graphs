@@ -124,6 +124,9 @@ def write_text_no_follow(directory: Path, child: str, text: str) -> None:
         owned_fds.append(file_fd)
         if not stat.S_ISREG(os.fstat(file_fd).st_mode):
             raise PathPolicyError("output must be a regular child file")
+        # #642 HY1: the creation mode above applies only when O_CREAT creates the file, so an
+        # output left by an earlier run keeps its old mode. Set it on the open descriptor.
+        os.fchmod(file_fd, 0o600)
         os.ftruncate(file_fd, 0)
         with os.fdopen(file_fd, "w", encoding="utf-8", closefd=False) as stream:
             stream.write(text)

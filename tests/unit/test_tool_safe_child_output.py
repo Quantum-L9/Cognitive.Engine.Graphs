@@ -192,7 +192,9 @@ def test_safe_writer_refuses_symlink_inserted_after_directory_resolution(tmp_pat
     assert list(outside.iterdir()) == []
 
 
-@pytest.mark.parametrize("failure", ["directory-open", "mkdir", "child-open", "fstat", "truncate", "fdopen", "write"])
+@pytest.mark.parametrize(
+    "failure", ["directory-open", "mkdir", "child-open", "fstat", "chmod", "truncate", "fdopen", "write"]
+)
 def test_safe_writer_closes_all_owned_fds_on_exception(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
@@ -223,6 +225,8 @@ def test_safe_writer_closes_all_owned_fds_on_exception(
             scoped.setattr(path_policy.os, "mkdir", fail)
         elif failure == "fstat":
             scoped.setattr(path_policy.os, "fstat", fail)
+        elif failure == "chmod":
+            scoped.setattr(path_policy.os, "fchmod", fail)
         elif failure == "truncate":
             scoped.setattr(path_policy.os, "ftruncate", fail)
         elif failure == "fdopen":
