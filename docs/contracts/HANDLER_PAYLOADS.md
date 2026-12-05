@@ -175,7 +175,9 @@ anything is written. A `spec_digest` that is not the tenant's served revision ra
 `OutcomeEvaluationMismatchError` (detail `outcome_evaluation_spec_mismatch`) before anything
 is written, so an outcome cannot cite an evaluation made under another spec revision. An
 accepted pair is stored on the outcome node as `evaluation_id` and `spec_digest`, in the
-same write (both the new and the keyed form). Neither supplied: nothing is stored; a
+same write (both the new and the keyed form). A keyed replay (`outcome_id`) that supplies a
+pair must name the pair stored with the outcome; a different pair, or a pair for an outcome first
+recorded without one, raises `ValidationError` and changes nothing. Neither supplied: nothing is stored; a
 binding is never invented. The sync `outcome` path does not take a binding. Flag off: both
 keys are ignored and the write is byte-identical.
 

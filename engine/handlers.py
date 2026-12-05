@@ -4995,7 +4995,8 @@ def _keyed_outcome_write_cypher(outcome_label: str, unified: bool, binding: bool
     if binding:
         fields += list(_OUTCOME_BINDING_FIELDS)
     assignments = ",\n        ".join(f"o.{name} = ${name}" for name in fields)
-    stored = ", ".join(f"o.{name} AS stored_{name}" for name in _OUTCOME_REPLAY_FIELDS)
+    replay_fields = (*_OUTCOME_REPLAY_FIELDS, *_OUTCOME_BINDING_FIELDS) if binding else _OUTCOME_REPLAY_FIELDS
+    stored = ", ".join(f"o.{name} AS stored_{name}" for name in replay_fields)
     return f"""
     MERGE (o:{label} {{outcome_id: $outcome_id}})
     ON CREATE SET
@@ -5046,6 +5047,19 @@ def _keyed_outcome_replayed(
         raise ValidationError(
             f"outcome_id {expected['outcome_id']!r} is already recorded under match direction "
             f"{stored_direction!r}; a replay cannot change it",
+            action="outcomes",
+            tenant=tenant,
+        )
+    # OUTCOME-BIND: a replay that cites an evaluation must cite the one stored with the outcome
+    # (an outcome first recorded without one included); a replay writes nothing, so a different
+    # binding would be acknowledged without being persisted.
+    binding_conflicts = sorted(
+        name for name in _OUTCOME_BINDING_FIELDS if name in expected and row.get(f"stored_{name}") != expected[name]
+    )
+    if binding_conflicts:
+        raise ValidationError(
+            f"outcome_id {expected['outcome_id']!r} is already recorded with a different evaluation binding "
+            f"({', '.join(binding_conflicts)}); a replay cannot change it",
             action="outcomes",
             tenant=tenant,
         )

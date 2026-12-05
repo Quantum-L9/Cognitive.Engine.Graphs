@@ -242,3 +242,47 @@ def test_binding_fields_are_reserved_on_the_outcome_node() -> None:
     from engine.handlers import _PREFERENCE_RESERVED_OUTCOME_FIELDS
 
     assert {"evaluation_id", "spec_digest"} <= _PREFERENCE_RESERVED_OUTCOME_FIELDS
+
+
+# ── keyed replay (Codex review on #700) ──────────────────────────────────────────
+
+
+def _replay_driver(*, stored_binding: dict[str, Any]) -> _Recorder:
+    row: dict[str, Any] = {"outcome_id": "outcome-1", "created": False}
+    row |= {"stored_match_id": OUTCOME["match_id"], "stored_candidate_id": OUTCOME["candidate_id"]}
+    row |= {"stored_outcome": "success", "stored_tenant": OUTCOME_TENANT, "stored_match_direction": "window_to_depot"}
+    row |= {f"stored_{name}": value for name, value in stored_binding.items()}
+    driver = _Recorder([row])
+    init_dependencies(driver, synthetic_loader())  # type: ignore[arg-type]
+    return driver
+
+
+async def test_keyed_replay_with_the_stored_binding_is_a_replay(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, FLAG, True)
+    monkeypatch.setattr(settings, "outcome_idempotency_enabled", True)
+    digest = _served_digest()
+    driver = _replay_driver(stored_binding={"evaluation_id": EVALUATION_ID, "spec_digest": digest})
+    response = await handle_outcomes(
+        OUTCOME_TENANT, _payload(keyed=True, evaluation_id=EVALUATION_ID, spec_digest=digest)
+    )
+    assert response["replayed"] is True
+    (write,) = [call for call in driver.calls if "MERGE (o:" in call["cypher"]]
+    assert "o.evaluation_id AS stored_evaluation_id" in write["cypher"]
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [
+        {"evaluation_id": "e_" + "c" * 64},  # another evaluation
+        {"evaluation_id": None, "spec_digest": None},  # first recorded without a binding
+    ],
+)
+async def test_keyed_replay_cannot_change_or_add_a_binding(monkeypatch: pytest.MonkeyPatch, stored: dict) -> None:
+    from engine.handlers import ValidationError
+
+    monkeypatch.setattr(settings, FLAG, True)
+    monkeypatch.setattr(settings, "outcome_idempotency_enabled", True)
+    digest = _served_digest()
+    _replay_driver(stored_binding={"spec_digest": digest, **stored})
+    with pytest.raises(ValidationError, match="different evaluation binding"):
+        await handle_outcomes(OUTCOME_TENANT, _payload(keyed=True, evaluation_id=EVALUATION_ID, spec_digest=digest))
