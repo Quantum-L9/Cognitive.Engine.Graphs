@@ -314,6 +314,43 @@ def test_b3_lower_receipt_names_the_conflicting_dq3_record() -> None:
     assert "D19" in receipt, message
 
 
+# ── VERIFY S4 (PR #674): conformance to the pre-registration, not a re-score ─────
+#
+# The auditor does not re-score the arms; scoring is the verifier's. These checks pin two
+# disclosed deviations (S4-RESULT §5) where the execution did not conform to the pre-registration.
+# V1. QUESTIONS.md §3: "The verifier scores blind to arm identity: answers are relabelled with
+#     random ids before scoring." The scores were produced with arm identity visible (deviation 1).
+# V2. REPLAY.md §3 step 3: re-run each recorded request "and each witness variant W1-W7", rebuilt
+#     by the verifier. Only the base snapshot and one insertion-order permutation were replayed.
+# Whether to accept either deviation, or to redo the step, is the CTO's or the operator's call.
+
+VERIFY_S4 = CAMPAIGN / "lanes/VERIFY/S4"
+
+
+def _jsonl_records(path: Path) -> list[dict[str, Any]]:
+    import json
+
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()[1:]]
+
+
+@pytest.mark.unit
+def test_v1_scores_were_produced_blind_to_arm_identity() -> None:
+    runs = [r["run"] for r in _jsonl_records(VERIFY_S4 / "scores.jsonl") if "run" in r]
+    labelled = [r for r in runs if re.fullmatch(r"(i|ii|iii|iv)-\d+", r)]
+    assert labelled == [], (
+        f"V1: QUESTIONS.md §3 requires blind scoring (random ids); scores are keyed by arm: {labelled}"
+    )
+
+
+@pytest.mark.unit
+def test_v2_replay_reruns_every_witness_variant() -> None:
+    names = " ".join(r.get("name", "") for r in _jsonl_records(VERIFY_S4 / "replay.jsonl")).lower()
+    # A permuted insertion-order replay (S4-RESULT §1.2, "seed 7") counts as W6.
+    covered = {"w6"} if "seed" in names else set()
+    missing = [w for w in ("w1", "w2", "w3", "w4", "w5", "w6", "w7") if w not in names and w not in covered]
+    assert missing == [], f"V2: REPLAY.md §3 re-runs each witness variant W1-W7; not replayed: {missing}"
+
+
 # ── S3 evaluation (PR #672) ────────────────────────────────────────────────────
 #
 # G1. FIRST-PROOF §5 W1 requires that, once DQ-3 is decided, "C1 passes the executable_now gate,

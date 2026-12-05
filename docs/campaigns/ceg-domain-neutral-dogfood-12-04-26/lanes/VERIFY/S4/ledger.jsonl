@@ -1,0 +1,13 @@
+{"_l9_meta": {"l9_schema": 1, "origin": "engine-specific", "engine": "graph", "layer": ["docs"], "tags": ["campaign", "ceg-domain-neutral-dogfood", "verify", "s4", "evidence"], "owner": "engine-team", "status": "active"}}
+{"duration_ms": 150462, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "i-1", "tokens": 216719, "tool_uses": 23}
+{"duration_ms": 160689, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "iii-1", "tokens": 217657, "tool_uses": 32}
+{"duration_ms": 176961, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "ii-1", "tokens": 220254, "tool_uses": 25}
+{"duration_ms": 206050, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "iv-1", "tokens": 234708, "tool_uses": 36}
+{"duration_ms": 172933, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "i-2", "tokens": 219762, "tool_uses": 31}
+{"duration_ms": 188518, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "i-3", "tokens": 226972, "tool_uses": 32}
+{"duration_ms": 189014, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "iii-2", "tokens": 226417, "tool_uses": 35}
+{"duration_ms": 204352, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "iii-3", "tokens": 221942, "tool_uses": 37}
+{"duration_ms": 220896, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "ii-2", "tokens": 232860, "tool_uses": 29}
+{"duration_ms": 225800, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "iv-2", "tokens": 238403, "tool_uses": 33}
+{"duration_ms": 259718, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "ii-3", "tokens": 238610, "tool_uses": 36}
+{"duration_ms": 273433, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "iv-3", "tokens": 242783, "tool_uses": 33}
