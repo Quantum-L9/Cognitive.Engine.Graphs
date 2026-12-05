@@ -1,0 +1,25 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [test]
+# tags: [test, fixtures, l9-org-r, ceg-domain-neutral-dogfood, s2r]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# CEG-DOMAIN-NEUTRAL-DOGFOOD S2R (S4R-PREREG repair R2): the only facts S2R adds to the frozen S2
+# curated set. `reach_modelled: true` is set where a campaign record fixes every reach fact of the
+# candidate; every value cites that record. A candidate whose reach facts no record fixes is not
+# listed, so its reach is unknown, never a known 0 (S4-RESULT F-S4-3). No value is invented: see
+# LOWER-RECEIPT.md for the record survey behind each row and behind C3's absence.
+record_root: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26
+reach_modelled:
+  # Declared no-intervention: it delivers and resolves nothing by definition, so reach 0 is known.
+  - {intervention_id: C0, record_ref: FIRST-PROOF.md#2-candidates}
+  # "Resolve relationship-evidence withdrawal (M2-L9 / DQ-3)": RESOLVES M2-L9, lowered in S2.
+  - {intervention_id: C1, record_ref: FIRST-PROOF.md#2-candidates}
+  # "Resolve GAP-4 evaluation coordinates": RESOLVES GAP-4, lowered in S2.
+  - {intervention_id: C2, record_ref: FIRST-PROOF.md#2-candidates}
+  # C3 ("Establish durable Topology->CEG synchronization (Track C)") is deliberately absent: no
+  # record names a finding it resolves or a capability it delivers.

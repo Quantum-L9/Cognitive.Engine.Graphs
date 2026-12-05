@@ -51,7 +51,8 @@ RETIRED_LEGACY_PACKS = (
 # mortgage-brokerage stays served, as on main (owner decision 2026-10-29): its
 # DEC-15 dormant declaration is not applied until the owner enables withholding.
 # l9-org: admitted by CEG-DOMAIN-NEUTRAL-DOGFOOD S1 (tests/fixtures/design_packs/l9-org), a proposed test pack.
-SERVED_PACKS = ("freight-matching", "l9-org", "mortgage-brokerage", "plasticos")
+# l9-org-r: its S2R / S4R-PREREG R2 revision (tests/fixtures/design_packs/l9-org-r), also a proposed test pack.
+SERVED_PACKS = ("freight-matching", "l9-org", "l9-org-r", "mortgage-brokerage", "plasticos")
 # Active packs that are not retired legacy packs and that their owner may declare
 # dormant until an open product decision lands. Each names the decision. The pack
 # must compile cleanly (admission_defects == []) so that, once declared dormant
