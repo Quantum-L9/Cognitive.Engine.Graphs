@@ -120,7 +120,9 @@ def test_harness_implementation_refs_name_top_level_code_in_the_harness_root() -
         path, _, symbol = entry["implementation_ref"].partition("::")
         assert path.startswith("tests/conformance/")
         tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
-        assert symbol in {n.name for n in tree.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)}
+        assert symbol in {
+            n.name for n in tree.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+        }
 
 
 @pytest.mark.unit

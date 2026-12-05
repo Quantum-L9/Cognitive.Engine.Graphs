@@ -59,4 +59,3 @@ contracts:
   properties:
     trace_id: {type: string}
     packets: {type: integer}
-
