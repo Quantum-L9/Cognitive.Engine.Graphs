@@ -74,10 +74,12 @@ def test_the_response_keys_are_optional_and_bounded() -> None:
     assert "abstained" not in dumped
     row = _row(known_weight_fraction=0.5, abstained="insufficient_evidence", eligible=False, rank=None)
     assert MatchCandidate.model_validate(row).abstained == "insufficient_evidence"
+    out_of_range = _row(known_weight_fraction=1.5)
     with pytest.raises(ValueError):
-        MatchCandidate.model_validate(_row(known_weight_fraction=1.5))
+        MatchCandidate.model_validate(out_of_range)
+    unknown_reason = _row(abstained="other")
     with pytest.raises(ValueError):
-        MatchCandidate.model_validate(_row(abstained="other"))
+        MatchCandidate.model_validate(unknown_reason)
 
 
 def test_abstained_rows_leave_the_ranking_and_ranked_rows_renumber() -> None:

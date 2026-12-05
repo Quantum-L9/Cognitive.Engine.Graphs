@@ -949,6 +949,24 @@ def _blocking_node_expressions(
     return result
 
 
+def _attach_blocking_nodes(
+    failed_gates: list[dict[str, Any]],
+    record: Any,
+    blocking: dict[int, tuple[str, str, list[list[str]]]],
+    limit: int,
+) -> None:
+    """GR-GATEDIAG: put the diagnostic Cypher's blocking nodes on each failed exclusion-gate entry, capped."""
+    for entry, index in zip(failed_gates, record["failed"], strict=True):
+        if index not in blocking:
+            continue  # not an exclusion gate: a failed traversal is a missing path, no node
+        found = record["blocking"][index] or []
+        entry["blocking_nodes"] = [
+            {"node_id": str(item["node_id"]), "label": str(item["label"]), "edge_type": blocking[index][1]}
+            for item in found[:limit]
+        ]
+        entry["blocking_nodes_truncated"] = len(found) > limit
+
+
 async def _gate_exclusion_rows(
     graph_driver: GraphDriver,
     domain_spec: DomainSpec,
@@ -1041,15 +1059,7 @@ async def _gate_exclusion_rows(
             for index in record["failed"]
         ]
         if blocking:
-            for entry, index in zip(failed_gates, record["failed"], strict=True):
-                if index not in blocking:
-                    continue  # not an exclusion gate: a failed traversal is a missing path, no node
-                found = record["blocking"][index] or []
-                entry["blocking_nodes"] = [
-                    {"node_id": str(item["node_id"]), "label": str(item["label"]), "edge_type": blocking[index][1]}
-                    for item in found[:blocking_limit]
-                ]
-                entry["blocking_nodes_truncated"] = len(found) > blocking_limit
+            _attach_blocking_nodes(failed_gates, record, blocking, blocking_limit)
         row: dict[str, Any] = {
             "candidate": node,
             "score": None,
@@ -1782,7 +1792,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         knownness_params[weights_param] = [
             [name, abs(float(weight))]
             for name, weight in sorted(scoring_assembler.last_effective_weights.items())
-            if float(weight) != 0.0
+            if abs(float(weight)) > 0.0  # a zero-weight dimension carries no score weight
         ]
         total = f"reduce(t = 0.0, p IN ${weights_param} | t + p[1])"
         known = (
