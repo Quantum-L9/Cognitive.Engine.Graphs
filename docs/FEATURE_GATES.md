@@ -422,7 +422,10 @@ With the flag on:
 
 Off, the response is byte-identical to the response before the flag existed: no `evaluation` key,
 and `weights_used` is the request weights. Witness: `tests/unit/test_match_evaluation_coordinates.py`
-(S1 l9-org design pack).
+(S1 l9-org design pack). `evaluation` and `scoring_meta` are optional in
+`contracts/payloads/match-response.schema.yaml` and `engine/models/payloads.py::MatchResponse`
+(CONTRACT-EVALUATION); `tests/integration/test_match_response_contract_flags.py` checks that the
+flag adds no violation of the draft schema that a flag-off response does not already have.
 
 ### Conflict carrier v1 (M2-L5B, `SYNC_CONFLICT_MARKER_ENABLED` / `MATCH_CONSUMER_CONFLICTING_EVIDENCE_ENABLED`, default off)
 

@@ -28,9 +28,155 @@ properties:
     minLength: 1
     description: OUTCOME-BIND (outcome_evaluation_binding_enabled); the per-call query_id,
       named as the match_id `outcomes` takes. Absent when the flag is off.
+  evaluation:
+    type: object
+    description: GAP-4 (match_evaluation_coordinates_enabled); the coordinates of this evaluation
+      (engine/handlers.py _match_evaluation_coordinates). Absent when the flag is off.
+    additionalProperties: false
+    required:
+    - served_revision
+    - spec_digest
+    - evaluation_id
+    properties:
+      served_revision:
+        type: object
+        description: The admitted spec revision the match evaluated (engine/config/loader.py ServedRevision).
+        additionalProperties: false
+        required:
+        - tenant_id
+        - sha256
+        - version
+        - stage
+        - source
+        properties:
+          tenant_id:
+            $ref: ./common.schema.yaml#/$defs/domain
+          sha256:
+            type: string
+            pattern: ^[0-9a-f]{64}$
+          version:
+            type: string
+            minLength: 1
+          stage:
+            description: The domain.version stage suffix, or null when unsuffixed.
+            oneOf:
+            - type: string
+              enum: [seed, discovered, inferred, proposed, reviewed, production]
+            - type: 'null'
+          source:
+            type: string
+            enum: [receipt, plain]
+      spec_digest:
+        type: string
+        description: sha256 of the served revision; what `outcomes` binds (OUTCOME-BIND).
+        pattern: ^sha256:[0-9a-f]{64}$
+      evaluation_id:
+        type: string
+        description: e_ plus the sha256 of the canonical JSON of tenant, spec digest and the
+          normalized request; equal for identical requests against one revision.
+        pattern: ^e_[0-9a-f]{64}$
+  scoring_meta:
+    type: object
+    description: How the returned scores were produced. Emitted on every match.
+    additionalProperties: false
+    required:
+    - weights_used
+    - normalization_applied
+    - raw_max
+    - raw_min
+    properties:
+      weights_used:
+        type: object
+        description: Per-dimension weights keyed by dimension name. With
+          match_evaluation_coordinates_enabled, the coefficient the score expression applied to
+          each active dimension (request override or spec default, times any learned
+          adjustment). With it off, the request's weights as sent ({} when none).
+        additionalProperties:
+          type: number
+      normalization_applied:
+        type: boolean
+      raw_max:
+        type: number
+        description: Largest finite raw score before normalization (0.0 when none).
+      raw_min:
+        type: number
+        description: Smallest finite raw score before normalization (0.0 when none).
   direction:
     $ref: ./common.schema.yaml#/$defs/identifier
     description: Must be one of the domain spec's queryschema.matchdirections.
+  status:
+    type: string
+    description: Runtime response (engine/handlers.py handle_match); always "success" on a returned
+      match (RU-014). Not part of the draft envelope.
+    const: success
+  match_direction:
+    $ref: ./common.schema.yaml#/$defs/identifier
+    description: Runtime response; the request's match direction, equal to `direction` (which
+      consumers read). Not part of the draft envelope.
+  pareto:
+    type: object
+    description: Runtime response, emitted when non-empty. Pareto front of the returned rows
+      (pareto_enabled, on by default; ScoringAssembler.assemble_scoring_clause) and, when the pack
+      declares decision_arbitration, its `arbitration` block.
+    additionalProperties: false
+    properties:
+      front_size:
+        type: integer
+        minimum: 0
+      total_candidates:
+        type: integer
+        minimum: 0
+      non_dominated_ids:
+        type: array
+        items:
+          type: string
+      dimension_names:
+        type: array
+        items:
+          type: string
+      arbitration:
+        type: object
+        description: decision_arbitration (engine/handlers.py; engine/scoring/pareto_integrator.py).
+        additionalProperties: false
+        properties:
+          frontsize:
+            type: integer
+            minimum: 0
+          pruned_pct:
+            type: number
+            minimum: 0
+          nondominated_ids:
+            type: array
+            items:
+              type: [string, integer]
+          trimmed_ids:
+            type: array
+            items:
+              type: [string, integer]
+          unknown_rejected:
+            type: [integer, 'null']
+            minimum: 0
+          precut:
+            type: object
+            description: SI-06 (pareto_precut_enabled) pool accounting.
+            additionalProperties: false
+            properties:
+              pool_limit:
+                type: integer
+              pool_size:
+                type: integer
+              returned:
+                type: integer
+              cut_count:
+                type: integer
+              front_ranks:
+                type: array
+                items:
+                  type: [integer, 'null']
+              unranked_ids:
+                type: array
+                items:
+                  type: [string, integer]
   candidates:
     type: array
     items:
@@ -145,6 +291,37 @@ properties:
             those edges were not a namespaced ref and were dropped (never rewritten).
           type: integer
           minimum: 0
+        candidate:
+          type: object
+          description: Runtime row; the candidate node's stored properties as the match returns them
+            (domain-declared, so open). Not part of the draft envelope.
+        dimension_scores:
+          type: object
+          description: Runtime row; the raw value of each active dimension (null when unknown).
+          additionalProperties:
+            type: [number, 'null']
+        dimension_known:
+          type: object
+          description: Runtime row (CEG-13); whether each active dimension's value is known.
+          additionalProperties:
+            type: boolean
+        absent_sources:
+          type: array
+          description: Runtime row; the dimensions whose source property is absent on the candidate.
+          items:
+            type: string
+        confidence_detail:
+          type: object
+          description: Runtime row (W2-03); written only when a confidence flag fires
+            (engine/scoring/confidence.py apply_confidence_flags).
+          additionalProperties: false
+          properties:
+            dominant_dimension:
+              type: string
+            contribution:
+              type: number
+            dimensional_agreement:
+              type: number
         explanation:
           type:
           - string

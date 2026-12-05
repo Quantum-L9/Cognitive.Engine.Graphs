@@ -146,7 +146,9 @@ def _assert_draft_stays_unpublished(messages: list[str]) -> None:
         assert f"'{name}' is a required property" in messages
     assert "'direction' is a required property" not in messages
     assert "'failed_gates' is a required property" not in messages
-    assert any(message.startswith("Additional properties are not allowed") for message in messages)
+    # CONTRACT-EVALUATION (#704): every key the runtime emits is declared, so the only gaps left are
+    # the draft envelope's required fields the runtime does not emit (above and below).
+    assert not [message for message in messages if message.startswith("Additional properties are not allowed")]
     assert "'entity_ref' is a required property" in messages
 
 

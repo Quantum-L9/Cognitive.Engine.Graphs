@@ -336,6 +336,15 @@ class RecommendedAction(BaseModel):
     message: str
 
 
+class ConfidenceDetail(BaseModel):
+    """W2-03 detail written with a confidence flag (``engine/scoring/confidence.py``)."""
+
+    model_config = ConfigDict(extra="forbid")
+    dominant_dimension: str | None = None
+    contribution: float | None = None
+    dimensional_agreement: float | None = None
+
+
 class MatchCandidate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     entity_ref: str = Field(pattern=ENTITY_REF_PATTERN)
@@ -359,6 +368,14 @@ class MatchCandidate(BaseModel):
     # GR-EVREF: only with match_edge_evidence_refs_enabled (absent on the wire otherwise).
     evidence_refs: list[str] | None = None
     evidence_refs_dropped: int | None = Field(default=None, ge=0)
+    # Runtime row keys the draft envelope did not name (CONTRACT-EVALUATION): the candidate's stored
+    # properties, the raw per-dimension values and their knownness, absent sources, and the W2-03
+    # confidence detail written when a flag fires.
+    candidate: dict[str, Any] | None = None
+    dimension_scores: dict[str, float | None] | None = None
+    dimension_known: dict[str, bool] | None = None
+    absent_sources: list[str] | None = None
+    confidence_detail: ConfidenceDetail | None = None
 
     @field_validator("evidence_refs")
     @classmethod
@@ -405,6 +422,75 @@ class MatchCandidate(BaseModel):
         return self
 
 
+class ServedRevisionPayload(BaseModel):
+    """GAP-4: the admitted spec revision a match evaluated (``engine.config.loader.ServedRevision``)."""
+
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: str = Field(pattern=DOMAIN_ID_PATTERN)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    version: str = Field(min_length=1)
+    stage: Literal["seed", "discovered", "inferred", "proposed", "reviewed", "production"] | None
+    source: Literal["receipt", "plain"]
+
+
+class MatchEvaluation(BaseModel):
+    """GAP-4 (``match_evaluation_coordinates_enabled``): the coordinates of one match evaluation."""
+
+    model_config = ConfigDict(extra="forbid")
+    served_revision: ServedRevisionPayload
+    spec_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    evaluation_id: str = Field(pattern=r"^e_[0-9a-f]{64}$")
+
+
+class ScoringMeta(BaseModel):
+    """How a match's scores were produced; ``weights_used`` is applied weights under GAP-4."""
+
+    model_config = ConfigDict(extra="forbid")
+    weights_used: dict[str, float]
+    normalization_applied: bool
+    # Always set by handle_match: the finite raw score bounds, 0.0 when no score is finite.
+    raw_max: float
+    raw_min: float
+
+
+CandidateId = str | int
+
+
+class ParetoPrecut(BaseModel):
+    """SI-06 (``pareto_precut_enabled``) pool accounting."""
+
+    model_config = ConfigDict(extra="forbid")
+    pool_limit: int | None = None
+    pool_size: int | None = None
+    returned: int | None = None
+    cut_count: int | None = None
+    front_ranks: list[int | None] | None = None
+    unranked_ids: list[CandidateId] | None = None
+
+
+class ParetoArbitration(BaseModel):
+    """``decision_arbitration`` metadata (``engine/scoring/pareto_integrator.py``)."""
+
+    model_config = ConfigDict(extra="forbid")
+    frontsize: int | None = Field(default=None, ge=0)
+    pruned_pct: float | None = Field(default=None, ge=0.0)
+    nondominated_ids: list[CandidateId] | None = None
+    trimmed_ids: list[CandidateId] | None = None
+    unknown_rejected: int | None = Field(default=None, ge=0)
+    precut: ParetoPrecut | None = None
+
+
+class ParetoMeta(BaseModel):
+    """Runtime ``pareto`` block: the returned rows' front, emitted when non-empty."""
+
+    model_config = ConfigDict(extra="forbid")
+    front_size: int | None = Field(default=None, ge=0)
+    total_candidates: int | None = Field(default=None, ge=0)
+    non_dominated_ids: list[str] | None = None
+    dimension_names: list[str] | None = None
+    arbitration: ParetoArbitration | None = None
+
+
 class MatchResponse(PayloadBase):
     contract_version: Literal["1.0.0-draft"]
     query_id: str = Field(min_length=1)
@@ -417,6 +503,13 @@ class MatchResponse(PayloadBase):
     domain_spec_version: str = Field(min_length=1)
     model_version: str = Field(min_length=1)
     projection_version: str | None = Field(default=None, min_length=1)
+    # GAP-4: present only under match_evaluation_coordinates_enabled.
+    evaluation: MatchEvaluation | None = None
+    scoring_meta: ScoringMeta | None = None
+    # Runtime response keys the draft envelope did not name (CONTRACT-EVALUATION).
+    status: Literal["success"] | None = None
+    match_direction: str | None = Field(default=None, pattern=IDENTIFIER_PATTERN)
+    pareto: ParetoMeta | None = None
 
     def _admit(self, contract: DomainContract) -> None:
         contract.require_direction(self.direction)
