@@ -189,7 +189,7 @@ unrelated to any spec's own `domain.version`.
 | Version ledger | `engine/config/domain_spec_schema_version.py` (`DOMAIN_SPEC_SCHEMA_LEDGER`, append-only) |
 | Generated artifact | `docs/contracts/data/models/domain-spec.schema.json` |
 | Generator and drift check | `tools/export_domain_spec_schema.py` (`--check`) |
-| Tests | `tests/contracts/test_domain_spec_schema_export.py`, `tests/contracts/test_domain_spec_schema_version_ledger.py` (unit, run in `make test`) |
+| Tests | `tests/contracts/test_domain_spec_schema_export.py`, `tests/contracts/test_domain_spec_schema_version_ledger.py`, `tests/contracts/test_domain_spec_schema_ledger_history.py` (unit, run in `make test`) |
 
 The artifact's `$id` ends in `domain-spec/<version>/domain-spec.schema.json`.
 The generator prints the artifact's sha256; a consumer pins the version and
@@ -212,9 +212,17 @@ regenerated artifact (`python tools/export_domain_spec_schema.py`).
 `DomainSpec.model_json_schema()`, without `$id`, header or comment) is not the
 ledger entry of the declared version, so a regenerated artifact under an
 unchanged version is refused too. The ledger must end at the declared version
-and ascend by semver. Entries are append-only; editing an existing one is a
-review finding, not something the check can detect. Choosing major, minor or
-patch stays a review decision. The pinned Pydantic version in `uv.lock` is an
+and ascend by semver.
+
+Entries are append-only. `test_domain_spec_schema_ledger_history.py` reads the
+ledger at the merge base with `main` through `git show` and fails when a
+published entry's digest changed, an entry was removed or the entries were
+reordered; appending passes. It finds the base as `git merge-base HEAD
+origin/main`, else the first parent of a pull_request or merge_group merge
+commit (the Core checkout: depth 2, no `origin/main` ref), else after an
+explicit `git fetch origin main`. When none works it fails and names each
+attempt; it never skips. Choosing major, minor or patch stays a review
+decision. The pinned Pydantic version in `uv.lock` is an
 input of the export: an upgrade that changes the output also needs a
 regeneration and at least a patch bump.
 
