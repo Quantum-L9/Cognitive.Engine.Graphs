@@ -48,7 +48,7 @@ ontology:
         - {name: reach_modelled_ref, type: string}
         # R3 part 3 (#692): the namespaced form (curated:<path>, the source_ref convention) of the
         # record a property-sourced value comes from, so its dimension can cite it.
-        - {name: reach_modelled_evidence_ref, type: string}
+        - {name: reach_evidence_ref, type: string}
         - {name: record_evidence_ref, type: string}
         - {name: source_class, type: enum, values: [compiled, curated]}
         - {name: record_ref, type: string}
@@ -178,7 +178,7 @@ scoring:
           - - {type: DELIVERS, direction: out, to_label: Capability}
             - {type: DEPENDS_ON, direction: in, to_label: Capability, min_hops: 0, max_hops: 3}
         # R3 part 3 (#692): the record that fixes the reach facts (a known zero walks no edge).
-        properties: [reach_modelled_evidence_ref]
+        properties: [reach_evidence_ref]
     - name: readiness
       description: Declared readiness in [0, 1]; unknown behind an undecided required decision or out of range.
       source: computed

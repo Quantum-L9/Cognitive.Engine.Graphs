@@ -84,7 +84,7 @@ def test_s2r_differs_from_s2_only_by_reach_modelled_and_advances_facts() -> None
             assert {k: v for k, v in added.items() if k != "record_evidence_ref"} == {
                 "reach_modelled": True,
                 "reach_modelled_ref": ref,
-                "reach_modelled_evidence_ref": f"curated:{ref}",  # R3 part 3: its namespaced form
+                "reach_evidence_ref": f"curated:{ref}",  # R3 part 3: its namespaced form
             }, cid
         # R3 part 3: only a row with a property-sourced value cites its record, as curated:<record_ref>.
         sourced = row.get("estimated_effort") is not None or row.get("readiness") is not None
@@ -180,7 +180,7 @@ def test_pack_revision_changes_only_what_r2_and_r3_need() -> None:
     assert added == [
         {"name": "reach_modelled", "type": "bool"},
         {"name": "reach_modelled_ref", "type": "string"},
-        {"name": "reach_modelled_evidence_ref", "type": "string"},  # R3 part 3 (#692)
+        {"name": "reach_evidence_ref", "type": "string"},  # R3 part 3 (#692)
         {"name": "record_evidence_ref", "type": "string"},
     ]
 
@@ -203,7 +203,7 @@ def test_pack_revision_changes_only_what_r2_and_r3_need() -> None:
                 {"type": "DEPENDS_ON", "direction": "in", "to_label": "Capability", "min_hops": 0, "max_hops": 3},
             ],
         ],
-        "properties": ["reach_modelled_evidence_ref"],  # R3 part 3 (#692): the record fixing reach
+        "properties": ["reach_evidence_ref"],  # R3 part 3 (#692): the record fixing reach
     }
     # R3 part 3 (#692): the property-sourced dimensions cite the record their value comes from.
     for name in ("readiness", "effort_efficiency"):

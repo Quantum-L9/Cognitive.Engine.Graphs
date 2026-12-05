@@ -58,7 +58,7 @@ def _module(name: str, path: Path) -> Any:
 lower = _module("l9_org_s2r_lower", S2R / "lower.py")
 w = _module("l9_org_s2r_witness", DESIGN_PACKS_ROOT / "l9-org" / "s3-witnesses" / "witness.py")
 ID_PROPS = dict(lower.NODE_TYPES.values())
-S2R_ONLY = ("reach_modelled", "reach_modelled_ref", "reach_modelled_evidence_ref", "record_evidence_ref")
+S2R_ONLY = ("reach_modelled", "reach_modelled_ref", "reach_evidence_ref", "record_evidence_ref")
 UNMODELLED = "C3"
 
 
