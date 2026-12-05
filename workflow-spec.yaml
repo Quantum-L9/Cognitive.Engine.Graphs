@@ -1,0 +1,353 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [config]
+# tags: [sce, workflow-spec, compiler-input, w5]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# WorkflowSpec for Quantum-L9/Cognitive.Engine.Graphs (l9.workflow-spec/v1).
+# Compiler work order l9-semantic-compiler-engine WORK-ORDER-CEG.md @ e0f9e67, item W5.
+# Decisions: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/SCE-W1/DECISION-RECORD.md
+# (D-9 is the lifecycle declared here; D-4 is the action set; D-1 is operator-pending and appears
+# only as a typed Unknown). Form: the State specimen tests/specimens/l9-state-711da68/workflow-spec.yaml.
+# This file describes execution mechanics only. It restates no product invariant: gate, traversal,
+# scoring, sync and outcome semantics stay owned by the domain packs, the payload contracts and the
+# handlers it cites. Evidence is cited as path::symbol, not line numbers, so it survives edits.
+schema: l9.workflow-spec/v1
+workflow:
+  id: Quantum-L9/Cognitive.Engine.Graphs#workflow/gate-invocation
+  name: ceg-gate-invocation
+  version: 1
+  status: candidate
+  semantic_owner: ceg  # engine/spec.yaml node.owner
+  # D-1 is operator-pending: the canonical product id is not chosen here.
+  product_ref: {status: Unknown, decision: SCE-W1 D-1, reason: "canonical product id is operator-pending"}
+  repository_ref: Quantum-L9/Cognitive.Engine.Graphs
+purpose:
+  statement: Project the already-implemented execution path of one Gate-routed CEG action from
+    the gate-only ingress check on /v1/execute, through Gate_SDK dispatch to the registered,
+    packet-audited handler, to one handler result or one refusal.
+  primary_responsibility: Describe the one per-request lifecycle shared by every action in the
+    conformance subject (SCE-W1 D-9). Every action is a single request/response operation with
+    no persisted multi-step state between calls, so no domain workflow is declared. This
+    WorkflowSpec does not acquire routing, scheduling, orchestration or business-lifecycle
+    authority, and does not restate any handler's domain semantics.
+principles:
+- gate_is_the_only_inter_product_transport_path
+- one_invocation_one_result_or_refusal
+- one_lifecycle_for_every_subject_action
+- request_budget_is_gate_owned
+- packet_audit_is_best_effort_and_never_fails_the_call
+- fail_closed
+- workflow_success_does_not_imply_admission
+authority:
+  gate:
+    owns:
+    - transport_packet_authorship_and_signing
+    - routing
+    - tenant_and_actor_context_derivation
+    - request_budget_timeout_ms
+  gate_sdk:
+    owns:
+    - transport_packet_parsing_and_signature_verification
+    - handler_registry_and_dispatch
+    - handler_timeout_cancellation
+    - failure_transport_packet_formation
+  ceg:
+    may:
+    - refuse_a_packet_gate_did_not_author_before_the_sdk_sees_it
+    - register_each_engine_handler_wrapped_with_packet_audit
+    - check_tenant_access_inside_each_handler
+    - refuse_an_action_whose_feature_flag_is_off
+    - execute_the_registered_handler
+    - persist_the_request_response_packet_pair_after_execution
+    - return_a_handler_result_or_raise_a_typed_refusal
+    may_not:
+    - route_to_peer_products
+    - resolve_peer_urls
+    - extend_gate_request_budget
+    - select_next_business_action
+    - serve_an_action_gate_does_not_route_to_ceg
+    - fail_a_call_because_packet_audit_persistence_failed
+inputs:
+  required:
+    transport_packet:
+      contract: TransportPacket
+      supplied_by: Gate_SDK
+      ingress_path: /v1/execute
+      exact_fields_consumed_by_ceg:
+      - security.signing_key_id
+      - security.signature_algorithm
+      - provenance.origin_kind
+      - provenance.resolved_by_gate
+      - address.source_node
+      - provenance.original_source_node
+      - header.trace_id
+    tenant:
+      type: string
+      supplied_by: Gate_SDK
+      note: passed to the handler as its tenant argument; the packet field it is read from is
+        Gate_SDK's (see unknowns.non_material)
+    action:
+      type: string
+      # SCE-W1 D-4: the conformance subject is the six Gate-advertised actions (engine/spec.yaml
+      # node.actions). Each has a registered handler (engine/handlers.py::ACTION_HANDLERS).
+      admitted_values:
+      - match
+      - sync
+      - outcomes
+      - resolve
+      - health-assess
+      - score
+      registered_outside_subject:
+        values: [admin, health, healthcheck, enrich]
+        reason: registered with the SDK but never advertised to Gate (engine/spec.yaml), so not
+          reachable through the Gate-only inbound adapter; outside the subject per SCE-W1 D-4
+    payload:
+      contract: action-specific request payload; typed contracts where they exist are
+        contracts/payloads/*.schema.yaml
+preconditions:
+- engine_handlers_registered_with_gate_sdk_before_the_app_serves
+- gate_only_ingress_installed_on_v1_execute
+- action_advertised_to_gate_by_engine_spec_yaml
+- engine_dependencies_initialised
+state_machine:
+  # SCE-W1 D-9: received -> ingress_verified -> dispatched -> executed -> (completed | refused).
+  initial_state: received
+  terminal_states:
+    success:
+    - completed
+    non_success:
+    - refused
+  states:
+    received:
+      class: pending
+    ingress_verified:
+      class: executing
+    dispatched:
+      class: executing
+    executed:
+      class: executing
+    completed:
+      class: terminal_success
+    refused:
+      class: terminal_non_success
+passes:
+- ordinal: 0
+  id: W0
+  name: gate_only_ingress
+  owner: ceg
+  operation: refuse_a_packet_not_authored_by_gate
+  consumes:
+  - transport_packet
+  produces:
+  - gate_authored_transport_packet
+  failure_conditions:
+  - gate_ingress_violation
+  notes: A malformed or non-object body is left to the SDK route to reject.
+  implementation_evidence:
+  - chassis/node_app.py::_install_gate_only_ingress
+  - chassis/node_app.py::_gate_ingress_violation
+  - chassis/node_app.py::_gate_key_binding
+- ordinal: 1
+  id: W1
+  name: sdk_dispatch
+  owner: Gate_SDK
+  operation: verify_transport_packet_and_dispatch_registered_handler
+  consumes:
+  - gate_authored_transport_packet
+  - action
+  produces:
+  - dispatched_handler_call
+  implementation_evidence:
+  - constellation_node_sdk.create_node_app
+  - constellation_node_sdk.register_handler
+  - chassis/node_app.py::create_app
+  - chassis/handler_registration.py::register_engine_handlers
+- ordinal: 2
+  id: W2
+  name: handler_execution
+  owner: ceg
+  applies_to: all_subject_actions
+  operation: run_the_registered_handler_under_packet_audit
+  consumes:
+  - dispatched_handler_call
+  - tenant
+  - payload
+  produces:
+  - handler_result_or_refusal
+  steps:
+  - id: W2.1
+    name: writer_context_binding
+    owner: ceg
+    applies_to: ingress_packet_audit_enabled
+    operation: bind_the_gate_attested_writer_node_for_the_call
+    consumes:
+    - transport_packet.provenance.original_source_node
+    produces:
+    - writer_context
+    implementation_evidence:
+    - chassis/handler_registration.py::_with_packet_audit
+    - engine/sync/writer_context.py::writer_node
+  - id: W2.2
+    name: handler_admission
+    owner: ceg
+    operation: admit_the_call_inside_the_handler
+    consumes:
+    - tenant
+    - payload
+    produces:
+    - admitted_call
+    branches:
+      tenant_checked_first:
+        actions: [match, sync, outcomes, resolve, health-assess]
+        operation: check_tenant_access_then_validate_payload
+      feature_flags_checked_first:
+        actions: [score]
+        operation: refuse_while_feature_flags_are_off_then_check_tenant_access
+    failure_conditions:
+    - tenant_not_admitted
+    - feature_not_enabled
+    - invalid_request
+    implementation_evidence:
+    - engine/handlers.py::_validate_tenant_access
+    - engine/handlers.py::handle_score_remote
+    - chassis/errors.py::FeatureNotEnabled
+  - id: W2.3
+    name: domain_execution
+    owner: ceg
+    operation: execute_the_action_handler
+    consumes:
+    - admitted_call
+    produces:
+    - handler_result_or_refusal
+    # Effect class per action is SCE-W1 D-5; it is cited there, not restated here.
+    effect_classes_ref: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/SCE-W1/DECISION-RECORD.md#d-5
+    failure_conditions:
+    - typed_engine_refusal
+    - handler_cancelled_by_sdk_timeout
+    implementation_evidence:
+    - engine/handlers.py::ACTION_HANDLERS
+    - engine/handlers.py::handle_match
+    - engine/handlers.py::handle_sync
+    - engine/handlers.py::handle_outcomes
+    - engine/handlers.py::handle_resolve
+    - engine/handlers.py::handle_health_assess
+    - engine/handlers.py::handle_score_remote
+  implementation_evidence:
+  - chassis/handler_registration.py::_with_packet_audit
+- ordinal: 3
+  id: W3
+  name: packet_audit
+  owner: ceg
+  operation: persist_the_request_response_packet_pair_after_execution
+  consumes:
+  - transport_packet
+  - handler_result_or_refusal
+  produces:
+  - audit_attempted
+  branches:
+    completed:
+      operation: persist_pair_with_status_success
+    refused:
+      operation: persist_pair_with_status_failed_then_re_raise
+    cancelled:
+      applies_to: packet_audit_on_cancel_enabled
+      operation: persist_pair_shielded_with_status_failed_then_re_raise_cancellation
+  notes: The audited request is the ingress packet when ingress_packet_audit_enabled is on,
+    otherwise a reconstruction. A persistence failure is logged and never fails the call. No
+    audit record exists while the handler runs.
+  implementation_evidence:
+  - chassis/handler_registration.py::_with_packet_audit
+  - chassis/handler_registration.py::_persist
+  - engine/packet/chassis_contract.py::deflate_egress
+  - engine/packet/packet_store.py::get_packet_store
+- ordinal: 4
+  id: W4
+  name: result_return
+  owner: Gate_SDK
+  operation: return_handler_result_or_build_failure_transport_packet
+  consumes:
+  - handler_result_or_refusal
+  produces:
+  - response_transport_packet
+  implementation_evidence:
+  - constellation_node_sdk.create_node_app
+transitions:
+  ordered:
+  - {from: received, to: ingress_verified, guard: gate_authored}
+  - {from: received, to: refused, guard: gate_ingress_violation}
+  - {from: ingress_verified, to: dispatched, guard: registered_handler_found}
+  - {from: dispatched, to: executed, guard: handler_admitted}
+  - {from: dispatched, to: refused, guard: tenant_not_admitted_or_feature_not_enabled_or_invalid_request}
+  - {from: executed, to: completed, guard: handler_returned_result}
+  - {from: executed, to: refused, guard: typed_engine_refusal_or_handler_cancelled}
+failure_semantics:
+  fail_closed: true
+  rules:
+  - gate_ingress_violation_is_refused_before_the_sdk_sees_the_packet
+  - a_raised_handler_error_is_re_raised_so_the_sdk_builds_the_failure_packet
+  - a_cancelled_handler_is_re_raised_after_any_shielded_audit
+  - packet_audit_failure_never_changes_the_outcome
+  - unknown_must_not_become_success
+  refusal_types_ref: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/SCE-W1/DECISION-RECORD.md#d-5
+recovery:
+  declared: false
+  reason: no retry, replay or reconciliation path is declared by CEG for any subject action; see
+    unknowns.non_material (SCE-W1 U-D5-2)
+outputs:
+  success:
+    one_of:
+    - handler_result  # the action's result object, returned as the response packet's data
+  failure:
+    one_of:
+    - gate_only_ingress_refusal  # HTTP 403 from the ingress check, before the SDK
+    - sdk_failure_transport_packet  # built by the SDK from the re-raised refusal or cancellation
+receipts:
+  operation_receipts:
+    families: []
+    rule: CEG emits no operation receipt for any subject action
+  packet_audit:
+    record: request_response_packet_pair
+    store: engine/packet/packet_store.py
+    durability: best_effort_after_execution
+    applies_to: all_registered_actions
+  workflow_receipt:
+    emitted: false
+    rule: this WorkflowSpec defines no receipt beyond the packet audit pair above
+validation:
+  required: true
+  evidence_roots:
+  - tests/
+  acceptance:
+  - every_gate_advertised_action_is_listed_in_inputs.action.admitted_values
+  - every_admitted_action_has_a_registered_handler
+  - no_registered_action_outside_the_subject_is_advertised_to_gate
+provenance:
+  semantic_owner: ceg
+  source_repository: Quantum-L9/Cognitive.Engine.Graphs
+  source_branch: main
+  source_revision: 37769cba484aed746d21cab4b5014ffe2fb2b233
+  work_order: Quantum-L9/l9-semantic-compiler-engine docs/evidence/realization-fidelity-w4/WIT2/WORK-ORDER-CEG.md@e0f9e67 §5 W5
+  decision_record: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/SCE-W1/DECISION-RECORD.md (D-4, D-9)
+  derived_from_implementation:
+  - chassis/node_app.py
+  - chassis/handler_registration.py
+  - engine/handlers.py
+  - engine/spec.yaml
+unknowns:
+  material:
+  - {field: workflow.product_ref, decision: SCE-W1 D-1, status: operator_pending}
+  non_material:
+  - Gate_SDK-owned semantic coordinate for TransportPacket, and the packet field the SDK reads the
+    handler's tenant argument from, are cited by name only; no exact semantic ref is bound here
+  - SCE-W1 U-D5-1 (the match and health-assess helper call trees are not traced exhaustively)
+  - SCE-W1 U-D5-2 (retryability and replay idempotency of sync, outcomes and resolve are not
+    declared; owner-stated expectations belong to work order W7, not to this file)
+  - ARCHITECTURE.md Request Flow shows a stale HTTP path; the ingress is SDK /v1/execute
+  policy:
+    material_unknowns_block_admission: true
+    unknowns_must_not_be_inferred: true
