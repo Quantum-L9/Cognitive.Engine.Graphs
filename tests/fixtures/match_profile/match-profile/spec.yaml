@@ -131,6 +131,7 @@ sync:
 capabilities:
   - {name: match_profile_match, actions: ['match:read'], allowed_subjects: [match-profile]}
   - {name: match_profile_sync, actions: ['sync:write'], allowed_subjects: [match-profile]}
-feedbackloop: {enabled: false}
+# OUTCOME-BIND witness: outcomes need a declared outcome node label; the feedback loop stays off.
+feedbackloop: {enabled: false, outcome_node_label: TaskOutcome}
 causal: {enabled: false}
 counterfactual: {enabled: false}
