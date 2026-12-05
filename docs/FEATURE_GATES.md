@@ -118,6 +118,8 @@ independently of the code default.
 | Match Consumer Knownness Missing Evidence (AG-04R GAP-1) | `MATCH_CONSUMER_KNOWNNESS_MISSING_EVIDENCE_ENABLED` (`match_consumer_knownness_missing_evidence_enabled`) | `False` | unset | inactive; on, a dimension whose `dimension_known` is `False` gets no `feature_contributions` entry and is listed in `missing_evidence`. Off: contributions and missing evidence come from `absent_sources` alone |
 | Match Consumer Weighted Contribution (AG-04R GAP-5) | `MATCH_CONSUMER_WEIGHTED_CONTRIBUTION_ENABLED` (`match_consumer_weighted_contribution_enabled`) | `False` | unset | inactive; on, `feature_contributions[].contribution` is effective weight × dimension value (the amount that enters `score`); `dimension_scores` keeps the raw value. Off: the raw dimension value |
 | Match Consumer Evidence Refs (AG-04R GAP-2) | `MATCH_CONSUMER_EVIDENCE_REFS_ENABLED` (`match_consumer_evidence_refs_enabled`) | `False` | unset | inactive; on, `feature_contributions[].evidence_refs` carry the candidate's reference from the property the feature catalog entry names (`evidence_ref_property`), validated against `ENTITY_REF_PATTERN`; a missing or invalid reference is never emitted, and a feature with `evidence_required` and no valid reference is listed in `missing_evidence`. Off, or no property declared: `evidence_refs` stay `[]` |
+| Match Knownness Coverage (GR-KNOWN, F-S4-2) | `MATCH_KNOWNNESS_COVERAGE_ENABLED` (`match_knownness_coverage_enabled`) | `False` | unset | inactive; on, each match row reports `known_weight_fraction` in [0, 1]: the share of the effective score weight (sum of \|weight\| over known dimensions / over all weighted dimensions) whose dimensions are known for that row, computed in the match Cypher from the projected `dimension_known`. Order, scores and ranks are unchanged. Off: no such key — see "Knownness coverage and abstention" |
+| Match Knownness Abstention (GR-KNOWN, F-S4-2) | `MATCH_KNOWNNESS_ABSTAIN_ENABLED` (`match_knownness_abstain_enabled`) | `False` | unset | inactive; on, a row whose unknown weight (1 - known weight fraction) exceeds `MATCH_KNOWNNESS_MAX_UNKNOWN_WEIGHT` (`match_knownness_max_unknown_weight`, default `0.4`, 0–1) is not ranked: the Cypher orders it after every ranked row, and it keeps its partial score with `eligible: false`, `rank: null`, `abstained: "insufficient_evidence"`; ranked rows keep their order and `total_candidates` counts them only. Off: unchanged — see "Knownness coverage and abstention" |
 | Match Gate Exclusion Diagnostics (AG-04R GAP-3) | `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` (`match_gate_exclusion_diagnostics_enabled`) | `False` | unset | inactive; on, one bounded diagnostic query reports candidates every traversal row of which fails a gate, appended to `candidates` after every ranked row with `eligible: false`, `rank: null`, `score: null`, `failed_gates` (`gate_id`, `reason`, `evidence_refs`) and only the candidate's identity (id, `entity_ref`), never its other properties; a candidate already ranked is never re-reported. Ranked rows, their order, rank, score, `top_n` and `total_candidates` are unchanged. Bounded by `MATCH_GATE_EXCLUSION_DIAGNOSTICS_LIMIT` (`match_gate_exclusion_diagnostics_limit`, default `20`, 1–1000; ordered by candidate id). Off: no diagnostic query runs |
 | Match Gate Blocking Nodes (GR-GATEDIAG, F-S4-4) | `MATCH_GATE_BLOCKING_NODES_ENABLED` (`match_gate_blocking_nodes_enabled`) | `False` | unset | inactive; on, together with `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`, each failed **exclusion** gate on a diagnostic row also carries `blocking_nodes` (`node_id`, `label`, `edge_type` of each node the gate's own predicate found, ordered by `node_id`) and `blocking_nodes_truncated`, computed in the diagnostic Cypher. Bounded by `MATCH_GATE_BLOCKING_NODES_LIMIT` (`match_gate_blocking_nodes_limit`, default `10`, 1–100). A traversal-gate failure is a missing path, so it names no node. Off: failed-gate entries carry neither key — see "Gate blocking nodes" |
 | Match Edge Evidence Refs (GR-EVREF, F-S4-5) | `MATCH_EDGE_EVIDENCE_REFS_ENABLED` (`match_edge_evidence_refs_enabled`) | `False` | unset | inactive; on, each returned match row carries `evidence_refs` (the `evidence_ref` of the traversal-step and traversal-gate edges that admitted the candidate, deduplicated, ordered by value) and `evidence_refs_dropped` (stored values that are not a namespaced ref, dropped and never rewritten), computed in the match Cypher after the ranking `LIMIT`. Bounded by `MATCH_EDGE_EVIDENCE_REFS_LIMIT` (`match_edge_evidence_refs_limit`, default `10`, 1–100). Scored-dimension refs are out of scope. Off: rows carry neither key and the query is unchanged — see "Edge evidence refs" |
@@ -191,6 +193,31 @@ independently of the code default.
 | Health Priority Staleness | `HEALTH_PRIORITY_STALENESS_ENABLED` (`health_priority_staleness_enabled`) | — | — | **retired 2026-11-15** with the enrichment priority it tuned (the trigger moved to EIE) — see §15 |
 | Legacy Chassis Auth | `LEGACY_CHASSIS_AUTH_ENABLED` (`legacy_chassis_auth_enabled`) | `True` | unset | active (hardening, dev/test-only legacy chassis); with `L9_API_KEY` set, `chassis_app.create_app` registers `BearerAuthMiddleware` (`/v1/health` public) and POST `/v1/execute` returns 403 for a tenant outside the token's `allowed_tenants` while `TENANT_AUTH_ENABLED`; the factory also refuses to build outside dev/local/test while `REQUIRE_SDK_CHASSIS_IN_PROD` (RU-082 / CEG-COR-039); off restores the unauthenticated factory — see §11 |
 | Legacy Chassis Status Mapping | `LEGACY_CHASSIS_STATUS_MAPPING_ENABLED` (`legacy_chassis_status_mapping_enabled`) | `True` | unset | active (correctness, dev/test-only legacy chassis); `chassis.actions.execute_action` attaches an HTTP status hint that POST `/v1/execute` honours: circuit open → 503 + `Retry-After`, `ChassisError` (e.g. `FeatureNotEnabled`) → its `status_code`, engine `ValidationError` → 422, other `EngineError` → 500 with its message, anything else → 500 `Internal server error` (the exception text stays in logs and the persisted response packet) (RU-083 / CEG-COR-087 / CEG-COR-088); off restores 200 for circuit open and the keyword mapping with the raw exception text — see §11 |
+
+### Knownness coverage and abstention (GR-KNOWN, default off)
+
+Unknown dimensions contribute nothing to a score, so a candidate whose dimensions are mostly unknown
+scores low and ranks below a candidate with one known dimension. Its utility is **unknown**, not
+lower (finding F-S4-2: S3 ranked C0 first only because it was the one candidate with a known
+effort).
+
+- `match_knownness_coverage_enabled`: every match row carries `known_weight_fraction`, the sum of
+  |effective weight| over the dimensions `dimension_known` marks known, divided by the sum over all
+  weighted dimensions, in [0, 1]. It is computed in the match Cypher; the weights are a bound
+  parameter. It is absent when the knownness projection is off or no dimension carries weight.
+- `match_knownness_abstain_enabled`: a row whose unknown weight exceeds
+  `match_knownness_max_unknown_weight` (default `0.4`, 0–1) is not ranked. The Cypher orders such
+  rows after every ranked row before `LIMIT`, so they never displace a ranked row. Each keeps its
+  partial score and is reported with `eligible: false`, `rank: null` and
+  `abstained: "insufficient_evidence"`. Ranked rows keep their relative order and are numbered from
+  1; `total_candidates` counts them only. Gate-exclusion diagnostic rows follow the abstained rows.
+  Score normalization, when on, still spans every returned score.
+
+With both flags off, the query and the response are byte-identical to before. The keys are optional
+in `contracts/payloads/match-response.schema.yaml` and `engine/models/payloads.py::MatchCandidate`.
+Witnesses: `tests/integration/test_knownness_abstention.py` (S2 l9-org snapshot: C0 0.75, C1–C3 0.5;
+with a 0.4 bound C1–C3 abstain and C0 is the only ranked row) and
+`tests/unit/test_knownness_abstention.py`.
 
 ### Gate blocking nodes (GR-GATEDIAG, `MATCH_GATE_BLOCKING_NODES_ENABLED`, default off)
 

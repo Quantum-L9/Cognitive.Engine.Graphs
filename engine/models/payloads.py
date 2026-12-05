@@ -338,6 +338,10 @@ class MatchCandidate(BaseModel):
     feature_contributions: list[FeatureContribution]
     missing_evidence: list[str]
     explanation: str | None = None
+    # GR-KNOWN, each only with its flag: the known share of the effective score weight, and the
+    # reason a row is reported but not ranked.
+    known_weight_fraction: float | None = Field(default=None, ge=0.0, le=1.0)
+    abstained: Literal["insufficient_evidence"] | None = None
     # SCR-13 / CEG-11 / CEG-16: W2-03 flags in check order when the confidence
     # stage ran ([] = ran, nothing found); None (absent on the wire) when it did not.
     confidence_flag: list[str] | None = None
@@ -373,6 +377,9 @@ class MatchCandidate(BaseModel):
     def _omit_unrun_confidence(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         """CEG-16: a stage that did not run serializes no ``confidence_flag`` (never [])."""
         data: dict[str, Any] = handler(self)
+        for key in ("known_weight_fraction", "abstained"):  # GR-KNOWN: absent unless its flag is on
+            if getattr(self, key) is None:
+                data.pop(key, None)
         if self.confidence_flag is None:
             data.pop("confidence_flag", None)
         for key in ("evidence_refs", "evidence_refs_dropped"):  # GR-EVREF: absent unless its flag is on

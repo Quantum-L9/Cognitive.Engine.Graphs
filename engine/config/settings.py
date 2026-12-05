@@ -630,6 +630,18 @@ class Settings(BaseSettings):
     # property the gate tests is null. Off: no such key; which candidates pass,
     # their scores and order never depend on it. FEATURE_GATES "Null-pass gate marker".
     match_null_pass_gate_marker_enabled: bool = False
+    # GR-KNOWN (F-S4-2): each match row reports `known_weight_fraction`, the share of the effective
+    # score weight whose dimensions are known for that row (sum of |weight| over known dimensions /
+    # sum over all weighted dimensions, in [0, 1]), computed in the match Cypher from the projected
+    # `dimension_known`. Off: no such key (FEATURE_GATES "Knownness coverage and abstention").
+    match_knownness_coverage_enabled: bool = False
+    # GR-KNOWN: a row whose unknown weight (1 - known_weight_fraction) exceeds
+    # `match_knownness_max_unknown_weight` is not ranked: unknown dimensions contribute nothing, so its
+    # order against known rows would rank unknown utility as lower utility. It is ordered after every
+    # ranked row in the Cypher, keeps its partial score, and is reported with eligible false, rank null
+    # and abstained "insufficient_evidence"; total_candidates counts ranked rows only. Off: unchanged.
+    match_knownness_abstain_enabled: bool = False
+    match_knownness_max_unknown_weight: float = Field(default=0.4, ge=0.0, le=1.0)
     # CEG-DOMAIN-NEUTRAL-DOGFOOD GAP-4: a match response carries its evaluation
     # coordinates. `evaluation` names the served spec revision and its digest and a
     # deterministic `evaluation_id` over (tenant, spec digest, normalized request);

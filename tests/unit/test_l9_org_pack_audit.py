@@ -572,6 +572,39 @@ def test_w5_1_workflow_spec_carries_every_field_its_admitted_schema_requires() -
     )
 
 
+# ── GR-KNOWN (PR #687): abstained rows leave the ranking, and every ranking-derived field ───────
+#
+# The auditor re-ran the lane's tests on real Neo4j. They pass, and the integration tests fail at
+# the test-first commit 849bb44. Flags off reproduces the S3 record. Abstained rows keep their
+# partial score, get rank null and eligible false, and sit after the ranked rows. total_candidates
+# counts ranked rows only.
+#
+# K1. The ranking-derived pareto metadata is computed before abstention is applied, so it still
+#   covers the abstained rows. On the S2 snapshot (strategic_unblock, max unknown weight 0.4):
+#   total_candidates is 1, but pareto.total_candidates is 4 and pareto.non_dominated_ids names C1
+#   and C2, rows the same response reports as abstained for insufficient evidence. That is the
+#   F-S4-2 failure in another field: unknown utility treated as comparable. Gate-excluded rows, the
+#   model the spec names for abstained rows, never enter the pareto front.
+
+
+@pytest.mark.integration
+async def test_k1_abstained_rows_stay_out_of_the_pareto_front(engine: Any, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    from engine.config.settings import settings
+
+    monkeypatch.setattr(settings, "match_knownness_abstain_enabled", True)
+    monkeypatch.setattr(settings, "match_knownness_max_unknown_weight", 0.4)
+    result = (await _s3_run("base"))["strategic_unblock"]
+    abstained = {r["candidate"]["intervention_id"] for r in result["candidates"] if r.get("abstained")}
+    assert abstained, "the S2 snapshot must abstain some rows at 0.4 for this check to bite"
+    pareto = result.get("pareto") or {}
+    leaked = sorted(abstained & set(pareto.get("non_dominated_ids", [])))
+    assert leaked == [], f"K1: pareto.non_dominated_ids names abstained rows {leaked}"
+    assert pareto.get("total_candidates", result["total_candidates"]) == result["total_candidates"], (
+        f"K1: pareto.total_candidates {pareto.get('total_candidates')} counts abstained rows; "
+        f"total_candidates is {result['total_candidates']}"
+    )
+
+
 # ── RECON (PR #673, operator D10 = B / D8 = B) ─────────────────────────────────
 #
 # The auditor checked every CEG and EIE file:line citation in DECISION-RECONCILIATION-D15-D19.md

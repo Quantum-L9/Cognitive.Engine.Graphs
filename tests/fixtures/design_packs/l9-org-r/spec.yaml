@@ -195,12 +195,10 @@ scoring:
       defaultweight: 0.25
 sync:
   endpoints:
-    - path: /v1/sync/interventions
-      targetnode: Intervention
-      idproperty: intervention_id
-      batchstrategy: UNWINDMERGE
-      taxonomyedges:
-        - {field: objective_id, edgetype: ADVANCES, targetlabel: Objective, targetid: objective_id}
+    # S2R-ADVANCES (S4R-PREREG R3): ADVANCES is lowered as relationship evidence through
+    # /v1/sync/advances, so the traversal edge carries the evidence_ref of its curated record.
+    # The frozen l9-org pack writes it as an untraced taxonomy edge instead.
+    - {path: /v1/sync/interventions, targetnode: Intervention, idproperty: intervention_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/objectives, targetnode: Objective, idproperty: objective_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/repositories, targetnode: Repository, idproperty: repository_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/capabilities, targetnode: Capability, idproperty: capability_id, batchstrategy: UNWINDMERGE}
@@ -217,6 +215,7 @@ sync:
     - {path: /v1/sync/resolves, targetedge: RESOLVES, fromnode: Intervention, tonode: Finding, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/delivers, targetedge: DELIVERS, fromnode: Intervention, tonode: Capability, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/requires-decision, targetedge: REQUIRES_DECISION, fromnode: Intervention, tonode: Decision, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/advances, targetedge: ADVANCES, fromnode: Intervention, tonode: Objective, batchstrategy: UNWINDMERGE}
 capabilities:
   - {name: l9_org_match, actions: ['match:read'], allowed_subjects: [l9-org-r]}
   - {name: l9_org_sync, actions: ['sync:write'], allowed_subjects: [l9-org-r]}

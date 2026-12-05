@@ -9,10 +9,11 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-CEG-DOMAIN-NEUTRAL-DOGFOOD S2R (S4R-PREREG repair R2): the re-lowering is current, differs from the
-frozen S2 lowering only by the record-sourced ``reach_modelled`` facts, cites a record heading that
-exists for every value, and the ``l9-org-r`` pack differs from the frozen ``l9-org`` pack only where
-R2 needs it. The frozen S2 snapshot and S1 pack stay byte-for-byte what the S3/S4 records bind.
+CEG-DOMAIN-NEUTRAL-DOGFOOD S2R (S4R-PREREG repairs R2 and R3): the re-lowering is current, differs
+from the frozen S2 lowering only by the record-sourced ``reach_modelled`` facts (R2) and the
+record-sourced ``ADVANCES`` relationship evidence (R3, S2R-ADVANCES), cites a record heading that
+exists for every value, gives every lowered edge a namespaced ``evidence_ref``, and the ``l9-org-r``
+pack differs from the frozen ``l9-org`` pack only where R2 and R3 need it. The frozen S2 snapshot and S1 pack stay byte-for-byte what the S3/S4 records bind.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ import pytest
 import yaml
 
 from engine.config.loader import validate_native_bytes
+from engine.models.payloads import ENTITY_REF_PATTERN
 from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
 
 pytestmark = pytest.mark.unit
@@ -64,10 +66,10 @@ def test_batches_and_manifest_are_current() -> None:
     assert _jsonl(S2R / "manifest.jsonl") == json.loads(json.dumps(lower.manifest_rows(payloads, skipped)))
 
 
-def test_s2r_differs_from_s2_only_by_reach_modelled_facts() -> None:
+def test_s2r_differs_from_s2_only_by_reach_modelled_and_advances_facts() -> None:
     s2, s2r = _jsonl(S2 / "batches.jsonl"), _jsonl(S2R / "batches.jsonl")
-    assert [p["entity_type"] for p in s2r] == [p["entity_type"] for p in s2]
-    for before, after in zip(s2, s2r, strict=True):
+    assert [p["entity_type"] for p in s2r] == [*(p["entity_type"] for p in s2), "advances"]
+    for before, after in zip(s2, s2r[: len(s2)], strict=True):
         if before["entity_type"] != "interventions":
             assert after == before, before["entity_type"]
     old, new = _interventions(s2), _interventions(s2r)
@@ -79,6 +81,52 @@ def test_s2r_differs_from_s2_only_by_reach_modelled_facts() -> None:
             assert added == {}
         else:
             assert added == {"reach_modelled": True, "reach_modelled_ref": added["reach_modelled_ref"]}, cid
+
+
+def test_advances_is_lowered_as_relationship_evidence_from_each_intervention_record() -> None:
+    payloads = lower.lower()[0]
+    (advances,) = [p["batch"] for p in payloads if p["entity_type"] == "advances"]
+    interventions = _interventions(payloads)
+    assert [(r["from_id"], r["to_id"]) for r in advances] == sorted(
+        (cid, row["objective_id"]) for cid, row in interventions.items()
+    )
+    for row in advances:
+        record_ref = interventions[row["from_id"]]["record_ref"]
+        assert row == {
+            "from_id": row["from_id"],
+            "to_id": row["to_id"],
+            "evidence_ref": f"curated:ADVANCES:{row['from_id']}->{row['to_id']}",
+            "source_ref": f"curated:{record_ref}",
+            "confidence": 1.0,
+            "assertion_status": "reported",
+            "polarity": "positive",
+        }
+        path, _, anchor = record_ref.partition("#")
+        text = (REPO / path).read_text(encoding="utf-8")
+        assert anchor in {_anchor(m) for m in re.findall(r"^#+ (.+)$", text, flags=re.M)}, record_ref
+    # The untraced taxonomy edge is gone from the expected content; the evidence edge replaces it.
+    edges = lower.expected_content(payloads)["edges"]
+    assert sorted(k for k in edges if k.startswith("ADVANCES|")) == sorted(
+        f"ADVANCES|{r['from_id']}|{r['to_id']}|{r['evidence_ref']}" for r in advances
+    )
+
+
+def test_every_lowered_edge_carries_a_namespaced_evidence_ref() -> None:
+    payloads = lower.lower()[0]
+    head = _jsonl(S2R / "manifest.jsonl")[0]
+    assert head["evidence_ref_pattern"] == ENTITY_REF_PATTERN
+    assert head["edges_without_evidence_ref"] == lower.edges_without_evidence_ref(payloads) == []
+    walked = {"ADVANCES", "RESOLVES", "BLOCKS", "DEPENDS_ON", "DELIVERS", "REQUIRES_DECISION"}
+    lowered = set()
+    for payload in payloads:
+        edge_type = lower.EDGE_TYPES.get(payload["entity_type"])
+        if edge_type is None:
+            continue
+        lowered.add(edge_type)
+        for row in payload["batch"]:
+            assert re.fullmatch(ENTITY_REF_PATTERN, row["evidence_ref"]), (edge_type, row)
+    # DEPENDS_ON and DELIVERS: no source supports one (lanes/S2R/LOWER-RECEIPT.md), so none is lowered.
+    assert walked & lowered == {"ADVANCES", "RESOLVES", "BLOCKS", "REQUIRES_DECISION"}
 
 
 def test_every_reach_modelled_value_cites_an_existing_record_heading() -> None:
@@ -109,7 +157,7 @@ def test_manifest_binds_the_frozen_inputs_and_the_pack_revision() -> None:
     assert record["pack_spec_sha256"] == lower.file_sha256(FROZEN_SPEC)
 
 
-def test_pack_revision_changes_only_what_r2_needs() -> None:
+def test_pack_revision_changes_only_what_r2_and_r3_need() -> None:
     frozen = yaml.safe_load(FROZEN_SPEC.read_text(encoding="utf-8"))
     revision = yaml.safe_load(REVISION_SPEC.read_text(encoding="utf-8"))
     validate_native_bytes(REVISION_SPEC.read_bytes(), "l9-org-r", complete=True)
@@ -148,9 +196,30 @@ def test_pack_revision_changes_only_what_r2_needs() -> None:
         k: v for k, v in reach(frozen).items() if k not in ignored
     }
 
+    # R3: ADVANCES is synced as relationship evidence, not as the interventions taxonomy edge.
+    def endpoints(spec: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        return {e["path"]: e for e in spec["sync"]["endpoints"]}
+
+    frozen_interventions = endpoints(frozen)["/v1/sync/interventions"]
+    assert frozen_interventions["taxonomyedges"] == [
+        {"field": "objective_id", "edgetype": "ADVANCES", "targetlabel": "Objective", "targetid": "objective_id"}
+    ]
+    assert endpoints(revision)["/v1/sync/interventions"] == {
+        k: v for k, v in frozen_interventions.items() if k != "taxonomyedges"
+    }
+    assert endpoints(revision)["/v1/sync/advances"] == {
+        "path": "/v1/sync/advances",
+        "targetedge": "ADVANCES",
+        "fromnode": "Intervention",
+        "tonode": "Objective",
+        "batchstrategy": "UNWINDMERGE",
+    }
+    assert set(endpoints(revision)) == {*endpoints(frozen), "/v1/sync/advances"}
+
     def normalized(spec: dict[str, Any]) -> dict[str, Any]:
         spec = json.loads(json.dumps(spec))
         spec.pop("domain")
+        spec.pop("sync")  # compared endpoint by endpoint above
         intervention(spec)["properties"] = [p for p in intervention(spec)["properties"] if p not in added]
         for dim in spec["scoring"]["dimensions"]:
             if dim["name"] == "downstream_reach":
