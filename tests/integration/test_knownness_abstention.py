@@ -78,3 +78,28 @@ async def test_flags_off_are_byte_identical_to_the_reproduction_record(engine: A
     evaluation = await _run("base")
     for direction in w.DIRECTIONS:
         assert w.sha256(evaluation[direction]) == record["result_sha256"][direction], direction
+
+
+async def test_an_unknown_weight_equal_to_the_bound_does_not_abstain(
+    engine: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review finding on #687: with weights 0.7 / 0.3, 1.0 - 0.7 is 0.30000000000000004, not above 0.3."""
+    from engine.config.settings import settings
+    from engine.handlers import handle_match
+    from tests.integration.test_l9_org_s3_evaluation import _materialize
+
+    monkeypatch.setattr(settings, "match_knownness_coverage_enabled", True)
+    monkeypatch.setattr(settings, "match_knownness_abstain_enabled", True)
+    monkeypatch.setattr(settings, "match_knownness_max_unknown_weight", 0.3)
+    await _materialize(w.variant("base"))
+    request = {
+        "query": {"objective_id": w.OBJECTIVE},
+        "match_direction": "strategic_unblock",
+        "top_n": 10,
+        "weights": {"w_reach": 0.7, "w_readiness": 0.3, "w_effort": 0.0},
+    }
+    rows = {r["candidate"]["intervention_id"]: r for r in (await handle_match(w.TENANT, request))["candidates"]}
+    for cid in ("C1", "C2", "C3"):  # reach known (0.7), readiness unknown (0.3): exactly the bound
+        assert rows[cid]["known_weight_fraction"] == pytest.approx(0.7), cid
+        assert "abstained" not in rows[cid], cid
+        assert rows[cid]["eligible"] is True, cid
