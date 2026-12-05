@@ -642,6 +642,12 @@ class Settings(BaseSettings):
     # and abstained "insufficient_evidence"; total_candidates counts ranked rows only. Off: unchanged.
     match_knownness_abstain_enabled: bool = False
     match_knownness_max_unknown_weight: float = Field(default=0.4, ge=0.0, le=1.0)
+    # GR-3: render the pack's explanation catalog (DomainSpec.explanations) onto match rows. Each row
+    # of a pack that declares a catalog carries `recommended_actions` ({action_id, when, message}: the
+    # catalog actions whose trigger - missing_evidence, failed_gate, ineligible - matches the row, in
+    # catalog order; low_score has no threshold and never fires) and its `feature_contributions` follow
+    # the catalog's contribution_ordering. Off, or no catalog: unchanged (FEATURE_GATES "Explanation catalog").
+    match_explanation_catalog_enabled: bool = False
     # CEG-DOMAIN-NEUTRAL-DOGFOOD GAP-4: a match response carries its evaluation
     # coordinates. `evaluation` names the served spec revision and its digest and a
     # deterministic `evaluation_id` over (tenant, spec digest, normalized request);
