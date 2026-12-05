@@ -829,6 +829,29 @@ def test_w5_1_workflow_spec_carries_every_field_its_admitted_schema_requires() -
     )
 
 
+# ── CONTRACT-EVALUATION (PR #704): the model and the schema declare one scoring_meta ─────────────
+#
+# CE1. handle_match always sets scoring_meta.raw_max and raw_min to finite floats (engine/handlers.py,
+#      both branches; 0.0 when no score is finite), and match-response.schema.yaml declares them
+#      `type: number`, so null is refused. MatchResponse's ScoringMeta declares `float | None`, so the
+#      model admits a null the engine never emits and the schema refuses: the two contracts differ.
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bound", ["raw_max", "raw_min"])
+def test_ce1_scoring_meta_bounds_are_numbers_in_model_and_schema(bound: str) -> None:
+    from pydantic import ValidationError as PydanticValidationError
+
+    from engine.models.payloads import ScoringMeta
+    from tests.fixtures.match_response_contract import _SCHEMA, _load_yaml
+
+    meta = {"weights_used": {}, "normalization_applied": False, "raw_max": 0.0, "raw_min": 0.0, bound: None}
+    declared = _load_yaml(_SCHEMA)["properties"]["scoring_meta"]["properties"][bound]
+    assert declared["type"] == "number", f"schema declares {bound} as {declared}"
+    with pytest.raises(PydanticValidationError, match=bound):
+        ScoringMeta.model_validate(meta)
+
+
 # ── GR-KNOWN (PR #687): abstained rows leave the ranking, and every ranking-derived field ───────
 #
 # The auditor re-ran the lane's tests on real Neo4j. They pass, and the integration tests fail at
