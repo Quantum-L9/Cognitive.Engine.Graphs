@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -136,8 +137,31 @@ def classify_gitguardian(*, key_present: bool, exit_code: int | None, output: st
     return GitGuardianResult(GitGuardianOutcome.SCANNER_FAILED, f"ggshield exited {exit_code}")
 
 
+# The only image the scan may run: ggshield at a release tag, pinned by digest.
+# GGSHIELD_IMAGE comes from the environment and lands in `docker run` argv, so
+# a value outside this shape (a docker option such as `--privileged` or
+# `-v /:/host`, another image, an unpinned tag) is refused before any process
+# starts (CEG #642, dangerous-subprocess-use-tainted-env-args).
+GGSHIELD_IMAGE_PATTERN = re.compile(r"gitguardian/ggshield:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}")
+
+
+def ggshield_image_defect(image: str) -> str | None:
+    """Why *image* may not reach `docker run`, or None when it is a digest-pinned ggshield image."""
+    if not image:
+        return "GGSHIELD_IMAGE is not set; the workflow must name the pinned image"
+    if not GGSHIELD_IMAGE_PATTERN.fullmatch(image):
+        return (
+            f"GGSHIELD_IMAGE {image!r} is not a digest-pinned ggshield image "
+            "(gitguardian/ggshield:vX.Y.Z@sha256:<64 hex>)"
+        )
+    return None
+
+
 def gitguardian_docker_argv(image: str, workdir: Path) -> list[str]:
     """The `docker run` command: the pinned image, the key and the CI context by name only."""
+    defect = ggshield_image_defect(image)
+    if defect is not None:
+        raise ValueError(defect)
     argv = ["docker", "run", "--rm", "--entrypoint", "ggshield", "-e", "GITGUARDIAN_API_KEY"]
     for name in GGSHIELD_CI_ENV:
         argv += ["-e", name]
@@ -167,8 +191,9 @@ def gitguardian_report(result: GitGuardianResult) -> list[str]:
 
 def run_gitguardian_scan() -> int:
     image = os.environ.get("GGSHIELD_IMAGE", "")
-    if not image:
-        _annotate("error", "GGSHIELD_IMAGE is not set; the workflow must name the pinned image")
+    defect = ggshield_image_defect(image)
+    if defect is not None:
+        _annotate("error", defect)
         return 2
     key_present = bool(os.environ.get("GITGUARDIAN_API_KEY"))
     exit_code: int | None = None
@@ -379,7 +404,8 @@ _COMMANDS = {
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[1])
+    sections = (__doc__ or "").split("\n\n")
+    parser = argparse.ArgumentParser(description=sections[1] if len(sections) > 1 else None)
     parser.add_argument("command", choices=sorted(_COMMANDS))
     return _COMMANDS[parser.parse_args(argv).command]()
 
