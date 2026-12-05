@@ -1,0 +1,61 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [contracts]
+# tags: [subgraph, gr-1]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: urn:l9:ceg:contracts:payload:subgraph-request:1.0.0-draft
+title: CEG Subgraph Request
+description: Payload of the `subgraph` action (GR-1, SUBGRAPH_READ_ENABLED, default off). A bounded
+  breadth-first read anchored on one node. Labels and edge types resolve against the tenant pack's
+  ontology at admission, so the schema enumerates none. Not Gate-routed.
+x-publication-status: draft-unpublished
+type: object
+additionalProperties: false
+required:
+- subject_label
+- subject_id
+- edge_types
+- max_hops
+properties:
+  subject_label:
+    type: string
+    minLength: 1
+    description: A node label the pack's ontology declares, with a declared sync idproperty.
+  subject_id:
+    description: The subject's value of that idproperty.
+    oneOf:
+    - type: string
+      minLength: 1
+      maxLength: 256
+    - type: integer
+  edge_types:
+    type: array
+    minItems: 1
+    maxItems: 16
+    uniqueItems: true
+    items:
+      type: string
+      minLength: 1
+    description: Edge types the pack's ontology declares; nothing else is traversed.
+  direction:
+    type: string
+    enum:
+    - out
+    - in
+    - both
+    default: out
+  max_hops:
+    type: integer
+    minimum: 1
+    maximum: 10
+    description: Also capped by SUBGRAPH_MAX_HOPS (default 3) and MAX_HOP_HARD_CAP (10).
+  limit:
+    type: integer
+    minimum: 1
+    maximum: 1000
+    description: Node and edge cap. Defaults to, and may not exceed, SUBGRAPH_RESULT_CAP (default 200).

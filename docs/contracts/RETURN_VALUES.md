@@ -39,6 +39,12 @@ is raised, never returned: `ValidationError` for a partial or malformed pair, an
 `OutcomeEvaluationMismatchError` (a `ValidationError`) for a `spec_digest` that is not the
 served revision.
 
+## Flag-gated actions
+
+| Action | Flag | Success return |
+|---|---|---|
+| `subgraph` | `SUBGRAPH_READ_ENABLED` | `status`, `subject`, `nodes`, `edges`, `truncated`, `hops_reached`, `withdrawn_skipped`, `limits` (`contracts/payloads/subgraph-response.schema.yaml`). Off: `FeatureNotEnabled` before any spec load. |
+
 ## Error Propagation
 
 Handlers raise exceptions. They do NOT return error dicts.

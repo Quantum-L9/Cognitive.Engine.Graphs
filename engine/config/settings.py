@@ -662,6 +662,14 @@ class Settings(BaseSettings):
     # (OutcomeEvaluationMismatchError). No pair, no binding. Off: both handlers are
     # byte-identical and the keys are ignored. FEATURE_GATES "Outcome evaluation binding".
     outcome_evaluation_binding_enabled: bool = False
+    # GR-1 (CEG-DOMAIN-NEUTRAL-DOGFOOD CENSUS): the `subgraph` action, a bounded breadth-first read
+    # anchored on one declared node, over ontology-declared edge types only, tenant-scoped, skipping
+    # withdrawn edges. It needs an explicit `subgraph:read` grant outside dev/local/test (never the
+    # public-read default) and is not advertised to Gate. Off: the action is refused before any spec
+    # load or graph read; nothing else changes. FEATURE_GATES "Subgraph read".
+    subgraph_read_enabled: bool = False
+    subgraph_max_hops: int = Field(default=3, ge=1, le=10)  # never above max_hop_hard_cap either
+    subgraph_result_cap: int = Field(default=200, ge=1, le=1000)  # server-owned; a request may lower it
     # Sync ingress validation: every node-endpoint row is checked against the
     # tenant spec's declared types (SyncRowContract) before compliance logs the
     # request or any Cypher runs; any defect refuses the whole batch, listing

@@ -44,11 +44,15 @@ PERM_MATCH_READ = "match:read"
 PERM_SYNC_WRITE = "sync:write"
 PERM_ADMIN_WRITE = "admin:write"
 PERM_SCORE_READ = "score:read"
+PERM_SUBGRAPH_READ = "subgraph:read"
+# GR-1: read capabilities that need an explicit grant. They are never the public-read default that
+# applies when a pack declares no capabilities, or no entry for the action.
+EXPLICIT_GRANT_READS: frozenset[str] = frozenset({PERM_SUBGRAPH_READ})
 
 
 def _is_read_capability(capability: str) -> bool:
     """Return whether an unconfigured capability is an approved public read."""
-    return capability.endswith(":read")
+    return capability.endswith(":read") and capability not in EXPLICIT_GRANT_READS
 
 
 # ── W3-03: Action-Level Permission Map ──────────────────────────
@@ -69,6 +73,7 @@ ACTION_PERMISSION_MAP: dict[str, str] = {
     "health": PERM_MATCH_READ,
     "healthcheck": PERM_MATCH_READ,
     "score": PERM_SCORE_READ,
+    "subgraph": PERM_SUBGRAPH_READ,
 }
 
 # All known capability action strings

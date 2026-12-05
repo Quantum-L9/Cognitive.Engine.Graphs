@@ -1,0 +1,134 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [contracts]
+# tags: [subgraph, gr-1]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+$schema: https://json-schema.org/draft/2020-12/schema
+$id: urn:l9:ceg:contracts:payload:subgraph-response:1.0.0-draft
+title: CEG Subgraph Response
+description: Success return of the `subgraph` action (GR-1). Nodes and edges are ordered by hop,
+  then label, id and edge type. Withdrawn edges are never returned; they are counted.
+x-publication-status: draft-unpublished
+type: object
+additionalProperties: false
+required:
+- status
+- subject
+- nodes
+- edges
+- truncated
+- hops_reached
+- withdrawn_skipped
+- limits
+$defs:
+  node_ref:
+    type: object
+    additionalProperties: false
+    required:
+    - label
+    - id
+    properties:
+      label:
+        type: string
+        minLength: 1
+      id:
+        type: string
+properties:
+  status:
+    const: success
+  subject:
+    type: object
+    additionalProperties: false
+    required:
+    - label
+    - id
+    - found
+    properties:
+      label:
+        type: string
+      id:
+        type: string
+      found:
+        type: boolean
+  nodes:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required:
+      - label
+      - id
+      - hop
+      - properties
+      properties:
+        label:
+          type: string
+        id:
+          type: string
+        hop:
+          type: integer
+          minimum: 1
+        properties:
+          type: object
+          description: The label's declared properties only; no internal `_` field.
+  edges:
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - from
+      - to
+      - hop
+      - evidence_ref
+      properties:
+        type:
+          type: string
+        from:
+          $ref: '#/$defs/node_ref'
+        to:
+          $ref: '#/$defs/node_ref'
+        hop:
+          type: integer
+          minimum: 1
+        evidence_ref:
+          type:
+          - string
+          - 'null'
+  truncated:
+    type: object
+    additionalProperties: false
+    required:
+    - nodes
+    - edges
+    - frontier
+    properties:
+      nodes:
+        type: boolean
+      edges:
+        type: boolean
+      frontier:
+        type: boolean
+        description: A hop query returned more rows than the remaining caps, so rows were cut.
+  hops_reached:
+    type: integer
+    minimum: 0
+  withdrawn_skipped:
+    type: integer
+    minimum: 0
+  limits:
+    type: object
+    additionalProperties: false
+    required:
+    - max_hops
+    - limit
+    properties:
+      max_hops:
+        type: integer
+      limit:
+        type: integer
