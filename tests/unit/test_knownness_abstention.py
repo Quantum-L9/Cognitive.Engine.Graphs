@@ -100,3 +100,25 @@ def test_coverage_keeps_the_fraction_and_changes_no_rank() -> None:
     assert rows[0]["known_weight_fraction"] == 0.75
     assert "known_weight_fraction" not in rows[1]  # not computable: absent, never null
     assert [r["rank"] for r in rows] == [1, 2]
+
+
+def test_the_pareto_precut_never_lets_an_abstained_row_displace_a_rankable_one() -> None:
+    """Review finding on #687: the SI-06 pre-cut reorders by front and cuts to top_n."""
+    from engine.handlers import _precut_rankable_first
+
+    pool = [
+        {"id": "known", "knownness_abstained": False},
+        {"id": "strong-but-unknown", "knownness_abstained": True},
+    ]
+    seen: list[list[str]] = []
+
+    def precut(rows: list[Any]) -> tuple[list[Any], dict[str, Any]]:  # a front that prefers the abstained row
+        seen.append([r["id"] for r in rows])
+        return sorted(rows, key=lambda r: r["id"] != "strong-but-unknown")[:1], {"front_size": 1}
+
+    ordered, meta = _precut_rankable_first(pool, 1, precut)
+    assert seen == [["known"]]  # the pre-cut sees rankable rows only
+    assert [r["id"] for r in ordered] == ["known"]
+    assert meta == {"front_size": 1}
+    ordered, _ = _precut_rankable_first(pool, 2, precut)
+    assert [r["id"] for r in ordered] == ["known", "strong-but-unknown"]  # abstained rows only fill spare slots

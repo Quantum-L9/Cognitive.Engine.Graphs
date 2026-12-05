@@ -1472,6 +1472,22 @@ def _apply_pareto_precut(
     return ordered, meta
 
 
+def _precut_rankable_first(
+    pool: list[Any],
+    top_n: int,
+    precut: Callable[[list[Any]], tuple[list[Any], dict[str, Any]]],
+) -> tuple[list[Any], dict[str, Any]]:
+    """GR-KNOWN with the SI-06 pre-cut: the front reorder and the ``top_n`` cut see rankable rows only.
+
+    Rows the match Cypher marked ``knownness_abstained`` never displace a rankable row: they keep the
+    Cypher's order and only fill the slots the pre-cut leaves below ``top_n``.
+    """
+    abstained = [r for r in pool if isinstance(r, dict) and r.get("knownness_abstained")]
+    rankable = [r for r in pool if not (isinstance(r, dict) and r.get("knownness_abstained"))]
+    ordered, meta = precut(rankable)
+    return [*ordered, *abstained[: max(0, top_n - len(ordered))]], meta
+
+
 def _unknown_fails_constraint() -> bool:
     from engine.config.settings import settings as _arb_settings
 
@@ -1794,7 +1810,9 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         if _match_settings.match_knownness_abstain_enabled:
             max_param = _unbound_param_name("knownness_max_unknown", taken | {weights_param})
             knownness_params[max_param] = float(_match_settings.match_knownness_max_unknown_weight)
-            columns += f", coalesce(1.0 - ({fraction}) > ${max_param}, false) AS knownness_abstained"
+            # A tolerance keeps an unknown weight equal to the bound (0.30000000000000004 for
+            # 1.0 - 0.7) from counting as above it.
+            columns += f", coalesce(1.0 - ({fraction}) > ${max_param} + 1.0e-9, false) AS knownness_abstained"
             final_order = final_order.replace("ORDER BY ", "ORDER BY knownness_abstained ASC, ", 1)
         return_line = return_line.rstrip("\n") + columns + "\n"
     # RU-011 / CEG-COR-033: a WHERE directly after OPTIONAL MATCH belongs to it
@@ -1882,15 +1900,23 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
 
     precut_meta: dict[str, Any] | None = None
     if precut_active and results:
-        results, precut_meta = _apply_pareto_precut(
-            list(results),
-            domain_spec,
-            id_property=_candidate_id_property(domain_spec, candidate_labels[0]),
-            top_n=top_n,
-            pool_limit=fetch_limit,
-            constraints_applied=arbitration_in_cypher,
-            active_dimensions=scoring_assembler.last_active_dimension_names,
-        )
+        precut_id_property = _candidate_id_property(domain_spec, candidate_labels[0])
+
+        def _precut(pool: list[Any]) -> tuple[list[Any], dict[str, Any]]:
+            return _apply_pareto_precut(
+                pool,
+                domain_spec,
+                id_property=precut_id_property,
+                top_n=top_n,
+                pool_limit=fetch_limit,
+                constraints_applied=arbitration_in_cypher,
+                active_dimensions=scoring_assembler.last_active_dimension_names,
+            )
+
+        if _match_settings.match_knownness_abstain_enabled:
+            results, precut_meta = _precut_rankable_first(list(results), top_n, _precut)
+        else:
+            results, precut_meta = _precut(list(results))
 
     # Build Pareto candidates from results and compute front metadata
     pareto_candidates_input: list[Any] | None = None
