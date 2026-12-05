@@ -94,3 +94,11 @@ Loading through `handle_sync` took 5 s, 17 s and 76 s for the three sizes.
    - Neither grows with tenant size here. The three-hop cost does grow with fan-out per hop,
      which this graph holds fixed at about 50 tasks per resource; a hub node with high fan-out
      would cost more.
+
+## Correction (2026-12-05, STATE-RECONCILE-2)
+
+Finding 3 above says a three-hop path "adds about 40–60 ms (p50) at every size". This document's own
+results table gives 37.1 ms (1k: 52.0 − 14.9), 45.3 ms (10k: 68.0 − 22.7) and 39.9 ms (50k: 86.5 −
+46.6) over the 3-hop baseline, so the correct range is **about 37–45 ms (p50)**. The measurements and
+the conclusion (bounded by the returned rows, growing with fan-out per hop) are unchanged. Found by
+AUDIT on #709; the runbook's figure is corrected in the same change.

@@ -33,13 +33,14 @@ import difflib
 import hashlib
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from engine.config.domain_spec_schema_version import DOMAIN_SPEC_SCHEMA_VERSION
+from engine.config.domain_spec_schema_version import DOMAIN_SPEC_SCHEMA_LEDGER, DOMAIN_SPEC_SCHEMA_VERSION
 from engine.config.schema import DomainSpec
 from tools.l9_meta_injector import ENGINE_ID, FILE_REGISTRY, format_json_meta
 from tools.path_policy import PathPolicyError, resolve_root, resolve_under_root
@@ -80,9 +81,67 @@ def _header() -> dict[str, Any]:
     raise RuntimeError(msg)
 
 
+def contract_body() -> dict[str, Any]:
+    """Return the contract alone: the sorted model schema, no header, ``$id`` or comment."""
+    body: dict[str, Any] = _sorted(DomainSpec.model_json_schema())
+    return body
+
+
+def contract_digest(body: dict[str, Any] | None = None) -> str:
+    """Return ``sha256:<hex>`` of *body* (default: the current contract) in canonical JSON."""
+    canonical = json.dumps(contract_body() if body is None else body, sort_keys=True, separators=(",", ":"))
+    return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _semver(version: str) -> tuple[int, int, int] | None:
+    parts = version.split(".")
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        return None
+    return int(parts[0]), int(parts[1]), int(parts[2])
+
+
+def version_defects(
+    digest: str | None = None,
+    *,
+    version: str = DOMAIN_SPEC_SCHEMA_VERSION,
+    ledger: Mapping[str, str] = DOMAIN_SPEC_SCHEMA_LEDGER,
+) -> list[str]:
+    """Return why the declared version does not match the contract; empty when it does.
+
+    The current version must be the ledger's last and highest entry, the ledger
+    must ascend by semver, and the current contract's digest must equal the
+    current version's entry. A field change in schema.py that leaves the version
+    unchanged therefore fails here, not only in review.
+    """
+    defects: list[str] = []
+    keys = list(ledger)
+    parsed: list[tuple[int, int, int]] = []
+    for key in keys:
+        value = _semver(key)
+        if value is None:
+            defects.append(f"ledger version {key!r} is not MAJOR.MINOR.PATCH")
+        else:
+            parsed.append(value)
+    if defects:
+        return defects
+    if parsed != sorted(parsed) or len(set(parsed)) != len(parsed):
+        defects.append(f"ledger versions do not strictly ascend: {keys}")
+    if not keys or keys[-1] != version:
+        defects.append(f"DOMAIN_SPEC_SCHEMA_VERSION {version} is not the ledger's last entry ({keys[-1:] or 'empty'})")
+        return defects
+    actual = contract_digest() if digest is None else digest
+    if ledger[version] != actual:
+        defects.append(
+            f"the DomainSpec contract changed under version {version}: ledger {ledger[version]}, code {actual}. "
+            "Bump DOMAIN_SPEC_SCHEMA_VERSION, append the new version and this digest to "
+            "DOMAIN_SPEC_SCHEMA_LEDGER (never edit an existing entry) and regenerate the artifact."
+        )
+    return defects
+
+
 def build_schema() -> dict[str, Any]:
     """Return the artifact as a mapping in its published key order."""
-    body = _sorted(DomainSpec.model_json_schema())
+    body = contract_body()
     return {
         "_l9_meta": _header(),
         "$schema": SCHEMA_DIALECT,
@@ -162,6 +221,11 @@ def main(argv: list[str] | None = None) -> int:
             if len(drift) > _DIFF_LINES:
                 print(f"... {len(drift) - _DIFF_LINES} more diff lines", file=sys.stderr)
             print("Regenerate: python tools/export_domain_spec_schema.py", file=sys.stderr)
+            return 1
+        stale = version_defects()
+        if stale:
+            print("VERSION: DOMAIN_SPEC_SCHEMA_VERSION does not match the DomainSpec contract", file=sys.stderr)
+            print("\n".join(stale), file=sys.stderr)
             return 1
         text = artifact.read_text(encoding="utf-8")
     else:
