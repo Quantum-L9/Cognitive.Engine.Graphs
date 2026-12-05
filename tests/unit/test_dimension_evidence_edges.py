@@ -1,0 +1,155 @@
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [test]
+tags: [test, unit, match, evidence-refs, gr-evref]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+GR-EVREF option B (F-S4-5, S4-R R3) without a graph: the per-dimension ``evidence_edges``
+declaration, its flag and cap, the optional ``evidence_refs_dropped`` key of a feature
+contribution, and the Cypher that collects a dimension's edge evidence. Real-Neo4j witnesses:
+``tests/integration/test_dimension_evidence_edges.py``.
+"""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+
+import jsonschema
+import pytest
+import yaml
+
+from engine.config.loader import DomainPackLoader
+from engine.config.schema import DomainSpec, ScoringDimensionSpec
+from engine.config.settings import Settings
+from engine.handlers import _dimension_evidence_query
+from engine.models.payloads import FeatureContribution
+from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
+
+pytestmark = pytest.mark.unit
+
+REPO = Path(__file__).resolve().parents[2]
+FEATURE_GATES = REPO / "docs" / "FEATURE_GATES.md"
+SCHEMA = REPO / "contracts" / "payloads" / "match-response.schema.yaml"
+REACH_EDGES = {
+    "edges": [
+        {"type": "RESOLVES", "direction": "out"},
+        {"type": "BLOCKS", "direction": "out"},
+        {"type": "DEPENDS_ON", "direction": "in"},
+        {"type": "DELIVERS", "direction": "out"},
+    ],
+    "max_hops": 5,
+}
+
+
+def _raw() -> dict:
+    return yaml.safe_load((DESIGN_PACKS_ROOT / "l9-org" / "spec.yaml").read_text(encoding="utf-8"))
+
+
+def _with_reach_edges(evidence_edges: dict) -> DomainSpec:
+    raw = _raw()
+    for dimension in raw["scoring"]["dimensions"]:
+        if dimension["name"] == "downstream_reach":
+            dimension["evidence_edges"] = copy.deepcopy(evidence_edges)
+    return DomainSpec.model_validate(raw)
+
+
+def test_flag_defaults_off_and_is_documented_once_in_the_table() -> None:
+    field = Settings.model_fields["match_dimension_evidence_edges_enabled"]
+    assert field.annotation is bool
+    assert field.default is False
+    rows = [
+        line
+        for line in FEATURE_GATES.read_text(encoding="utf-8").splitlines()
+        if line.startswith("|") and "`match_dimension_evidence_edges_enabled`" in line
+    ]
+    assert len(rows) == 1
+    assert "`MATCH_DIMENSION_EVIDENCE_EDGES_ENABLED`" in rows[0]
+    assert "| `False` |" in rows[0]
+
+
+def test_cap_is_bounded() -> None:
+    assert Settings.model_fields["match_dimension_evidence_edges_limit"].default == 10
+    for bad in (0, 101):
+        with pytest.raises(ValueError, match="match_dimension_evidence_edges_limit"):
+            Settings(match_dimension_evidence_edges_limit=bad)
+
+
+def test_evidence_edges_is_optional_and_admitted_on_a_dimension() -> None:
+    assert ScoringDimensionSpec.model_fields["evidence_edges"].default is None
+    assert DomainPackLoader(config_path=str(DESIGN_PACKS_ROOT)).load_domain("l9-org") is not None
+    spec = _with_reach_edges(REACH_EDGES)
+    (reach,) = [d for d in spec.scoring.dimensions if d.name == "downstream_reach"]
+    assert reach.evidence_edges is not None
+    assert [(e.type, e.direction) for e in reach.evidence_edges.edges] == [
+        ("RESOLVES", "out"),
+        ("BLOCKS", "out"),
+        ("DEPENDS_ON", "in"),
+        ("DELIVERS", "out"),
+    ]
+    assert reach.evidence_edges.max_hops == 5
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"edges": [{"type": "NOT_DECLARED", "direction": "out"}], "max_hops": 1}, "NOT_DECLARED"),
+        ({"edges": [{"type": "RESOLVES", "direction": "sideways"}], "max_hops": 1}, "direction"),
+        ({"edges": [{"type": "RESOLVES", "direction": "out"}], "max_hops": 0}, "max_hops"),
+        ({"edges": [{"type": "RESOLVES", "direction": "out"}], "max_hops": 11}, "max_hops"),
+        ({"edges": [], "max_hops": 1}, "edges"),
+        ({"edges": [{"type": "RESOLVES", "direction": "out", "x": 1}], "max_hops": 1}, "x"),
+        ({"edges": [{"type": "A-B", "direction": "out"}], "max_hops": 1}, "type"),
+    ],
+)
+def test_invalid_declarations_are_refused(change: dict, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        _with_reach_edges(change)
+
+
+def test_feature_contribution_dropped_count_is_optional_in_model_and_contract() -> None:
+    assert FeatureContribution(feature_id="f", contribution=0.1).evidence_refs_dropped is None
+    entry = {"feature_id": "f", "contribution": 0.1, "evidence_refs": ["a:b"], "evidence_refs_dropped": 2}
+    assert FeatureContribution.model_validate(entry).model_dump(exclude_none=True) == entry
+    with pytest.raises(ValueError):
+        FeatureContribution.model_validate({**entry, "evidence_refs_dropped": -1})
+    schema = yaml.safe_load(SCHEMA.read_text(encoding="utf-8"))
+    item = schema["properties"]["candidates"]["items"]["properties"]["feature_contributions"]["items"]
+    assert "evidence_refs_dropped" not in item["required"]
+    props = {**item["properties"], "evidence_refs": {"type": "array"}}
+    jsonschema.validate(entry, {**item, "properties": props})
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({**entry, "evidence_refs_dropped": -1}, {**item, "properties": props})
+
+
+def test_the_query_walks_only_the_declared_typed_directed_edges() -> None:
+    spec = _with_reach_edges(REACH_EDGES)
+    built = _dimension_evidence_query(spec, "Intervention", "intervention_id", ["downstream_reach", "readiness"])
+    assert built is not None
+    cypher, params = built
+    assert "UNWIND $ev_ids AS cid" in cypher
+    assert "MATCH (candidate:Intervention {intervention_id: cid})" in cypher
+    # One bounded walk over the declared types, every hop checked against a bound (type, direction).
+    assert "[:RESOLVES|BLOCKS|DEPENDS_ON|DELIVERS*1..5]" in cypher
+    assert "startNode(relationships(p)[i]) = nodes(p)[i]" in cypher
+    assert "$ev_pairs_0" in cypher
+    assert params["ev_pairs_0"] == [["RESOLVES", "out"], ["BLOCKS", "out"], ["DEPENDS_ON", "in"], ["DELIVERS", "out"]]
+    # Deduplicated, ordered, validated against a bound pattern, capped by a bound limit.
+    assert "WITH DISTINCT ref" in cypher
+    assert "ORDER BY ref" in cypher
+    assert "=~ $ev_pattern" in cypher
+    assert "[..$ev_cap]" in cypher
+    # Only the declaring dimension is queried; a dimension without evidence_edges gets nothing.
+    assert "downstream_reach:" in cypher
+    assert "readiness" not in cypher
+    assert "'" not in cypher  # no quoted value is interpolated
+
+
+def test_no_declaring_dimension_builds_no_query() -> None:
+    spec = DomainPackLoader(config_path=str(DESIGN_PACKS_ROOT)).load_domain("l9-org")
+    assert _dimension_evidence_query(spec, "Intervention", "intervention_id", ["downstream_reach"]) is None
