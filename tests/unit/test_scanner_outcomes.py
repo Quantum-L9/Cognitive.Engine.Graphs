@@ -55,7 +55,7 @@ COLD_PULL = (
 def _report(*incidents: dict[str, object]) -> str:
     """A ggshield v1.53.0 `secret scan ci --json` report with *incidents* in one file of one commit."""
     entity = {"mode": "MODIFY", "filename": "tools/fixture.sh", "incidents": list(incidents)}
-    scan = {"id": "0" * 40, "type": "commit", "entities_with_incidents": [entity]}
+    scan = {"id": "0" * 40, "type": "commit", "entities_with_incidents": [entity], "total_incidents": len(incidents)}
     return json.dumps({"id": "report", "type": "commit-range", "scans": [scan], "total_incidents": len(incidents)})
 
 
@@ -75,6 +75,19 @@ def _incident(ignore_reason: object) -> dict[str, object]:
 REMOVED = _incident({"kind": "not_introduced", "detail": None})
 UNIGNORED = _incident(None)
 CLEAN = _report()
+# CEG #725's CI report: the PR's merge commit has no file results, and ggshield
+# omits `entities_with_incidents` for it rather than writing an empty list.
+CLEAN_WITH_MERGE_COMMIT = json.dumps(
+    {
+        "id": "report",
+        "type": "commit-range",
+        "scans": [
+            json.loads(CLEAN)["scans"][0],
+            {"id": "1" * 40, "type": "commit", "extra_info": {"author": "a"}, "total_incidents": 0},
+        ],
+        "total_incidents": 0,
+    }
+)
 CLEAN_WITH_REMOVED_SECRET = _report(REMOVED)
 # ggshield masks the match; this is its report shape, not a credential.
 INCIDENT = (
@@ -279,6 +292,8 @@ def test_classify_gitguardian(  # noqa: PLR0917 -- one parametrized row per outc
     [
         (0, CLEAN, GG.SCANNED_CLEAN),
         (0, CLEAN_WITH_REMOVED_SECRET, GG.SCANNED_CLEAN),
+        (0, CLEAN_WITH_MERGE_COMMIT, GG.SCANNED_CLEAN),
+        (0, json.dumps({"scans": [json.loads(_report(UNIGNORED))], "total_incidents": 1}), GG.SECRET_DETECTED),
         (0, _report(REMOVED, _incident({"kind": "ignored_in_config", "detail": None})), GG.SCANNED_CLEAN),
         # An unignored finding still fails, whatever the exit code says.
         (0, _report(UNIGNORED), GG.SECRET_DETECTED),
@@ -293,6 +308,8 @@ def test_classify_gitguardian(  # noqa: PLR0917 -- one parametrized row per outc
     ids=[
         "clean",
         "removed-secret-only",
+        "merge-commit-without-results",
+        "unignored-in-nested-scan",
         "two-ignored",
         "unignored",
         "ignored-then-unignored",
@@ -323,11 +340,22 @@ def test_a_clean_report_of_ignored_findings_names_the_ignore_kind() -> None:
         "[]",
         "null",
         json.dumps({"type": "commit-range"}),
-        json.dumps({"scans": {}}),
-        json.dumps({"scans": ["commit"]}),
-        json.dumps({"scans": [{"id": "c"}]}),
-        json.dumps({"scans": [{"entities_with_incidents": [{"filename": "f"}]}]}),
-        json.dumps({"scans": [{"entities_with_incidents": [{"incidents": ["finding"]}]}]}),
+        json.dumps({"scans": [], "total_incidents": "0"}),
+        json.dumps({"scans": {}, "total_incidents": 0}),
+        json.dumps({"scans": ["commit"], "total_incidents": 0}),
+        json.dumps({"scans": [{"id": "c"}], "total_incidents": 0}),
+        json.dumps({"scans": [{"entities_with_incidents": {}, "total_incidents": 0}], "total_incidents": 0}),
+        json.dumps(
+            {"scans": [{"entities_with_incidents": [{"filename": "f"}], "total_incidents": 0}], "total_incidents": 0}
+        ),
+        json.dumps(
+            {
+                "scans": [{"entities_with_incidents": [{"incidents": ["finding"]}], "total_incidents": 1}],
+                "total_incidents": 1,
+            }
+        ),
+        json.dumps({"scans": [], "errors": [{"files": [], "description": "scan failed"}], "total_incidents": 0}),
+        json.dumps({"scans": [], "errors": {}, "total_incidents": 0}),
         _report(_incident({"detail": None})),
         _report(_incident({"kind": ""})),
         _report(_incident("not_introduced")),
@@ -339,12 +367,16 @@ def test_a_clean_report_of_ignored_findings_names_the_ignore_kind() -> None:
         "truncated",
         "list",
         "null",
-        "no-scans",
+        "no-total",
+        "total-not-int",
         "scans-not-list",
         "scan-not-object",
-        "no-entities",
+        "scan-without-total",
+        "entities-not-list",
         "no-incidents",
         "incident-not-object",
+        "scan-error",
+        "errors-not-list",
         "reason-without-kind",
         "reason-empty-kind",
         "reason-string",

@@ -107,28 +107,39 @@ def _unignored_incidents(report: str) -> tuple[int, list[str]] | None:
     """Count the incidents in a `--json` report that ggshield did not itself ignore.
 
     The field relied on is ``ignore_reason`` on each incident under
-    ``scans[].entities_with_incidents[].incidents[]`` (ggshield v1.53.0 JSON
-    output, ``ggshield/core/output/json``). ggshield sets it to an object such
-    as ``{"kind": "not_introduced", "detail": null}`` for a finding it ignored,
-    for example a known secret on a line the commit removes, and to null for a
-    finding it reports. Without ``--all-secrets`` it omits ignored findings
-    altogether, so a clean report usually lists none. Returns the number of
+    ``entities_with_incidents[].incidents[]`` of every scan collection
+    (ggshield v1.53.0, ``verticals/secret/output/schemas.py``
+    ``JSONScanCollectionSchema``). ggshield sets it to an object such as
+    ``{"kind": "not_introduced", "detail": null}`` for a finding it ignored,
+    for example a known secret on a line the commit removes, and to null for
+    a finding it reports. Without ``--all-secrets`` it omits ignored findings
+    altogether, so a clean report usually lists none.
+
+    A collection is the schema's shape: ``total_incidents`` (its one required
+    field) is an integer; ``entities_with_incidents``, ``errors`` and nested
+    ``scans`` are lists when present. ggshield omits ``entities_with_incidents``
+    for a commit with no file results (a merge commit, for one). A collection
+    that reports ``errors`` was not fully scanned. Returns the number of
     incidents with no ``ignore_reason`` and the ignore kinds of the rest, or
-    None when the report is not that JSON shape.
+    None when the report is not that shape or reports a scan error.
     """
     try:
         data = json.loads(report)
     except ValueError:
         return None
-    scans = data.get("scans") if isinstance(data, dict) else None
-    if not isinstance(scans, list):
-        return None
     unignored = 0
     ignored_kinds: list[str] = []
-    for scan in scans:
-        entities = scan.get("entities_with_incidents") if isinstance(scan, dict) else None
-        if not isinstance(entities, list):
+    pending: list[object] = [data]
+    while pending:
+        collection = pending.pop()
+        if not isinstance(collection, dict) or type(collection.get("total_incidents")) is not int:
             return None
+        entities = collection.get("entities_with_incidents", [])
+        errors = collection.get("errors", [])
+        scans = collection.get("scans", [])
+        if not (isinstance(entities, list) and isinstance(errors, list) and isinstance(scans, list)) or errors:
+            return None
+        pending.extend(scans)
         for entity in entities:
             incidents = entity.get("incidents") if isinstance(entity, dict) else None
             if not isinstance(incidents, list) or not all(isinstance(incident, dict) for incident in incidents):
