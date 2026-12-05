@@ -527,6 +527,58 @@ async def test_g1_real_graph_w1_makes_c1_readiness_known(engine: Any) -> None:  
     assert c1["dimension_known"]["readiness"] is True, "G1: W1(b) NOT MET: C1's readiness stays unknown"
 
 
+# ── VERIFY S4-R prep (PR #689): the blind seal must hold against the scorer ─────────────────────
+#
+# The auditor checked the prep against the admitted S4R-PREREG and the CTO's checks:
+# - The PREREG diff is the status line only (admission D18 = A).
+# - Nothing under lanes/VERIFY/S4/ changed, and no question-consuming run exists.
+# - S4R/baseline14.py reproduces S4R/baseline14.jsonl byte for byte from S4's frozen scores and
+#   sealed map. The auditor's own 14-question medians agree: i 0.968, ii 0.962, iii 0.838,
+#   iv 0.908.
+#
+# B1. S4R/blind.py reuses S4/blind.py relabel unchanged. relabel writes the opaque answers and the
+#   sealed map into the same blind.jsonl. That is the file the scorer reads, so the seal does not
+#   hold against the scorer: arm identity is one line below the answers. QUESTIONS §3 requires the
+#   score to be blind to arm identity. Whatever file carries the blind answers must not carry the
+#   map. The map can be committed before scoring as a digest, and revealed after.
+
+_S4R_DIR = Path(__file__).resolve().parents[2] / "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/VERIFY/S4R"
+
+
+@pytest.mark.unit
+def test_s4r_b1_the_file_holding_blind_answers_names_no_arm(tmp_path: Path) -> None:
+    import importlib.util
+    import json
+
+    spec = importlib.util.spec_from_file_location("s4r_blind_audit", _S4R_DIR / "blind.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    s4 = module.s4
+    labels = ["i-1", "ii-1", "iii-1", "iv-1"]
+    meta = json.dumps({"_l9_meta": {"status": "active"}})
+    runs = [json.dumps({"run": run, "answer": f"Q1\n- an answer from run {n}"}) for n, run in enumerate(labels)]
+    (tmp_path / "runs.jsonl").write_text("\n".join([meta, *runs]) + "\n", encoding="utf-8")
+    original = s4.HERE
+    s4.HERE = tmp_path
+    try:
+        s4.relabel()
+    finally:
+        s4.HERE = original
+    leaking = {}
+    for path in sorted(p for p in tmp_path.iterdir() if p.name != "runs.jsonl"):
+        text = path.read_text(encoding="utf-8")
+        if '"answer"' in text:
+            named = sorted(label for label in labels if f'"{label}"' in text)
+            if named:
+                leaking[path.name] = named
+    assert leaking == {}, (
+        f"B1: the blind-answer file also maps blind ids to arms {leaking}; the scorer reading the "
+        "answers can read arm identity (QUESTIONS §3)"
+    )
+
+
 # ── SCE-W5 (PR #682): workflow-spec.yaml against the admitted l9.workflow-spec/v1 schema ────────
 #
 # The auditor re-ran Stage 1 (passes.validate.validate_seed) at SCE main e0f9e67 and 6bc49d8. It
