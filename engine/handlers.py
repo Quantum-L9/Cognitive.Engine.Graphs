@@ -1201,6 +1201,135 @@ def _edge_evidence_summary_expression(
     )
 
 
+def _gate_exclusion_checks(compiler: GateCompiler, gates: list[Any], match_direction: str) -> list[str]:
+    """One Cypher check per gate: null when the gate passes, else its index (null fails)."""
+    # The same direction-scoped compile ``compile_all_gates`` uses for ranking, so a
+    # direction-sensitive gate (e.g. a freshness cutoff's date/datetime choice) is identical.
+    return [
+        f"CASE WHEN coalesce(({compiler._compile_for(gate, match_direction)}), false) THEN null ELSE {index} END"
+        for index, gate in enumerate(gates)
+    ]
+
+
+def _gate_exclusion_cypher(
+    *,
+    candidate_label: str,
+    traversal_clauses: list[str],
+    gate_row_boundary: str,
+    checks: list[str],
+    blocking: dict[int, Any],
+    gate_count: int,
+) -> str:
+    """The exclusion query with ``{id_ref}``, ``{limit_param}`` and blocking placeholders unbound."""
+    blocking_return = ""
+    if blocking:
+        blocking_return = (
+            ", [" + ", ".join(blocking[i][0] if i in blocking else "null" for i in range(gate_count)) + "] AS blocking"
+        )
+    return (
+        f"MATCH (candidate:{sanitize_label(candidate_label)})\n"
+        + "\n".join(traversal_clauses)
+        + "\n"
+        + gate_row_boundary
+        + f"WITH candidate, [x IN [{', '.join(checks)}] WHERE x IS NOT NULL] AS failed\n"
+        + "WITH candidate, collect(failed) AS per_row\n"
+        + "WHERE all(f IN per_row WHERE size(f) > 0)\n"
+        + "WITH candidate, reduce(best = head(per_row), f IN per_row | "
+        + "CASE WHEN size(f) < size(best) THEN f ELSE best END) AS failed\n"
+        + "RETURN candidate, failed"
+        + blocking_return
+        + " ORDER BY {id_ref} ASC LIMIT ${limit_param}"
+    )
+
+
+def _bind_gate_exclusion_params(
+    cypher: str,
+    parameters: dict[str, Any],
+    *,
+    id_ref: str,
+    limit: int,
+    blocking: dict[int, Any],
+    blocking_limit: int,
+) -> str:
+    """Bind the placeholders to fresh parameter names, adding their values to ``parameters``."""
+    limit_param = _unbound_param_name("gate_exclusion_limit", set(parameters))
+    cypher = cypher.replace("{id_ref}", id_ref).replace("{limit_param}", limit_param)
+    parameters[limit_param] = limit
+    if not blocking:
+        return cypher
+    # One more than the cap, so a capped list is reported as truncated.
+    cap_param = _unbound_param_name("gate_blocking_cap", set(parameters))
+    cypher = cypher.replace("{blocking_cap}", cap_param)
+    parameters[cap_param] = blocking_limit + 1
+    for index, (_, _, pairs) in blocking.items():
+        ids_param = _unbound_param_name(f"gate_blocking_ids_{index}", set(parameters))
+        cypher = cypher.replace(f"{{blocking_ids_{index}}}", ids_param)
+        parameters[ids_param] = pairs
+    return cypher
+
+
+def _attach_blocking_nodes(
+    failed_gates: list[dict[str, Any]],
+    failed: list[int],
+    found_per_gate: list[Any],
+    blocking: dict[int, Any],
+    blocking_limit: int,
+) -> None:
+    """GATEDIAG: name the capped blocking nodes on each failed exclusion gate entry."""
+    for entry, index in zip(failed_gates, failed, strict=True):
+        if index not in blocking:
+            continue  # not an exclusion gate: a failed traversal is a missing path, no node
+        found = found_per_gate[index] or []
+        entry["blocking_nodes"] = [
+            {"node_id": str(item["node_id"]), "label": str(item["label"]), "edge_type": blocking[index][1]}
+            for item in found[:blocking_limit]
+        ]
+        entry["blocking_nodes_truncated"] = len(found) > blocking_limit
+
+
+def _gate_exclusion_row(
+    record: Any,
+    gates: list[Any],
+    domain_spec: DomainSpec,
+    *,
+    id_property: str,
+    active_dimensions: list[str],
+    normalized: bool,
+    blocking: dict[int, Any],
+    blocking_limit: int,
+) -> dict[str, Any]:
+    """One excluded candidate as an ineligible MatchCandidate-shaped row."""
+    full = dict(record["candidate"]) if record["candidate"] is not None else {}
+    # A row the match filtered out carries its identity only, never its other properties.
+    node = {id_property: full.get(id_property)}
+    if "entity_ref" in full:
+        node["entity_ref"] = full["entity_ref"]
+    failed_gates = [
+        {
+            "gate_id": gates[index].name,
+            "reason": f"{gates[index].type.value} gate '{gates[index].name}' not satisfied",
+            "evidence_refs": _gate_evidence_refs(domain_spec, gates[index].name, full),
+        }
+        for index in record["failed"]
+    ]
+    if blocking:
+        _attach_blocking_nodes(failed_gates, record["failed"], record["blocking"], blocking, blocking_limit)
+    row: dict[str, Any] = {
+        "candidate": node,
+        "score": None,
+        "eligible": False,
+        "rank": None,
+        "score_scale": _match_score_scale(None, normalized=normalized),
+        "failed_gates": failed_gates,
+        "feature_contributions": [],
+        "missing_evidence": list(active_dimensions),
+    }
+    entity_ref = _namespaced_entity_ref(node.get("entity_ref")) or _namespaced_entity_ref(node.get(id_property))
+    if entity_ref is not None:
+        row["entity_ref"] = entity_ref
+    return row
+
+
 async def _gate_exclusion_rows(
     graph_driver: GraphDriver,
     domain_spec: DomainSpec,
@@ -1229,13 +1358,7 @@ async def _gate_exclusion_rows(
     if not gates:
         return []
     compiler = GateCompiler(domain_spec)
-    # The same direction-scoped compile ``compile_all_gates`` uses for ranking, so a
-    # direction-sensitive gate (e.g. a freshness cutoff's date/datetime choice) is identical.
-    checks = [
-        f"CASE WHEN coalesce(({compiler._compile_for(gate, match_direction)}), false) THEN null ELSE {index} END"
-        for index, gate in enumerate(gates)
-    ]
-    id_ref = f"candidate.{sanitize_label(id_property)}"
+    checks = _gate_exclusion_checks(compiler, gates, match_direction)
     from engine.config.settings import settings as _diag_settings
 
     blocking_limit = int(_diag_settings.match_gate_blocking_nodes_limit)
@@ -1244,79 +1367,37 @@ async def _gate_exclusion_rows(
         if _diag_settings.match_gate_blocking_nodes_enabled
         else {}
     )
-    blocking_return = ""
-    if blocking:
-        blocking_return = (
-            ", [" + ", ".join(blocking[i][0] if i in blocking else "null" for i in range(len(gates))) + "] AS blocking"
-        )
-    cypher = (
-        f"MATCH (candidate:{sanitize_label(candidate_label)})\n"
-        + "\n".join(traversal_clauses)
-        + "\n"
-        + gate_row_boundary
-        + f"WITH candidate, [x IN [{', '.join(checks)}] WHERE x IS NOT NULL] AS failed\n"
-        + "WITH candidate, collect(failed) AS per_row\n"
-        + "WHERE all(f IN per_row WHERE size(f) > 0)\n"
-        + "WITH candidate, reduce(best = head(per_row), f IN per_row | "
-        + "CASE WHEN size(f) < size(best) THEN f ELSE best END) AS failed\n"
-        + "RETURN candidate, failed"
-        + blocking_return
-        + " ORDER BY {id_ref} ASC LIMIT ${limit_param}"
+    cypher = _gate_exclusion_cypher(
+        candidate_label=candidate_label,
+        traversal_clauses=traversal_clauses,
+        gate_row_boundary=gate_row_boundary,
+        checks=checks,
+        blocking=blocking,
+        gate_count=len(gates),
     )
     parameters: dict[str, Any] = {**resolved_query, **compiler.last_query_params}
-    limit_param = _unbound_param_name("gate_exclusion_limit", set(parameters))
-    cypher = cypher.replace("{id_ref}", id_ref).replace("{limit_param}", limit_param)
-    parameters[limit_param] = limit
-    if blocking:
-        # One more than the cap, so a capped list is reported as truncated.
-        cap_param = _unbound_param_name("gate_blocking_cap", set(parameters))
-        cypher = cypher.replace("{blocking_cap}", cap_param)
-        parameters[cap_param] = blocking_limit + 1
-        for index, (_, _, pairs) in blocking.items():
-            ids_param = _unbound_param_name(f"gate_blocking_ids_{index}", set(parameters))
-            cypher = cypher.replace(f"{{blocking_ids_{index}}}", ids_param)
-            parameters[ids_param] = pairs
+    cypher = _bind_gate_exclusion_params(
+        cypher,
+        parameters,
+        id_ref=f"candidate.{sanitize_label(id_property)}",
+        limit=limit,
+        blocking=blocking,
+        blocking_limit=blocking_limit,
+    )
     records = await graph_driver.execute_query(cypher=cypher, parameters=parameters, database=domain_spec.domain.id)
-    rows: list[dict[str, Any]] = []
-    for record in records:
-        full = dict(record["candidate"]) if record["candidate"] is not None else {}
-        # A row the match filtered out carries its identity only, never its other properties.
-        node = {id_property: full.get(id_property)}
-        if "entity_ref" in full:
-            node["entity_ref"] = full["entity_ref"]
-        failed_gates = [
-            {
-                "gate_id": gates[index].name,
-                "reason": f"{gates[index].type.value} gate '{gates[index].name}' not satisfied",
-                "evidence_refs": _gate_evidence_refs(domain_spec, gates[index].name, full),
-            }
-            for index in record["failed"]
-        ]
-        if blocking:
-            for entry, index in zip(failed_gates, record["failed"], strict=True):
-                if index not in blocking:
-                    continue  # not an exclusion gate: a failed traversal is a missing path, no node
-                found = record["blocking"][index] or []
-                entry["blocking_nodes"] = [
-                    {"node_id": str(item["node_id"]), "label": str(item["label"]), "edge_type": blocking[index][1]}
-                    for item in found[:blocking_limit]
-                ]
-                entry["blocking_nodes_truncated"] = len(found) > blocking_limit
-        row: dict[str, Any] = {
-            "candidate": node,
-            "score": None,
-            "eligible": False,
-            "rank": None,
-            "score_scale": _match_score_scale(None, normalized=normalized),
-            "failed_gates": failed_gates,
-            "feature_contributions": [],
-            "missing_evidence": list(active_dimensions),
-        }
-        entity_ref = _namespaced_entity_ref(node.get("entity_ref")) or _namespaced_entity_ref(node.get(id_property))
-        if entity_ref is not None:
-            row["entity_ref"] = entity_ref
-        rows.append(row)
-    return rows
+    return [
+        _gate_exclusion_row(
+            record,
+            gates,
+            domain_spec,
+            id_property=id_property,
+            active_dimensions=active_dimensions,
+            normalized=normalized,
+            blocking=blocking,
+            blocking_limit=blocking_limit,
+        )
+        for record in records
+    ]
 
 
 def _reconcile_weighted_contributions(
