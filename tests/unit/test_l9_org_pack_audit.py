@@ -394,6 +394,38 @@ def test_v2_replay_reruns_every_witness_variant() -> None:
     assert missing == [], f"V2: REPLAY.md §3 re-runs each witness variant W1-W7; not replayed: {missing}"
 
 
+# ── VERIFY S4-R (PR #683): pre-registration keeps the PREREG §4 bands ──────────────────────
+#
+# The auditor checked S4R-PREREG.md against FIRST-PROOF §7, PREREG §4, QUESTIONS §4 and S4-RESULT.
+# Every S4 fact it cites matches: the medians, the 1-of-3 Q13 match, the 0.500 order agreement,
+# the DQ-3 / DN-D1 exclusions, the 45-call budget, the blind seed pattern and key commit 9e3473f.
+# The isolation statement holds: no R1-R4 change was on main or open when it was committed. The
+# claim rule, the equal and beats bands, the inconclusive rule and k* > 20 are unchanged. Exactly 3
+# runs tightens "at least 3", and that is stated.
+#
+# S4R-1. §4 says the bands come from PREREG §4 "verbatim in effect". Its cost-reduction branch reads
+#   "tool calls and wall time not greater" and drops PREREG's "both with the 5 % tolerance". That is
+#   a change to a pre-registered band, and it gives no justification. It tightens the band rather
+#   than loosens it, but a comparison PREREG would call "not greater" can now fail. Restore the
+#   tolerance, or state and justify the change.
+
+_S4R_PREREG = (
+    Path(__file__).resolve().parents[2]
+    / "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/VERIFY/S4R-PREREG.md"
+)
+
+
+@pytest.mark.unit
+def test_s4r_1_cost_reduction_branch_keeps_the_prereg_tolerance() -> None:
+    text = _S4R_PREREG.read_text(encoding="utf-8")
+    branch = re.search(r"^- \*\*Cost-reduction branch:\*\*.*$", text, flags=re.M)
+    assert branch, "S4R-1: the cost-reduction branch is not stated"
+    assert re.search(r"5\s*%|toleran", branch.group(0)), (
+        "S4R-1: the cost-reduction branch drops PREREG §4's 5 % tolerance on tool calls and wall "
+        f"time, while §4 claims the bands are unchanged: {branch.group(0)!r}"
+    )
+
+
 # ── S3 evaluation (PR #672) ────────────────────────────────────────────────────
 #
 # G1. FIRST-PROOF §5 W1 requires that, once DQ-3 is decided, "C1 passes the executable_now gate,
