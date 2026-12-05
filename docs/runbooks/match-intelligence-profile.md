@@ -45,6 +45,7 @@ upper case. The process builds its settings from the environment at start-up, so
 | 9 | `SYNC_TAXONOMY_UNLINKED_REPORT_ENABLED` | **`True`** | none | `sync.endpoints[].taxonomyedges` |
 | 10 | `OUTCOME_EVALUATION_BINDING_ENABLED` | `False` | **#1** for the `evaluation_id` / `spec_digest` a caller passes to `outcomes` (`match_id` alone needs nothing) | `feedbackloop.outcome_node_label`, for `outcomes` to write at all |
 | 11 | `OUTCOME_UNATTACHED_SIGNAL_ENABLED` | `False` | none | `feedbackloop.outcome_node_label`, and the candidate's declared id (`sync.endpoints[].idproperty`) |
+| 12 | `WITHDRAWN_EDGES_EXCLUDED_ENABLED` | `False` | `RELATIONSHIP_WITHDRAWAL_ENABLED` (the settings refuse #12 without it) | edges written by **relationship** sync, which can be withdrawn |
 | 12 | `MATCH_RESPONSE_CONTRACT_ENVELOPE_ENABLED` | `False` | `MATCH_REQUEST_CONTRACT_ADMISSION` (ships `True`): applies only to contract-form requests | none |
 
 Also out of the profile, because it is a separate read action rather than a `match` field:
@@ -76,6 +77,7 @@ to the flag being off. For example, #8 on a pack without `explanations`, or #5 w
 | 9 | sync result | `taxonomy_unlinked: {<EDGE_TYPE>: <count>}` when non-zero; `taxonomy_unlinked_unavailable: true` if the check failed | §39d |
 | 10 | `match` response; `outcomes` | `match` adds `match_id` (= `query_id`). `outcomes` accepts `evaluation_id` + `spec_digest` from #1's `evaluation` as a pair and stores both on the outcome node. A `spec_digest` that is not the served revision raises `OutcomeEvaluationMismatchError` (detail `outcome_evaluation_spec_mismatch`); a partial or malformed pair, or a keyed replay that changes or adds a pair, raises `ValidationError`. Nothing is written on a refusal. | "Outcome evaluation binding" |
 | 11 | `outcomes` | `outcome_not_attached: true` when the causal gate allowed `RESULTED_IN` but the outcome has none (its `candidate_id` matched no candidate by the declared id). The outcome is still recorded. A causal rejection keeps `rejected_count` and gets no signal; a keyed replay reports the first write's state, from the candidate edge count and causal decision a keyed write stores (`resulted_in_candidate_edges`, `resulted_in_permitted`). | "Outcome unattached signal" |
+| 12 | no new field | A withdrawn edge stops counting in gates, traversal steps, #4's and #5's evidence refs, #7's blocking nodes, `preference_attention` and the causal serializer; a reinstated one counts again. Rows can change eligibility, rank and score. | "Withdrawn edges excluded" |
 | 12 | `match` response to a contract-form request | `contract_version`, `domain`, `domain_spec_version`, `model_version` (the draft envelope's identity fields; a legacy-form request is unchanged) | "Match response contract envelope" |
 
 With the whole profile on, a response lists rows in this order: ranked rows, then abstained rows, then
@@ -108,6 +110,9 @@ ranked set, so watch consumers that read `rank` or `total_candidates`.
 7. **Outcome attachment:** #11, on a pack that declares `feedbackloop.outcome_node_label`. It only
    adds a key, and only to an outcome that has no `RESULTED_IN` edge. Read the signal as a caller
    sending an id the graph does not hold under the candidate's declared id property.
+8. **Withdrawn edges:** #12, with `RELATIONSHIP_WITHDRAWAL_ENABLED` on and once the writers send
+   withdrawals. Like step 5 it can change ranking: a candidate admitted or bound only by a withdrawn
+   edge changes. Before it, compare a match with and without #12 on a tenant that has withdrawals.
 
 #9 already ships on. Leave it on.
 
@@ -164,7 +169,7 @@ whole profile, run the witness:
 
 ## Rollback
 
-Set each flag back to its default from the profile table: `False` for #1–#8, #10 and #11, `True` for #9, and
+Set each flag back to its default from the profile table: `False` for #1–#8 and #10–#12, `True` for #9, and
 restart the process. With every flag back at its default, a match response is byte-identical
 to a process that never enabled the profile, except for the per-call `query_id` and `execution_time_ms`.
 This is asserted by `test_rollback_is_byte_identical_to_a_run_that_never_enabled_it`. No data is written by
@@ -175,3 +180,7 @@ exactly as before, and `match` no longer returns `match_id`. #11 writes two prop
 outcomes recorded while it was on keep `resulted_in_permitted` and `resulted_in_candidate_edges`,
 which nothing reads with it off. Off,
 `outcomes` returns no `outcome_not_attached` key and its Cypher is byte-identical.
+#12 only reads: with it off every reader traverses withdrawn edges again, exactly as before, and the
+withdrawal marks relationship sync wrote stay on the edges. Its witness is
+`tests/integration/test_withdrawn_edges_excluded_real_graph.py`; it is not in the profile witness,
+because it needs `RELATIONSHIP_WITHDRAWAL_ENABLED`.
