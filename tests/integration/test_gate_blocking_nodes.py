@@ -81,3 +81,22 @@ async def test_flag_off_is_byte_identical_to_the_reproduction_record(engine: Any
             for gate in row["failed_gates"]:
                 assert "blocking_nodes" not in gate
                 assert "blocking_nodes_truncated" not in gate
+
+
+async def test_a_node_is_named_by_its_own_labels_id_property(graph_driver: Any) -> None:
+    """Review finding on #685: with several target labels, the id comes from the label the node carries.
+
+    The same label/id-property selection the blocking-node Cypher uses: a Person carrying an
+    ``org_id`` affiliation is named by its ``person_id``, never by the Organization id property.
+    """
+    rows = await graph_driver.execute_query(
+        cypher=(
+            "WITH {person_id: 'P1', org_id: 'O1'} AS props "
+            "CREATE (n:Person) SET n = props "
+            "WITH n RETURN head([pair IN $ids WHERE pair[0] IN labels(n) "
+            "| [pair[0], toString(n[pair[1]])]]) AS hit"
+        ),
+        parameters={"ids": [["Organization", "org_id"], ["Person", "person_id"]]},
+        database="neo4j",
+    )
+    assert rows[0]["hit"] == ["Person", "P1"]
