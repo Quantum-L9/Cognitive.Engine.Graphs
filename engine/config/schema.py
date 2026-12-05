@@ -1683,7 +1683,7 @@ class FeatureCatalogEntry(BaseModel):
     # of record) — not a closed list the engine maintains. Payload admission
     # resolves `source_record.system` against the owners declared here plus
     # the core systems (engine.models.payloads.CORE_SOURCE_SYSTEMS).
-    owner: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    owner: str = Field(pattern=_IDENTIFIER_PATTERN)
     scoring_dimension: str | None = None
     evidence_required: bool = True
     description: str | None = None
@@ -1691,7 +1691,7 @@ class FeatureCatalogEntry(BaseModel):
     # reference (a namespaced ref, ENTITY_REF_PATTERN). Optional: None admits
     # every existing pack unchanged. Read by match consumer fields only when
     # match_consumer_evidence_refs_enabled is on.
-    evidence_ref_property: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    evidence_ref_property: str | None = Field(default=None, pattern=_IDENTIFIER_PATTERN)
 
 
 class RecommendedActionSpec(BaseModel):
