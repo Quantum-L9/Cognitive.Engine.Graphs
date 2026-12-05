@@ -124,3 +124,23 @@ and D-4 are EIE-side obligations on #548. **What it does not do:** it does not a
 merge (that needs D-2, D-3 and D-4 implemented and audited), it does not change either flag's
 default (both stay off), and it replaces the "operator decision D19 A" citation (§7) as #548's
 authority. #666 merges only after its audit passes and EIE #558 is on EIE main.
+
+## 9. Status (2026-12-05): CEG readers complete
+
+Appended; §1-§8 are unchanged.
+
+CEG readers complete (#712, #713); M2-L9 step 4 GDS done.
+
+- **What changed:** under `withdrawn_edges_excluded_enabled` (default off; the settings refuse it
+  without `relationship_withdrawal_enabled`), every CEG reader of a declared edge skips one marked
+  `_withdrawn`. The filter is applied in Cypher, and a reinstated edge counts again.
+  - #712: the match readers (gates, traversal steps, evidence mirrors, `preference_attention`,
+    causal serializer).
+  - #713: causal attribution, resolve degree and structural similarity, and the GDS projections and
+    jobs. That is M2-L9 step 4: the native Louvain and nodeSimilarity projections route to a Cypher
+    aggregation projection that tests the mark.
+- **Where it is recorded:** `docs/FEATURE_GATES.md` "Withdrawn edges excluded", and
+  `docs/runbooks/match-intelligence-profile.md` activation plan, Set 2 step 3. That step is now
+  conditional, no longer held.
+- **Contract v1 §4.2 still binds:** CEG's two flags on, then EIE's `L9_RELATIONSHIP_WITHDRAWAL_ENABLED`.
+- **Not changed:** no default changed, and EIE #548's admission is still governed by §8.
