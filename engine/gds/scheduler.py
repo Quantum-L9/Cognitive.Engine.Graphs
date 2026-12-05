@@ -54,6 +54,7 @@ from engine.gds.node_similarity import (
 from engine.gds.staleness import next_fire_after
 from engine.graph.driver import GraphDriver
 from engine.utils.security import cypher_number, sanitize_label
+from engine.utils.withdrawn_edges import live_edge, live_path, withdrawn_edges_excluded
 
 # S2-10: EdgeCategory → recommended GDS configuration mapping.
 # Paper: different relation types benefit from different algorithms/aggregation.
@@ -119,6 +120,16 @@ def _projected_labels(var: str, labels: list[str]) -> str:
     return f"[label IN labels({var}) WHERE label IN $node_labels]"
 
 
+def _live_t() -> str:
+    """WITHDRAWN-READERS: `` AND`` the source edge ``t`` is not withdrawn, or nothing (flag off)."""
+    return f" AND {live_edge('t')}" if withdrawn_edges_excluded() else ""
+
+
+def _live_path_clause() -> str:
+    """WITHDRAWN-READERS: `` WHERE`` no edge of ``path`` is withdrawn, or nothing (flag off)."""
+    return f" WHERE {live_path('path')}" if withdrawn_edges_excluded() else ""
+
+
 def projection_evidence_predicates(rel: str) -> list[str]:
     """Conditions a relationship's evidence state must meet to be projected.
 
@@ -154,6 +165,8 @@ def louvain_projection_cypher(job_spec: GDSJobSpec, *, tenant_scoped: bool, evid
         rel_where += ["target._tenant = $tenant", "(r._tenant IS NULL OR r._tenant = $tenant)"]
     if evidence_filter:
         rel_where += projection_evidence_predicates("r")
+    if withdrawn_edges_excluded():
+        rel_where.append(live_edge("r"))  # WITHDRAWN-READERS: a withdrawn edge shapes no community
     data_config = (
         f"{{sourceNodeLabels: {_projected_labels('source', labels)}, "
         f"targetNodeLabels: {_projected_labels('target', labels)}, relationshipType: type(r)}}"
@@ -847,7 +860,12 @@ class GDSScheduler:
         from engine.config.settings import settings
 
         # M2-L8: either flag routes to the Cypher projection; both off is the native projection below.
-        if settings.gds_tenant_scoped_projection_enabled or settings.gds_projection_evidence_filter_enabled:
+        # WITHDRAWN-READERS: a native projection cannot test `_withdrawn`, so it routes there too.
+        if (
+            settings.gds_tenant_scoped_projection_enabled
+            or settings.gds_projection_evidence_filter_enabled
+            or withdrawn_edges_excluded()
+        ):
             return await self._run_projected_louvain(
                 job_spec,
                 tenant_scoped=settings.gds_tenant_scoped_projection_enabled,
@@ -1195,10 +1213,13 @@ class GDSScheduler:
             # Never adopt an unmarked edge: it may be another producer's (X06).
             merge = f"MERGE (a)-[r:{write_edge} {{{owner}: $job_id}}]->(b)"
 
-        # Step 1: Build co-occurrence edges
+        # Step 1: Build co-occurrence edges. WITHDRAWN-READERS: a withdrawn edge links nothing.
+        live = withdrawn_edges_excluded()
+        cooc_rels = ("_wa", "_wb") if live else ("", "")
+        cooc_live = f" AND {live_edge('_wa')} AND {live_edge('_wb')}" if live else ""
         cypher = f"""
-        MATCH {a_node}-[:{source_edge}]->(common)<-[:{source_edge}]-{b_node}
-        WHERE id(a) < id(b)
+        MATCH {a_node}-[{cooc_rels[0]}:{source_edge}]->(common)<-[{cooc_rels[1]}:{source_edge}]-{b_node}
+        WHERE id(a) < id(b){cooc_live}
         WITH a, b, count(common) AS weight
         WHERE weight >= 2
         {merge}
@@ -1361,7 +1382,7 @@ class GDSScheduler:
         # Phase 1: positive reinforcement edges
         positive_cypher = f"""
         MATCH (src:{node_label})-[t:{source_edge}]->(dst:{node_label})
-        WHERE t.{outcome_prop} IS NOT NULL
+        WHERE t.{outcome_prop} IS NOT NULL{_live_t()}
         WITH src, dst,
              sum(CASE WHEN t.{outcome_prop} = $success_value THEN 1 ELSE 0 END) AS accepted,
              sum(CASE WHEN t.{outcome_prop} = $failure_value THEN 1 ELSE 0 END) AS rejected,
@@ -1389,7 +1410,7 @@ class GDSScheduler:
         reason_set = ",\n            r.primary_reason = primary_reason" if reason_prop else ""
         negative_cypher = f"""
         MATCH (src:{node_label})-[t:{source_edge}]->(dst:{node_label})
-        WHERE t.{outcome_prop} = $failure_value
+        WHERE t.{outcome_prop} = $failure_value{_live_t()}
         WITH src, dst,
              count(t) AS rejected,
              max(t.{ts_prop}) AS last_reject{reason_with}
@@ -1493,7 +1514,7 @@ class GDSScheduler:
 
         create_cypher = f"""
         MATCH (src:{node_label})-[t:{source_edge}]->(dst:{node_label})
-        WHERE t.{ts_prop} IS NOT NULL
+        WHERE t.{ts_prop} IS NOT NULL{_live_t()}
         WITH src, dst, t,
              duration.inDays(t.{ts_prop}, datetime()).days AS age_days
         WHERE age_days <= $max_age_days
@@ -1567,7 +1588,7 @@ class GDSScheduler:
 
         create_cypher = f"""
         MATCH (src:{node_label})-[t:{source_edge}]->(dst:{node_label})
-        WHERE t.{ts_prop} IS NOT NULL
+        WHERE t.{ts_prop} IS NOT NULL{_live_t()}
         WITH src, dst, t,
              duration.inDays(t.{ts_prop}, datetime()).days AS age_days
         WHERE age_days <= $max_age_days
@@ -1755,7 +1776,7 @@ class GDSScheduler:
         # Calculate causal influence score per entity
         cypher = f"""
         MATCH (n:{node_label})
-        OPTIONAL MATCH path = (n)-{rel_pattern}->(effect)
+        OPTIONAL MATCH path = (n)-{rel_pattern}->(effect){_live_path_clause()}
         WITH n,
              count(DISTINCT effect) AS downstream_effects,
              max(length(path)) AS max_chain_depth,
