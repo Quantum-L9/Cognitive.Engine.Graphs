@@ -56,3 +56,39 @@ operational_proof:
 contract_status_is_not_runtime_status: true
 source_code_note: engine/handlers.py:_handle_evaluate computes ranking metrics from test_set; no observed versioned
   production dataset or CI promotion integration.
+# 2026-12-05 update (issue #440; additive and append-only). The keys above are
+# kept as extracted at 3379309. Where this section and `observed` or
+# `release_gate` above disagree, this section states what exists at main
+# ef798e8. `status`, `release_gate.operational` and `operational_proof` are
+# unchanged: the pipeline is not a release gate until the owner signs thresholds.
+update_2026_12_05:
+  issue: Quantum-L9/Cognitive.Engine.Graphs#440
+  exists_at: ef798e8366ea1b39344c71f6ff60ac6a0c887888
+  runner:
+    path: tools/release_eval.py
+    command: make eval
+    modes:
+      measure: default; thresholds null, a metric value never fails the run
+      enforce: --thresholds <owner-signed file>; a breach exits 1
+    fail_closed: exit 2 on a missing or tampered dataset, unset NEO4J_TEST_URI, seed failure, handler error or skipped case
+  dataset:
+    path: tests/fixtures/eval/orbital-logistics/dataset.json
+    revision_file: tests/fixtures/eval/orbital-logistics/REVISION.json
+    version: 1.0.0
+    content_sha256: 12d85c275b047ddba7246253c5952ebdc87fd557f81212fc59f69e67ad3aa71a
+    sensitivity: synthetic, non-sensitive
+  ci:
+    workflow: .github/workflows/deep-plan.yml
+    job: Release measure
+    mode: measure only (no thresholds passed)
+    measured_run:
+      run_id: 47493435435
+      job_id: 145591135893
+      head: 666afcb123f8cf9a404797baf6ef7abaa641bb81
+      date: 2026-12-05
+      conclusion: success
+      artifact: ceg-release-eval
+  still_open:
+  - owner-signed acceptance thresholds bound to dataset 1.0.0+sha256:12d85c27...; the owner signs after a measured run, not before (#440 sign-off decision)
+  - enforce-mode CI receipt against those thresholds
+  - status moves to operational_verified only with that receipt and a CI run id
