@@ -144,5 +144,7 @@ Findings:
    computed for the returned rows only. The scan cap (option B) stays parked unless this case
    shows up in a real tenant.
 3. **Without an existence constraint on the id property**, the planner uses a label scan and a
-   sort instead of the ordered index scan. The rows are the same, and the walk past the sort still
-   stops at the limit.
+   sort instead of the ordered index scan. Observed with the constraint dropped on the 50k
+   most-pass graph: the plan is `NodeByLabelScan` → `Sort` → `Apply` → `Limit` and the rows are
+   identical. The sort reads every candidate's id, but each candidate's gates are still judged
+   lazily, up to the limit.
