@@ -929,6 +929,52 @@ async def test_p1_every_known_dimension_cites_a_lowered_record_on_s2r(
     assert uncited == [], f"P1: known dimensions with no dimension-level ref to a lowered record: {uncited}"
 
 
+# ── GR-1 subgraph (PR #706): a withdrawn edge is counted once ─────────────────────────────────────
+#
+# SG1. FEATURE_GATES "Subgraph read": withdrawn edges "are never traversed; withdrawn_skipped counts
+#      them". Each hop counts the withdrawn edges at its frontier (count(DISTINCT r) per hop), but no
+#      count is kept across hops. With direction "both", a withdrawn edge whose two endpoints are both
+#      reached, at different hops, is counted once from each endpoint. Live edges are deduplicated
+#      across hops (edges_seen); withdrawn ones are not.
+
+_SG1_GRAPH = """
+CREATE (a:OrbitalDepot {depot_id: 'A', _tenant: $t}), (b:OrbitalDepot {depot_id: 'B', _tenant: $t}),
+       (c:OrbitalDepot {depot_id: 'C', _tenant: $t}),
+       (a)-[:RESUPPLIED_BY {_tenant: $t, _withdrawn: true}]->(b),
+       (a)-[:RESUPPLIED_BY {_tenant: $t}]->(c), (c)-[:RESUPPLIED_BY {_tenant: $t}]->(b)
+"""
+
+
+@pytest.mark.integration
+async def test_sg1_a_withdrawn_edge_is_counted_once(
+    engine_deps: Any, graph_driver: Any, domain_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.config.settings import settings
+    from engine.handlers import handle_subgraph
+
+    tenant = "orbital-logistics"
+    monkeypatch.setattr(settings, "subgraph_read_enabled", True)
+    await graph_driver.execute_write(cypher="MATCH (n) DETACH DELETE n", parameters={}, database=tenant)
+    await graph_driver.execute_write(cypher=_SG1_GRAPH, parameters={"t": tenant}, database=tenant)
+    try:
+        result = await handle_subgraph(
+            tenant,
+            {
+                "subject_label": "OrbitalDepot",
+                "subject_id": "A",
+                "edge_types": ["RESUPPLIED_BY"],
+                "direction": "both",
+                "max_hops": 3,
+            },
+        )
+    finally:
+        await graph_driver.execute_write(cypher="MATCH (n) DETACH DELETE n", parameters={}, database=tenant)
+    assert [(n["id"], n["hop"]) for n in result["nodes"]] == [("C", 1), ("B", 2)]
+    assert result["withdrawn_skipped"] == 1, (
+        f"SG1: one withdrawn edge (A-B), reported as {result['withdrawn_skipped']}: it is counted again from B"
+    )
+
+
 # ── RECON (PR #673, operator D10 = B / D8 = B) ─────────────────────────────────
 #
 # The auditor checked every CEG and EIE file:line citation in DECISION-RECONCILIATION-D15-D19.md
