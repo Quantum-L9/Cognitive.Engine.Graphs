@@ -111,6 +111,48 @@ ranked set, so watch consumers that read `rank` or `total_candidates`.
 
 #9 already ships on. Leave it on.
 
+## Activation plan (2026-12-05)
+
+This plan applies the enable order above to a real deployment. It changes no default and no code: every
+flag below still ships as listed in "The profile". **Measured** costs come from DIAG-BENCH
+([`docs/benchmarks/match-intelligence-2026-12-05.md`](../benchmarks/match-intelligence-2026-12-05.md): one
+shared 4-CPU container, `top_n` 10, 1k / 10k / 50k candidates). Read its ratios, not its milliseconds.
+**Estimated** costs come from the query shape and were not benchmarked.
+
+Every step is a restart with one more variable set. In the verification column, `R` is the JSON response of one
+known `match` for the pack (the same request each time), and `O` is the response of one known `outcomes` call.
+Roll back a step by unsetting its variable (or setting it to its default) and restarting.
+
+### Set 1: ready now
+
+Each item only adds fields, never changes which rows rank or their order, and costs nothing that grows with
+the tenant. Turn them on in this order.
+
+| Step | Env var | Cost | Verification | Rollback |
+|---|---|---|---|---|
+| 1 | `MATCH_EVALUATION_COORDINATES_ENABLED=true` | No Cypher. One served-revision digest at spec load (estimated: negligible). | `R.evaluation.evaluation_id` matches `^e_[0-9a-f]{64}$`; the same request twice gives the same `evaluation_id`; `R.scoring_meta.weights_used` lists the active dimensions. | Unset; `evaluation` disappears and `weights_used` is the request's weights again. |
+| 2 | `MATCH_RESPONSE_CONTRACT_ENVELOPE_ENABLED=true` | No Cypher; four keys, only on contract-form requests (estimated: negligible). | A request with `contract_version` returns `contract_version`, `domain`, `domain_spec_version`, `model_version` (`ceg-<engine version>`); a legacy request returns none of them. | Unset; contract-form responses lose the four keys. |
+| 3 | `MATCH_KNOWNNESS_COVERAGE_ENABLED=true` | One inline expression per row in the match Cypher, no subquery (estimated: negligible). | Every row has `known_weight_fraction` in [0, 1]. Record the distribution per pack: step 2 of Set 2 needs it. | Unset; the key disappears. |
+| 4 | `MATCH_EXPLANATION_CATALOG_ENABLED=true` | Python only, over the returned rows (estimated: negligible). | On a pack with `explanations`, every row has `recommended_actions`; on a pack without, the response is unchanged. | Unset; the key disappears and `feature_contributions` return to their previous order. |
+| 5 | `MATCH_EDGE_EVIDENCE_REFS_ENABLED=true` | One `COLLECT` subquery per returned row, after `LIMIT`, so bounded by `top_n` (estimated: of the order of the measured one-hop dimension-edge cost, +6–26 ms). | Ranked rows carry `evidence_refs` (`[]` for a taxonomy-only traversal) and `evidence_refs_dropped`; a non-zero `evidence_refs_dropped` names stored refs that are not namespaced. | Unset; both keys disappear and the query is unchanged. |
+| 6 | `OUTCOME_EVALUATION_BINDING_ENABLED=true` | `match`: one key. `outcomes`: two node properties and one comparison (estimated: negligible). After step 1. | `R.match_id == R.query_id`. An `outcomes` call sending `R.evaluation.evaluation_id` and `R.evaluation.spec_digest` succeeds; then in Cypher: `MATCH (o:<outcome_node_label>) WHERE o.evaluation_id IS NOT NULL RETURN count(o)` > 0. | Unset; outcomes already written keep the two properties, which nothing reads with the flag off. |
+| 7 | `OUTCOME_UNATTACHED_SIGNAL_ENABLED=true` | `outcomes` only: a count it already has, plus two properties on a keyed write (estimated: negligible). | An `outcomes` call whose `candidate_id` matches no candidate returns `O.outcome_not_attached == true`; one that matches returns no such key. | Unset; keyed outcomes keep `resulted_in_permitted` and `resulted_in_candidate_edges`, which nothing reads with it off. |
+
+### Set 2: conditional
+
+| Step | Env var | Cost | Condition before turning it on | Verification | Rollback |
+|---|---|---|---|---|---|
+| 1 | `MATCH_DIMENSION_EVIDENCE_EDGES_ENABLED=true` | **Measured.** One-hop path: p95 1.25× / 1.76× / 1.37× at 1k / 10k / 50k (+6–26 ms). Three-hop path at constant fan-out (about 50 per hop): 4.15× / 3.86× / 1.75× (+40–60 ms p50 at every size). Bounded by the returned rows, not the tenant. | Only on packs that declare `evidence_edges`. **Hub fan-out:** the cost grows with fan-out per hop, which the bench held fixed. For each node type a declared path passes through, check the largest degree on the declared edge type: `MATCH (n:<Label>)-[r:<TYPE>]-() WITH n, count(r) AS d RETURN max(d)`. A hub far above ~50 on a multi-hop path needs its own measurement first. | `feature_contributions[].evidence_refs` is non-empty for a known dimension that walks an edge; p95 compared against the pre-change baseline. | Unset; contributions return to their previous refs. |
+| 2 | `MATCH_KNOWNNESS_ABSTAIN_ENABLED=true` with `MATCH_KNOWNNESS_MAX_UNKNOWN_WEIGHT=<per pack>` | One inline expression per row; changes `ORDER BY` (estimated: negligible). | **Changes ranking.** Choose the bound per pack from Set 1 step 3's `known_weight_fraction` distribution. Get each consumer's acknowledgement that rows can come back `eligible: false`, `rank: null`, `abstained: "insufficient_evidence"`, and that `total_candidates` counts ranked rows only. | The rows over the bound come after every ranked row, with `abstained` set; ranked rows are numbered from 1. | Unset; ranking returns to the previous order. |
+
+### Hold
+
+| Item | Env var | Why held | Release condition | Then |
+|---|---|---|---|---|
+| Gate exclusion diagnostics and `blocking_nodes` | `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`, `MATCH_GATE_BLOCKING_NODES_ENABLED` | **Measured:** p95 2.11× / 3.74× / 7.88× at 1k / 10k / 50k (`blocking_nodes` adds 0–15 % on top). The cost grows linearly with tenant size, not `top_n`: the query aggregates every candidate before its `LIMIT`. | The bound on the diagnostic query lands and is re-measured with DIAG-BENCH. | Diagnostics first, then `blocking_nodes` (it needs the diagnostics). Verify: appended rows with `eligible: false` and `failed_gates[].blocking_nodes` on exclusion gates. |
+| Relationship withdrawal | `RELATIONSHIP_WITHDRAWAL_ENABLED` (paired with EIE #548) | Gates, traversal steps and GDS projections still traverse a `_withdrawn` edge (FEATURE_GATES "Relationship-evidence withdrawal": "Not covered"). | WITHDRAWN-READERS lands. | **CEG before EIE**: until CEG's flag is on, a withdrawal row is an unknown key and refuses its batch. Verify: a withdrawal row is acknowledged `withdrawn` in `relationship_rows`, and the edge carries `_withdrawn: true`. |
+| `subgraph` read | `SUBGRAPH_READ_ENABLED` | A separate action, not deployed: unreachable through a deployed SDK. | `L9_ALLOWED_ACTIONS` includes it and Gate advertisement is approved; an explicit `subgraph:read` grant per tenant outside dev/local/test. | Verify a bounded read on one declared node; rollback unsets the flag (the action is refused before any spec load). |
+
 ## Verification
 
 After each step, run one known match and confirm the step's fields from the table above. To verify the
