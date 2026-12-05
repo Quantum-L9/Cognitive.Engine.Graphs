@@ -1,0 +1,17 @@
+{"_l9_meta": {"engine": "graph", "l9_schema": 1, "layer": ["docs"], "origin": "engine-specific", "owner": "engine-team", "status": "active", "tags": ["campaign", "ceg-domain-neutral-dogfood", "verify", "s4r", "evidence"]}}
+{"blind_id": "B09", "correctness_14": 0.9683, "correctness_15": 0.9704, "q10_f1": 1.0, "run": "i-1", "unsupported_14": 1}
+{"blind_id": "B07", "correctness_14": 0.9778, "correctness_15": 0.9793, "q10_f1": 1.0, "run": "i-2", "unsupported_14": 0}
+{"blind_id": "B02", "correctness_14": 0.9298, "correctness_15": 0.9344, "q10_f1": 1.0, "run": "i-3", "unsupported_14": 2}
+{"arm": "i", "median": {"correctness_14": 0.9683, "unsupported_14": 1}, "correctness_14_range": [0.9298, 0.9778]}
+{"blind_id": "B01", "correctness_14": 0.9211, "correctness_15": 0.9263, "q10_f1": 1.0, "run": "ii-1", "unsupported_14": 2}
+{"blind_id": "B05", "correctness_14": 0.9619, "correctness_15": 0.9644, "q10_f1": 1.0, "run": "ii-2", "unsupported_14": 2}
+{"blind_id": "B11", "correctness_14": 0.9683, "correctness_15": 0.9704, "q10_f1": 1.0, "run": "ii-3", "unsupported_14": 1}
+{"arm": "ii", "median": {"correctness_14": 0.9619, "unsupported_14": 2}, "correctness_14_range": [0.9211, 0.9683]}
+{"blind_id": "B10", "correctness_14": 0.8711, "correctness_15": 0.8797, "q10_f1": 1.0, "run": "iii-1", "unsupported_14": 1}
+{"blind_id": "B08", "correctness_14": 0.8384, "correctness_15": 0.8492, "q10_f1": 1.0, "run": "iii-2", "unsupported_14": 3}
+{"blind_id": "B06", "correctness_14": 0.8344, "correctness_15": 0.8454, "q10_f1": 1.0, "run": "iii-3", "unsupported_14": 1}
+{"arm": "iii", "median": {"correctness_14": 0.8384, "unsupported_14": 1}, "correctness_14_range": [0.8344, 0.8711]}
+{"blind_id": "B12", "correctness_14": 0.8777, "correctness_15": 0.8859, "q10_f1": 1.0, "run": "iv-1", "unsupported_14": 1}
+{"blind_id": "B03", "correctness_14": 0.9083, "correctness_15": 0.9144, "q10_f1": 1.0, "run": "iv-2", "unsupported_14": 1}
+{"blind_id": "B04", "correctness_14": 0.9167, "correctness_15": 0.9222, "q10_f1": 1.0, "run": "iv-3", "unsupported_14": 2}
+{"arm": "iv", "median": {"correctness_14": 0.9083, "unsupported_14": 1}, "correctness_14_range": [0.8777, 0.9167]}
