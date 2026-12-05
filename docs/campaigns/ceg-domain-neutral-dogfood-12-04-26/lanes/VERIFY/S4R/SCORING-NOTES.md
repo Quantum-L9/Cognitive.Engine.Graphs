@@ -16,26 +16,31 @@ The result is [scores.jsonl](scores.jsonl): one row per `blind_id`. Each row hol
 `matched` (15 counts), `unsupported` (per question) and, as extras that `score.py` ignores,
 `correctness`, `unsupported_total` and `order_agreement`.
 
-## Results (strict rule, as committed)
+## Results (S4 citation rule, as committed)
 
 `python3 -I lanes/VERIFY/S4/score.py lanes/VERIFY/S4R/scores.jsonl` prints:
 
 ```text
 B01 0.9545 0 [1.0, 1.0, 1.0, 0.57, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.86, 1.0, 0.89, 1.0]
-B02 0.8926 4 [1.0, 1.0, 0.86, 0.57, 1.0, 1.0, 1.0, 1.0, 1.0, 0.5, 1.0, 1.0, 0.57, 0.89, 1.0]
+B02 0.9323 1 [1.0, 1.0, 0.86, 0.57, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.67, 0.89, 1.0]
 B03 0.9704 1 [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.67, 0.89, 1.0]
-B04 0.8053 7 [1.0, 1.0, 0.86, 0.44, 0.89, 1.0, 0.67, 1.0, 1.0, 1.0, 1.0, 0.33, 1.0, 0.89, 0.0]
+B04 0.9323 0 [1.0, 1.0, 0.86, 0.57, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.67, 1.0, 0.89, 1.0]
 B05 0.9442 0 [1.0, 1.0, 0.86, 0.75, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.67, 1.0, 0.89, 1.0]
 B06 0.9418 0 [1.0, 1.0, 1.0, 0.57, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.67, 1.0, 0.89, 1.0]
-B07 0.7762 8 [1.0, 1.0, 1.0, 0.57, 1.0, 1.0, 0.83, 1.0, 1.0, 1.0, 1.0, 0.57, 0.0, 0.0, 0.67]
-B08 0.9081 9 [0.67, 1.0, 1.0, 1.0, 1.0, 1.0, 0.4, 1.0, 1.0, 1.0, 1.0, 0.67, 1.0, 0.89, 1.0]
+B07 0.9175 0 [1.0, 1.0, 1.0, 0.57, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.86, 1.0, 0.33, 1.0]
+B08 0.9852 0 [0.89, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.89, 1.0]
 B09 0.959 0 [0.89, 1.0, 1.0, 0.75, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.86, 1.0, 0.89, 1.0]
-B10 0.8667 6 [1.0, 1.0, 1.0, 0.89, 0.67, 1.0, 1.0, 1.0, 1.0, 0.89, 1.0, 0.67, 1.0, 0.89, 0.0]
+B10 0.9852 0 [1.0, 1.0, 1.0, 0.89, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.89, 1.0]
 B11 0.9122 1 [0.89, 1.0, 1.0, 0.57, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.67, 0.67, 1.0, 0.89, 1.0]
 B12 0.9926 0 [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.89, 1.0]
 ```
 
 Columns: blind id, correctness (macro F1, §3.3), unsupported claims (§3.4), per-question F1.
+
+The committed reading is the one S4 applied: a citation whose only defect is its line number
+does not make a claim unsupported when the cited file states the fact (S4R-PREREG §3, "the same
+consistent scoring rules recorded in S4 apply"; auditor tests BS1–BS2 in
+`tests/unit/test_l9_org_pack_audit.py`). The literal reading is kept below as a sensitivity.
 
 Order agreement (§3.5, computed by hand because `score.py` does not compute it): 5/6 for
 every blind id except B07, which gets 3/6. The baseline pair that almost every answer misses is
@@ -45,34 +50,32 @@ so those two pairs disagree as well.
 
 ## Sensitivity: the citation rule
 
-§3.1 says "an incorrect citation makes the claim unsupported". I applied it literally: when
-any citation on a bullet points outside the cited file, or at content that does not state the
-claim, the whole bullet is unsupported and matches nothing. Most of the effect comes from line
-numbers. In several answers the line numbers sit well away from the fact, while the cited file
-does state it elsewhere:
+§3.1 says "an incorrect citation makes the claim unsupported". Read literally, any bullet whose
+citation points outside the cited file, or at lines that do not state the claim, is unsupported
+and matches nothing. S4 did not read it that way: its blind scores matched claims whose only
+defect was the line number (auditor test BS1). S4-R uses the S4 reading. The literal reading
+would change only the answers with consistently offset line numbers, where the cited file does
+state the fact elsewhere:
 
 | Blind id | Pattern |
 |---|---|
-| B04 | `DEPENDENCY-ORDER.md:149`, `:151`, `:161`, `:172`, `:183`, `:142-145`. The file has 69 lines. |
-| B07 | `DEPENDENCY-ORDER.md:178`, `:193`, `:194`, `:203-205`, `:215`, `:216`; `SUCCESSOR-CAMPAIGN.md:151`, `:191`. That file has 89 lines. |
-| B08 | `DECISION-WORLD-MODEL-OWNERSHIP.md` cited about 68 lines past the fact (`:81`, `:98`, `:110`, `:113`, `:120-137`, `:172-174`, `:185`). |
+| B04 | `DEPENDENCY-ORDER.md:149`, `:151`, `:161`, `:172`, `:183`, `:142-145`. The file has 68 lines at `0c0a3d9`. |
+| B07 | `DEPENDENCY-ORDER.md:178`, `:193`, `:194`, `:203-205`, `:215`, `:216`; `SUCCESSOR-CAMPAIGN.md:151`, `:191`. |
+| B08 | `DECISION-WORLD-MODEL-OWNERSHIP.md` cited about 68 lines past the fact (`:81`, `:98`, `:110`, `:113`, `:120-137`, `:172-174`, `:185`). The file has 117 lines at `0c0a3d9`. |
 | B10 | `FIRST-PROOF.md:4`, `:6`, `:7`, `:8`, which are inside the L9_META header, for facts at `:106`, `:137`. |
 | B02 | `engine/handlers.py:1105`, `:1615`, `:1505` for the query_id and weights facts (`:1984`, `:1826`); `SUCCESSOR-CAMPAIGN.md:110`. |
 
-The offsets are consistent within each answer, which suggests each arm saw these files through
-a different line-numbered view. I did not try to work out which view, or which arm, that was.
-For reference, under a lenient rule that forgives the line number when the cited file does state
-the fact, correctness would be:
+I did not try to work out why the offsets differ, or which arm produced them.
 
 | Id | B01 | B02 | B03 | B04 | B05 | B06 | B07 | B08 | B09 | B10 | B11 | B12 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| strict (committed) | 0.9545 | 0.8926 | 0.9704 | 0.8053 | 0.9442 | 0.9418 | 0.7762 | 0.9081 | 0.959 | 0.8667 | 0.9122 | 0.9926 |
 | lenient | 0.9545 | 0.9323 | 0.9704 | 0.9323 | 0.9442 | 0.9418 | 0.9175 | 0.9852 | 0.959 | 0.9852 | 0.9122 | 0.9926 |
-| unsupported, lenient | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |
+| strict | 0.9545 | 0.8926 | 0.9704 | 0.8053 | 0.9442 | 0.9418 | 0.7762 | 0.9081 | 0.959 | 0.8667 | 0.9122 | 0.9926 |
+| unsupported, strict | 0 | 4 | 1 | 7 | 0 | 0 | 8 | 9 | 0 | 6 | 1 | 0 |
 
-The committed `scores.jsonl` is the strict reading. Choosing between the two readings is a
-protocol decision for the CTO and VERIFY, not a scorer decision. I report both so the choice can
-be made with the numbers in view.
+The **lenient** row is the S4 reading and is what `scores.jsonl` holds. The first commit of this
+lane (`3542b01`) held the strict row; it was replaced after the auditor's BS1–BS3 showed the S4
+precedent.
 
 ## Method
 
@@ -84,11 +87,17 @@ be made with the numbers in view.
 - **Line tolerance.** A citation whose line is within 15 lines of the fact in the same file
   counts as correct. Several answers cite the campaign docs about 11 lines early, which is the
   length of the L9_META header.
-- **Source reference.** I checked citations against CEG at `0345b074` (main). Its `engine/handlers.py`
-  is byte-identical to `576b2df6`, the commit where the key's handler line citations hold
-  (`:1984`, `:4137`, `:4673-4677`). `576b2df6` predates the campaign docs. PREREG.md was not one
-  of my inputs, so I did not read its SHA table. If PREREG names a different CEG SHA, the line
-  checks should be repeated there.
+- **Source reference.** Citations are checked at CEG `0c0a3d9`
+  (`0c0a3d927df4ab923aa66e8f5cc8d70324838778`), the CEG SHA in PREREG.md's evidence table, which
+  S4-R keeps (S4R-PREREG §3). A first pass used `0345b074`. Between the two, the cited engine
+  files are identical, and the cited campaign docs differ only as follows:
+  `DEPENDENCY-ORDER.md` gains one introduction line at `0345b074`; `DECISION-WORLD-MODEL-OWNERSHIP.md`
+  §5.3 gates the realization ADR on "S3 shows useful graph-derived evaluation" at `0c0a3d9`
+  and on S4 at `0345b074`. I re-checked every judgment that rests on those lines at `0c0a3d9`.
+  No match or unsupported count changes. The claims that the realization ADR waits on S3
+  evidence (B03 Q7 and Q12, B05, B07, B10 and B12 Q12, B09 Q15) are correct at `0c0a3d9`. Several
+  answers' line numbers fit `0c0a3d9` exactly, for example `DEPENDENCY-ORDER.md:32` and `:55`,
+  and `DECISION-WORLD-MODEL-OWNERSHIP.md:117`.
 - **Other repositories.** I did not check citations into EIE, Gate, Topology or Meta-Injector,
   because those repositories were not among my inputs. Such claims were treated as
   extra-correct unless they contradicted the key or CEG source. None of the scored outcomes
@@ -106,8 +115,8 @@ be made with the numbers in view.
     `action_ownership.py`, and B11 only CEG's `engine/spec.yaml` registration, so none of the
     three matches (d).
   - B08 cites `DECISION-WORLD-MODEL-OWNERSHIP.md:113-114` for "CEG has no Topology consumer",
-    but the fact is at `:45`. That bullet is unsupported, so (e) is unmatched. B08 Q1 is
-    therefore 3 matched (a–c) with 1 unsupported; under the lenient rule, 4 matched (a–c, e).
+    but the fact is at `:45`. Under the S4 rule the wrong line is forgiven, so (e) matches. B08 Q1
+    is 4 matched (a–c, e); under the strict reading, 3 matched with 1 unsupported.
 - **Q2.** All 12 answers match both items. The extra `healthcheck` is supported by
   `engine/handlers.py:5689`.
 - **Q3.** Item (d) needs the fact that the match response mints a fresh `query_id` and carries
@@ -150,7 +159,7 @@ be made with the numbers in view.
     so it is not counted as unsupported.
   - B12's "C3 ≥ C1" carries its own S4/DN-D1 condition, so I counted it as conditional rather
     than unsupported.
-- **Q15.** All 12 name C3. Three bullets fall under the strict citation rule:
+- **Q15.** All 12 name C3 and match. Under the strict reading three bullets would be unsupported:
   - B04, `DEPENDENCY-ORDER.md:142-145,161`;
   - B07's first bullet, `:178,194`;
   - B10, `FIRST-PROOF.md:7`.
@@ -190,5 +199,7 @@ hand-computed mixed row 0.9) before scoring began.
 - **Not read.** I did not open any S4 sealed map, `S4/blind.jsonl` or `S4/scores.jsonl`. I did
   not read VERIFY's or AUDIT's transcripts.
 - **Other inputs.** The only other inputs were `QUESTIONS.md`, `S4/score.py`, and CEG source
-  and campaign docs used for the citation checks named above.
+  and campaign docs used for the citation checks named above. After the first scoring commit I
+  read `PREREG.md` (assigned for the later S5-READY lane), and took the CEG SHA `0c0a3d9` from its
+  evidence table. I did not read `S4R-PREREG.md`; its §3 is quoted from the auditor's tests.
 - **Blind ids.** Every score is per blind id, made without reference to any arm mapping.
