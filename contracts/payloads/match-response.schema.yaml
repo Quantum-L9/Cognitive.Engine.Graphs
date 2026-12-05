@@ -76,6 +76,27 @@ properties:
                 type: array
                 items:
                   $ref: ./common.schema.yaml#/$defs/entity_ref
+              blocking_nodes:
+                description: >-
+                  Exclusion gates only, with match_gate_blocking_nodes_enabled: the nodes that
+                  blocked the candidate, ordered by node_id and capped.
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                  - node_id
+                  - label
+                  - edge_type
+                  properties:
+                    node_id:
+                      type: string
+                    label:
+                      type: string
+                    edge_type:
+                      type: string
+              blocking_nodes_truncated:
+                type: boolean
         feature_contributions:
           type: array
           items:

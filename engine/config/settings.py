@@ -598,6 +598,14 @@ class Settings(BaseSettings):
     match_gate_exclusion_diagnostics_enabled: bool = False
     # Most excluded candidates one match reports (bounded; ordered by candidate id).
     match_gate_exclusion_diagnostics_limit: int = Field(default=20, ge=1, le=1000)
+    # GR-GATEDIAG (F-S4-4): with the exclusion diagnostics on, each failed *exclusion* gate also
+    # names the nodes that blocked the candidate (`blocking_nodes`: node_id, label, edge_type,
+    # ordered by node id) and whether the list was capped (`blocking_nodes_truncated`). Computed
+    # in the diagnostic Cypher. A traversal-gate failure is a missing path, so it has no blocking
+    # node. Off: failed-gate entries carry neither key (FEATURE_GATES "Gate blocking nodes").
+    match_gate_blocking_nodes_enabled: bool = False
+    # Most blocking nodes one failed gate reports (bounded).
+    match_gate_blocking_nodes_limit: int = Field(default=10, ge=1, le=100)
     # M2-L5A (M2-P04 gap 3): each ranked match row lists, in `null_passed_gates`,
     # the gates with null behaviour PASS that it passed because a candidate
     # property the gate tests is null. Off: no such key; which candidates pass,
