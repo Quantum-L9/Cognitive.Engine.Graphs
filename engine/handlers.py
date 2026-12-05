@@ -902,7 +902,10 @@ def _dimension_evidence_query(
         if declared is None:
             continue
         index = len(entries)
-        branches: list[str] = []
+        # R3 part 3: a declared candidate property cites the record its value came from, as stored.
+        branches: list[str] = [
+            f"WITH candidate RETURN candidate.{sanitize_label(prop)} AS ref" for prop in declared.properties
+        ]
         for path_index, path in enumerate(declared.paths):
             pattern = "(candidate)"
             conditions: list[str] = []

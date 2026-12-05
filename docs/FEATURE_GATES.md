@@ -336,7 +336,7 @@ deduplicated, ordered, capped at `match_dimension_evidence_edges_limit`, default
 edge ref counts as evidence for a required feature) and `evidence_refs_dropped` (stored values that
 are not a namespaced ref, dropped and never rewritten). One bounded Cypher query over the returned
 rows reads them, one `MATCH` per path; identifiers pass `sanitize_label`, every value is a
-parameter, and no Python filter runs. A property-computed dimension keeps `evidence_ref_property`.
+parameter, and no Python filter runs. A property-computed or declared value cites its record through `evidence_edges.properties` (R3 part 3): candidate string properties whose stored value, if a namespaced ref, is cited as-is through the same query; `paths` and `properties` are each optional, but one is required.
 
 Flag off, or no active dimension declaring `evidence_edges` (the frozen `l9-org` declares none):
 contributions are byte-identical. The keys are optional in `ScoringDimensionSpec`,

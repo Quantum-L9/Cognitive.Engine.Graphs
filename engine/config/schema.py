@@ -823,7 +823,10 @@ class DimensionEvidenceEdgesSpec(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    paths: list[list[EvidenceStepSpec]] = Field(min_length=1)
+    paths: list[list[EvidenceStepSpec]] = Field(default_factory=list)
+    # R3 part 3: candidate string properties whose stored value is the lowered record a
+    # property-sourced (or declared) value comes from; cited as-is, never rewritten.
+    properties: list[str] = Field(default_factory=list)
 
     @field_validator("paths")
     @classmethod
@@ -832,6 +835,22 @@ class DimensionEvidenceEdgesSpec(BaseModel):
             msg = "evidence_edges paths: a path needs at least one step"
             raise ValueError(msg)
         return paths
+
+    @field_validator("properties")
+    @classmethod
+    def _identifiers(cls, properties: list[str]) -> list[str]:
+        for prop in properties:
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", prop):
+                msg = f"evidence_edges properties: {prop!r} is not an identifier"
+                raise ValueError(msg)
+        return properties
+
+    @model_validator(mode="after")
+    def _some_source(self) -> DimensionEvidenceEdgesSpec:
+        if not self.paths and not self.properties:
+            msg = "evidence_edges needs paths or properties"
+            raise ValueError(msg)
+        return self
 
 
 class ScoringDimensionSpec(BaseModel):
@@ -1895,6 +1914,19 @@ def _validate_evidence_edges(spec: DomainSpec) -> None:
     for dim in spec.scoring.dimensions:
         if dim.evidence_edges is None:
             continue
+        candidate_props = [
+            {p.name: p.type for p in next(n for n in spec.ontology.nodes if n.label == c.label).properties}
+            for c in spec.matchentities.candidate
+            if any(n.label == c.label for n in spec.ontology.nodes)
+        ]
+        for prop in dim.evidence_edges.properties:
+            types = {str(getattr(props.get(prop), "value", props.get(prop))) for props in candidate_props}
+            if not candidate_props or types != {"string"}:
+                msg = (
+                    f"Scoring dimension '{dim.name}': evidence_edges property '{prop}' must be a declared "
+                    f"string property of every candidate label"
+                )
+                raise ValueError(msg)
         for path in dim.evidence_edges.paths:
             for step in path:
                 if step.type not in edge_types:
