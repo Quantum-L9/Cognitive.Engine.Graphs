@@ -79,15 +79,10 @@ class _Failing:
 async def test_any_driver_error_still_becomes_the_execution_error_contract() -> None:
     spec = DomainSpec.model_validate(yaml.safe_load(PROFILE.read_text(encoding="utf-8")))
     bug = RuntimeError("not a neo4j error")
+    driver = cast("GraphDriver", _Failing(bug))
+    rows = [{"candidate": {"task_id": "T1"}}]
     with pytest.raises(ExecutionError, match="dimension evidence query failed") as excinfo:
-        await _dimension_evidence(
-            cast("GraphDriver", _Failing(bug)),
-            spec,
-            "Task",
-            ["resource_use"],
-            [{"candidate": {"task_id": "T1"}}],
-            tenant="match-profile",
-        )
+        await _dimension_evidence(driver, spec, "Task", ["resource_use"], rows, tenant="match-profile")
     assert excinfo.value.__cause__ is bug
 
 
