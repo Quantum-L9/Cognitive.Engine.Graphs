@@ -108,12 +108,14 @@ def test_only_the_exclusion_gate_gets_a_parameterized_blocking_expression() -> N
     expressions = _blocking_node_expressions(spec, gates, compiler, "Intervention")
     names = {gates[i].name for i in expressions}
     assert names == {"required_decisions_decided"}  # traversal and boolean gates name no node
-    ((index, (cypher, edge_type)),) = expressions.items()
+    ((index, (cypher, edge_type, targets)),) = expressions.items()
     assert edge_type == "REQUIRES_DECISION"
     assert f"CASE WHEN {index} IN failed THEN COLLECT {{" in cypher
     assert "MATCH (candidate)-[:REQUIRES_DECISION]->(excluded) WHERE excluded.decided = $" in cypher
     assert "LIMIT ${blocking_cap}" in cypher
     assert "ORDER BY node_id, label" in cypher
-    assert "'Decision'" in cypher  # declared target label from the ontology
+    assert targets == ["Decision"]  # declared target label from the ontology, bound as a parameter
+    assert f"l IN ${{blocking_labels_{index}}}" in cypher
+    assert "'" not in cypher  # no quoted value is interpolated
     assert "excluded.decision_id" in cypher  # declared id property of Decision
     assert "false" not in cypher.split("WHERE", 1)[1].split("WITH", 1)[0]  # the operand is bound, not inlined

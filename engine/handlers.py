@@ -905,7 +905,7 @@ def _gate_evidence_refs(domain_spec: DomainSpec, gate_name: str, node: dict[str,
 
 def _blocking_node_expressions(
     domain_spec: DomainSpec, gates: list[Any], compiler: GateCompiler, candidate_label: str
-) -> dict[int, tuple[str, str]]:
+) -> dict[int, tuple[str, str, list[str]]]:
     """GR-GATEDIAG: per exclusion gate index, the Cypher listing the nodes that block it, and its edge type.
 
     Each expression mirrors the gate's own compiled predicate (``_compile_exclusion``): the same
@@ -913,13 +913,14 @@ def _blocking_node_expressions(
     exactly when it is one the gate's ``NOT EXISTS`` found. It is evaluated only for a failed gate,
     ordered by node id and capped at ``${blocking_cap}`` (bound by the caller to the limit plus one).
     The node id is the target label's declared id property; the label is the declared target label
-    the node carries. Edge type, properties and labels are spec identifiers passed through
-    ``sanitize_label``; every value is a parameter.
+    the node carries, matched against the list the caller binds at ``${blocking_labels_<index>}``.
+    Edge type and properties are spec identifiers passed through ``sanitize_label``; every value,
+    the label list included, is a parameter.
     """
     from engine.config.schema import GateType
 
     edges = getattr(getattr(domain_spec, "ontology", None), "edges", None) or []
-    result: dict[int, tuple[str, str]] = {}
+    result: dict[int, tuple[str, str, list[str]]] = {}
     for index, gate in enumerate(gates):
         if gate.type != GateType.EXCLUSION or not gate.edgetype:
             continue
@@ -927,9 +928,8 @@ def _blocking_node_expressions(
         targets = sorted({e.to for e in edges if e.type == gate.edgetype and e.from_ == candidate_label})
         if not targets:
             continue
-        id_props = sorted({sanitize_label(_candidate_id_property(domain_spec, t)) for t in targets})
-        node_id = "coalesce(" + ", ".join(f"excluded.{prop}" for prop in id_props) + ")"
-        labels = "[" + ", ".join(f"'{sanitize_label(t)}'" for t in targets) + "]"
+        id_props = sorted({_candidate_id_property(domain_spec, t) for t in targets})
+        node_id = "coalesce(" + ", ".join(f"excluded.{sanitize_label(prop)}" for prop in id_props) + ")"
         where = ""
         if gate.queryparam is not None and gate.candidateprop:
             where = f" WHERE excluded.{sanitize_label(gate.candidateprop)} = {compiler._operand(gate)}"
@@ -937,11 +937,11 @@ def _blocking_node_expressions(
             f"CASE WHEN {index} IN failed THEN COLLECT {{ "
             f"MATCH (candidate)-[:{edge_type}]->(excluded){where} "
             f"WITH DISTINCT toString({node_id}) AS node_id, "
-            f"head([l IN labels(excluded) WHERE l IN {labels}]) AS label "
+            f"head([l IN labels(excluded) WHERE l IN ${{blocking_labels_{index}}}]) AS label "
             "ORDER BY node_id, label LIMIT ${blocking_cap} "
             "RETURN {node_id: node_id, label: label} } ELSE null END"
         )
-        result[index] = (expression, edge_type)
+        result[index] = (expression, edge_type, targets)
     return result
 
 
@@ -991,7 +991,7 @@ async def _gate_exclusion_rows(
     blocking_return = ""
     if blocking:
         blocking_return = (
-            ", [" + ", ".join(blocking.get(i, ("null", ""))[0] for i in range(len(gates))) + "] AS blocking"
+            ", [" + ", ".join(blocking[i][0] if i in blocking else "null" for i in range(len(gates))) + "] AS blocking"
         )
     cypher = (
         f"MATCH (candidate:{sanitize_label(candidate_label)})\n"
@@ -1016,6 +1016,10 @@ async def _gate_exclusion_rows(
         cap_param = _unbound_param_name("gate_blocking_cap", set(parameters))
         cypher = cypher.replace("{blocking_cap}", cap_param)
         parameters[cap_param] = blocking_limit + 1
+        for index, (_, _, targets) in blocking.items():
+            labels_param = _unbound_param_name(f"gate_blocking_labels_{index}", set(parameters))
+            cypher = cypher.replace(f"{{blocking_labels_{index}}}", labels_param)
+            parameters[labels_param] = targets
     records = await graph_driver.execute_query(cypher=cypher, parameters=parameters, database=domain_spec.domain.id)
     rows: list[dict[str, Any]] = []
     for record in records:
