@@ -59,6 +59,23 @@ def test_ceg_only_field_names_are_masked(leak: str) -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(
+    "leak",
+    [
+        "the tenant is l9-org-r",
+        "the row cites curated:ADVANCES:C0->OBJ-1",
+        "evaluation e_c05b20f904c88be7353aa4a1d277aacbac06e119614744030f8c2de81281a1ff",
+        "spec sha256:ac03b89b06d658f051c4caa22bf8fab45e7143f550d0e956b81f22f28323664b",
+    ],
+)
+def test_ceg_only_values_are_masked(leak: str) -> None:
+    blind = _load(VERIFY / "S4R/blind.py", "s4r_blind_values")
+    masked = blind.mask(f"Q2\n- {leak}")
+    for token in ("l9-org-r", "curated:", "e_c05b20f9", "ac03b89b"):
+        assert token not in masked
+
+
+@pytest.mark.unit
 def test_plain_word_evaluation_and_s4_tags_behave_as_specified() -> None:
     blind = _load(VERIFY / "S4R/blind.py", "s4r_blind_mask_plain")
     masked = blind.mask("Q3\n- the outcome links to the evaluation [ceg-match:executable_now]")
@@ -107,3 +124,24 @@ def test_scorer_reader_needs_only_the_blinded_file(tmp_path: Path, capsys: pytes
     assert out.startswith("Q1\n- answer ")
     assert "i-1" not in out
     assert "iii-1" not in out
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("cap", ["ceg:relationship-evidence-withdrawal", "ceg:contextual-views"])
+def test_capability_ids_quoted_out_of_curated_refs_are_masked(cap: str) -> None:
+    blind = _load(VERIFY / "S4R/blind.py", f"s4r_blind_cap_{cap}")
+    masked = blind.mask(f"Q4\n- C1 resolves M2-L9, which blocks capability `{cap}` (reach 1/3)")
+    assert cap not in masked
+    assert "M2-L9" in masked
+
+
+@pytest.mark.unit
+def test_edge_types_spec_paths_and_case_variants_are_masked_but_english_verbs_kept() -> None:
+    blind = _load(VERIFY / "S4R/blind.py", "s4r_blind_edge_types")
+    masked = blind.mask(
+        "Q12\n- Downstream_reach: C1 RESOLVES M2-L9; C2 ADVANCES it; see scoring.readiness. GAP-4 resolves A20."
+    )
+    for token in ("Downstream_reach", "RESOLVES", "ADVANCES", "scoring.readiness"):
+        assert token not in masked
+    assert "resolves A20" in masked
+    assert "M2-L9" in masked

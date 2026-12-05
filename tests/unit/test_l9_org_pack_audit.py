@@ -677,6 +677,113 @@ def test_s4r_b2_every_ceg_only_response_field_is_masked(field: str) -> None:
     assert field not in masked, f"B2: the CEG-only field name {field!r} survives masking: {masked!r}"
 
 
+# B3 (#695, at GO). S4-R serves the l9-org-r pack. Its Intervention nodes carry properties that exist
+#   nowhere at the S4 read SHAs: reach_modelled, reach_modelled_ref, reach_evidence_ref and
+#   record_evidence_ref (#688, #692; CEG 0c0a3d9 has none). Every row's `candidate` map in an arm
+#   iii/iv response shows them. Only a CEG-bearing arm can name one, so each is an arm tag. The GO
+#   mask covers l9-org-r, curated: refs, e_ ids and the spec digest, but not these names.
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "field",
+    ["reach_modelled", "reach_modelled_ref", "reach_evidence_ref", "record_evidence_ref"],
+)
+def test_s4r_b3_s2r_only_candidate_properties_are_masked(field: str) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(f"s4r_blind_b3_{field}", _S4R_DIR / "blind.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    masked = module.mask(f"Q14\n- C0 carries `{field}` and {field}: true on its candidate")
+    assert field not in masked, f"B3: the S2R-only property name {field!r} survives masking: {masked!r}"
+
+
+# B4 (#695 at 0b32b9b). The auditor ran VERIFY's own replay_s2r.py on a testcontainers Neo4j. It
+#   collected every key and string value in the real S2R match responses, under the recorded run
+#   flags, and checked each against the five S4-SHA checkouts: CEG 0c0a3d9, Gate 1b599af,
+#   EIE 856901f, Topology 1adca2d and Meta 540e13f. 36 are absent from all five, and 13 of those
+#   survive mask(). Only a CEG-bearing arm can name them, so each is an arm tag. None of them
+#   appears in QUESTIONS.md's key, so masking costs no key match. VERIFY's own sweep names six of
+#   them as pending a CTO answer. The other seven are new: OBJ-1, REQUIRES_DECISION, the gate name
+#   required_decisions_decided and its reason text, no_intervention, and the two curated
+#   record_ref paths.
+
+_B4_S2R_ONLY = [
+    "downstream_reach",
+    "effort_efficiency",
+    "intervention_id",
+    "intervention_kind",
+    "objective_id",
+    "source_class",
+    "OBJ-1",
+    "REQUIRES_DECISION",
+    "required_decisions_decided",
+    "no_intervention",
+    "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/FIRST-PROOF.md#2-candidates",
+    "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S1/EVIDENCE.md#modelling-lane-local-decisions",
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("token", _B4_S2R_ONLY)
+def test_s4r_b4_every_s2r_only_response_token_is_masked(token: str) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("s4r_blind_b4", _S4R_DIR / "blind.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    masked = module.mask(f"Q13\n- the response names {token} for C1")
+    assert token not in masked, f"B4: the S2R-only response token {token!r} survives masking: {masked!r}"
+
+
+# ── VERIFY S4-R RESULT (PR #695): reproducible, and every deviation disclosed ───────────────────
+#
+# R1 (confirmation, expected to pass). S4R/result.py reproduces S4R/result.jsonl from the merged
+#    scores, the ledger and the revealed map, and the verdict is "no demonstrated leverage".
+# R2. S4R-PREREG §3 (Scoring): the relabel seed "is committed with the sealed map before any scoring,
+#    as in S4". S4 committed the map itself inside S4/blind.jsonl. S4-R committed only the map's
+#    sha256 (CTO answer on #689, recorded in protocol.jsonl) and revealed the map after scoring.
+#    That is a deviation from the pre-registered text, and S4R-RESULT §8 must list it.
+
+S4R_DIR = CAMPAIGN / "lanes/VERIFY/S4R"
+S4R_RESULT = CAMPAIGN / "lanes/VERIFY/S4R-RESULT.md"
+
+
+@pytest.mark.unit
+def test_r1_result_py_reproduces_result_jsonl() -> None:
+    import contextlib
+    import importlib.util
+    import io
+
+    spec = importlib.util.spec_from_file_location("s4r_result", S4R_DIR / "result.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        module.main()
+    out = buffer.getvalue()
+    committed = (S4R_DIR / "result.jsonl").read_text(encoding="utf-8").split("\n", 1)[1]
+    assert out == committed, "R1: S4R/result.py output differs from the committed S4R/result.jsonl"
+    assert out.splitlines()[-1] == '{"kind": "verdict", "claim_rule": "no demonstrated leverage"}'
+
+
+@pytest.mark.unit
+def test_r2_result_discloses_the_digest_only_seal() -> None:
+    text = S4R_RESULT.read_text(encoding="utf-8")
+    deviations = text.split("## 8. Deviations from the pre-registration", 1)[1]
+    assert re.search(r"digest|sha256", deviations, re.IGNORECASE), (
+        "R2: S4R-PREREG §3 commits the seed 'with the sealed map before any scoring, as in S4'; S4-R committed "
+        "only the map's digest before scoring (CTO answer on #689). S4R-RESULT §8 does not list that deviation."
+    )
+
+
 # ── SCE-W5 (PR #682): workflow-spec.yaml against the admitted l9.workflow-spec/v1 schema ────────
 #
 # The auditor re-ran Stage 1 (passes.validate.validate_seed) at SCE main e0f9e67 and 6bc49d8. It

@@ -47,15 +47,60 @@ s4.HERE, s4.SEED = HERE, SEED
 # Audit B2 (#689): each name also masks its _suffix variants (evidence_refs_dropped,
 # blocking_nodes_truncated). The GAP-4 coordinates served_revision and spec_digest are masked in
 # every form. Masking applies to every arm alike, and Q10 is outside the primary verdict.
+# Audit B3 (#695, at GO): the S2R Intervention properties reach_modelled, reach_modelled_ref,
+# reach_evidence_ref and record_evidence_ref (#688, #692) show in every row's `candidate` map and
+# exist at none of the S4 read SHAs, so they are arm tags too. Added after round 1 started and before
+# any relabel or score.
 CEG_FIELDS = re.compile(
-    r"`?\b(?:blocking_nodes|evaluation_id|evidence_refs|known_weight_fraction|abstained|served_revision|spec_digest)\w*\b`?"
+    r"`?\b(?:blocking_nodes|evaluation_id|evidence_refs|known_weight_fraction|abstained|served_revision|spec_digest"
+    r"|reach_modelled|reach_evidence_ref|record_evidence_ref)\w*\b`?"
     r"|`evaluation(?:\.\w+)*`|\bevaluation\.\w+(?:\.\w+)*"
 )
 
+# Values only the repaired CEG responses carry (fixed at GO, before any run): the tenant l9-org-r,
+# the S2R `curated:` evidence refs, `e_<hex>` evaluation ids, and the S2R spec digest. None of
+# them exists at the S4 read SHAs, so no other arm can produce one.
+CEG_VALUES = re.compile(r"\bl9-org-r\b|\bcurated:[^\s,;)\]`]+|\be_[0-9a-f]{16,}\b|\b(?:sha256:)?ac03b89b[0-9a-f]*")
+
+# Audit B4 (#695 at 0b32b9b): further keys and values of the real S2R match responses that exist at
+# none of the five S4 read SHAs, in neither the question sheet nor the key. They survived the masks
+# above, so only a CEG-bearing arm could name them. The verifier confirmed each against the key, the
+# question sheet and the five checkouts before adding it. Added during the runs, before any relabel
+# or score. Longest first, so a record_ref path is masked whole.
+# The two capability ids come from inside the masked curated:BLOCKS refs, which arms quote in part.
+# The verifier's sweep of the relabelled answers found them (S2R-only, absent from the key and the
+# five checkouts); they were added before blind.jsonl was committed, with scoring.readiness (a pack
+# spec path), the RESOLVES and ADVANCES edge types and case-insensitive matching.
+_S2R_ONLY_TOKENS = (
+    "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S1/EVIDENCE.md#modelling-lane-local-decisions",
+    "docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/FIRST-PROOF.md#2-candidates",
+    "ceg:relationship-evidence-withdrawal",
+    "ceg:contextual-views",
+    "relationship-evidence-withdrawal",
+    "contextual-views",
+    "required_decisions_decided",
+    "REQUIRES_DECISION",
+    "downstream_reach",
+    "effort_efficiency",
+    "intervention_kind",
+    "intervention_id",
+    "no_intervention",
+    "objective_id",
+    "source_class",
+    "scoring.readiness",
+    "OBJ-1",
+)
+# Case-insensitive: an arm writes "Downstream_reach" at the start of a bullet.
+CEG_TOKENS = re.compile("|".join(rf"`?{re.escape(t)}`?" for t in _S2R_ONLY_TOKENS), re.IGNORECASE)
+# The S2R relationship types RESOLVES and ADVANCES exist at none of the S4 read SHAs. Upper case only,
+# so the English verbs "resolves" and "advances", which any arm may use, are kept.
+CEG_EDGE_TYPES = re.compile(r"`?\b(?:RESOLVES|ADVANCES)\b`?")
+
 
 def mask(answer: str) -> str:
-    """S4 citation tags, then CEG-only field names, then the SOURCES section, all removed."""
-    return CEG_FIELDS.sub("[…]", s4.ARM_TAG.sub("[…]", answer.partition("\nSOURCES")[0]))
+    """S4 citation tags, then CEG-only tokens, field names and values, then the SOURCES section, all removed."""
+    text = s4.ARM_TAG.sub("[…]", answer.partition("\nSOURCES")[0])
+    return CEG_VALUES.sub("[…]", CEG_FIELDS.sub("[…]", CEG_EDGE_TYPES.sub("[…]", CEG_TOKENS.sub("[…]", text))))
 
 
 def relabel() -> None:

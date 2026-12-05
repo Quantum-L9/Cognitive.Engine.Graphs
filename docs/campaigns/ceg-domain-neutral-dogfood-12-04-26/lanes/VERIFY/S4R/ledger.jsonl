@@ -1,0 +1,13 @@
+{"_l9_meta": {"engine": "graph", "l9_schema": 1, "layer": ["docs"], "origin": "engine-specific", "owner": "engine-team", "status": "active", "tags": ["campaign", "ceg-domain-neutral-dogfood", "verify", "s4r", "evidence"]}}
+{"duration_ms": 185451, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "i-1", "tokens": 238039, "tool_uses": 35}
+{"duration_ms": 171301, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "iii-1", "tokens": 227208, "tool_uses": 31}
+{"duration_ms": 193021, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "iv-1", "tokens": 233866, "tool_uses": 30}
+{"duration_ms": 376568, "meter": "harness subagent_tokens / tool_uses / duration_ms", "note": "the run handed back its answer while one of its own background query-claims calls was still running; that call output was never read (the run says so in SOURCES); the agent was stopped after hand-back so the recorded answer cannot change", "run": "ii-1", "tokens": 240126, "tool_uses": 35}
+{"duration_ms": 174270, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "i-2", "tokens": 231879, "tool_uses": 33}
+{"duration_ms": 180454, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "iii-2", "tokens": 223549, "tool_uses": 35}
+{"duration_ms": 204324, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "iv-2", "tokens": 228452, "tool_uses": 36}
+{"duration_ms": 234177, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "ii-2", "tokens": 229114, "tool_uses": 36}
+{"duration_ms": 167294, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "i-3", "tokens": 228128, "tool_uses": 31}
+{"duration_ms": 187138, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "ii-3", "tokens": 226867, "tool_uses": 27}
+{"duration_ms": 194700, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "iv-3", "tokens": 232299, "tool_uses": 34}
+{"duration_ms": 198050, "meter": "harness subagent_tokens / tool_uses / duration_ms", "run": "iii-3", "tokens": 227220, "tool_uses": 32}
