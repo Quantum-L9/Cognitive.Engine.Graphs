@@ -30,6 +30,12 @@ and rollback procedure.
 > (code) ships dormant. The *policy* (operator decision) activates it via
 > environment variables. Nothing activates by default.
 
+> **Enabling the match intelligence profile together** (evaluation coordinates, knownness
+> coverage and abstention, edge and dimension evidence refs, gate exclusion diagnostics and
+> blocking nodes, explanation catalog, sync taxonomy probe): see the operator runbook
+> [`docs/runbooks/match-intelligence-profile.md`](runbooks/match-intelligence-profile.md) for the
+> dependencies, pack declarations, response fields, enable order and rollback.
+
 ---
 
 ## Quick Reference
