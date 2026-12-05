@@ -9,13 +9,22 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-S4-R blind scoring (S4R-PREREG §3). This reuses S4/blind.py unchanged and overrides only the seed
-and the directory, so S4 evidence is never edited. `relabel` writes S4R/blind.jsonl (seed, opaque
-answers, sealed map) from S4R/runs.jsonl before any scoring. `unblind` maps S4R/scores.jsonl back
-to arms.
+S4-R blind scoring (S4R-PREREG §3). S4/blind.py is loaded unchanged (S4 evidence is never edited).
+The seed, the directory, and `relabel` and `unblind` are overridden on the loaded module.
+
+Audit B1 (#689): the S4 relabel wrote the sealed map into the same file as the blind answers, so
+the scorer could read arm identity. Here the two files are separate:
+- `relabel` writes `blind.jsonl` (the seed, the sha256 of the map, and the opaque answers) and
+  `sealed_map.jsonl` (the map only, no answers).
+- Before scoring, only `blind.jsonl` is committed. `sealed_map.jsonl` stays uncommitted and unread
+  until the scores are committed, then it is committed and checked against the digest.
+- `unblind` refuses a map whose digest differs from the one committed in `blind.jsonl`.
 """
 
+import hashlib
 import importlib.util
+import json
+import random
 import sys
 from pathlib import Path
 
@@ -28,6 +37,36 @@ if _spec is None or _spec.loader is None:
 s4 = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(s4)
 s4.HERE, s4.SEED = HERE, SEED
+
+
+def relabel() -> None:
+    runs = s4.rows(s4.HERE / "runs.jsonl")
+    order = list(range(len(runs)))
+    random.Random(int(hashlib.sha256(s4.SEED.encode()).hexdigest(), 16)).shuffle(order)
+    head = (s4.HERE / "runs.jsonl").read_text(encoding="utf-8").splitlines()[0]
+    sealed = {f"B{n + 1:02d}": runs[i]["run"] for n, i in enumerate(order)}
+    map_text = "\n".join([head, json.dumps({"sealed_map": sealed}, sort_keys=True)]) + "\n"
+    digest = "sha256:" + hashlib.sha256(map_text.encode()).hexdigest()
+    lines = [head, json.dumps({"seed": s4.SEED}), json.dumps({"sealed_map_sha256": digest})]
+    for n, i in enumerate(order):
+        text = s4.ARM_TAG.sub("[…]", runs[i]["answer"].split("\nSOURCES")[0])
+        lines.append(json.dumps({"blind_id": f"B{n + 1:02d}", "answer": text}, ensure_ascii=False))
+    (s4.HERE / "blind.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (s4.HERE / "sealed_map.jsonl").write_text(map_text, encoding="utf-8")
+
+
+def unblind() -> None:
+    map_text = (s4.HERE / "sealed_map.jsonl").read_text(encoding="utf-8")
+    committed = next(r["sealed_map_sha256"] for r in s4.rows(s4.HERE / "blind.jsonl") if "sealed_map_sha256" in r)
+    if "sha256:" + hashlib.sha256(map_text.encode()).hexdigest() != committed:
+        msg = "sealed_map.jsonl does not match the digest committed in blind.jsonl"
+        raise ValueError(msg)
+    sealed = json.loads(map_text.splitlines()[1])["sealed_map"]
+    for r in (r for r in s4.rows(s4.HERE / "scores.jsonl") if "run" in r):
+        sys.stdout.write(json.dumps({**r, "blind_id": r["run"], "run": sealed[r["run"]]}, sort_keys=True) + "\n")
+
+
+s4.relabel, s4.unblind = relabel, unblind
 
 if __name__ == "__main__":
     {"relabel": s4.relabel, "unblind": s4.unblind}[sys.argv[1]]()
