@@ -655,6 +655,13 @@ class Settings(BaseSettings):
     # per-call `query_id` is kept. Off: response unchanged (`weights_used` is the
     # request weights, no `evaluation` key). FEATURE_GATES "Match evaluation coordinates".
     match_evaluation_coordinates_enabled: bool = False
+    # OUTCOME-BIND (VERIFY PREREG F4, S5): `match` adds `match_id` (its per-call
+    # `query_id`), and `outcomes` accepts `evaluation_id` + `spec_digest` (GAP-4
+    # coordinates) as a pair, stores both on the outcome node, and refuses a
+    # `spec_digest` that is not the tenant's served revision
+    # (OutcomeEvaluationMismatchError). No pair, no binding. Off: both handlers are
+    # byte-identical and the keys are ignored. FEATURE_GATES "Outcome evaluation binding".
+    outcome_evaluation_binding_enabled: bool = False
     # Sync ingress validation: every node-endpoint row is checked against the
     # tenant spec's declared types (SyncRowContract) before compliance logs the
     # request or any Cypher runs; any defect refuses the whole batch, listing
