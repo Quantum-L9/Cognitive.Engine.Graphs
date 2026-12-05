@@ -87,6 +87,7 @@ def _with_packet_audit(
                         responding_node=_RESPONDING_NODE,
                     )
                     await asyncio.shield(_persist(request_packet, response_packet))
+                # broad-except retained (#642): cancel-path audit persist; logged, the cancel is re-raised
                 except Exception as audit_exc:
                     logger.warning("Cancelled-handler audit failed (non-fatal): %s", audit_exc)
             raise
@@ -167,6 +168,7 @@ async def _persist(request: Any, response: Any) -> None:
     """Persist a packet pair; store failures are warnings, never fatal."""
     try:
         await get_packet_store().persist(request, response)
+    # broad-except retained (#642): packet-store persist; any store failure is logged, never fatal
     except Exception as store_exc:
         logger.warning("PacketStore.persist failed (non-fatal): %s", store_exc)
 

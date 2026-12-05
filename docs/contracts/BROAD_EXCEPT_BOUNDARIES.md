@@ -71,3 +71,24 @@ exception set is open, and both act on every failure before re-raising it.
 |---|---|---|---|---|---|
 | C1 | `chassis/chassis_app.py:233` | `_resolve_hook` | Resolving the operator-named `L9_LIFECYCLE_HOOK` (`module:Class`): `rsplit`, `importlib.import_module`, `getattr`, the class constructor and the `LifecycleHook` type check | `import_module` executes the named module and the constructor runs operator code; either can raise anything | log naming the hook, reraise |
 | C2 | `chassis/handler_registration.py:94` | `_with_packet_audit.audited` | Any failure of the wrapped engine handler | The wrapper fronts every registered action handler; their exception sets are open. Every failure must persist the failed request/response audit pair before the SDK builds the failure packet, or the audit trail is lossy | persist failed audit pair, reraise |
+
+## 2026-12-05: chassis (8 sites, LEDGER-CHASSIS-2)
+
+The remaining `except Exception` handlers in `chassis/`. Line numbers are of
+the `except` line on the branch that adds the markers (base `main` `dbec881`).
+None can be narrowed with identical behaviour: each fronts code whose exception
+set is open (engine handlers, the packet store, audit sinks, the lifecycle
+hook, registered probes) and converts or contains every failure. With these,
+every `except Exception` under `chassis/` is either a row here or in the
+chassis section above (C1, C2; `handler_registration.py` C2 is now at line 95).
+
+| # | File:line | Function | What the catch isolates | Why the reaching exceptions can't be enumerated | Handler |
+|---|---|---|---|---|---|
+| C3 | `chassis/actions.py:110` | `execute_action` | The routed engine handler for one action | Every registered handler; classified into a 503 `circuit_open`, an engine-error `failed`, or a logged `failed` response packet, never an unhandled error | convert to a failed / 503 response packet |
+| C4 | `chassis/actions.py:145` | `execute_action` | Persisting the request/response packet pair | The packet store (import, pool, server); a store failure must not fail the response | log, continue |
+| C5 | `chassis/audit.py:341` | `AuditLogger.flush` | One audit sink's `write_batch` | Sinks are pluggable (`sink` per index). **Append-only law:** every failure re-buffers the entries ahead of newer ones, and the first error is re-raised after all sinks are tried | re-buffer, reraise (first error) |
+| C6 | `chassis/chassis_app.py:402` | `_execute_under_trace` | The `/v1/execute` HTTP boundary, after `HTTPException` and `ValueError` | Anything the action path raises that is neither; the client gets a 500 with no internals | log, convert to HTTP 500 |
+| C7 | `chassis/chassis_app.py:444` | `_health_route` | `LifecycleHook.health()` | The operator-supplied lifecycle hook; any failure must answer the probe | log, convert to 503 `unhealthy` |
+| C8 | `chassis/handler_registration.py:91` | `_with_packet_audit.audited` | The audit persist on the cancelled-handler path (RU-086) | `deflate_egress` and the packet store under `asyncio.shield`; a persist failure must not replace the cancellation | log, the `CancelledError` is re-raised |
+| C9 | `chassis/handler_registration.py:172` | `_persist` | Persisting a packet pair | The packet store; documented as never fatal | log, continue |
+| C10 | `chassis/health.py:132` | `HealthAggregator._run_probe` | One registered health probe, after `TimeoutError` | Probes are registered functions; any failure is that probe's unhealthy result | convert to an unhealthy `ProbeResult` |

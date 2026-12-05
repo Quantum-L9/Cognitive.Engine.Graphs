@@ -337,6 +337,7 @@ class AuditLogger:
                 continue
             try:
                 total += await sink.write_batch(entries)
+            # broad-except retained (#642): append-only audit sink; a failure re-buffers entries, first error re-raised
             except Exception as exc:
                 logger.exception("Audit sink %s failed, keeping %d entries pending", type(sink).__name__, len(entries))
                 with self._lock:
