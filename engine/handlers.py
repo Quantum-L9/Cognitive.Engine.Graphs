@@ -863,6 +863,16 @@ def _feature_evidence_sources(domain_spec: DomainSpec) -> dict[str, tuple[str, b
     return sources
 
 
+def _feature_evidence_required(domain_spec: DomainSpec) -> dict[str, bool]:
+    """GR-EVREF B: ``{scoring dimension: evidence_required}`` for every catalog entry, with or without a property."""
+    required: dict[str, bool] = {}
+    for entry in getattr(domain_spec, "feature_catalog", None) or []:
+        dimension = getattr(entry, "scoring_dimension", None) or getattr(entry, "feature_id", None)
+        if dimension:
+            required[str(dimension)] = bool(getattr(entry, "evidence_required", True))
+    return required
+
+
 def _dimension_evidence_query(
     domain_spec: DomainSpec,
     candidate_label: str,
@@ -1350,6 +1360,7 @@ def _attach_match_consumer_fields(
     evidence_sources = (
         _feature_evidence_sources(domain_spec) if _consumer_settings.match_consumer_evidence_refs_enabled else {}
     )
+    edge_required = _feature_evidence_required(domain_spec) if dimension_evidence else {}
     next_rank = 1
     for row in candidates:
         if not isinstance(row, dict):
@@ -1411,8 +1422,15 @@ def _attach_match_consumer_fields(
             if isinstance(edge_evidence, dict):
                 # GR-EVREF B: the Cypher selected, validated and capped these; they join the property refs.
                 refs = list(dict.fromkeys([*refs, *(edge_evidence.get("refs") or [])]))
-            if source is not None and not refs and source[1]:
-                present.discard(str(name))  # a required feature without a valid reference
+            # A required feature without a valid reference; with declared edge evidence, the catalog's
+            # evidence_required holds whether or not the entry names a property (Codex P2 on #690).
+            required = (
+                source[1]
+                if source is not None
+                else bool(isinstance(edge_evidence, dict) and edge_required.get(str(name), False))
+            )
+            if required and not refs:
+                present.discard(str(name))
             contribution: dict[str, Any] = {"feature_id": str(name), "contribution": number, "evidence_refs": refs}
             if isinstance(edge_evidence, dict):
                 contribution["evidence_refs_dropped"] = int(edge_evidence.get("dropped") or 0)
