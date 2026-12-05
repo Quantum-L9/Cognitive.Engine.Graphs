@@ -40,7 +40,7 @@ Lane S2-LOWER-R implements pre-registered repair **R2** of [`../VERIFY/S4R-PRERE
 | C0 | `true` | `FIRST-PROOF.md#2-candidates` | It is declared "No intervention", so it delivers and resolves nothing by definition. Its reach 0 is known. |
 | C1 | `true` | `FIRST-PROOF.md#2-candidates` | "Resolve relationship-evidence withdrawal (M2-L9 / DQ-3)". Its `RESOLVES M2-L9` edge, and M2-L9's `BLOCKS`, are in S2. |
 | C2 | `true` | `FIRST-PROOF.md#2-candidates` | "Resolve GAP-4 evaluation coordinates". Its `RESOLVES GAP-4` edge, and GAP-4's `BLOCKS`, are in S2. |
-| C3 | absent | none | "Establish durable Topology→CEG synchronization (Track C)". No record names a finding it resolves or a capability it delivers; the records make its value conditional on S4 (S4-RESULT §Q14). |
+| C3 | absent | none | "Establish durable Topology→CEG synchronization (Track C)" (FIRST-PROOF §2). No record names a finding it resolves or a capability it delivers (FIRST-PROOF §2; CENSUS §B and §C; S4-RESULT F-S4-3). |
 
 No other edge could be lowered, because no source supports one:
 
