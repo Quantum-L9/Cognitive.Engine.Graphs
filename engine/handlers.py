@@ -1244,7 +1244,16 @@ def _gate_exclusion_cypher(
     blocking: dict[int, Any],
     gate_count: int,
 ) -> str:
-    """The exclusion query with ``{id_ref}``, ``{limit_param}`` and blocking placeholders unbound."""
+    """The exclusion query with ``{id_ref}``, ``{limit_param}`` and blocking placeholders unbound.
+
+    DIAG-BOUND: candidates are walked in id order and each one's traversal rows are judged in its
+    own ``CALL`` subquery, so ``ORDER BY ... LIMIT`` stops the walk at the first ``limit``
+    excluded candidates (an id index provides the order and the planner elides the sort) instead
+    of judging every candidate first. The rows are the ones the single-aggregation form returned:
+    the first excluded candidates by id, each with its closest row's failures. A candidate with no
+    traversal row yields no row (``size(per_row) > 0``), as it formed no group before. Blocking
+    nodes are computed for the returned rows only.
+    """
     blocking_return = ""
     if blocking:
         blocking_return = (
@@ -1252,14 +1261,18 @@ def _gate_exclusion_cypher(
         )
     return (
         f"MATCH (candidate:{sanitize_label(candidate_label)})\n"
+        "WITH candidate ORDER BY {id_ref} ASC\n"
+        "CALL {\nWITH candidate\n"
         + "\n".join(traversal_clauses)
         + "\n"
         + gate_row_boundary
         + f"WITH candidate, [x IN [{', '.join(checks)}] WHERE x IS NOT NULL] AS failed\n"
-        + "WITH candidate, collect(failed) AS per_row\n"
-        + "WHERE all(f IN per_row WHERE size(f) > 0)\n"
-        + "WITH candidate, reduce(best = head(per_row), f IN per_row | "
+        + "WITH collect(failed) AS per_row\n"
+        + "WHERE size(per_row) > 0 AND all(f IN per_row WHERE size(f) > 0)\n"
+        + "RETURN reduce(best = head(per_row), f IN per_row | "
         + "CASE WHEN size(f) < size(best) THEN f ELSE best END) AS failed\n"
+        + "}\n"
+        + "WITH candidate, failed ORDER BY {id_ref} ASC LIMIT ${limit_param}\n"
         + "RETURN candidate, failed"
         + blocking_return
         + " ORDER BY {id_ref} ASC LIMIT ${limit_param}"
