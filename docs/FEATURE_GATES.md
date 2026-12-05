@@ -4240,9 +4240,14 @@ Not filtered:
 - a `customcypher` scoring expression: it is pack-authored Cypher;
 - the legacy `exists(...)` traversal predicate (`traversal_gate_exists_subquery=false`, the C-21
   rollback that Neo4j 5 cannot run);
-- engine-written edges (outcome `RESULTED_IN`, preference history): they never carry the mark;
+- behavioral similarity (resolution): it reads only the outcome edges the `outcomes` handler
+  writes, and relationship sync never marks an engine-written edge;
 - `subgraph`, which already skips withdrawn edges;
 - graph-evidence scoring, which already reads `_withdrawn`.
+
+`preference_attention` is filtered all the same. Its history edges are engine-written, so the filter
+is a no-op on them. It takes effect only when a pack names a relationship-synced edge type as its
+`outcome_relation`.
 
 Off (either flag), every query is byte-identical. Witness: `tests/unit/test_withdrawn_edges_excluded.py`
 and `tests/unit/test_withdrawn_edges_excluded_gds.py` (goldens taken before each change),
