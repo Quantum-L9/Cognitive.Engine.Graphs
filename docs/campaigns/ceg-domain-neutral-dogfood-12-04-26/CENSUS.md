@@ -174,3 +174,12 @@ PR, or the current-`main` code that still shows the deficiency.
 
 The campaign's match capabilities are default-off flags; [`docs/runbooks/match-intelligence-profile.md`](../../runbooks/match-intelligence-profile.md)
 enables them together (#698).
+
+## Status at `2b69f9a68`, 2026-12-05 (later)
+
+Appended; earlier rows and sections are not edited.
+
+| Id | Status | Evidence |
+|---|---|---|
+| GR-1 | **Closed** (#706) | The `subgraph` action: a subject-anchored, bounded breadth-first read over ontology-declared edge types, tenant-scoped, skipping withdrawn edges; behind `subgraph_read_enabled` (default off). Registered, not deployed (allowlist and Gate approval pending). |
+| GR-2 | **Closed** (#706) | The objective-conditioned view is the same `subgraph` action with an Objective subject (`docs/FEATURE_GATES.md`, "Subgraph read"). |
