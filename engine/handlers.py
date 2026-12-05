@@ -873,6 +873,25 @@ def _feature_evidence_required(domain_spec: DomainSpec) -> dict[str, bool]:
     return required
 
 
+def _evidence_path_branch(path: list[Any], prefix: str, params: dict[str, Any]) -> str:
+    """GR-EVREF B: one declared evidence path as a ``MATCH`` from the candidate; binds its ``where`` values."""
+    pattern = "(candidate)"
+    conditions: list[str] = []
+    for step_index, step in enumerate(path):
+        hops = "" if (step.min_hops, step.max_hops) == (1, 1) else f"*{int(step.min_hops)}..{int(step.max_hops)}"
+        target = f"(n{step_index}:{sanitize_label(step.to_label)})" if step.to_label else f"(n{step_index})"
+        if step.direction == "out":
+            pattern += f"-[:{sanitize_label(step.type)}{hops}]->{target}"
+        else:
+            pattern += f"<-[:{sanitize_label(step.type)}{hops}]-{target}"
+        for key_index, (prop, value) in enumerate(sorted((step.where or {}).items())):
+            param = f"{prefix}_s{step_index}_{key_index}"
+            params[param] = value
+            conditions.append(f"n{step_index}.{sanitize_label(prop)} = ${sanitize_label(param)}")
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+    return f"WITH candidate MATCH p = {pattern}{where} UNWIND relationships(p) AS rel RETURN rel.evidence_ref AS ref"
+
+
 def _dimension_evidence_query(
     domain_spec: DomainSpec,
     candidate_label: str,
@@ -906,26 +925,10 @@ def _dimension_evidence_query(
         branches: list[str] = [
             f"WITH candidate RETURN candidate.{sanitize_label(prop)} AS ref" for prop in declared.properties
         ]
-        for path_index, path in enumerate(declared.paths):
-            pattern = "(candidate)"
-            conditions: list[str] = []
-            for step_index, step in enumerate(path):
-                hops = (
-                    "" if (step.min_hops, step.max_hops) == (1, 1) else f"*{int(step.min_hops)}..{int(step.max_hops)}"
-                )
-                target = f"(n{step_index}:{sanitize_label(step.to_label)})" if step.to_label else f"(n{step_index})"
-                if step.direction == "out":
-                    pattern += f"-[:{sanitize_label(step.type)}{hops}]->{target}"
-                else:
-                    pattern += f"<-[:{sanitize_label(step.type)}{hops}]-{target}"
-                for key_index, (prop, value) in enumerate(sorted((step.where or {}).items())):
-                    param = f"ev_d{index}_p{path_index}_s{step_index}_{key_index}"
-                    params[param] = value
-                    conditions.append(f"n{step_index}.{sanitize_label(prop)} = ${sanitize_label(param)}")
-            where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
-            branches.append(
-                f"WITH candidate MATCH p = {pattern}{where} UNWIND relationships(p) AS rel RETURN rel.evidence_ref AS ref"
-            )
+        branches.extend(
+            _evidence_path_branch(path, f"ev_d{index}_p{path_index}", params)
+            for path_index, path in enumerate(declared.paths)
+        )
         entries.append(
             f"{sanitize_label(name)}: head([raw IN [COLLECT {{ CALL {{ "
             + " UNION ".join(branches)
@@ -1072,6 +1075,79 @@ def _blocking_node_expressions(
     return result
 
 
+def _traversal_gate_evidence(
+    domain_spec: DomainSpec, compiler: GateCompiler, match_direction: str
+) -> tuple[list[str], list[tuple[str, str, str]]]:
+    """GR-EVREF: per top-level traversal gate, the step-edge filter (E2) and the mirrored gate edge.
+
+    Returns ``(step_filters, gate_edges)``; a gate edge is ``(edge type, target label clause,
+    target filter)``, the target filter written over ``t``.
+    """
+    from engine.config.schema import GateType
+    from engine.config.settings import settings as _ev_settings
+
+    step_filters: list[str] = []
+    gate_edges: list[tuple[str, str, str]] = []
+    if not _ev_settings.traversal_gate_exists_subquery:
+        return step_filters, gate_edges
+    for gate in _excluded_gate_list(domain_spec, match_direction):
+        if gate.type != GateType.TRAVERSAL:
+            continue
+        edge_type, label_clause, target_filter = _traversal_gate_edge(gate, compiler)
+        gate_edges.append((edge_type, label_clause, target_filter))
+        if target_filter:
+            # E2 (audit on #690): a step edge this gate constrains -- its type, leaving the
+            # candidate -- counts only when it satisfies the gate's own target predicate, so a
+            # row cites only the edges bound to the request (e.g. not an edge to another objective).
+            type_param = compiler._bind(gate, "evref_type", edge_type)
+            labels_param = compiler._bind(gate, "evref_labels", [sanitize_label(gate.tonode)] if gate.tonode else [])
+            step_filters.append(
+                f"(type(rel) <> {type_param} OR startNode(rel) <> candidate OR "
+                f"(all(label IN {labels_param} WHERE label IN labels(endNode(rel))) AND "
+                f"{re.sub(r'\bt\.', 'endNode(rel).', target_filter)}))"
+            )
+    return step_filters, gate_edges
+
+
+def _traversal_gate_edge(gate: Any, compiler: GateCompiler) -> tuple[str, str, str]:
+    """GR-EVREF: a traversal gate's edge type, target label clause and target filter (over ``t``)."""
+    from engine.config.settings import settings as _ev_settings
+
+    edge_type = sanitize_label(gate.edgetype) if gate.edgetype else "RELATES_TO"
+    label_clause = f":{sanitize_label(gate.tonode)}" if gate.tonode else ""
+    target_filter = ""
+    if gate.candidateprop and gate.queryparam is not None:
+        target_filter = f"t.{sanitize_label(gate.candidateprop)} = {compiler._operand(gate)}"
+    edgepredicates = getattr(gate, "edgepredicates", None)
+    if _ev_settings.buyer_line_identity_enabled and isinstance(edgepredicates, list) and edgepredicates:
+        edge_filter = compiler._edge_predicate_filter(gate)
+        target_filter = f"{target_filter} AND {edge_filter}" if target_filter else edge_filter
+    return edge_type, label_clause, target_filter
+
+
+def _step_evidence_branch(traversal_clauses: list[str], where_clause: str, step_filters: list[str]) -> str:
+    """GR-EVREF: the traversal steps re-bound under path variables, filtered by the match's own gates."""
+    matches: list[str] = []
+    relationships: list[str] = []
+    for index, clause in enumerate(traversal_clauses):
+        keyword, pattern = (
+            ("OPTIONAL MATCH", clause[len("OPTIONAL MATCH ") :])
+            if clause.startswith("OPTIONAL MATCH ")
+            else ("MATCH", clause[len("MATCH ") :])
+        )
+        matches.append(f"{keyword} ev_p{index} = {pattern}")
+        relationships.append(f"coalesce(relationships(ev_p{index}), [])")
+    bound = "".join(
+        f" AND all(rel IN {rels} WHERE {condition})" for rels in relationships for condition in step_filters
+    )
+    return (
+        "WITH candidate "
+        + " ".join(matches)
+        + f" WITH * WHERE {where_clause}{bound}"
+        + f" UNWIND {' + '.join(relationships)} AS rel RETURN rel.evidence_ref AS ref"
+    )
+
+
 def _edge_evidence_summary_expression(
     domain_spec: DomainSpec,
     compiler: GateCompiler,
@@ -1096,63 +1172,10 @@ def _edge_evidence_summary_expression(
     labels and properties pass ``sanitize_label``; every value is a parameter. None when the
     direction has neither a traversal step nor a traversal gate (no edge admits a candidate).
     """
-    from engine.config.schema import GateType
-    from engine.config.settings import settings as _ev_settings
-
+    step_filters, gate_edges = _traversal_gate_evidence(domain_spec, compiler, match_direction)
     branches: list[str] = []
-    step_filters: list[str] = []
-    gate_edges: list[tuple[str, str, str]] = []  # (edge type, target label clause, target filter)
-    if _ev_settings.traversal_gate_exists_subquery:
-        for gate in _excluded_gate_list(domain_spec, match_direction):
-            if gate.type != GateType.TRAVERSAL:
-                continue
-            edge_type = sanitize_label(gate.edgetype) if gate.edgetype else "RELATES_TO"
-            label_clause = f":{sanitize_label(gate.tonode)}" if gate.tonode else ""
-            target_filter = ""
-            if gate.candidateprop and gate.queryparam is not None:
-                target_filter = f"t.{sanitize_label(gate.candidateprop)} = {compiler._operand(gate)}"
-            edgepredicates = getattr(gate, "edgepredicates", None)
-            if _ev_settings.buyer_line_identity_enabled and isinstance(edgepredicates, list) and edgepredicates:
-                edge_filter = compiler._edge_predicate_filter(gate)
-                target_filter = f"{target_filter} AND {edge_filter}" if target_filter else edge_filter
-            gate_edges.append((edge_type, label_clause, target_filter))
-            if target_filter:
-                # E2 (audit on #690): a step edge this gate constrains -- its type, leaving the
-                # candidate -- counts only when it satisfies the gate's own target predicate, so a
-                # row cites only the edges bound to the request (e.g. not an edge to another objective).
-                type_param = compiler._bind(gate, "evref_type", edge_type)
-                labels_param = compiler._bind(
-                    gate, "evref_labels", [sanitize_label(gate.tonode)] if gate.tonode else []
-                )
-                step_filters.append(
-                    f"(type(rel) <> {type_param} OR startNode(rel) <> candidate OR "
-                    f"(all(label IN {labels_param} WHERE label IN labels(endNode(rel))) AND "
-                    f"{re.sub(r'\bt\.', 'endNode(rel).', target_filter)}))"
-                )
     if traversal_clauses:
-        matches: list[str] = []
-        relationships: list[str] = []
-        for index, clause in enumerate(traversal_clauses):
-            keyword, pattern = (
-                ("OPTIONAL MATCH", clause[len("OPTIONAL MATCH ") :])
-                if clause.startswith("OPTIONAL MATCH ")
-                else ("MATCH", clause[len("MATCH ") :])
-            )
-            matches.append(f"{keyword} ev_p{index} = {pattern}")
-            relationships.append(f"coalesce(relationships(ev_p{index}), [])")
-        bound = (
-            "".join(
-                f" AND all(rel IN {rels} WHERE {condition})" for rels in relationships for condition in step_filters
-            )
-            if step_filters
-            else ""
-        )
-        branches.append(
-            "WITH candidate "
-            + " ".join(matches)
-            + f" WITH * WHERE {where_clause}{bound}"
-            + f" UNWIND {' + '.join(relationships)} AS rel RETURN rel.evidence_ref AS ref"
-        )
+        branches.append(_step_evidence_branch(traversal_clauses, where_clause, step_filters))
     for edge_type, label_clause, target_filter in gate_edges:
         where = f" WHERE {target_filter}" if target_filter else ""
         branches.append(
