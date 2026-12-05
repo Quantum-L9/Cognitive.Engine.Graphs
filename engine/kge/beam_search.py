@@ -280,6 +280,7 @@ class BeamSearchEngine:
             try:
                 if not validator(transformation):
                     constraint_score *= 0.5
+            # broad-except retained (#642): a validator is caller-supplied; any failure only lowers the score
             except Exception:
                 constraint_score *= 0.7
 

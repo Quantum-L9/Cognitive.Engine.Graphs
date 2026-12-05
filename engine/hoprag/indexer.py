@@ -283,6 +283,7 @@ class GraphIndexBuilder:
                 )
                 result.edges_created = edges_written
 
+        # broad-except retained (#642): any store failure is recorded on the build result (parked module)
         except Exception as exc:
             error_msg = f"Index build failed: {exc!s}"
             logger.exception(error_msg)

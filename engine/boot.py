@@ -92,6 +92,7 @@ class GraphLifecycle(LifecycleHook):
             await self._graph_driver.connect()
             self._neo4j_connected = True
             logger.info("GraphLifecycle.startup → Neo4j connected")
+        # broad-except retained (#642): Neo4j unreachable at startup must not stop the container
         except Exception as exc:
             # Neo4j unreachable at startup — container comes up anyway.
             # Health endpoint will report neo4j=error:connection_failed.
@@ -110,6 +111,7 @@ class GraphLifecycle(LifecycleHook):
 
                 self._db_pool = await asyncpg.create_pool(dsn=settings.postgres_dsn, min_size=1, max_size=5)
                 logger.info("GraphLifecycle.startup → Postgres audit pool connected")
+            # broad-except retained (#642): any audit-pool failure leaves the pool unset; startup continues
             except Exception as exc:
                 logger.warning("GraphLifecycle.startup → Postgres audit pool unavailable: %s", exc)
                 self._db_pool = None
@@ -150,6 +152,7 @@ class GraphLifecycle(LifecycleHook):
                             domain_id,
                             len(spec.gdsjobs),
                         )
+                # broad-except retained (#642): one domain's scheduler failing must not stop startup
                 except Exception as exc:
                     logger.warning(
                         "Failed to start GDS scheduler for domain=%s: %s",
@@ -194,6 +197,7 @@ class GraphLifecycle(LifecycleHook):
         for domain_id in self._domain_loader.list_domains():
             try:
                 spec = self._domain_loader.load_domain(domain_id)
+            # broad-except retained (#642): a domain that no longer loads is skipped and reported
             except Exception as exc:
                 # Listed but no longer loadable (e.g. changed on disk): not served; reported where loaded.
                 logger.warning("D37: line_provenance check could not load domain=%s: %s", domain_id, exc)
@@ -234,6 +238,7 @@ class GraphLifecycle(LifecycleHook):
             try:
                 spec = self._domain_loader.load_domain(domain_id)
                 count = await _init_schema(self._graph_driver, spec, strict=True)
+            # broad-except retained (#642): any init_schema failure is recorded per domain (D8)
             except Exception as exc:
                 failures[domain_id] = f"{type(exc).__name__}: {exc}"
                 logger.error("D8: init_schema at boot failed for domain=%s: %s", domain_id, exc)
@@ -401,6 +406,7 @@ class GraphLifecycle(LifecycleHook):
         for domain_id, ce in state.compliance_engines.items():
             try:
                 await ce.flush_audit()
+            # broad-except retained (#642): a failed final flush must not skip the other domains
             except Exception as exc:
                 logger.warning("Final compliance flush failed for %s: %s", domain_id, exc)
 
@@ -423,6 +429,7 @@ class GraphLifecycle(LifecycleHook):
                 for domain_id, ce in list(state.compliance_engines.items()):
                     try:
                         await ce.flush_audit()
+                    # broad-except retained (#642): one domain's flush failure must not stop the loop
                     except Exception as exc:
                         logger.warning("Compliance flush failed for domain=%s: %s", domain_id, exc)
             except asyncio.CancelledError:
@@ -430,6 +437,7 @@ class GraphLifecycle(LifecycleHook):
                     # Let the task end as cancelled; shutdown() awaits it via gather().
                     raise
                 break
+            # broad-except retained (#642): the flush loop must survive any iteration error
             except Exception as exc:
                 logger.warning("Compliance flush loop error: %s", exc)
 

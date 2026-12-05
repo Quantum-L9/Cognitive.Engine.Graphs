@@ -490,6 +490,7 @@ class EnsembleController:
 
         try:
             result = impl.fuse(valid_scores)
+        # broad-except retained (#642): a fusion plug-in failure falls back to the mean (parked module)
         except Exception as e:
             logger.exception("Ensemble fusion failed, falling back to mean")
             mean_score = float(np.mean([s.score for s in valid_scores]))

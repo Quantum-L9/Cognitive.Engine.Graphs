@@ -46,6 +46,13 @@ RETAINED = {
     "engine/state.py": 3,
     "engine/config/loader.py": 3,
     "engine/packet/packet_store.py": 1,
+    # EXCEPTS-REST (#642 slice D): GDS jobs, lifecycle boot (markers only) and parked modules.
+    "engine/gds/scheduler.py": 11,
+    "engine/boot.py": 8,
+    "engine/hoprag/indexer.py": 1,
+    "engine/kge/beam_search.py": 1,
+    "engine/kge/ensemble.py": 1,
+    "engine/kge/pareto_ensemble.py": 1,
 }
 # Left unmarked on purpose: whether a breaker should record a non-Neo4j error
 # as neutral rather than as a failure is an open design question, outside
