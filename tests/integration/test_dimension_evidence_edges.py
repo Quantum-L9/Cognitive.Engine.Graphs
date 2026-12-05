@@ -38,21 +38,11 @@ pytestmark = pytest.mark.integration
 __all__ = ["engine"]  # the S3 fixture, imported for use here
 
 TENANT = "l9-org"
-REACH_EDGES = {
-    # Mirrors downstream_reach: an open finding the candidate resolves, the capability it blocks and
-    # its dependents within three hops; or a capability it delivers and its dependents.
-    "paths": [
-        [
-            {"type": "RESOLVES", "direction": "out", "to_label": "Finding", "where": {"finding_state": "open"}},
-            {"type": "BLOCKS", "direction": "out", "to_label": "Capability"},
-            {"type": "DEPENDS_ON", "direction": "in", "to_label": "Capability", "min_hops": 0, "max_hops": 3},
-        ],
-        [
-            {"type": "DELIVERS", "direction": "out", "to_label": "Capability"},
-            {"type": "DEPENDS_ON", "direction": "in", "to_label": "Capability", "min_hops": 0, "max_hops": 3},
-        ],
-    ]
-}
+REACH_EDGES = next(  # the declaration l9-org-r carries, which mirrors downstream_reach
+    d["evidence_edges"]
+    for d in yaml.safe_load((DESIGN_PACKS_ROOT / "l9-org-r" / "spec.yaml").read_text())["scoring"]["dimensions"]
+    if d["name"] == "downstream_reach"
+)
 
 
 @pytest_asyncio.fixture

@@ -310,12 +310,9 @@ and with the flag off the response has no such key. Witnesses:
 ### Dimension evidence edges (GR-EVREF B, `MATCH_DIMENSION_EVIDENCE_EDGES_ENABLED`, default off)
 
 `match_dimension_evidence_edges_enabled` is `False` by default. A feature contribution could cite
-only a candidate property (`feature_catalog[].evidence_ref_property`, AG-04R GAP-2), so a
-dimension computed over the graph (for example a reach expression over `RESOLVES`, `BLOCKS`,
-`DEPENDS_ON`) cited nothing, although relationship sync stores an `evidence_ref` on every edge it
-writes (finding F-S4-5; S4-R pre-registration R3).
-
-A scoring dimension may declare, optionally:
+only a candidate property (`evidence_ref_property`, AG-04R GAP-2), so a graph-computed dimension
+cited nothing, although relationship sync stores an `evidence_ref` on every edge (F-S4-5; S4-R R3).
+A scoring dimension may optionally declare the paths its expression walks (`l9-org-r`'s reach):
 
 ```yaml
 evidence_edges:
@@ -327,35 +324,25 @@ evidence_edges:
       - {type: DEPENDS_ON, direction: in, to_label: Capability, min_hops: 0, max_hops: 3}
 ```
 
-A path mirrors the dimension's own expression: each step is a declared ontology edge type in a
-direction relative to the walk (`out` leaves the node reached so far, `in` arrives at it),
-repeated `min_hops..max_hops` times (default `1..1`; `0..3` mirrors `*0..3`), ending on an
-optional declared `to_label` with optional `where` equalities on its declared properties. A path
-may take at most `max_hop_hard_cap` hops in all. So the dimension's filters are re-stated: the
-example cites a closed finding's edges never, as `downstream_reach` never counts them (audit E3
-on #690), and another candidate's `RESOLVES` into the same finding is on no declared path.
+Each step is a declared edge type in a direction relative to the walk (`out` leaves the node
+reached so far, `in` arrives at it), repeated `min_hops..max_hops` times (default `1..1`), ending
+on an optional declared `to_label` with optional `where` equalities on its declared properties;
+a path takes at most `max_hop_hard_cap` hops. The dimension's filters are thus re-stated: a closed
+finding's edges are never cited (audit E3 on #690), nor is another candidate's `RESOLVES`.
 
-With the flag on and the match consumer contract on, a contribution of such a dimension carries:
-- `evidence_refs`: its property refs (if any) followed by the `evidence_ref` of every edge on a
-  declared path from the candidate, deduplicated, ordered and capped at `match_dimension_evidence_edges_limit`
-  (default `10`, 1–100). An edge ref counts as evidence for a required feature.
-- `evidence_refs_dropped`: how many stored values of those edges are not a namespaced ref
-  (`ENTITY_REF_PATTERN`). They are dropped, never rewritten. A capped valid ref is not counted.
+With the flag and the match consumer contract on, such a dimension's contribution carries
+`evidence_refs` (its property refs, then the `evidence_ref` of every edge on a declared path,
+deduplicated, ordered, capped at `match_dimension_evidence_edges_limit`, default `10`, 1–100; an
+edge ref counts as evidence for a required feature) and `evidence_refs_dropped` (stored values that
+are not a namespaced ref, dropped and never rewritten). One bounded Cypher query over the returned
+rows reads them, one `MATCH` per path; identifiers pass `sanitize_label`, every value is a
+parameter, and no Python filter runs. A property-computed dimension keeps `evidence_ref_property`.
 
-The refs are read by one bounded Cypher query over the returned rows, after the match query: one
-`MATCH` per declared path (a `UNION` inside a `COLLECT {}` subquery). Edge types, labels and
-properties pass `sanitize_label`; every value (ids, `where` values, the pattern, the cap) is a
-parameter, and no Python filter runs. A dimension computed from candidate properties alone
-declares no `evidence_edges`; `evidence_ref_property` stays its evidence.
-
-With the flag off, or when no active dimension declares `evidence_edges`, contributions are
-byte-identical to before: the frozen `l9-org` pack declares none. `l9-org-r` declares the
-paths above on `downstream_reach`. The keys are optional in
-`engine/config/schema.py::ScoringDimensionSpec`, `contracts/payloads/match-response.schema.yaml` and
-`engine/models/payloads.py::FeatureContribution`. Witnesses:
-`tests/integration/test_dimension_evidence_edges.py` (a synthetic copy of the l9-org pack shape;
-S2 snapshot byte-identity), `tests/unit/test_dimension_evidence_edges.py`, and the auditor's E1-E3
-in `tests/unit/test_l9_org_pack_audit.py`.
+Flag off, or no active dimension declaring `evidence_edges` (the frozen `l9-org` declares none):
+contributions are byte-identical. The keys are optional in `ScoringDimensionSpec`,
+`match-response.schema.yaml` and `FeatureContribution`. Witnesses:
+`tests/integration/test_dimension_evidence_edges.py`, `tests/unit/test_dimension_evidence_edges.py`
+and the auditor's E1-E3 in `tests/unit/test_l9_org_pack_audit.py`.
 
 ### Match evaluation coordinates (GAP-4, `MATCH_EVALUATION_COORDINATES_ENABLED`, default off)
 

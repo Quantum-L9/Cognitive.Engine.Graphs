@@ -36,25 +36,17 @@ pytestmark = pytest.mark.unit
 REPO = Path(__file__).resolve().parents[2]
 FEATURE_GATES = REPO / "docs" / "FEATURE_GATES.md"
 SCHEMA = REPO / "contracts" / "payloads" / "match-response.schema.yaml"
-REACH_EDGES = {
-    # Mirrors downstream_reach: an open finding the candidate resolves, the capability it blocks and
-    # its dependents within three hops; or a capability it delivers and its dependents.
-    "paths": [
-        [
-            {"type": "RESOLVES", "direction": "out", "to_label": "Finding", "where": {"finding_state": "open"}},
-            {"type": "BLOCKS", "direction": "out", "to_label": "Capability"},
-            {"type": "DEPENDS_ON", "direction": "in", "to_label": "Capability", "min_hops": 0, "max_hops": 3},
-        ],
-        [
-            {"type": "DELIVERS", "direction": "out", "to_label": "Capability"},
-            {"type": "DEPENDS_ON", "direction": "in", "to_label": "Capability", "min_hops": 0, "max_hops": 3},
-        ],
-    ]
-}
 
 
 def _raw() -> dict:
     return yaml.safe_load((DESIGN_PACKS_ROOT / "l9-org" / "spec.yaml").read_text(encoding="utf-8"))
+
+
+REACH_EDGES = next(  # the declaration l9-org-r carries, which mirrors downstream_reach
+    d["evidence_edges"]
+    for d in yaml.safe_load((DESIGN_PACKS_ROOT / "l9-org-r" / "spec.yaml").read_text())["scoring"]["dimensions"]
+    if d["name"] == "downstream_reach"
+)
 
 
 def _with_reach_edges(evidence_edges: dict) -> DomainSpec:
