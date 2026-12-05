@@ -15,9 +15,10 @@ No tensor / einsum path.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
-from engine.config.schema import DomainSpec, ExplanationCatalogSpec
+from engine.config.schema import ExplanationCatalogSpec
 
 
 def _as_score(value: Any) -> float:
@@ -47,33 +48,25 @@ def order_feature_contributions(
     return sorted(contributions, key=lambda item: str(item.get("feature_id", "")))
 
 
-def recommended_actions_for(
-    *,
-    spec: DomainSpec,
-    missing_evidence: list[str] | None = None,
-    failed_gates: list[str] | None = None,
-    eligible: bool = True,
-    low_score: bool = False,
-) -> list[str]:
-    """Map match state to deterministic recommended action messages."""
+def recommended_actions(catalog: ExplanationCatalogSpec, row: Mapping[str, Any]) -> list[dict[str, str]]:
+    """The catalog's recommended actions that fire for one match row: the single semantics (GR-3).
 
-    actions = spec.explanations.recommended_actions
-    messages: list[str] = []
-    if missing_evidence:
-        messages.extend(a.message for a in actions if a.when == "missing_evidence")
-    if failed_gates:
-        messages.extend(a.message for a in actions if a.when == "failed_gate")
-    if not eligible:
-        messages.extend(a.message for a in actions if a.when == "ineligible")
-    if low_score and eligible:
-        messages.extend(a.message for a in actions if a.when == "low_score")
+    Catalog order, each ``action_id`` once. A trigger fires on ``missing_evidence`` (non-empty
+    ``missing_evidence``), ``failed_gate`` (non-empty ``failed_gates``) or ``ineligible`` (``eligible``
+    false). ``low_score`` has no threshold anywhere, so it never fires.
+    """
+    fired = {
+        "missing_evidence": bool(row.get("missing_evidence")),
+        "failed_gate": bool(row.get("failed_gates")),
+        "ineligible": row.get("eligible") is False,
+    }
     seen: set[str] = set()
-    ordered: list[str] = []
-    for msg in messages:
-        if msg not in seen:
-            seen.add(msg)
-            ordered.append(msg)
-    return ordered
+    actions: list[dict[str, str]] = []
+    for action in catalog.recommended_actions:
+        if fired.get(action.when) and action.action_id not in seen:
+            seen.add(action.action_id)
+            actions.append({"action_id": action.action_id, "when": action.when, "message": action.message})
+    return actions
 
 
 def assert_no_tensor_runtime() -> None:
