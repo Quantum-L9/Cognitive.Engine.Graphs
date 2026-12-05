@@ -1,0 +1,248 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [config]
+# tags: [sce, repository-spec, compiler-input, w4]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# RepositorySpec for Quantum-L9/Cognitive.Engine.Graphs (l9.repository-semantics/v1).
+# Compiler work order l9-semantic-compiler-engine WORK-ORDER-CEG.md @ 668ee6f, item W4.
+# Decisions: docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/SCE-W1/DECISION-RECORD.md
+# (D-7, D-8 used here; D-1 and D-3 are operator-pending and appear only as typed Unknowns).
+# Every packaging value is copied from pyproject.toml / uv.lock; nothing here is product meaning.
+schema: l9.repository-semantics/v1
+repository:
+  id: Quantum-L9/Cognitive.Engine.Graphs
+  name: Cognitive.Engine.Graphs
+  canonical_repository: Quantum-L9/Cognitive.Engine.Graphs
+  status: candidate
+  # ADR-0007 default for product kind `node`, declared explicitly rather than defaulted.
+  birth_class: org_seeded_self_governed
+  birth_class_basis: >-
+    ADR-0007 (l9-semantic-compiler-engine docs/adr/0007-birth-closure.md) default for a node;
+    declared explicitly here under CTO ASSIGN SCE-W4. It is not an operator ruling.
+identity:
+  repo: Quantum-L9/Cognitive.Engine.Graphs
+  class: product-source-repository
+  semantic_owner: ceg  # engine/spec.yaml:24 (node.owner)
+product_binding:
+  # D-1 is operator-pending: the canonical product id is not chosen here.
+  product_ref: {status: Unknown, decision: SCE-W1 D-1, reason: "canonical product id is operator-pending"}
+  topology:
+    schema_ref: l9.product-topology/v1
+    source_path: product-topology.yaml
+    # W3 (product-topology.yaml) is not started; there is no revision or digest to bind.
+    revision_ref: {status: Unknown, reason: "product-topology.yaml (work order W3) does not exist yet"}
+    digest: {status: Unknown, reason: "product-topology.yaml (work order W3) does not exist yet"}
+  exact_binding_required: true
+  stale_topology_binding_policy: fail_closed
+  inherit:
+  - product_identity
+  - product_kind
+  - product_archetype
+  - product_purpose
+  - semantic_boundary
+  - capabilities
+  - product_contracts
+  - product_relationships
+  - identity_topology
+  - effects
+  - admission_semantics
+  - lifecycle
+  - conformance_requirements
+  rules:
+  - repository_spec_must_not_restate_product_semantics_as_independent_authority
+  - product_topology_remains_authoritative_for_product_meaning
+  - repository_spec_may_project_product_semantics_but_must_not_reinterpret_them
+mission:
+  summary: Serve as the canonical source repository for the CEG graph Node implementation, its
+    domain-neutral contracts, and its validation fixtures.
+  repository_responsibility: Describe where CEG source, contracts and tests live without
+    redefining what CEG means.
+ownership:
+  owns:
+  - ceg_implementation_source
+  - ceg_payload_contract_schemas
+  - ceg_governance_contracts
+  - ceg_validation_tests
+  - ceg_test_fixtures
+  - ceg_conformance_harness
+  does_not_own:
+  - global_l9_semantics
+  - ProductTopology_semantics
+  - ProductKind_semantics
+  - global_identity_semantics
+  - Gate_transport_or_routing
+  - Gate_SDK_semantics
+  - storage_provider_semantics
+  - product_admission_authority
+  - repository_birth_machinery
+  - repository_merge_authority
+  - deployment_authority
+authority_order:
+- global_admitted_l9_semantics
+- exact_bound_product_topology
+- ceg_owned_contracts
+- repository_spec_for_repository_scoped_semantics
+- implementation_source
+authority_rules:
+  scoped_authority_required: true
+  product_semantics_resolve_from: product_binding.topology
+  repository_semantics_resolve_from: this_repository_spec
+  conflicts:
+    product_topology_vs_repository_spec: product_topology_wins_for_product_semantics
+    unresolved_cross_scope_conflict: fail_closed
+source_surfaces:
+  authoritative:
+    product:
+    - path: product-topology.yaml
+      semantic_role: product_contract
+      authority_source: product_semantic_owner
+      status: absent_pending_w3
+    ceg_domain:
+    - path: engine/spec.yaml
+      semantic_role: gate_node_registration_contract
+    - path: contracts/payloads/
+      semantic_role: ceg_payload_contract_schemas
+    - path: contracts/
+      semantic_role: ceg_governance_contracts
+    - path: docs/contracts/
+      semantic_role: ceg_contract_documentation
+    repository:
+    - path: repository-spec.yaml
+      semantic_role: repository_contract
+      authority_source: repository_owner
+  rules:
+  - implementation_must_not_become_semantic_authority
+repository_structure:
+  semantic_roots:
+  - contracts/
+  implementation_roots:
+  - engine/
+  - chassis/
+  validation_roots:
+  - tests/
+  # D-8: the conformance harness lives under tests/conformance/, outside engine/** and chassis/**.
+  conformance_harness_roots:
+  - tests/conformance/
+  conformance_harness_rule: >-
+    conformance-only source. It imports engine and chassis and is never imported by them, carries
+    no Gate action and no copy of engine/**, and calls the registered handlers through
+    chassis/handler_registration.py::register_engine_handlers. Its modules are never named
+    test_*.py, so pytest does not collect them.
+  # D-8: the driver factory. The module is work order W8 and does not exist yet; until it does,
+  # birth-closure refuses with driver_module_unresolved, not conformance_driver_not_declared.
+  conformance_driver: tests.conformance.driver:create_driver
+  fixture_roots:
+  - tests/fixtures/
+  validation_tool_roots:
+  - scripts/
+  - tools/
+  derived_compiler_inputs:
+  - path: semantics.lock.yaml
+    schema_ref: l9.semantic-compiler-authority-lock/v3
+    status: absent_pending_w2
+  documentation_roots:
+  - docs/
+  provider_separation:
+    # D-6: concrete providers, no port abstraction (stated, not claimed).
+    status: no_port_abstraction
+    providers:
+    - {provider: neo4j, implementation: engine/graph/driver.py, port: none}
+    - {provider: postgres_packet_store, implementation: engine/packet/packet_store.py, port: none}
+    - {provider: apscheduler, implementation: engine/gds/scheduler.py, port: none}
+capabilities:
+  source: product_topology
+  independently_declared_here: false
+  rules:
+  - repository_spec_does_not_create_product_capabilities
+commands:
+  # Repository Execution V2 (.l9/repo-workflow.json, facade make-v2): Makefile routes each phase
+  # to its Repo.mk leaf.
+  validate: make validate
+  repository_execution:
+    contract: .l9/repo-workflow.json
+    facade: make-v2
+    implementation: Repo.mk
+    phases:
+      setup: repo-setup
+      validate: repo-validate
+      check: repo-check
+      test-fast: repo-test-fast
+      test: repo-test
+    ci_consumer_metadata: .l9/ci.json  # l9.ci-consumer/v1: repo_class python, product_kind node
+packaging:
+  status: declared
+  authority: repository_owner
+  derived_from: pyproject.toml
+  distribution_name: l9-engine  # pyproject.toml:2; not the canonical product id (D-1 pending)
+  version: 0.1.0               # pyproject.toml:3
+  requires_python: ">=3.12,<3.13"
+  build_system:
+    # CEG is an application, not a distribution: `[tool.uv] package = false`, no [build-system].
+    backend: none
+    package: false
+    # The runtime import root is the repository root (engine/ and chassis/ import from it; the
+    # images and the rehearsal runner put it on PYTHONPATH). It is declared here, not copied from
+    # a setuptools package_dir, because pyproject.toml declares none.
+    package_dir: {"": "."}
+    package_include: ["engine", "engine.*", "chassis", "chassis.*"]
+  runtime_dependencies:
+    # pyproject.toml [project].dependencies, as declared; the Gate SDK source is
+    # [tool.uv.sources] (pyproject.toml:84), the moving major tag v1 (D-7).
+    - "fastapi>=0.135.1,<0.164.0"
+    - "uvicorn[standard]>=0.42,<0.55"
+    - "neo4j>=5.25.0,<6.0.0"
+    - "pydantic>=2.10.0,<3.0.0"
+    - "pydantic-settings>=2.6.0,<3.0.0"
+    - "pyyaml>=6.0,<7.0"
+    - "types-PyYAML>=6.0"
+    - "python-multipart>=0.0.9,<1.0.0"
+    - "apscheduler>=3.10.0,<4.0.0"
+    - "httpx>=0.28.0,<0.29.0"
+    - "structlog>=25.5.0,<27.0.0"
+    - "prometheus-client>=0.24.1,<1.0.0"
+    - "numpy>=2.4.3,<3.0.0"
+    - "openai>=1.0.0,<2.0.0"
+    - "asyncpg>=0.31.0,<1.0.0"
+    - "constellation-node-sdk @ git+https://github.com/Quantum-L9/Gate_SDK.git@v1"
+  gate_sdk_constraint:
+    # D-7: keep the moving tag; the identity is the uv.lock commit at the declared revision.
+    declared: "git tag v1 of Quantum-L9/Gate_SDK (pyproject.toml:84; policy CEG#266)"
+    locked_resolution:
+      commit: 5c1cfc2049b7d8d762d6a08289b465929d6f732e
+      version: 1.3.4
+      source: uv.lock:179-181
+    rehearsal_pin: "--pin constellation-node-sdk=git+https://github.com/Quantum-L9/Gate_SDK.git@5c1cfc2049b7d8d762d6a08289b465929d6f732e"
+    work_order_mismatch: >-
+      WORK-ORDER-CEG.md @ 668ee6f (W4, W10) names bc1c74c06d70126e82eba73c47df8f2f2af4bc2b,
+      which is Gate_SDK v1.3.2, not CEG's locked v1.3.4. Recorded, not repinned here (SCE-W1 D-7).
+  lockfile: uv.lock
+  application_entrypoint:
+    factory: "chassis.entrypoint:create_app"  # chassis/entrypoint.py:84
+    inbound_adapter_registration: "chassis.handler_registration:register_engine_handlers"  # :172
+    console_scripts: none_declared
+  unknowns:
+    - {field: python_upper_bound_tested, status: Unknown, reason: "requires-python is >=3.12,<3.13; no other interpreter is tested"}
+projection_compilation:
+  status: not_declared_in_this_slice
+provenance:
+  semantic_owner: ceg
+  repository: Quantum-L9/Cognitive.Engine.Graphs
+  source_revision_rule: >-
+    the exact birth source revision is the CEG commit a compiled closure pins (--source-revision);
+    it is not restated here, because this file is part of that commit
+  current_revision: {status: Unknown, decision: SCE-W1 D-1, reason: "revision_ref needs the canonical product id"}
+unknowns:
+  material:
+  - {field: product_binding.product_ref, decision: SCE-W1 D-1, status: operator_pending}
+  - {field: product_binding.topology.digest, reason: "product-topology.yaml (W3) not yet written"}
+  - {field: conformance.final_conformance_required, decision: SCE-W1 D-3, status: operator_pending,
+     note: "a topology field (W3); recorded here because W4's acceptance depends on it"}
+  non_material: []
+  policy:
+    material_unknowns_block_admission: true
+    unknowns_must_not_be_inferred: true
