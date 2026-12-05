@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from tools.auditors.base import (
+    UNREADABLE_SOURCE,
     AuditorScope,
     AuditResult,
     AuditTier,
@@ -160,7 +161,7 @@ class LogSafetyAuditor(BaseAuditor):
             try:
                 with open(pf) as f:
                     lines = f.readlines()
-            except Exception:
+            except UNREADABLE_SOURCE:
                 continue
             self._scan_sensitive_logs(pf, repo_root, lines, result, counter)
             self._scan_trace_leaks(pf, repo_root, lines, result, counter)

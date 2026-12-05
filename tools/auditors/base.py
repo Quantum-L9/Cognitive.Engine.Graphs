@@ -20,6 +20,15 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+# What reading and parsing one source file can raise: OSError from open/read
+# (missing, unreadable, a directory), ValueError for UnicodeDecodeError,
+# SyntaxError (with IndentationError and TabError, and for a null byte) from
+# ast.parse, and RecursionError or MemoryError from pathologically nested
+# source (CPython's parser raises MemoryError, not SyntaxError, for a unary
+# chain past its depth limit). An auditor skips such a file; any other
+# exception is a defect in the auditor and propagates (CEG #642).
+UNREADABLE_SOURCE: tuple[type[Exception], ...] = (OSError, ValueError, SyntaxError, RecursionError, MemoryError)
+
 
 class Severity(StrEnum):
     BLOCKER = "BLOCKER"

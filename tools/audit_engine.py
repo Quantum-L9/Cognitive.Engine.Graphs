@@ -21,7 +21,7 @@ from typing import Any
 
 try:
     import yaml
-except Exception:
+except ImportError:  # PyYAML absent: load_yaml says so when called
     yaml = None
 
 

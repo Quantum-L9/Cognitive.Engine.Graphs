@@ -19,6 +19,7 @@ import re
 from pathlib import Path
 
 from tools.auditors.base import (
+    UNREADABLE_SOURCE,
     AuditorScope,
     AuditResult,
     AuditTier,
@@ -60,7 +61,7 @@ def _handler_actions(engine_dir):
         try:
             with py.open() as f:
                 tree = ast.parse(f.read())
-        except Exception:
+        except UNREADABLE_SOURCE:
             continue
         for n in ast.walk(tree):
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("handle_"):
@@ -74,7 +75,7 @@ def _tested_handlers(tests_dir):
         try:
             with py.open() as f:
                 content = f.read()
-        except Exception:
+        except UNREADABLE_SOURCE:
             continue
         for m in re.finditer(r"handle_(\w+)", content):
             tested.add(f"handle_{m.group(1)}")
@@ -143,7 +144,7 @@ class TestQualityAuditor(BaseAuditor):
             try:
                 with tf.open() as f:
                     tree = ast.parse(f.read())
-            except Exception:
+            except UNREADABLE_SOURCE:
                 continue
             rel = str(tf.relative_to(repo_root))
             c, tc = self._check_weak_tests(tf, tree, rel, result, c)
@@ -182,7 +183,7 @@ class TestQualityAuditor(BaseAuditor):
         try:
             with conftest.open() as f:
                 content = f.read()
-        except Exception:
+        except UNREADABLE_SOURCE:
             return c
         rel = str(conftest.relative_to(repo_root))
         pats = [
