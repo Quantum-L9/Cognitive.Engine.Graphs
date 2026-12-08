@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs, campaigns]
+tags: [campaign, eie-ceg-conv-12-08-26, ceg-profile-combined, lane-report]
+owner: engine-team
+status: active
+/L9_META -->
+
 # REPORT — CEG-PROFILE-COMBINED lane
 
 Campaign: `eie-ceg-conv-ceg-profile-combined` · Program: "CEG combined activation-profile witness covers the
