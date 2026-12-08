@@ -71,6 +71,7 @@ def _contract_request() -> dict[str, Any]:
         "policy_ref": {"id": "match-profile.match-policy", "version": "1.0.0"},
     }
 
+
 # The profile, in the runbook's enable order: each flag the runbook lists, set to "on".
 PROFILE: dict[str, bool] = {
     "match_evaluation_coordinates_enabled": True,
@@ -339,7 +340,13 @@ async def test_rollback_is_byte_identical_to_a_run_that_never_enabled_it(
     assert json.dumps(rolled_back, sort_keys=True) == json.dumps(never_enabled, sort_keys=True)
     assert "evaluation" not in rolled_back
     for row in rolled_back["candidates"]:
-        for key in ("evidence_refs", "known_weight_fraction", "abstained", "recommended_actions", "conflicting_evidence"):
+        for key in (
+            "evidence_refs",
+            "known_weight_fraction",
+            "abstained",
+            "recommended_actions",
+            "conflicting_evidence",
+        ):
             assert key not in row, (key, row["candidate"])
         for contribution in row.get("feature_contributions") or []:
             assert "contested" not in contribution, (contribution, row["candidate"])
