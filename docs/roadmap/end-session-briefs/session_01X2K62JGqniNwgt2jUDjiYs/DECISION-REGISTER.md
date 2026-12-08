@@ -79,5 +79,5 @@ CTO's EIE-CEG-CONV brief. An item whose detail was not re-read this session is m
 | D8 | The `pec-container` `python_packages` schema refuses PEP 508 markers and git URLs (stripped markers installed `pywin32`; Gate_SDK needs a requirements-file route); `WORKERS=<n>` is refused | CG-CTO |
 | D9 | An `/lcto-pec` sub-CTO cannot launch its auditor (`LCTO_PEC_SUB_CTO_LAUNCHES_NO_SESSION`). It cannot write `docs/campaigns/` without a committed `cto-grants.json`. It cannot run `git remote set-url`, `checkout` or `switch`. | CG-CTO / master |
 | D10 | EIE's private dependency `constellation-node-sdk` (Quantum-L9/Gate_SDK) needs GitHub read access (`SDK_TOKEN` in CI) | CI owner |
-| D12 | SonarCloud check (tracked as Quantum-L9/l9-ci-core#472, as relayed by the master; not re-verified) | CI owner (l9-ci-core) |
+| D12 | SonarCloud org line quota: 50k plan, ~190k–278k lines in use (master's figures, not re-verified). Routed once to the shared CI owner as Quantum-L9/l9-ci-core#472. Repositories do not change their own scanning config. | shared CI owner (l9-ci-core) |
 | D11 | The EIE contracts suite needs `L9_CEG_NATIVE_REPO` / `L9_CEG_NATIVE_PYTHON` at the CEG SHA pinned in `tests/contracts/ceg_revision.py` | EIE CTO successor / CI owner |
