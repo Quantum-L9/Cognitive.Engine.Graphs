@@ -53,9 +53,7 @@ ENGINE = ROOT / "engine"
 # Cypher relationship patterns: an arrow with an optional variable/type, or the
 # relationship-collection function. ``-->``/``<--`` are unused in this codebase
 # (the compilers always bind a relationship variable or type).
-_RELATIONSHIP_PATTERN = re.compile(
-    r"-\[[^\]]*\]->|<-[^\]]*\]-|-\[[^\]]*\]-|relationships\("
-)
+_RELATIONSHIP_PATTERN = re.compile(r"-\[[^\]]*\]->|<-[^\]]*\]-|-\[[^\]]*\]-|relationships\(")
 
 # A file is a withdrawn reader when it imports the one predicate module every
 # reader uses to skip a withdrawn relationship-evidence edge.
@@ -65,8 +63,7 @@ _WITHDRAWN_MODULE = "engine.utils.withdrawn_edges"
 # with a one-line reason it is correct without the predicate.
 ALLOWLIST: dict[str, str] = {
     "engine/utils/withdrawn_edges.py": (
-        "defines the predicate itself (live_edge/live_path); its relationships() "
-        "call is the predicate, not a reader"
+        "defines the predicate itself (live_edge/live_path); its relationships() call is the predicate, not a reader"
     ),
     "engine/gates/types/all_gates.py": (
         "gate type-definition fragments; ExclusionGate/TraversalGate are unreached "
@@ -76,24 +73,19 @@ ALLOWLIST: dict[str, str] = {
         "causal-edge writer (MERGE) plus a chain query with no production caller; "
         "attribution/serializer are the withdrawn-aware causal readers"
     ),
-    "engine/config/tenant_mapping.py": (
-        "human-readable error message describing a declared edge, not Cypher"
-    ),
+    "engine/config/tenant_mapping.py": ("human-readable error message describing a declared edge, not Cypher"),
     "engine/health/temporal_storage_audit.py": (
-        "temporal storage audit counts over declared relationship types, not "
-        "relationship-evidence reads"
+        "temporal storage audit counts over declared relationship types, not relationship-evidence reads"
     ),
     "engine/scoring/graph_evidence.py": (
-        "handles withdrawal in Python (_observation reads _withdrawn) rather than "
-        "via a Cypher WHERE predicate"
+        "handles withdrawal in Python (_observation reads _withdrawn) rather than via a Cypher WHERE predicate"
     ),
     "engine/sync/generator.py": (
         "the relationship-evidence writer and the withdrawal writer (marks/clears "
         "_withdrawn by evidence_ref); the skip predicate belongs to readers"
     ),
     "engine/sync/idea_portfolio.py": (
-        "idea-portfolio assertion writer and its stale-edge prune, not a "
-        "relationship-evidence reader"
+        "idea-portfolio assertion writer and its stale-edge prune, not a relationship-evidence reader"
     ),
 }
 
@@ -109,9 +101,7 @@ def _literal_text(node: ast.AST) -> str | None:
         return node.value
     if isinstance(node, ast.JoinedStr):
         return "".join(
-            part.value
-            for part in node.values
-            if isinstance(part, ast.Constant) and isinstance(part.value, str)
+            part.value for part in node.values if isinstance(part, ast.Constant) and isinstance(part.value, str)
         )
     return None
 
@@ -132,9 +122,7 @@ def _compound_statement_ids(tree: ast.AST) -> set[int]:
     """Statements that contain other statements (their children are scanned separately)."""
     ids: set[int] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.stmt) and any(
-            isinstance(child, ast.stmt) for child in ast.iter_child_nodes(node)
-        ):
+        if isinstance(node, ast.stmt) and any(isinstance(child, ast.stmt) for child in ast.iter_child_nodes(node)):
             ids.add(id(node))
     return ids
 
@@ -173,9 +161,7 @@ def imports_withdrawn_edges(source: str) -> bool:
         if isinstance(node, ast.ImportFrom):
             if node.module == _WITHDRAWN_MODULE:
                 return True
-            if node.module == "engine.utils" and any(
-                alias.name == "withdrawn_edges" for alias in node.names
-            ):
+            if node.module == "engine.utils" and any(alias.name == "withdrawn_edges" for alias in node.names):
                 return True
         elif isinstance(node, ast.Import):
             if any(alias.name == _WITHDRAWN_MODULE for alias in node.names):
@@ -237,9 +223,7 @@ def test_allowlist_names_only_files_with_sites_and_reasons() -> None:
         assert relative in sources, f"ALLOWLIST entry {relative!r} is not a file under engine/"
         assert "\n" not in reason, f"ALLOWLIST entry {relative!r} must stay on one line"
         assert reason.strip(), f"ALLOWLIST entry {relative!r} needs a reason"
-        assert relationship_sites(sources[relative]), (
-            f"ALLOWLIST entry {relative!r} has no relationship-reading site"
-        )
+        assert relationship_sites(sources[relative]), f"ALLOWLIST entry {relative!r} has no relationship-reading site"
         assert not imports_withdrawn_edges(sources[relative]), (
             f"ALLOWLIST entry {relative!r} already imports withdrawn_edges and is redundant"
         )
