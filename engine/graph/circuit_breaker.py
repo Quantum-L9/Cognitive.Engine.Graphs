@@ -252,6 +252,7 @@ class CircuitBreaker:
         try:
             try:
                 result = await func(*args, **kwargs)
+            # broad-except retained (#642): breaker must act on every guarded-call failure; func is any query or transaction code
             except Exception as exc:
                 if self._is_failure is not None and not self._is_failure(exc):
                     self._on_neutral(probe_cycle)

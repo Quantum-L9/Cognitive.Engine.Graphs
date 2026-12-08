@@ -53,11 +53,9 @@ RETAINED = {
     "engine/kge/beam_search.py": 1,
     "engine/kge/ensemble.py": 1,
     "engine/kge/pareto_ensemble.py": 1,
+    # EXCEPTS-BREAKER (#642 slice E): the breaker's single catch, now marked.
+    "engine/graph/circuit_breaker.py": 1,
 }
-# Left unmarked on purpose: whether a breaker should record a non-Neo4j error
-# as neutral rather than as a failure is an open design question, outside
-# this slice. Its one broad catch is counted so it cannot multiply unseen.
-BREAKER = ("engine/graph/circuit_breaker.py", 1)
 # A pack whose gates, traversal and compliance checks all run and pass.
 PACK = ROOT / "tests/fixtures/design_packs/mortgage-brokerage/spec.yaml"
 TENANT = "mortgage-brokerage"
@@ -82,11 +80,6 @@ def test_every_retained_broad_catch_names_its_reason(relative: str, expected: in
         above = lines[lineno - 2].strip()
         assert above.startswith(MARKER), f"{relative}:{lineno} broad catch without a retained reason"
         assert len(above) > len(MARKER) + 10, f"{relative}:{lineno} retained reason is empty"
-
-
-def test_the_breaker_keeps_its_single_unreviewed_catch() -> None:
-    relative, expected = BREAKER
-    assert len(_broad_handlers(relative)) == expected
 
 
 @pytest.mark.parametrize(
