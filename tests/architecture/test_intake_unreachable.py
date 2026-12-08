@@ -173,6 +173,4 @@ _RELATIVE_SPELLINGS = (
 @pytest.mark.parametrize(("source", "expected"), _RELATIVE_SPELLINGS)
 def test_rem_scan_detects_relative_imports_of_intake(source: str, expected: str) -> None:
     """A relative ImportFrom under ``engine/`` resolves to the same hit as its absolute spelling."""
-    assert _intake_imports_in_source(source, _REM_SCAN_IMPORTER) == [
-        f"{_REM_SCAN_IMPORTER}:1 {expected}"
-    ]
+    assert _intake_imports_in_source(source, _REM_SCAN_IMPORTER) == [f"{_REM_SCAN_IMPORTER}:1 {expected}"]
