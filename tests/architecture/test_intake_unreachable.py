@@ -22,8 +22,12 @@ This guard is an evidence-only static AST scan over ``engine/``, ``chassis/``,
 detects the absolute import spellings that reach the package: ``import
 engine.intake``, ``import engine.intake.<sub>``, ``from engine.intake import x``,
 ``from engine.intake.<sub> import x`` and ``from engine import intake``. A
-planted self-check on a synthetic source string proves the scanner detects the
-two canonical spellings rather than passing vacuously.
+relative ImportFrom (``level > 0``) is first resolved against the scanned file's
+package, derived from its repository-relative path, into an absolute module name,
+so the relative spellings ``from .intake import x``, ``from .intake.<sub> import
+x`` and ``from . import intake`` are detected exactly like their absolute
+counterparts. Planted self-checks on synthetic sources prove the scanner detects
+these spellings rather than passing vacuously.
 """
 
 from __future__ import annotations
@@ -58,17 +62,36 @@ def _is_intake_module(name: str) -> bool:
     return name == "engine.intake" or name.startswith("engine.intake.")
 
 
+def _package_of(rel: str) -> str:
+    """Module package a scanned file belongs to, from its repo-relative path."""
+    parent = rel.rsplit("/", 1)[0] if "/" in rel else ""
+    return parent.replace("/", ".")
+
+
+def _resolve_import_from(node: ast.ImportFrom, package: str) -> str:
+    """Absolute module name a (possibly relative) ImportFrom reaches."""
+    if node.level == 0:
+        return node.module or ""
+    parts = package.split(".") if package else []
+    keep = len(parts) - (node.level - 1)
+    base = parts[:keep] if keep >= 0 else []
+    if node.module:
+        base.extend(node.module.split("."))
+    return ".".join(base)
+
+
 def _intake_imports_in_source(src: str, rel: str) -> list[str]:
-    """Absolute import statements in ``src`` that reach ``engine.intake``."""
+    """Import statements in ``src`` that reach ``engine.intake``."""
     hits: list[str] = []
+    package = _package_of(rel)
     tree = ast.parse(src)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if _is_intake_module(alias.name):
                     hits.append(f"{rel}:{node.lineno} import {alias.name}")
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            module = node.module or ""
+        elif isinstance(node, ast.ImportFrom):
+            module = _resolve_import_from(node, package)
             if _is_intake_module(module):
                 names = ", ".join(alias.name for alias in node.names)
                 hits.append(f"{rel}:{node.lineno} from {module} import {names}")
@@ -132,4 +155,24 @@ def test_scan_detects_both_intake_import_spellings() -> None:
     assert _intake_imports_in_source(synthetic, "<synthetic>") == [
         "<synthetic>:1 import engine.intake",
         "<synthetic>:2 from engine.intake import compile_intake",
+    ]
+
+
+_REM_SCAN_IMPORTER = "engine/_rem_import_probe.py"
+
+_RELATIVE_SPELLINGS = (
+    ("from . import intake", "from engine import intake"),
+    ("from .intake import compile_intake", "from engine.intake import compile_intake"),
+    (
+        "from .intake.intake_compiler import compile_intake",
+        "from engine.intake.intake_compiler import compile_intake",
+    ),
+)
+
+
+@pytest.mark.parametrize(("source", "expected"), _RELATIVE_SPELLINGS)
+def test_rem_scan_detects_relative_imports_of_intake(source: str, expected: str) -> None:
+    """A relative ImportFrom under ``engine/`` resolves to the same hit as its absolute spelling."""
+    assert _intake_imports_in_source(source, _REM_SCAN_IMPORTER) == [
+        f"{_REM_SCAN_IMPORTER}:1 {expected}"
     ]
