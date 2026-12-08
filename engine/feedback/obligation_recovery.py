@@ -71,20 +71,53 @@ def recovery_enabled() -> bool:
     return bool(settings.graph_inference_obligation_recovery_enabled)
 
 
+@dataclass
+class _RecoveryLoopRecord:
+    """The recovery loop's lifecycle, remembered after ``EngineState`` forgets the task.
+
+    ``EngineState.cancel_inference_recovery_task`` clears its own slot when it cancels the loop
+    (``stop_recovery``, shutdown or reset), and ``engine/state.py`` is outside this module's
+    writable scope. The loop's task is recorded here when it is started and kept when it is
+    stopped, so once a loop has been started in this process the health action still reports
+    ``stopped`` with the reason instead of degrading to ``disabled``/``not_started``; a loop
+    never started still reports the latter.
+    """
+
+    task: asyncio.Task[Any] | None = None
+
+
+# One recovery loop per process. Module-level on purpose: it must outlive
+# EngineState.cancel_inference_recovery_task() so recovery_loop_status() can still describe the
+# stopped loop. The reason it stopped is the task's own terminal state (cancelled, an exception,
+# or completed), read by recovery_loop_status().
+_recovery_loop = _RecoveryLoopRecord()
+
+
+def _reset_recovery_loop() -> None:
+    """Forget the recorded loop: no recovery loop has been started in this lifecycle."""
+    _recovery_loop.task = None
+
+
 def recovery_loop_status() -> dict[str, str]:
     """Describe the obligation recovery loop for the ``health`` action (M2-L7 health exposure).
 
     ``state`` is ``running`` (a recovery task exists and has not finished), ``stopped`` (the
     task finished or was cancelled, with the reason), or ``disabled`` (recovery is not enabled
-    or no task was started). The recovery task itself is held in ``EngineState``
-    (``engine/state.py``); the enabled/disabled decision is the
-    ``graph_inference_obligation_recovery_enabled`` flag read here.
+    or no task was started). The live recovery task is held in ``EngineState``
+    (``engine/state.py``); when EngineState has forgotten it (cancel on stop/shutdown/reset), the
+    task recorded here still lets a loop that was started report ``stopped``. The
+    enabled/disabled decision is the ``graph_inference_obligation_recovery_enabled`` flag read
+    here.
     """
     from engine.state import get_state
 
     if not recovery_enabled():
         return {"state": "disabled", "reason": "obligation_recovery_disabled"}
     task = get_state().inference_recovery_task
+    if task is None:
+        # EngineState forgot the task when it was cancelled (stop_recovery / shutdown / reset);
+        # the loop started in this process is still described by the record kept here.
+        task = _recovery_loop.task
     if task is None:
         return {"state": "disabled", "reason": "obligation_recovery_task_not_started"}
     if not task.done():
@@ -287,6 +320,7 @@ async def recovery_loop(driver: Any, domain_loader: Any) -> None:
 def start_recovery(driver: Any, domain_loader: Any) -> asyncio.Task[None] | None:
     """Start the recovery task when the flag is on (else nothing at all); held in ``EngineState``."""
     if not recovery_enabled() or driver is None or domain_loader is None:
+        _reset_recovery_loop()
         return None
     from engine.state import get_state
 
@@ -294,6 +328,7 @@ def start_recovery(driver: Any, domain_loader: Any) -> asyncio.Task[None] | None
     state.cancel_inference_recovery_task()
     task = asyncio.get_running_loop().create_task(recovery_loop(driver, domain_loader))
     state.set_inference_recovery_task(task)
+    _recovery_loop.task = task
     logger.info(
         "graph inference recovery started (interval=%ds, batch=%d)",
         settings.graph_inference_recovery_interval_seconds,
@@ -314,3 +349,6 @@ async def stop_recovery() -> None:
     outcome = outcomes[0]
     if isinstance(outcome, Exception):
         logger.warning("graph inference recovery: task ended with an error: %r", outcome)
+    # EngineState has forgotten the task; keep its terminal state in the record so
+    # recovery_loop_status() still reports ``stopped`` with the reason for the loop started here.
+    _recovery_loop.task = task

@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture
 def served() -> Iterator[None]:
+    from engine.feedback import obligation_recovery
     from engine.handlers import init_dependencies
     from engine.state import get_state
 
@@ -47,6 +48,7 @@ def served() -> Iterator[None]:
     loader = MagicMock()
     loader.load_domain.return_value = MagicMock()
     get_state().reset()
+    obligation_recovery._reset_recovery_loop()
     init_dependencies(driver, loader)
     yield
     get_state().reset()
@@ -179,4 +181,40 @@ async def test_flag_on_with_no_task_started_reports_disabled(monkeypatch: pytest
     assert response["obligation_recovery"] == {
         "state": "disabled",
         "reason": "obligation_recovery_task_not_started",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("served")
+async def test_rem_loop_cancelled_by_stop_recovery_reports_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from engine.feedback import obligation_recovery
+
+    monkeypatch.setattr(settings, "obligation_recovery_health_enabled", True)
+    monkeypatch.setattr(settings, "graph_inference_obligation_recovery_enabled", True)
+
+    started = asyncio.Event()
+
+    async def loop(_driver: Any, _loader: Any) -> None:
+        started.set()
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(obligation_recovery, "recovery_loop", loop)
+    task = obligation_recovery.start_recovery(MagicMock(), MagicMock())
+    assert task is not None
+    await started.wait()
+
+    response = await _health()
+    assert response["obligation_recovery"] == {
+        "state": "running",
+        "reason": "obligation_recovery_task_running",
+    }
+
+    await obligation_recovery.stop_recovery()
+
+    response = await _health()
+    assert response["obligation_recovery"] == {
+        "state": "stopped",
+        "reason": "obligation_recovery_task_cancelled",
     }
