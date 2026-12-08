@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [roadmap, end-session-brief, eie-ceg-conv, handoff]
+owner: engine-team
+status: active
+/L9_META -->
+
 # EIE-CEG-CONV campaign update and handoff (2026-12-08)
 
 Author: CTO-INTELLIGENCE (/lcto-pec sub-CTO, session `session_01X2K62JGqniNwgt2jUDjiYs`), reporting to

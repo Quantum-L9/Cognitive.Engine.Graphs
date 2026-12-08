@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [roadmap, end-session-brief, eie-ceg-conv, decision-register]
+owner: engine-team
+status: active
+/L9_META -->
+
 # EIE × CEG decision register (2026-12-08)
 
 Every unresolved item is in exactly one of sections A–D. Sources: GitHub REST reads at live heads on 2026-12-08
@@ -10,6 +20,7 @@ CTO's EIE-CEG-CONV brief. An item whose detail was not re-read this session is m
 | Item | Settled by | Owner who applies it |
 |---|---|---|
 | D19 | Operator decision 2026-12-08: D19 = A (`D19-CLOSURE.md`) | CEG + EIE CTO successors |
+| EIE and CEG are the last dogfooded repositories; no further domain-neutral dogfooding campaign elsewhere | Operator decision 2026-12-08, verbatim: "https://github.com/Quantum-L9/Enrichment.Inference.Engine and https://github.com/Quantum-L9/Cognitive.Engine.Graphs are last ones to get dog fooded based on the results. Note that" | master CTO and every CTO successor |
 | #703 (S5) disposition | D19 = A: S5 is not admitted and the experiment is closed | CEG CTO successor (close it with its findings) |
 | Q-CEG2D: whether CEG adopts the two-native-derivatives direction | Brief direction, 2026-12-08: one authoritative SemanticSpec yields a native CEG DomainSpec and a native EIE cartridge, each engine keeps its own contract and validator, and both carry common source identity and provenance. Also EIE SUCCESSOR §7/§9. CEG adopts it; #400 F3 is re-scoped to it. | CEG CTO successor |
 | Q-COMPILER: compiler capacity for the six SUCCESSOR §9 items | Authority separation: the Semantic Compiler owns deterministic semantic lowering, and compiler gaps route to CTO-COMPILER; no local semantic authority | CTO-COMPILER (via master) |
@@ -68,4 +79,5 @@ CTO's EIE-CEG-CONV brief. An item whose detail was not re-read this session is m
 | D8 | The `pec-container` `python_packages` schema refuses PEP 508 markers and git URLs (stripped markers installed `pywin32`; Gate_SDK needs a requirements-file route); `WORKERS=<n>` is refused | CG-CTO |
 | D9 | An `/lcto-pec` sub-CTO cannot launch its auditor (`LCTO_PEC_SUB_CTO_LAUNCHES_NO_SESSION`). It cannot write `docs/campaigns/` without a committed `cto-grants.json`. It cannot run `git remote set-url`, `checkout` or `switch`. | CG-CTO / master |
 | D10 | EIE's private dependency `constellation-node-sdk` (Quantum-L9/Gate_SDK) needs GitHub read access (`SDK_TOKEN` in CI) | CI owner |
+| D12 | SonarCloud check (tracked as Quantum-L9/l9-ci-core#472, as relayed by the master; not re-verified) | CI owner (l9-ci-core) |
 | D11 | The EIE contracts suite needs `L9_CEG_NATIVE_REPO` / `L9_CEG_NATIVE_PYTHON` at the CEG SHA pinned in `tests/contracts/ceg_revision.py` | EIE CTO successor / CI owner |

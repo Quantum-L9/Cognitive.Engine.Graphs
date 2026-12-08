@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [roadmap, end-session-brief, eie-ceg-conv, d19, closure]
+owner: engine-team
+status: active
+/L9_META -->
+
 # D19 closure: domain-neutral dogfooding experiment CLOSED (2026-12-08)
 
 **Decision.** D19 is **SETTLED = A** by the operator on 2026-12-08, relayed by master CTO
@@ -13,6 +23,11 @@ remaining obligations." … "Preserve the existing halt; do not restart implemen
 medians of 0.927 / 0.984 / 0.927 / 0.940 and a token ratio iii/i of 0.98×, against the required ≤ 0.70×.
 Hypothesis H-R is **refuted**. This was the last measurement on question set Q. S5 was never admitted. No scoring
 change and no weakened acceptance may be used later to turn this result positive.
+
+**EIE and CEG are the last repositories to be dogfooded.** This is a settled operator decision of 2026-12-08,
+relayed by the master. The operator's words, verbatim: "https://github.com/Quantum-L9/Enrichment.Inference.Engine and
+https://github.com/Quantum-L9/Cognitive.Engine.Graphs are last ones to get dog fooded based on the results. Note
+that". On the measured negative result, no further domain-neutral dogfooding campaign is to be opened elsewhere.
 
 **No successor campaign is opened by this closure.** The successors in this file are named, not launched. The
 operator halt [M-163] stands.
