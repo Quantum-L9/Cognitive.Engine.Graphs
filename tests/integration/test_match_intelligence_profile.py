@@ -23,6 +23,13 @@ OPS-PROFILE on real Neo4j: the match intelligence profile in
   digest is refused and writes nothing.
 * OUTCOME-UNATTACHED (#11): that outcome attaches to T1 by its declared id, so it carries no
   ``outcome_not_attached`` signal.
+* CONTRACT-ENVELOPE: a contract-form request's response carries ``contract_version``, ``domain``,
+  ``domain_spec_version`` and ``model_version``; a legacy-form request's response is unchanged.
+* Withdrawal pair (``relationship_withdrawal_enabled`` + ``withdrawn_edges_excluded_enabled``): a
+  withdrawn relationship-evidence edge is marked, never deleted, and stops admitting its candidate.
+* Conflicting evidence (``match_consumer_conflicting_evidence_enabled``): with no stored conflict,
+  each ranked row carries ``conflicting_evidence: []`` and each feature contribution ``contested:
+  false``; the gate-excluded diagnostic row is not annotated.
 
 Fixture: the neutral synthetic pack ``tests/fixtures/match_profile/match-profile`` (not l9-org,
 l9-org-r or plasticos). T1 is ranked with both dimensions known, T2 needs an approval not yet
@@ -47,6 +54,23 @@ TENANT = "match-profile"
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "match_profile" / TENANT
 REQUEST = {"query": {"goal_id": "G1"}, "match_direction": "ready_work", "top_n": 10}
 VOLATILE = ("query_id", "execution_time_ms")
+ENVELOPE_KEYS = ("contract_version", "domain", "domain_spec_version", "model_version")
+
+
+def _contract_request() -> dict[str, Any]:
+    """The same match, sent in contract form (admitted as ``MatchRequest``)."""
+    return {
+        "contract_version": "1.0.0-draft",
+        "domain": TENANT,
+        "query_id": "profile-envelope-1",
+        "direction": "ready_work",
+        "query_entity_ref": "match-profile.request:1",
+        "query": {"facts": dict(REQUEST["query"]), "evidence_summary": [], "governed_filters": {}},
+        "top_n": REQUEST["top_n"],
+        "projection_version": "1.0.0",
+        "policy_ref": {"id": "match-profile.match-policy", "version": "1.0.0"},
+    }
+
 
 # The profile, in the runbook's enable order: each flag the runbook lists, set to "on".
 PROFILE: dict[str, bool] = {
@@ -61,6 +85,13 @@ PROFILE: dict[str, bool] = {
     "sync_taxonomy_unlinked_report_enabled": True,
     "outcome_evaluation_binding_enabled": True,
     "outcome_unattached_signal_enabled": True,
+    # CONTRACT-ENVELOPE: adds the envelope only to a contract-form request.
+    "match_response_contract_envelope_enabled": True,
+    # Withdrawal pair: the contract that marks edges, and the readers that skip them.
+    "relationship_withdrawal_enabled": True,
+    "withdrawn_edges_excluded_enabled": True,
+    # Conflict carrier projection: reads the stored markers onto each ranked row.
+    "match_consumer_conflicting_evidence_enabled": True,
 }
 # Prerequisites the runbook names, which ship on.
 PREREQUISITES = (
@@ -163,6 +194,12 @@ async def _match() -> dict[str, Any]:
     return json.loads(json.dumps(await handle_match(TENANT, json.loads(json.dumps(REQUEST)))))
 
 
+async def _contract_match() -> dict[str, Any]:
+    from engine.handlers import handle_match
+
+    return json.loads(json.dumps(await handle_match(TENANT, json.loads(json.dumps(_contract_request())))))
+
+
 def _stable(response: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in response.items() if k not in VOLATILE}
 
@@ -190,10 +227,17 @@ async def test_the_whole_profile_returns_every_documented_field(booted: dict[str
     assert contributions["resource_use"]["evidence_refs"] == ["synthetic:uses:T1"]  # by path
     assert contributions["effort_efficiency"]["evidence_refs"] == ["synthetic:task:T1"]  # by property
     assert t1["recommended_actions"] == []
+    # Conflict carrier: nothing stored a conflict, so the row names none and no contribution is contested.
+    assert t1["conflicting_evidence"] == []
+    assert {c["feature_id"]: c["contested"] for c in t1["feature_contributions"]} == {
+        "resource_use": False,
+        "effort_efficiency": False,
+    }
 
     t3 = rows["T3"]  # half its score weight is unknown, above the 0.4 bound
     assert (t3["eligible"], t3["rank"], t3["abstained"]) == (False, None, "insufficient_evidence")
     assert t3["known_weight_fraction"] == 0.5
+    assert t3["conflicting_evidence"] == []
     assert [a["action_id"] for a in t3["recommended_actions"]] == ["do_not_rank"]
 
     t2 = rows["T2"]  # the exclusion diagnostic row, with the node that blocked it
@@ -203,6 +247,7 @@ async def test_the_whole_profile_returns_every_documented_field(booted: dict[str
     assert failed["blocking_nodes_truncated"] is False
     # A diagnostic row is never scored, so every active dimension is missing evidence on it.
     assert t2["missing_evidence"] == ["resource_use", "effort_efficiency"]
+    assert "conflicting_evidence" not in t2  # diagnostic rows are appended, never annotated
     assert [a["action_id"] for a in t2["recommended_actions"]] == ["supply_evidence", "clear_gate", "do_not_rank"]
     assert t2["recommended_actions"][1]["message"] == "Clear the failed gate, or choose another task."
     assert response["total_candidates"] == 1
@@ -228,6 +273,56 @@ async def test_dimension_refs_need_the_consumer_contract(
     assert "feature_contributions" not in t1
 
 
+async def test_a_contract_form_response_carries_the_envelope(booted: dict[str, Any]) -> None:
+    from engine import __version__
+
+    response = await _contract_match()
+    assert {name: response[name] for name in ENVELOPE_KEYS} == {
+        "contract_version": "1.0.0-draft",
+        "domain": TENANT,
+        "domain_spec_version": "0.1.0-proposed",
+        "model_version": f"ceg-{__version__}",
+    }
+    # A legacy-form request's response is unchanged by the envelope flag.
+    assert not set(ENVELOPE_KEYS) & set(await _match())
+
+
+async def test_a_withdrawn_edge_stops_admitting_its_candidate(booted: dict[str, Any], graph_driver: Any) -> None:
+    from engine.handlers import handle_sync
+
+    assert "T1" in _by_id(await _match())  # T1 is admitted through its SERVES edge
+
+    ack = await handle_sync(
+        TENANT,
+        {
+            "entity_type": "serves",
+            "batch": [
+                {
+                    "relationship_type": "SERVES",
+                    "evidence_ref": "synthetic:serves:T1",
+                    "from_id": "T1",
+                    "to_id": "G1",
+                    "evidence_version": 1,
+                    "op": "withdraw",
+                    "reason": "source_invalidated",
+                }
+            ],
+        },
+    )
+    assert ack["status"] == "success", ack
+    assert ack["relationship_rows"][0]["outcome"] == "withdrawn"
+
+    [edge] = await graph_driver.execute_query(
+        cypher="MATCH (:Task)-[r:SERVES {evidence_ref: $ref}]->(:Goal) RETURN r._withdrawn AS withdrawn",
+        parameters={"ref": "synthetic:serves:T1"},
+        database=TENANT,
+    )
+    assert edge["withdrawn"] is True
+
+    # The withdrawn edge admits nothing: T1's required SERVES step and its gate both skip it.
+    assert "T1" not in _by_id(await _match())
+
+
 async def test_rollback_is_byte_identical_to_a_run_that_never_enabled_it(
     booted_at_defaults: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -245,9 +340,18 @@ async def test_rollback_is_byte_identical_to_a_run_that_never_enabled_it(
     assert json.dumps(rolled_back, sort_keys=True) == json.dumps(never_enabled, sort_keys=True)
     assert "evaluation" not in rolled_back
     for row in rolled_back["candidates"]:
-        for key in ("evidence_refs", "known_weight_fraction", "abstained", "recommended_actions"):
+        for key in (
+            "evidence_refs",
+            "known_weight_fraction",
+            "abstained",
+            "recommended_actions",
+            "conflicting_evidence",
+        ):
             assert key not in row, (key, row["candidate"])
+        for contribution in row.get("feature_contributions") or []:
+            assert "contested" not in contribution, (contribution, row["candidate"])
     assert "match_id" not in rolled_back
+    assert not set(ENVELOPE_KEYS) & set(rolled_back)
 
 
 async def test_an_outcome_binds_to_the_match_evaluation(booted: dict[str, Any], graph_driver: Any) -> None:
