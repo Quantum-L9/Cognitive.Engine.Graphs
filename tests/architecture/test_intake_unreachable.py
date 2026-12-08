@@ -121,19 +121,14 @@ def test_no_module_outside_intake_imports_engine_intake() -> None:
     unexpected = sorted(set(importers) - _ALLOWED_IMPORTERS)
     stale = sorted(_ALLOWED_IMPORTERS - set(importers))
     assert unexpected == [], (
-        "module outside engine/intake imports engine.intake without an allowlist entry: "
-        f"{unexpected}"
+        f"module outside engine/intake imports engine.intake without an allowlist entry: {unexpected}"
     )
     assert stale == [], f"allowlist records importers that no longer import intake: {stale}"
 
 
 def test_scan_detects_both_intake_import_spellings() -> None:
     """Planted self-check: the scanner must see both canonical spellings."""
-    synthetic = (
-        "import engine.intake\n"
-        "from engine.intake import compile_intake\n"
-        "import engine.config\n"
-    )
+    synthetic = "import engine.intake\nfrom engine.intake import compile_intake\nimport engine.config\n"
     assert _intake_imports_in_source(synthetic, "<synthetic>") == [
         "<synthetic>:1 import engine.intake",
         "<synthetic>:2 from engine.intake import compile_intake",
