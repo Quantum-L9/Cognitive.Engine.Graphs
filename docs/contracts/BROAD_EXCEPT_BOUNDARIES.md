@@ -242,5 +242,6 @@ changing when the breaker opens.
 |---|---|---|---|---|---|
 | E1 | `engine/graph/circuit_breaker.py:256` | `CircuitBreaker.call` | The guarded call `func` | `func` is any query or transaction run through the driver, plus the caller's transaction function; its raise set is open, and the breaker must count (or rule neutral) every failure | count as failure or neutral, reraise |
 
-`tests/unit/test_broad_except_retained_engine.py` keeps the breaker's single
-catch at one and this marker's reason attached.
+`tests/unit/test_broad_except_retained_engine.py` keeps
+`engine/graph/circuit_breaker.py` in RETAINED at 1, so the marker check counts
+the breaker's single catch and requires its reason attached.
