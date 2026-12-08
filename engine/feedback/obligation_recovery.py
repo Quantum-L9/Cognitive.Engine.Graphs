@@ -71,6 +71,32 @@ def recovery_enabled() -> bool:
     return bool(settings.graph_inference_obligation_recovery_enabled)
 
 
+def recovery_loop_status() -> dict[str, str]:
+    """Describe the obligation recovery loop for the ``health`` action (M2-L7 health exposure).
+
+    ``state`` is ``running`` (a recovery task exists and has not finished), ``stopped`` (the
+    task finished or was cancelled, with the reason), or ``disabled`` (recovery is not enabled
+    or no task was started). The recovery task itself is held in ``EngineState``
+    (``engine/state.py``); the enabled/disabled decision is the
+    ``graph_inference_obligation_recovery_enabled`` flag read here.
+    """
+    from engine.state import get_state
+
+    if not recovery_enabled():
+        return {"state": "disabled", "reason": "obligation_recovery_disabled"}
+    task = get_state().inference_recovery_task
+    if task is None:
+        return {"state": "disabled", "reason": "obligation_recovery_task_not_started"}
+    if not task.done():
+        return {"state": "running", "reason": "obligation_recovery_task_running"}
+    if task.cancelled():
+        return {"state": "stopped", "reason": "obligation_recovery_task_cancelled"}
+    exc = task.exception()
+    if exc is not None:
+        return {"state": "stopped", "reason": f"obligation_recovery_task_failed: {type(exc).__name__}"}
+    return {"state": "stopped", "reason": "obligation_recovery_task_completed"}
+
+
 def _endpoints(domain_spec: Any) -> list[tuple[str, str]]:
     """The (label, id property) of every node sync endpoint: the entities the trigger evaluates."""
     sync = getattr(domain_spec, "sync", None)

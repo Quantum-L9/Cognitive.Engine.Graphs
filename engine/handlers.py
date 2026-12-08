@@ -6003,6 +6003,11 @@ async def handle_health(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         from engine.state import get_state
 
         response["graph_inference_stages"] = get_state().inference_stage_snapshot(tenant)
+    # M2-L7: the obligation recovery loop's state and reason; absent while the flag is off.
+    if _stage_settings.obligation_recovery_health_enabled:
+        from engine.feedback.obligation_recovery import recovery_loop_status
+
+        response["obligation_recovery"] = recovery_loop_status()
     return response
 
 

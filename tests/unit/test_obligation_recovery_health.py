@@ -1,0 +1,182 @@
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [test]
+tags: [test, unit, m2, recovery, inference, health, obligation]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+M2-L7 health exposure (``obligation_recovery_health_enabled``): the ``health``
+action reports the obligation recovery loop's state and reason.
+
+* Off (the default): ``handle_health`` returns exactly ``status`` and ``checks``,
+  as before.
+* On: the response adds ``obligation_recovery`` with ``state`` — ``running``,
+  ``stopped`` (with a reason) or ``disabled`` — read from ``EngineState`` and
+  ``engine/feedback/obligation_recovery.py``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from engine.config.settings import Settings, settings
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def served() -> Iterator[None]:
+    from engine.handlers import init_dependencies
+    from engine.state import get_state
+
+    driver = MagicMock()
+    driver.execute_query = AsyncMock(return_value=[{"ping": 1}])
+    loader = MagicMock()
+    loader.load_domain.return_value = MagicMock()
+    get_state().reset()
+    init_dependencies(driver, loader)
+    yield
+    get_state().reset()
+
+
+async def _health(tenant: str = "tenant-a") -> dict[str, Any]:
+    from engine.handlers import handle_health
+
+    return await handle_health(tenant, {})
+
+
+def _set_recovery_task(task: asyncio.Task[Any] | None) -> None:
+    from engine.state import get_state
+
+    get_state().set_inference_recovery_task(task)
+
+
+def test_the_flag_is_a_bool_that_defaults_off_and_is_documented() -> None:
+    field = Settings.model_fields["obligation_recovery_health_enabled"]
+    assert (field.annotation, field.default) == (bool, False)
+    docs = (ROOT / "docs" / "FEATURE_GATES.md").read_text(encoding="utf-8")
+    assert "obligation_recovery_health_enabled" in docs
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("served")
+async def test_flag_off_the_health_response_is_byte_identical(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.handlers import _HEALTH_OK
+
+    monkeypatch.setattr(settings, "obligation_recovery_health_enabled", False)
+    response = await _health()
+    assert json.dumps(response, sort_keys=True) == json.dumps(
+        {"status": "healthy", "checks": {"neo4j": _HEALTH_OK, "domain_spec": _HEALTH_OK}}, sort_keys=True
+    )
+    assert "obligation_recovery" not in response
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("served")
+async def test_flag_on_with_the_task_running_reports_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "obligation_recovery_health_enabled", True)
+    monkeypatch.setattr(settings, "graph_inference_obligation_recovery_enabled", True)
+
+    started = asyncio.Event()
+
+    async def loop() -> None:
+        started.set()
+        await asyncio.sleep(3600)
+
+    task = asyncio.get_running_loop().create_task(loop())
+    await started.wait()
+    _set_recovery_task(task)
+    response = await _health()
+    assert response["obligation_recovery"] == {
+        "state": "running",
+        "reason": "obligation_recovery_task_running",
+    }
+
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    _set_recovery_task(None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("served")
+async def test_flag_on_with_the_task_done_reports_stopped_with_a_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "obligation_recovery_health_enabled", True)
+    monkeypatch.setattr(settings, "graph_inference_obligation_recovery_enabled", True)
+
+    async def loop() -> None:
+        return None
+
+    task = asyncio.get_running_loop().create_task(loop())
+    await asyncio.gather(task, return_exceptions=True)
+    _set_recovery_task(task)
+    response = await _health()
+    assert response["obligation_recovery"] == {
+        "state": "stopped",
+        "reason": "obligation_recovery_task_completed",
+    }
+    _set_recovery_task(None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("served")
+async def test_flag_on_with_the_task_cancelled_reports_stopped_with_a_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "obligation_recovery_health_enabled", True)
+    monkeypatch.setattr(settings, "graph_inference_obligation_recovery_enabled", True)
+
+    async def loop() -> None:
+        await asyncio.sleep(3600)
+
+    task = asyncio.get_running_loop().create_task(loop())
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    _set_recovery_task(task)
+    response = await _health()
+    assert response["obligation_recovery"] == {
+        "state": "stopped",
+        "reason": "obligation_recovery_task_cancelled",
+    }
+    _set_recovery_task(None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("served")
+async def test_flag_on_with_recovery_not_configured_reports_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "obligation_recovery_health_enabled", True)
+    monkeypatch.setattr(settings, "graph_inference_obligation_recovery_enabled", False)
+    response = await _health()
+    assert response["obligation_recovery"] == {
+        "state": "disabled",
+        "reason": "obligation_recovery_disabled",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("served")
+async def test_flag_on_with_no_task_started_reports_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "obligation_recovery_health_enabled", True)
+    monkeypatch.setattr(settings, "graph_inference_obligation_recovery_enabled", True)
+    _set_recovery_task(None)
+    response = await _health()
+    assert response["obligation_recovery"] == {
+        "state": "disabled",
+        "reason": "obligation_recovery_task_not_started",
+    }

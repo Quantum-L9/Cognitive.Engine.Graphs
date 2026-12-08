@@ -91,6 +91,7 @@ independently of the code default.
 | Graph Inference Evidence Excludes Sync Version | `GRAPH_INFERENCE_EVIDENCE_EXCLUDES_SYNC_VERSION_ENABLED` (`graph_inference_evidence_excludes_sync_version_enabled`) | `True` | unset | active (correctness, A8 P22); `sync_version` / `sync_version_observed` / `sync_version_enriched` are left out of the obligation's `evidence_revision`, so an identical resync keeps it; off restores the previous digest — see §13 |
 | Graph Inference Content Key | `GRAPH_INFERENCE_CONTENT_KEY_ENABLED` (`graph_inference_content_key_enabled`) | `True` | unset | active (l-obl-key, D24, D25); the obligation's header `idempotency_key` reuses the stored pending key for byte-identical pending content, otherwise is sha256(canonical bytes sent \|\| previous sent key), and `provenance` drops the evidence revision; the first emission per obligation after deploy re-keys once; off: today's payload and key — see §13 |
 | Graph Inference Delivery Ordering | `GRAPH_INFERENCE_DELIVERY_ORDERING_ENABLED` (`graph_inference_delivery_ordering_enabled`) | `True` | unset | active (l-obl-order, D29, D30, D33, D38; #624); per-obligation delivery ordering across processes, arbitrated by the stored obligation: an `emit_seq` per emission, a claim before each send (refused while another claim is open, taken over past a 30 s lease, same key), settle then schedule the newest; off: today's statements byte for byte — see §13 |
+| Obligation Recovery Health | `OBLIGATION_RECOVERY_HEALTH_ENABLED` (`obligation_recovery_health_enabled`) | `False` | unset | dormant; the `health` action adds `obligation_recovery` with the recovery loop's `state` (`running`, `stopped` or `disabled`) and a `reason` — see §13 |
 | Relationship Evidence Sync | `RELATIONSHIP_SYNC_ENABLED` (`relationship_sync_enabled`) | `True` | unset | active; `sync` to a `targetedge` endpoint writes typed evidence edges; requires Neo4j Enterprise 5.7+ — see §28 |
 | Unlive Two-Writer Contract Refusal | `SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED` (`sync_unlive_contract_refusal_enabled`) | `True` | unset | active (safety, operator decision M16); while `sync_provenance_precedence_enabled` is off, `handle_sync` refuses a whole batch carrying any enriched provenance marker with `TwoWriterContractNotLiveError` before anything is recorded or written; off restores today's last-write-wins byte for byte — see §39c |
 | Declared Temporal Value Types | `SYNC_TEMPORAL_NATIVE_VALUES_ENABLED` (`sync_temporal_native_values_enabled`), `EGRESS_VALUE_NORMALISATION_ENABLED` (`egress_value_normalisation_enabled`), `FRESHNESS_GATE_DECLARED_TEMPORAL_ENABLED` (`freshness_gate_declared_temporal_enabled`) | `True` | unset | active (hardening, D1); declared datetime/date/duration stored as native Neo4j temporals, timezone-naive datetimes refused at sync; egress temporals → ISO-8601, non-finite floats → `EgressValueError`; freshness on a date property compares against `date()` — see "Declared temporal value types" |
@@ -1699,6 +1700,11 @@ not-accepted in the graph and the next process recovers it (`drain_inflight` unc
   evaluation was lost, with no further sync.
 - **Not promised:** EIE consumption or result persistence (EIE-owned), and nothing at all
   with the flag off.
+- **Health exposure.** With `obligation_recovery_health_enabled` (default off) on, the
+  `health` action adds `obligation_recovery` describing the loop: `state` is `running` while
+  the held task has not finished, `stopped` with a `reason` once it finishes or is cancelled,
+  and `disabled` when recovery is not enabled or no task was started. Off: the health
+  response is byte-identical.
 - **Off.** No task is created. Boot, shutdown and every inference and obligation path are
   unchanged.
 - **Activation note.** On over an existing graph, the reconciler evaluates entities that were
