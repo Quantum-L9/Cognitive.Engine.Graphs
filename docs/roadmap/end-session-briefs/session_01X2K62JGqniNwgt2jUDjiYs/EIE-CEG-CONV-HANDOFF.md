@@ -39,7 +39,8 @@ Every lane went `queued` → `running (bootstrap)` → stopped on halt. No branc
 | 7 | CEG-BREAKER-LEDGER | CEG | main | `engine/graph/circuit_breaker.py` (comment only), `BROAD_EXCEPT_BOUNDARIES.md` | Add the #642 marker and a ledger row for the broad catch near line 255. |
 | 8 | CEG-INTAKE-UNREACHABLE-GUARD | CEG | main | `tests/architecture/test_intake_unreachable.py` | Evidence-only proof that nothing imports `engine.intake`; an input to #400 D-4. |
 
-Lanes 2–8 are domain-general and independent of D19. Lane 5 is a #735 residual named in the master's brief.
+Lanes 2–8 are domain-general and consistent with D19 = A. Lane 5 is a #735 residual named in the master's brief. The halt
+stands: these lanes are named for successor campaigns, not launched.
 
 ## 3. EIE frontier (main `3763140`, every check green)
 
@@ -65,8 +66,8 @@ are open and unadmitted.
 | Item | Status | Evidence |
 |---|---|---|
 | Domain-neutral L9 experiment | DONE, NEGATIVE, preserved | S4-R #695, `lanes/VERIFY/S4R-RESULT.md`: medians 0.927/0.984/0.927/0.940; token ratio iii/i 0.98× against the required ≤0.70×. H-R is refuted. Do not change scoring or weaken acceptance. |
-| D19 | OPEN (operator) | Recommendation **A**: close the campaign and move capacity to domain-general CEG work. |
-| #703 | PARKED | Not admitted. Findings: `l9-org-s5` has no `match:read` grant; `_untenanted` has an `assert` side effect. |
+| D19 | **SETTLED = A** (operator, 2026-12-08) | "D19 = A. Close the domain-neutral dogfooding experiment on its measured negative result. Preserve all reusable capabilities, evidence, decisions and remaining obligations." See `D19-CLOSURE.md`. |
+| #703 | PARKED; to close under D19 = A | Not admitted. Findings: `l9-org-s5` has no `match:read` grant; `_untenanted` has an `assert` side effect. |
 | Main Deep plan | RED 3 days | The `test_a20` test defect (#707 contract) → lane 2 |
 | Withdrawn readers | DONE behind a flag | #666 `2760b2f`, #712, #713, #716, #720. The reachability of `all_gates.py:290` `ExclusionGate` is UNKNOWN → lane 3 |
 | Observed-association, conflict-marker, retraction (CEG side) | DONE behind flags | The conflicting-evidence flag is absent from the profile runbook and witness. |
@@ -85,7 +86,8 @@ produces a native CEG DomainSpec and a native EIE cartridge, each validated by i
 
 ## 5. Open operator decisions (not acted on)
 
-D19 (recommend A) · Q-R1VOCAB · Q-CRITERIA · Q-SECTRIAGE · Q-COMPILER · Q-CEG2D · Q-D1D2 · OD-8 · OD-9 (#535) ·
+D19 is SETTLED = A (operator, 2026-12-08); see `D19-CLOSURE.md`. The consolidated register is `DECISION-REGISTER.md`.
+Still open: Q-R1VOCAB · Q-CRITERIA · Q-SECTRIAGE · Q-COMPILER · Q-CEG2D · Q-D1D2 · OD-8 · OD-9 (#535) ·
 OD-10 · #400 D-4 and E1–E3/D2/D3/D6 · circuit-breaker semantics · #440 thresholds · auditor launch from
 /lcto-pec sub-CTOs.
 
@@ -114,4 +116,5 @@ OD-10 · #400 D-4 and E1–E3/D2/D3/D6 · circuit-breaker semantics · #440 thre
    `TESTING=true python -m pytest -q tests/unit tests/contracts` (EIE) and `python -m pytest -q tests/unit -m unit` (CEG).
 3. Recreate lanes 1–8 from section 2 and fill, with lane 1 first (joint retraction rail).
 4. Publish each lane through `PR_REMEDIATE=0 make pr`. Send each head to the master for audit, then report `ready-to-merge`.
-5. Bring the open decisions in section 5 to the operator through the master.
+5. Bring the section C items of `DECISION-REGISTER.md` to their named owners through the master. Apply the section A items without asking.
+6. Close CEG #703 under D19 = A, with its two findings recorded in the close comment (needs closing permission).
