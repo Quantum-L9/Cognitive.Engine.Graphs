@@ -522,7 +522,7 @@ wheels = [
 
 [[package]]
 name = "l9-engine"
-version = "1.0.0"
+version = "2.5.0"
 source = { virtual = "." }
 dependencies = [
     { name = "apscheduler" },

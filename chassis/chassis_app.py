@@ -82,7 +82,7 @@ class ChassisSettings(BaseSettings):
     # --- API surface ---
     api_title: str = "L9 Engine"
     api_description: str = "Domain-agnostic L9 chassis"
-    api_version: str = "1.0.0"
+    api_version: str = "2.5.0"
 
     # --- CORS ---
     cors_origins: list[str] = []

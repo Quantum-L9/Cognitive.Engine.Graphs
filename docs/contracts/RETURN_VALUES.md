@@ -78,7 +78,7 @@ async def handle_match(tenant: str, payload: dict) -> dict:
     "meta": {
         "trace_id": "abc-123",
         "execution_ms": 45.2,
-        "version": "1.0.0",
+        "version": "2.5.0",
         "timestamp": "2026-03-01T20:00:00Z",
     },
 }
