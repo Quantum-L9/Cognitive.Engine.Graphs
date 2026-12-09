@@ -228,7 +228,7 @@ paths:
                     meta:
                       trace_id: req_abc123
                       execution_ms: 42.1
-                      version: "1.1.0"
+                      version: "2.5.0"
                       timestamp: "2026-04-05T20:42:00Z"
                 circuit_open:
                   value:
@@ -242,7 +242,7 @@ paths:
                     meta:
                       trace_id: req_abc123
                       execution_ms: 0.1
-                      version: "1.1.0"
+                      version: "2.5.0"
                       timestamp: "2026-04-05T20:42:00Z"
         "400":
           description: Unknown action

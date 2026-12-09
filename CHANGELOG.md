@@ -17,6 +17,17 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-09 — First tagged release
+
+First tagged release of the engine (`v2.5.0`), cut from main at the close of the
+EIE-CEG-CONV campaign under a feature freeze. `engine.__version__`,
+`pyproject.toml`, the chassis `api_version` and the Gate registration
+version (`engine/spec.yaml` `node.version`) now all read 2.5.0; before this
+they disagreed (0.1.0, 1.1.0, and the 1.2.0 heading below). The 1.2.0 heading and
+the untagged history further down were never tagged or published; they are kept
+as history. No behaviour changes in this release; every feature flag keeps its
+default.
+
 ### Security (C-009)
 - `tools/cypher_lint.py`: rewritten as an AST scanner that classifies every f-string
   interpolation by syntactic role (quoted value, label, property, parameter name,
@@ -69,7 +80,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - EnsembleResult dataclass
 - All existing tests (all must still pass)
 
-## [Unreleased]
+## Untagged history (before 1.2.0)
 
 ### Added
 - 10 gate types: threshold, range, boolean, enum_map, exclusion, self_range, freshness, temporal_range, traversal, composite
