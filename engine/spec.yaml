@@ -13,7 +13,7 @@
 
 node:
   id: graph
-  version: "1.1.0"
+  version: "2.5.0"
   # CEG-005: declare the semantic owner instead of letting Gate infer it.
   # The SDK flattens node.owner into metadata.owner, and Gate's registration
   # ownership assertion is fail-closed for canonical actions. With no owner

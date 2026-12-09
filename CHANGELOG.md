@@ -21,7 +21,8 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 First tagged release of the engine (`v2.5.0`), cut from main at the close of the
 EIE-CEG-CONV campaign under a feature freeze. `engine.__version__`,
-`pyproject.toml` and the chassis `api_version` now all read 2.5.0; before this
+`pyproject.toml`, the chassis `api_version` and the Gate registration
+version (`engine/spec.yaml` `node.version`) now all read 2.5.0; before this
 they disagreed (0.1.0, 1.1.0, and the 1.2.0 heading below). The 1.2.0 heading and
 the untagged history further down were never tagged or published; they are kept
 as history. No behaviour changes in this release; every feature flag keeps its
