@@ -218,3 +218,79 @@ async def test_rem_loop_cancelled_by_stop_recovery_reports_stopped(
         "state": "stopped",
         "reason": "obligation_recovery_task_cancelled",
     }
+
+
+# --- Audit (AUD-MASTER) of CEG#742 at 40326f1f ---------------------------------------------
+# AC-TASK-001: "with the task done or cancelled reports stopped with a reason". The tests above
+# cancel a task while leaving it held in EngineState. The code's own cancellation path,
+# obligation_recovery.stop_recovery() (also EngineState shutdown and reset), calls
+# cancel_inference_recovery_task(), which forgets the task, so recovery_loop_status() then
+# reports {"state": "disabled", "reason": "obligation_recovery_task_not_started"}: a loop that
+# was started and then cancelled is reported as never started. Fails at 40326f1f.
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("served")
+async def test_audit_a_loop_cancelled_by_stop_recovery_reports_stopped_not_never_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from engine.feedback import obligation_recovery
+
+    monkeypatch.setattr(settings, "obligation_recovery_health_enabled", True)
+    monkeypatch.setattr(settings, "graph_inference_obligation_recovery_enabled", True)
+
+    async def loop(_driver: Any, _loader: Any) -> None:
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(obligation_recovery, "recovery_loop", loop)
+    task = obligation_recovery.start_recovery(MagicMock(), MagicMock())
+    assert task is not None
+    assert (await _health())["obligation_recovery"]["state"] == "running"
+    await obligation_recovery.stop_recovery()
+    assert task.cancelled()
+    status = (await _health())["obligation_recovery"]
+    assert status["state"] == "stopped", status
+    assert status["reason"] != "obligation_recovery_task_not_started", status
+
+
+# --- Audit (AUD-MASTER) of CEG#742 at c067930f: the builder's flagged points 1 and 2 ------------
+# REM2 keeps the stopped loop in a module-level _RecoveryLoopRecord that EngineState.reset() does
+# not clear. A reset engine whose recovery was never started in its own lifecycle then reports a
+# previous lifecycle's loop as {"state": "stopped", "reason": "obligation_recovery_task_cancelled"}
+# instead of AC-TASK-001's "not started". EngineState.reset() is the documented test-isolation
+# reset, and it no longer isolates this health field: the fixture above has to clear the record
+# by hand (_reset_recovery_loop) for exactly that reason. This passes at b287356e and fails at
+# c067930f.
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("served")
+async def test_audit_a_reset_engine_does_not_report_a_previous_lifecycles_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from engine.feedback import obligation_recovery
+    from engine.handlers import init_dependencies
+    from engine.state import get_state
+
+    monkeypatch.setattr(settings, "obligation_recovery_health_enabled", True)
+    monkeypatch.setattr(settings, "graph_inference_obligation_recovery_enabled", True)
+
+    async def loop(_driver: Any, _loader: Any) -> None:
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(obligation_recovery, "recovery_loop", loop)
+    assert obligation_recovery.start_recovery(MagicMock(), MagicMock()) is not None
+    await obligation_recovery.stop_recovery()
+
+    # A new engine lifecycle: EngineState is reset and served again, and no loop is started in it.
+    get_state().reset()
+    driver = MagicMock()
+    driver.execute_query = AsyncMock(return_value=[{"ping": 1}])
+    loader = MagicMock()
+    loader.load_domain.return_value = MagicMock()
+    init_dependencies(driver, loader)
+
+    assert (await _health())["obligation_recovery"] == {
+        "state": "disabled",
+        "reason": "obligation_recovery_task_not_started",
+    }

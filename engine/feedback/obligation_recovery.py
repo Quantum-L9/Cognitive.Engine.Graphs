@@ -77,25 +77,32 @@ class _RecoveryLoopRecord:
 
     ``EngineState.cancel_inference_recovery_task`` clears its own slot when it cancels the loop
     (``stop_recovery``, shutdown or reset), and ``engine/state.py`` is outside this module's
-    writable scope. The loop's task is recorded here when it is started and kept when it is
-    stopped, so once a loop has been started in this process the health action still reports
-    ``stopped`` with the reason instead of degrading to ``disabled``/``not_started``; a loop
-    never started still reports the latter.
+    writable scope. The loop's task is recorded here when it is started, together with a lifecycle
+    marker (the identity of the current ``EngineState``'s ``_lock``), and kept when the loop is
+    stopped, so once a loop has been started in the current lifecycle the health action still
+    reports ``stopped`` with the reason instead of degrading to ``disabled``/``not_started``. A
+    loop never started in the current lifecycle still reports the latter: ``EngineState.reset()``
+    gives the state a new ``_lock``, so a loop recorded in a previous lifecycle no longer matches
+    and is ignored.
     """
 
     task: asyncio.Task[Any] | None = None
+    state_lock: asyncio.Lock | None = None
 
 
 # One recovery loop per process. Module-level on purpose: it must outlive
 # EngineState.cancel_inference_recovery_task() so recovery_loop_status() can still describe the
 # stopped loop. The reason it stopped is the task's own terminal state (cancelled, an exception,
-# or completed), read by recovery_loop_status().
+# or completed), read by recovery_loop_status(). The recorded state_lock ties the task to the
+# EngineState lifecycle it was started in: reset() replaces _lock, so a previous lifecycle's loop
+# is ignored.
 _recovery_loop = _RecoveryLoopRecord()
 
 
 def _reset_recovery_loop() -> None:
     """Forget the recorded loop: no recovery loop has been started in this lifecycle."""
     _recovery_loop.task = None
+    _recovery_loop.state_lock = None
 
 
 def recovery_loop_status() -> dict[str, str]:
@@ -105,19 +112,25 @@ def recovery_loop_status() -> dict[str, str]:
     task finished or was cancelled, with the reason), or ``disabled`` (recovery is not enabled
     or no task was started). The live recovery task is held in ``EngineState``
     (``engine/state.py``); when EngineState has forgotten it (cancel on stop/shutdown/reset), the
-    task recorded here still lets a loop that was started report ``stopped``. The
-    enabled/disabled decision is the ``graph_inference_obligation_recovery_enabled`` flag read
-    here.
+    task recorded here still lets a loop that was started in the current lifecycle report
+    ``stopped``. The recorded task is used only while its lifecycle marker still matches the
+    current ``EngineState`` (``reset()`` replaces ``_lock``), so a previous lifecycle's loop is
+    ignored and reports ``disabled``/``not_started``. The enabled/disabled decision is the
+    ``graph_inference_obligation_recovery_enabled`` flag read here.
     """
     from engine.state import get_state
 
     if not recovery_enabled():
         return {"state": "disabled", "reason": "obligation_recovery_disabled"}
-    task = get_state().inference_recovery_task
+    state = get_state()
+    task = state.inference_recovery_task
     if task is None:
         # EngineState forgot the task when it was cancelled (stop_recovery / shutdown / reset);
-        # the loop started in this process is still described by the record kept here.
-        task = _recovery_loop.task
+        # the loop started in the current lifecycle is still described by the record kept here,
+        # but only while its lifecycle marker still matches the current EngineState. reset()
+        # replaces state._lock, so a previous lifecycle's loop is ignored.
+        if _recovery_loop.state_lock is not None and _recovery_loop.state_lock is state._lock:
+            task = _recovery_loop.task
     if task is None:
         return {"state": "disabled", "reason": "obligation_recovery_task_not_started"}
     if not task.done():
@@ -329,6 +342,7 @@ def start_recovery(driver: Any, domain_loader: Any) -> asyncio.Task[None] | None
     task = asyncio.get_running_loop().create_task(recovery_loop(driver, domain_loader))
     state.set_inference_recovery_task(task)
     _recovery_loop.task = task
+    _recovery_loop.state_lock = state._lock
     logger.info(
         "graph inference recovery started (interval=%ds, batch=%d)",
         settings.graph_inference_recovery_interval_seconds,
