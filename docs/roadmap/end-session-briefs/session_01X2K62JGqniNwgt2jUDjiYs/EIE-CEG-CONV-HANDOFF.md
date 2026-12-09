@@ -72,7 +72,7 @@ stands: these lanes are named for successor campaigns, not launched. **Update 20
 | Closeout and ledger | merged | #564 `a5fd64ca`; `docs/campaigns/eie-domain-neutral-dogfood-12-04-26/` |
 
 EIE open PRs: #568 `74f5bdc9f6` and #567 `e1ea185a9d` (dependabot) are red because their base is older than #569, so each needs a rebase.
-#566 `e42c50b69c` is red (lane 1; **Update 2026-12-09:** its change landed through #570, and #566's own state was not re-read). #535 `3529aac9cc` is green, docs only, and unadmitted (OD-9). #488 `948dbcc9ed`
+#566 `e42c50b69c` is red (lane 1; **Update 2026-12-09:** #566 is closed unmerged, closed 2026-12-08T22:59:30Z, after its change landed through #570; EIE's open PRs are now #575, #568, #567, #535 and #488). #535 `3529aac9cc` is green, docs only, and unadmitted (OD-9). #488 `948dbcc9ed`
 is red on CodeQL only; the alert could not be read (code-scanning API 403), and an audit PASS is on record.
 #280 is an issue: E1–E3 are valid as SemanticSpec drafts, E4–E7 are re-scoped to the cartridge derivative, and E8–E9
 are open and unadmitted.
