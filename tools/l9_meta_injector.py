@@ -1727,6 +1727,10 @@ EXCLUDED_PATTERNS: dict[str, str] = {
         "Core repository execution contract (l9.repo-execution/v2): Core rejects any key besides "
         "schema, facade and required_phases, so the JSON header's _l9_meta key fails the contract"
     ),
+    ".l9/release.json": (
+        "Core release declaration (l9.release/v1): Core's engine refuses any key besides schema, "
+        "adapter, version_authority, changelog and major_tag, so an _l9_meta key fails the contract"
+    ),
     ".github/CODEOWNERS": (
         "org-managed seed (Quantum-L9/.github policies/CODEOWNERS, ADR-0019 managed seed paths): the "
         "org seed restores it byte-for-byte, so a header here would be stripped on the next seed"
