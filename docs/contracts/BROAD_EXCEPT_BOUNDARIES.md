@@ -225,3 +225,23 @@ pins two sites with a non-Neo4j driver error:
 
 - H1 still raises `ExecutionError` with the error as its cause (convert).
 - H34 still answers the health check with `error: connection_failed` (fallback).
+
+## 2026-12-08: EXCEPTS-BREAKER slice E (1 site)
+
+Line numbers are of the `except` line on the branch that adds the marker
+(base `main` `d5493ec`; the marker adds one line above its `except`).
+`engine/graph/circuit_breaker.py` `CircuitBreaker.call` is the one site the
+slice B and slice D sections left undecided. It is retained, not narrowed: the
+breaker must act on every `Exception` from the guarded call — counting it as a
+failure toward the trip, or ruling it neutral through `is_failure` — and then
+re-raises it unchanged. Narrowing the catch to the Neo4j error classes would
+let an unlisted error pass without the failure count or the neutral rule,
+changing when the breaker opens.
+
+| # | File:line | Function | What the catch isolates | Why the reaching exceptions can't be enumerated | Handler |
+|---|---|---|---|---|---|
+| E1 | `engine/graph/circuit_breaker.py:256` | `CircuitBreaker.call` | The guarded call `func` | `func` is any query or transaction run through the driver, plus the caller's transaction function; its raise set is open, and the breaker must count (or rule neutral) every failure | count as failure or neutral, reraise |
+
+`tests/unit/test_broad_except_retained_engine.py` keeps
+`engine/graph/circuit_breaker.py` in RETAINED at 1, so the marker check counts
+the breaker's single catch and requires its reason attached.
