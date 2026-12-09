@@ -43,8 +43,12 @@
 # The four leaves run through one interpreter: $(VENV)/bin/python once
 # `make setup` has created it, otherwise the python3 on PATH (an already
 # provisioned environment). Override with `make <phase> VENV=/path/to/venv`.
+# Resolved when each recipe runs, not when make reads this file: the Core release
+# engine runs `make setup validate check test` as ONE invocation, so a parse-time
+# choice would pick python3 before setup has created the venv. $(shell) is used
+# rather than $(wildcard), whose directory cache can miss a file a recipe created.
 VENV ?= .venv
-REPO_PY := $(if $(wildcard $(VENV)/bin/python),$(VENV)/bin/python,python3)
+REPO_PY = $(shell test -x "$(VENV)/bin/python" && echo "$(VENV)/bin/python" || echo python3)
 # Payload contract compiler gate: a synthetic verification pack and its neutral
 # fixtures, so no make gate depends on a product pack under
 # tests/fixtures/design_packs/ (Stage 2 follow-up, item 9). The PlasticOS example fixtures are validated by

@@ -68,6 +68,23 @@ licenses = [
     "pip-licenses==5.5.5",
 ]
 
+# Packaging for the Core release engine (.l9/release.json, adapter python-uv), which
+# builds the sdist and wheel of each release. Installs are unaffected: every
+# tools/deps/install_locked.sh profile passes --no-install-project.
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["engine*", "chassis*"]
+
+# Non-Python files the engine reads or ships: the node registration spec
+# (GATE_NODE_SPEC_PATH) and the PacketStore schema.
+[tool.setuptools.package-data]
+engine = ["spec.yaml"]
+"engine.packet" = ["packet_store.sql"]
+
 [tool.uv]
 # An application, not a distribution: uv never builds or installs the project itself.
 package = false
