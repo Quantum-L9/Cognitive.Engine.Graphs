@@ -1511,6 +1511,13 @@ class Settings(BaseSettings):
     graph_inference_obligation_recovery_enabled: bool = False
     graph_inference_recovery_interval_seconds: int = Field(default=300, ge=30, le=3600)
     graph_inference_recovery_batch_size: int = Field(default=100, ge=1, le=1000)
+    # M2-L7 (M2-P06) health exposure: with the flag on, the `health` action adds
+    # an `obligation_recovery` object describing the recovery loop's state
+    # (`running`, `stopped` or `disabled`) and a reason, read from the task
+    # EngineState holds and `graph_inference_obligation_recovery_enabled`
+    # (engine/feedback/obligation_recovery.py). Off: the health response is
+    # byte-identical. FEATURE_GATES "Obligation recovery health".
+    obligation_recovery_health_enabled: bool = False
 
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> "Settings":
