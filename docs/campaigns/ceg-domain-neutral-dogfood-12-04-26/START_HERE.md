@@ -50,3 +50,9 @@ D1–D6 were read-only, ran on 2026-12-04, and changed nothing:
 
 Their findings are consolidated with citations in CENSUS.md. Claims that were inferred rather
 than verified are marked there.
+
+## Status (2026-12-05, appended)
+
+The campaign ran S1 through S4-R. S4-R found **no demonstrated leverage** (#695), so S5 is not admitted. The campaign now waits on operator decision D19, and the pool is idle.
+
+The current state, the decision ledger, open items and how to adopt the pool are in [HANDOFF.md](HANDOFF.md). Read it before this file's original plan, which stays above unchanged.

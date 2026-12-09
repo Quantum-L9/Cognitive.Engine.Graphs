@@ -9,3 +9,6 @@ Review periodically and promote stable learnings to CLAUDE.md or relevant rule f
 
 ## Learnings
 <!-- Agents: append new entries below this line -->
+
+- **[2026-12-05] Parallel lanes: never point two lanes at the same append-only file.** Two parallel PRs that each appended a section to `docs/contracts/BROAD_EXCEPT_BOUNDARIES.md` collided textually twice, and the publish gate blocked the second push. Give each lane its own file, or sequence the lanes.
+- **[2026-12-05] Broad excepts: a default-off flag cannot satisfy L9-PYTHON-BROAD-EXCEPT.** Keeping the broad catch for the flag-off path still leaves `except Exception` in the source, which the scanner flags. Either narrow the catch, with a test proving behavior is identical, or keep it with a `# broad-except retained (#642)` marker and a ledger row.
