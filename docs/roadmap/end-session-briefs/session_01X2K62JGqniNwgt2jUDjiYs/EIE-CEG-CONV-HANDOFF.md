@@ -10,6 +10,8 @@ status: active
 
 # EIE-CEG-CONV campaign update and handoff (2026-12-08)
 
+> Corrections of 2026-12-09 (CEG main `19423dc`, EIE main `2238de1`, read from GitHub). Statements that `main` has since made false carry an inline **Update 2026-12-09** note; the original 2026-12-08 text is kept beside it.
+
 Author: CTO-INTELLIGENCE (/lcto-pec sub-CTO, session `session_01X2K62JGqniNwgt2jUDjiYs`), reporting to
 master CTO `session_01X2K62Fs9h9Pq28LecUkEFs`. Stood down on the operator halt [M-163]: "No new work. Push
 what's done when done then endSession and stand down."
@@ -34,6 +36,8 @@ sub-CTO without a committed `cto-grants.json`. It is the campaign update the mas
 
 ## 2. Lanes (all eight: specified, not started)
 
+**Update 2026-12-09:** all eight lanes were since delivered by Claude coding-agent lanes under EIE-CEG-CONV and merged: lane 1 EIE #570 (`e1af76a`, continues #566), lane 2 CEG #749 (`7f43cd0`), lane 3 CEG #745 (`45bab53`), lane 4 CEG #742 (`1b9dae5`) plus the lifecycle accessor CEG #748 (`099ebea`), lane 5 CEG #743 (`9afbe8a`), lane 6 CEG #741 (`4f71017`), lane 7 CEG #747 (`a2b85ae`; first attempt #746 closed unmerged), lane 8 CEG #744 (`e80aba4`). Lane reports are under `docs/campaigns/eie-ceg-conv-12-08-26/` in each repository.
+
 Every lane went `queued` → `running (bootstrap)` → stopped on halt. No branch was created on GitHub. The clones lived at
 `~/.l9/eie-ceg/ws/<lane>` in an ephemeral container and are gone. Recreate each lane as an
 `l9.program-execution.architecture-intent.v1` document with one fresh clone per lane.
@@ -50,23 +54,25 @@ Every lane went `queued` → `running (bootstrap)` → stopped on halt. No branc
 | 8 | CEG-INTAKE-UNREACHABLE-GUARD | CEG | main | `tests/architecture/test_intake_unreachable.py` | Evidence-only proof that nothing imports `engine.intake`; an input to #400 D-4. |
 
 Lanes 2–8 are domain-general and consistent with D19 = A. Lane 5 is a #735 residual named in the master's brief. The halt
-stands: these lanes are named for successor campaigns, not launched.
+stands: these lanes are named for successor campaigns, not launched. **Update 2026-12-09:** they were launched and merged (see the note above section 2's table).
 
 ## 3. EIE frontier (main `3763140`, every check green)
+
+**Update 2026-12-09:** EIE main is now `2238de1` (#570, #572, #574 merged on top of `3763140`).
 
 | Item | Status | Evidence |
 |---|---|---|
 | Observed-association rail | DONE (synthetic) | #543 merged `e2cda8c0`. The PlasticOS-mapped proof (W3-M/W4-M/W5-P) is blocked by G3/UP-9, which waits on CEG answers to P-11 and P-12. |
 | Conflict-marker rail | DONE | #549 merged `4249e2ad` |
 | Withdrawal rail | DONE, flag-gated | #548 merged `9e6562f3`; `L9_RELATIONSHIP_WITHDRAWAL_ENABLED`. Deploy CEG flags first. |
-| Retraction rail | OPEN, red | #566 @ `e42c50b69c`, 2 failing: `test_retraction_rail_requirements.py::test_audit_the_fake_rail_passes_every_verdict_on_consistent_evidence` and `::test_audit_rv5_passes_when_only_the_version_advanced` → lane 1 |
+| Retraction rail | OPEN, red; **Update 2026-12-09:** RV-5 repaired | #566 @ `e42c50b69c`, 2 failing: `test_retraction_rail_requirements.py::test_audit_the_fake_rail_passes_every_verdict_on_consistent_evidence` and `::test_audit_rv5_passes_when_only_the_version_advanced` → lane 1. **Update 2026-12-09:** lane 1 merged as EIE #570 (`e1af76a`). |
 | Observation-as-premise, `value_from` | DONE, flag-gated | #559, #561, #562 |
 | Cartridge schema export and validation | DONE | #563 |
 | Positive L9 inference witness | BLOCKED | Q-R1VOCAB, Q-CRITERIA |
 | Closeout and ledger | merged | #564 `a5fd64ca`; `docs/campaigns/eie-domain-neutral-dogfood-12-04-26/` |
 
 EIE open PRs: #568 `74f5bdc9f6` and #567 `e1ea185a9d` (dependabot) are red because their base is older than #569, so each needs a rebase.
-#566 `e42c50b69c` is red (lane 1). #535 `3529aac9cc` is green, docs only, and unadmitted (OD-9). #488 `948dbcc9ed`
+#566 `e42c50b69c` is red (lane 1; **Update 2026-12-09:** its change landed through #570, and #566's own state was not re-read). #535 `3529aac9cc` is green, docs only, and unadmitted (OD-9). #488 `948dbcc9ed`
 is red on CodeQL only; the alert could not be read (code-scanning API 403), and an audit PASS is on record.
 #280 is an issue: E1–E3 are valid as SemanticSpec drafts, E4–E7 are re-scoped to the cartridge derivative, and E8–E9
 are open and unadmitted.
@@ -77,18 +83,18 @@ are open and unadmitted.
 |---|---|---|
 | Domain-neutral L9 experiment | DONE, NEGATIVE, preserved | S4-R #695, `lanes/VERIFY/S4R-RESULT.md`: medians 0.927/0.984/0.927/0.940; token ratio iii/i 0.98× against the required ≤0.70×. H-R is refuted. Do not change scoring or weaken acceptance. |
 | D19 | **SETTLED = A** (operator, 2026-12-08) | "D19 = A. Close the domain-neutral dogfooding experiment on its measured negative result. Preserve all reusable capabilities, evidence, decisions and remaining obligations." See `D19-CLOSURE.md`. |
-| #703 | PARKED; to close under D19 = A | Not admitted. Findings: `l9-org-s5` has no `match:read` grant; `_untenanted` has an `assert` side effect. |
-| Main Deep plan | RED 3 days | The `test_a20` test defect (#707 contract) → lane 2 |
-| Withdrawn readers | DONE behind a flag | #666 `2760b2f`, #712, #713, #716, #720. The reachability of `all_gates.py:290` `ExclusionGate` is UNKNOWN → lane 3 |
-| Observed-association, conflict-marker, retraction (CEG side) | DONE behind flags | The conflicting-evidence flag is absent from the profile runbook and witness. |
-| Combined activation profile | PARTIAL | → lane 5 |
-| Recovery-loop health | OPEN | → lane 4 |
-| Circuit breaker | No demonstrated defect | → lanes 6 and 7 |
+| #703 | PARKED; to close under D19 = A. **Update 2026-12-09:** closed unmerged 2026-12-08T22:15:54Z with a D19 = A comment | Not admitted. Findings: `l9-org-s5` has no `match:read` grant; `_untenanted` has an `assert` side effect. |
+| Main Deep plan | RED 3 days | The `test_a20` test defect (#707 contract) → lane 2. **Update 2026-12-09:** fixed by #749 (`7f43cd0`). The last Deep plan runs on main are the failing 12-06/07/08 runs at `d5493ec`; no run at a later head exists, so the current Deep plan result is UNKNOWN. |
+| Withdrawn readers | DONE behind a flag | #666 `2760b2f`, #712, #713, #716, #720. The reachability of `all_gates.py:290` `ExclusionGate` is UNKNOWN → lane 3. **Update 2026-12-09:** #745 adds the withdrawn-reader guard and records that `ExclusionGate` is not reached by any runtime import path. |
+| Observed-association, conflict-marker, retraction (CEG side) | DONE behind flags | The conflicting-evidence flag is absent from the profile runbook and witness. **Update 2026-12-09:** #743 added it to the witness, and the runbook describes it. |
+| Combined activation profile | PARTIAL | → lane 5. **Update 2026-12-09:** #743 merged. |
+| Recovery-loop health | OPEN | → lane 4. **Update 2026-12-09:** #742 and #748 merged (flag `obligation_recovery_health_enabled`, default off). |
+| Circuit breaker | No demonstrated defect | → lanes 6 and 7. **Update 2026-12-09:** #741 records that a `TypeError` counts as a breaker failure and that repeated ones from one tenant open the shared `neo4j` breaker for a second tenant (input to register C10); #747 adds the #642 marker and ledger row. |
 | DomainSpec supply chain #400 | CEG side mostly DONE | Open: D2, D3, D6, E1–E3, D-4; WS-C belongs to SCE; D15/D16 belong to SCE. |
 | Release evaluation #440 | Measuring works; enforcement awaits an owner for the thresholds | |
 
 CEG open PRs: #735 `978b9840c5` (CTO handoff, docs, green; the only durable D1–D19 ledger), #703
-`29ef8d8a71` (parked), and #736 `c527c24c9b`, #737 `24da70fa88`, #738 `45534807ae` (dependabot, each red on Analyze
+`29ef8d8a71` (parked; **Update 2026-12-09:** closed unmerged), and #736 `c527c24c9b`, #737 `24da70fa88`, #738 `45534807ae` (dependabot, each red on Analyze
 (central Core); the codeql-actions ratchet went from 11 to 12 in #642, which is the CI owner's).
 
 Compiler coordination: compiler #16 was **not reviewed** this session. The direction stands: one SemanticSpec
@@ -120,6 +126,8 @@ OD-10 · #400 D-4 and E1–E3/D2/D3/D6 · circuit-breaker semantics · #440 thre
    (`--branch` for adopted PRs).
 
 ## 7. Exact next actions for the successor
+
+**Update 2026-12-09:** steps 1–3 below are superseded by operator decision ECC1 (2026-12-09: "yes move compiler and intelligence lanes to Claude coding lanes"; earlier "PEC is broken - do not use it for meta"): lanes run as Claude coding-agent sessions, never PEC. Lanes 1–8 are merged (section 2), and step 6 is done (#703 closed).
 
 1. Re-run role registration and `cto_mode.py on --mode lcto-pec`, then `route_init.py`.
 2. Rebuild the scratch PEC config (section 6, item 3) with EIE and CEG targets and validation commands
