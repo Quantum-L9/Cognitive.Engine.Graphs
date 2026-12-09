@@ -403,10 +403,18 @@ async def test_a19_reproduction_record_replays_the_same_ids_and_order_without_in
 
 
 async def test_a20_contract_request_lowers_to_facts_direction_and_top_n_only(world: Any) -> None:
+    """Lower a contract-form MatchRequest to legacy keys; pin the #707 CONTRACT-ENVELOPE.
+
+    The response contract is implemented by ``MatchResponse``/``MatchCandidate`` validation in
+    ``engine/models/payloads.py`` (admitted here through ``admit_payload``): a candidate row's
+    ``entity_ref`` is optional — present only when a namespaced ref is stored, never derived or
+    invented — a present value is still pattern-validated, and ``contract_version`` is still the
+    literal ``"1.0.0-draft"``.
+    """
     from pydantic import ValidationError as ContractRefused
 
     from engine.config.loader import DomainPackLoader
-    from engine.models.payloads import DomainContract, MatchCandidate, MatchResponse, admit_payload
+    from engine.models.payloads import DomainContract, MatchResponse, admit_payload
 
     await _base(world, {"ctx-1": 300.0})
     actions = [offer("acc-1", "ctx-1", dp=0.5, cost=0.0), offer("acc-1", "ctx-1", dp=0.2, cost=0.0)]
@@ -443,12 +451,41 @@ async def test_a20_contract_request_lowers_to_facts_direction_and_top_n_only(wor
     for absent in ("contract_version", "domain_spec_version", "model_version", "projection_version", "domain"):
         assert absent not in first
 
-    # The draft contract envelope and candidate model are not what is emitted.
+    # CONTRACT-ENVELOPE (#707): admitted against the served pack's DomainContract, a candidate row
+    # without an entity_ref is accepted (entity_ref is optional, present only when a namespaced ref
+    # is stored, never derived or invented); a malformed entity_ref and a wrong contract_version are
+    # each refused for their own reason. Each contract fact is a separate assertion below.
     contract = DomainContract.from_spec(DomainPackLoader(config_path=str(world.root)).load_domain(DOMAIN_ID))
-    with pytest.raises(ContractRefused, match="contract_version"):
-        admit_payload(MatchResponse, first, contract)
+    envelope = {
+        "domain": DOMAIN_ID,
+        "contract_version": "1.0.0-draft",
+        "query_id": "q_0123456789ab",
+        "direction": "prioritize_action",
+        "candidates": [
+            {
+                "eligible": True,
+                "score": 0.5,
+                "score_scale": "0_to_1",
+                "rank": 1,
+                "failed_gates": [],
+                "feature_contributions": [],
+                "missing_evidence": [],
+            }
+        ],
+        "execution_time_ms": 1.0,
+        "domain_spec_version": "0.2.0-proposed",
+        "model_version": "ceg-0.0.0",
+    }
+    # No entity_ref: accepted, and the admitted row reads it back as None.
+    assert admit_payload(MatchResponse, envelope, contract).candidates[0].entity_ref is None
+    # Malformed entity_ref: refused, naming the field.
+    malformed = {**envelope, "candidates": [{**envelope["candidates"][0], "entity_ref": "not a ref"}]}
     with pytest.raises(ContractRefused, match="entity_ref"):
-        MatchCandidate.model_validate(first["candidates"][0])
+        admit_payload(MatchResponse, malformed, contract)
+    # Wrong contract_version: refused, naming the field.
+    wrong_version = {**envelope, "contract_version": "2.0.0"}
+    with pytest.raises(ContractRefused, match="contract_version"):
+        admit_payload(MatchResponse, wrong_version, contract)
 
 
 @pytest.mark.parametrize(
