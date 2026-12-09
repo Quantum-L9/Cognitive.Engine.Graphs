@@ -220,6 +220,33 @@ async def test_rem_loop_cancelled_by_stop_recovery_reports_stopped(
     }
 
 
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("served")
+async def test_rem_lifecycle_token_changes_only_on_reset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from engine.feedback import obligation_recovery
+    from engine.state import get_state
+
+    monkeypatch.setattr(settings, "graph_inference_obligation_recovery_enabled", True)
+
+    async def loop(_driver: Any, _loader: Any) -> None:
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr(obligation_recovery, "recovery_loop", loop)
+    state = get_state()
+    token = state.lifecycle_token
+    assert token is state.lifecycle_token  # repeated reads return the same marker
+
+    assert obligation_recovery.start_recovery(MagicMock(), MagicMock()) is not None
+    assert state.lifecycle_token is token  # starting the loop does not change it
+    await obligation_recovery.stop_recovery()
+    assert state.lifecycle_token is token  # stopping the loop does not change it
+
+    state.reset()
+    assert state.lifecycle_token is not token  # reset replaces the marker
+
+
 # --- Audit (AUD-MASTER) of CEG#742 at 40326f1f ---------------------------------------------
 # AC-TASK-001: "with the task done or cancelled reports stopped with a reason". The tests above
 # cancel a task while leaving it held in EngineState. The code's own cancellation path,

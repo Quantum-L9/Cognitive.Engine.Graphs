@@ -78,6 +78,8 @@ class EngineState:
 
     def __init__(self) -> None:
         self._lock: asyncio.Lock = asyncio.Lock()
+        # Public read-only marker via lifecycle_token: replaced only by reset().
+        self._lifecycle_token: object = object()
         self._initialized: bool = False
         self._initialize_time: float = 0.0
         self._shutdown_time: float = 0.0
@@ -105,6 +107,17 @@ class EngineState:
     @property
     def is_initialized(self) -> bool:
         return self._initialized
+
+    @property
+    def lifecycle_token(self) -> object:
+        """Read-only marker that changes exactly when the engine lifecycle is reset.
+
+        A fresh ``object()`` is assigned in ``__init__`` and again in ``reset()``;
+        nothing else changes it. Callers (``engine/feedback/obligation_recovery.py``)
+        compare identities to tell a loop recorded in a previous lifecycle apart from
+        one in the current lifecycle.
+        """
+        return self._lifecycle_token
 
     @property
     def graph_driver(self) -> GraphDriver:
@@ -278,6 +291,7 @@ class EngineState:
         self._inference_stage_overflow = 0
         self.cancel_inference_recovery_task()
         self._lock = asyncio.Lock()
+        self._lifecycle_token = object()
 
     # ------------------------------------------------------------------
     # M2-L6: graph-read inference stage counters (graph_inference_stage_counters_enabled)
