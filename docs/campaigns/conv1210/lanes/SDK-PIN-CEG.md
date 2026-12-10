@@ -53,7 +53,7 @@ Gate_SDK tags at `https://github.com/Quantum-L9/Gate_SDK.git` (`git ls-remote`, 
 | `pyproject.toml:101` | `[tool.uv.sources]` | git, moving major tag `v1` (policy CEG#266) | `5c1cfc2` = v1.3.4 |
 | `uv.lock:179-181` | lock | `?tag=v1#5c1cfc2049b7…`, `version = "1.3.4"` | v1.3.4 |
 | `uv.lock:530`, `uv.lock:587` | lock (project deps, sources) | name / `?tag=v1` | v1.3.4 |
-| `.l9/bindings.yaml:20-33` | binding | `channel: v1`, lock `uv.lock`, compared by version | v1.3.4 |
+| `.l9/bindings.yaml:21-33` | binding | `channel: v1`, lock `uv.lock`, compared by version | v1.3.4 |
 | `repository-spec.yaml:220-232` | spec | `@v1`; `locked_resolution` commit `5c1cfc2…`, version 1.3.4 | v1.3.4 |
 | `scripts/validate_sdk_pin.py` | CI validator | enforces the `v1` tag + lock commit | — |
 | `.github/workflows/ci.yml:87-89` | CI (offline) | `validate_sdk_pin.py` | — |
