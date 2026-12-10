@@ -110,6 +110,30 @@ Notes:
 
 No pin fails to admit 3.0.0 / 2.5.0.
 
+### Decisions resolved without escalation (CTO directive 2026-12-10, item 4)
+
+- D1 Witness selection rule. Each repository's test files that reference the other engine
+  (`\bceg\b|cognitive.engine` in EIE, `\beie\b|enrichment.inference` in CEG), plus the CI integration,
+  seam and e2e jobs that load the pinned peer, plus Gate's live seam. That is broader than the pin-bound
+  set, so no witness is missed for want of a narrower definition.
+- D2 Service-bound witnesses (Neo4j Enterprise, Redis, Gate peers) are taken from CI runs whose logs
+  record the exact revisions (`HEAD is now at c01fd55`, sibling shas `54654027`/`c01fd557`). They were
+  not rebuilt in this sandbox. The CI run is the owner's own witness at the same coordinates (L9-COORD-001).
+- D3 Live-seam run 48482185848 two-writer is classified as an environment fault (Neo4j start timeout,
+  zero seam tests run), not a witness failure. Run 48612380691 passes that configuration at the same
+  EIE and CEG revisions.
+- D4 Reds outside the witness set (CEG Sonar quality gate, EIE tag SBOM job, EIE local `make setup`)
+  are reported, not changed. The lane's write scope is "only where an existing compatibility witness
+  fails", and none did.
+
+Constraints found ambiguous:
+
+- "EIE pinned to the v3.0.0 tag": `v3.0.0` is an annotated tag. The peeled commit `54654027` was used,
+  and it is also EIE main HEAD at the time of the run.
+- "CEG main (2.5.0)": CEG carries no `v2.5.0` tag yet. "2.5.0" is taken as `pyproject.toml` version
+  2.5.0 at main `c01fd557`. If CEG-REL-TEST tags a different commit, this record no longer covers it
+  until that commit's delta is re-qualified (L9-ADMISSION-001).
+
 ### Observed outside this lane's witnesses (reported, not changed)
 
 - CEG `c01fd557`: check "SonarCloud Code Analysis" is `failure` (quality gate). That is not a compatibility witness; it belongs to the release lane CEG-REL-TEST.
