@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs, campaigns]
+tags: [campaign, conv1210, ceg-rel-test, release]
+owner: engine-team
+status: active
+/L9_META -->
+
 # Lane CEG-REL-TEST — make the CEG 2.5.0 release-runner test phase pass (campaign conv1210)
 
 Brief-Kind: builder
