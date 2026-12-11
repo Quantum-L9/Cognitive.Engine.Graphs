@@ -74,7 +74,6 @@ FILE_REGISTRY: list[FileMeta] = [
         ".github/workflows/compliance.yml", "l9-template", ["ci"], ["L9_TEMPLATE", "ci", "compliance"], "platform"
     ),
     FileMeta(".github/workflows/docker-build.yml", "l9-template", ["ci"], ["L9_TEMPLATE", "ci", "docker"], "platform"),
-    FileMeta(".github/workflows/k8s-deploy.yml", "l9-template", ["ci"], ["L9_TEMPLATE", "ci", "deploy"], "platform"),
     FileMeta(
         ".github/workflows/supply-chain.yml", "l9-template", ["ci"], ["L9_TEMPLATE", "ci", "security"], "platform"
     ),
