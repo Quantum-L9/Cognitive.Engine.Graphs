@@ -94,5 +94,9 @@ flags.
   registered-but-absent file as `MISSING`, a failing status (`FAILING_STATUSES`). The entries are
   removed with the files, and the matching optional (`required: false`) entries in
   `tools/l9_template_manifest.yaml` go too, so neither registry names a file that no longer exists.
-- **D2. k8s-deploy is held on one CTO-QUESTION.** Its Slack success/failure notification has no
-  l9-deploy equivalent. Its deletion waits for the CTO answer.
+- **D2. k8s-deploy Slack notification dropped (CTO ANSWER 2026-12-11).** The step only announced
+  the k8s pipeline's own outcome; with the pipeline retired there is no event left to report. Known
+  delta: deploy notifications now come from l9-deploy run status/receipts; no Slack hook. No
+  replacement notification is in scope. The k8s-only repository variables and secret notes
+  (`.github/env.template` section 4, `SLACK_NOTIFICATIONS_ENABLED`, `KUBECONFIG`,
+  `SLACK_WEBHOOK_URL`; `.github/scripts/setup-repo-vars.sh` reminder) are removed with it.
