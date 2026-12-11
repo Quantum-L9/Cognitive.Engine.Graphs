@@ -33,15 +33,10 @@ concurrency:
   group: docker-${{ github.ref }}
   cancel-in-progress: true
 
+# Default token is read-only; the one job below declares the write scopes it
+# needs (job-scoped, same pattern as supply-chain.yml).
 permissions:
   contents: read
-  packages: write
-  id-token: write
-  security-events: write
-  attestations: write
-  # upload-sarif reads the workflow run; in a private repository that needs
-  # actions: read, otherwise "Resource not accessible by integration" (#392).
-  actions: read
 
 env:
   REGISTRY: ${{ vars.REGISTRY || 'ghcr.io' }}
@@ -53,6 +48,19 @@ jobs:
     name: Build & Push Container
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # contents stays read: the SBOM is kept as a workflow artifact and is NOT
+    # attached to the GitHub Release (upload-release-assets: false below), so
+    # no step needs contents: write.
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      # Trivy SARIF upload to the Security tab (tag, branch and dispatch builds).
+      security-events: write
+      attestations: write
+      # upload-sarif reads the workflow run; in a private repository that needs
+      # actions: read, otherwise "Resource not accessible by integration" (#392).
+      actions: read
 
     steps:
       - name: Checkout Repository
@@ -124,6 +132,11 @@ jobs:
           format: spdx-json
           output-file: sbom-container.spdx.json
           upload-artifact: true
+          # Release assets are owned by the release pipeline (wheel, sdist,
+          # l9-release.json, SHA256SUMS). On a tag push this action would
+          # otherwise attach the SBOM to the release and 403 under
+          # contents: read (run 48633560521). Same choice as supply-chain.yml.
+          upload-release-assets: false
 
       - name: Scan Image with Trivy
         if: github.event_name != 'pull_request'
