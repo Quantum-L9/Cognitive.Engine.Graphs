@@ -77,9 +77,6 @@ files:
   - path: ".github/workflows/terminology-guard.yml"
     required: false
     tags: ["L9_TEMPLATE", "ci", "terminology"]
-  - path: ".github/workflows/release-drafter.yml"
-    required: false
-    tags: ["L9_TEMPLATE", "ci", "release"]
   - path: ".github/workflows/docs-code-sync.yml"
     required: false
     tags: ["L9_TEMPLATE", "ci", "docs-sync"]

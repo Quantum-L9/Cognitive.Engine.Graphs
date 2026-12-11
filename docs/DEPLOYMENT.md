@@ -153,10 +153,16 @@ ssh root@178.104.43.11 "docker ps"
 
 ### Deploy New Version
 
-```bash
-# SSH to server, pull latest, rebuild and restart
-ssh root@178.104.43.11 "cd /opt/ceg && git pull origin main && docker compose -f docker-compose.prod.yml build && docker compose -f docker-compose.prod.yml up -d"
-```
+The one deploy path is [Quantum-L9/l9-deploy](https://github.com/Quantum-L9/l9-deploy). Do not
+pull and rebuild on a server by hand.
+
+1. Core's release engine (`Quantum-L9/l9-ci-core` `tools/l9_release`, run by the l9-repo-template
+   Release schedule) cuts the `v<MAJOR.MINOR.PATCH>` tag and GitHub Release.
+2. Dispatch [`L9 Release`](../.github/workflows/l9-release.yml) on that tag. It publishes one
+   immutable image and sends `l9.release.requested.v2` to l9-deploy.
+3. l9-deploy validates the request against [`.l9/deployment.yaml`](../.l9/deployment.yaml),
+   requires its protected-environment approval, deploys, runs the profile's health probes and
+   rolls back automatically on failure.
 
 ### View Logs
 
