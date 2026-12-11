@@ -94,9 +94,6 @@ FILE_REGISTRY: list[FileMeta] = [
         "platform",
     ),
     FileMeta(
-        ".github/workflows/release-drafter.yml", "l9-template", ["ci"], ["L9_TEMPLATE", "ci", "release"], "platform"
-    ),
-    FileMeta(
         ".github/workflows/docs-code-sync.yml", "l9-template", ["ci"], ["L9_TEMPLATE", "ci", "docs-sync"], "platform"
     ),
     # --- Governance ---
