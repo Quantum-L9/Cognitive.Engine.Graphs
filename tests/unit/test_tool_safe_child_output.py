@@ -206,7 +206,7 @@ def test_safe_writer_closes_all_owned_fds_on_exception(
     def fail(*args: object, **kwargs: object) -> None:
         raise OSError(errno.EIO, "injected descriptor-path failure")
 
-    def track_open(path: str | Path, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+    def track_open(path: str | Path, flags: int, mode: int = 0o600, *, dir_fd: int | None = None) -> int:
         if (failure == "directory-open" and path == "nested") or (failure == "child-open" and path == "summary.json"):
             fail()
         fd = real_open(path, flags, mode, dir_fd=dir_fd)
