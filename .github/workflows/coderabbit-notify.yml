@@ -4,6 +4,11 @@ on:
   pull_request_review:
     types: [submitted]
 
+# Least privilege (CodeQL actions/missing-workflow-permissions): the job calls
+# only the Telegram API and needs nothing from GitHub beyond a read.
+permissions:
+  contents: read
+
 jobs:
   notify-l:
     if: github.event.review.user.login == 'coderabbitai[bot]' && github.event.review.state == 'changes_requested'

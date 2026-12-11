@@ -42,6 +42,11 @@ on:
   push:
     branches: [main]
 
+# Least privilege (CodeQL actions/missing-workflow-permissions): every job only
+# reads the repository. No step writes to GitHub.
+permissions:
+  contents: read
+
 env:
   PYTHON_VERSION: ${{ vars.PYTHON_VERSION || '3.12' }}
 
