@@ -212,15 +212,15 @@ open http://localhost:3000     # Grafana (admin/admin)
 
 ## Deployment
 
-```bash
-# Build & push
-./scripts/build.sh v1.0.0
+The one deploy path is [Quantum-L9/l9-deploy](https://github.com/Quantum-L9/l9-deploy).
+There is no repository-local Kubernetes, Helm, Terraform or Compose deploy.
 
-# Deploy (Terraform)
-./scripts/deploy.sh prod apply
-```
-
-See [iac/README.md](iac/README.md) for full infrastructure docs.
+1. **Release:** Core's release engine (`Quantum-L9/l9-ci-core` `tools/l9_release`, run by the
+   l9-repo-template Release schedule) cuts the `v<MAJOR.MINOR.PATCH>` tag, the GitHub Release and
+   its assets from `pyproject.toml` and the dated `CHANGELOG.md` section.
+2. **Deploy:** dispatch [`L9 Release`](.github/workflows/l9-release.yml) on that tag. It publishes
+   one immutable image and sends `l9.release.requested.v2` to l9-deploy, which validates it against
+   [`.l9/deployment.yaml`](.l9/deployment.yaml) and waits for its protected-environment approval.
 
 ### Production Server
 
