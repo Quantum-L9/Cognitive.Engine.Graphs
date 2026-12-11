@@ -243,7 +243,7 @@ jobs:
         image: postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c
         env:
           POSTGRES_USER: ceg_test
-          POSTGRES_PASSWORD: ceg_test_password
+          POSTGRES_PASSWORD: ${{ format('ceg-deep-{0}-{1}', github.run_id, github.run_attempt) }}
           POSTGRES_DB: ceg_test
         ports:
           - 5432:5432
@@ -292,14 +292,25 @@ jobs:
       - name: Install dependencies
         run: bash tools/deps/install_locked.sh full
 
+      # The PostgreSQL connection is carried as separate parts and composed into
+      # PACKET_STORE_TEST_DSN in the shell, so no `user:password@` URL literal is
+      # committed (gitleaks l9-postgres-url-password, alert 1106). The throwaway
+      # service password is generated per run, as the `measure` job does (D39).
       - name: Run the one deep plan
         env:
           NEO4J_TEST_URI: bolt://localhost:7687
           NEO4J_TEST_USER: neo4j
           NEO4J_TEST_PASSWORD: l9-test-password
-          PACKET_STORE_TEST_DSN: postgresql://ceg_test:ceg_test_password@localhost:5432/ceg_test
+          PG_TEST_USER: ceg_test
+          PG_TEST_PASSWORD: ${{ format('ceg-deep-{0}-{1}', github.run_id, github.run_attempt) }}
+          PG_TEST_HOST: localhost
+          PG_TEST_PORT: "5432"
+          PG_TEST_DB: ceg_test
           CEG_REQUIRE_INTEGRATION: "1"
-        run: make test-deep
+        run: |
+          set -euo pipefail
+          export PACKET_STORE_TEST_DSN="postgresql://${PG_TEST_USER}:${PG_TEST_PASSWORD}@${PG_TEST_HOST}:${PG_TEST_PORT}/${PG_TEST_DB}"
+          make test-deep
 
       - name: Upload the coverage artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
