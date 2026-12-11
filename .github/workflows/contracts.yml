@@ -19,6 +19,11 @@ on:
     branches: [main]
   pull_request:
 
+# Least privilege (CodeQL actions/missing-workflow-permissions): every job only
+# reads the repository.
+permissions:
+  contents: read
+
 jobs:
   action-refs:
     name: Validate Action References
