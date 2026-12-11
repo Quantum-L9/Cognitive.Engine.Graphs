@@ -243,7 +243,7 @@ jobs:
         image: postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c
         env:
           POSTGRES_USER: ceg_test
-          POSTGRES_PASSWORD: ceg-deep-${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_PASSWORD: ${{ format('ceg-deep-{0}-{1}', github.run_id, github.run_attempt) }}
           POSTGRES_DB: ceg_test
         ports:
           - 5432:5432
@@ -302,7 +302,7 @@ jobs:
           NEO4J_TEST_USER: neo4j
           NEO4J_TEST_PASSWORD: l9-test-password
           PG_TEST_USER: ceg_test
-          PG_TEST_PASSWORD: ceg-deep-${{ github.run_id }}-${{ github.run_attempt }}
+          PG_TEST_PASSWORD: ${{ format('ceg-deep-{0}-{1}', github.run_id, github.run_attempt) }}
           PG_TEST_HOST: localhost
           PG_TEST_PORT: "5432"
           PG_TEST_DB: ceg_test
