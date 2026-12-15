@@ -297,3 +297,92 @@ def test_n4_apply_that_ended_before_admission_is_not_admitted(decide: Any, concl
     ok, code, lines = decide(SLOT, runs, jobs, _always)
     assert (ok, code) == (False, "NOT_ADMITTED")
     assert any(f"ended {conclusion!r} before admission ran" in line for line in lines)
+
+
+# ── CICV-M124: a slot Core owed nothing is not a missed slot ───────────────────
+# Core's scheduler (l9-ci-core tools/nightly_dispatch.py _classify) dispatches only
+# when main changed since its last successful deep run. From 2026-12-13 to -15 it
+# recorded CEG SKIPPED_INACTIVE (outside_window) with main at bd6c2b37, already
+# deep-tested by run 48946618014, and every nightly failed NO_APPLY.
+
+GOOD = "b" * 40
+
+
+def _baseline(newer: list[tuple[str, str]] | None = None, sha: str | None = GOOD) -> dict[str, Any]:
+    return {"status": "known", "run_id": 48946618014, "sha": sha, "newer": newer}
+
+
+def test_m124_a_unchanged_since_a_successful_deep_run_owes_nothing(decide: Any) -> None:
+    ok, code, lines = decide(SLOT, [], {}, _always, baseline=_baseline([]))
+    assert (ok, code) == (True, "UNCHANGED_SINCE_SUCCESS")
+    assert GOOD in lines[-1]
+    assert "48946618014" in lines[-1]
+
+
+def test_m124_a_commits_after_the_dispatch_are_owed_to_the_next_slot(decide: Any) -> None:
+    newer = [("c" * 40, f"{SLOT}T07:17:00Z"), ("d" * 40, f"{SLOT}T09:00:00Z")]
+    ok, code, _lines = decide(SLOT, [], {}, _always, baseline=_baseline(newer))
+    assert (ok, code) == (True, "CHANGED_AFTER_DISPATCH")
+
+
+def test_m124_b_a_duplicate_refusal_on_a_tested_main_is_satisfied(decide: Any) -> None:
+    runs = [_run(2, conclusion="failure")]
+    jobs = {2: _jobs("failure", None, refusal="duplicate apply run 1 name=deep apply 2026-12-03 ceg-deep/v1 key-1")}
+    ok, code, _lines = decide(SLOT, runs, jobs, _always, baseline=_baseline([]))
+    assert (ok, code) == (True, "DUPLICATE_SATISFIED")
+
+
+def test_m124_b_a_duplicate_refusal_on_an_untested_main_still_fails(decide: Any) -> None:
+    runs = [_run(2, conclusion="failure")]
+    jobs = {2: _jobs("failure", None, refusal="duplicate apply run 1")}
+    newer = [("c" * 40, "2026-12-02T20:00:00Z")]
+    ok, code, _lines = decide(SLOT, runs, jobs, _always, baseline=_baseline(newer))
+    assert (ok, code) == (False, "REFUSED_ADMISSION")
+
+
+def test_m124_b_a_non_duplicate_refusal_is_never_satisfied(decide: Any) -> None:
+    runs = [_run(3, conclusion="failure")]
+    jobs = {3: _jobs("failure", None, refusal="utc_slot 2026-12-02 is not the current UTC day 2026-12-03")}
+    ok, code, _lines = decide(SLOT, runs, jobs, _always, baseline=_baseline([]))
+    assert (ok, code) == (False, "REFUSED_ADMISSION")
+
+
+def test_m124_c_a_run_that_was_owed_and_succeeded_passes_as_before(decide: Any) -> None:
+    runs = [_run(1)]
+    ok, code, _lines = decide(SLOT, runs, {1: _jobs("success", "success")}, _always, baseline=_baseline(None))
+    assert (ok, code) == (True, "OK")
+
+
+def test_m124_d_a_failed_run_is_not_rescued_by_an_older_success(decide: Any) -> None:
+    runs = [_run(1, conclusion="failure")]
+    ok, code, _lines = decide(SLOT, runs, {1: _jobs("success", "failure")}, _always, baseline=_baseline([]))
+    assert (ok, code) == (False, "DEEP_FAILED")
+
+
+@pytest.mark.parametrize(
+    ("baseline", "detail"),
+    [
+        (_baseline([("c" * 40, "2026-12-02T20:00:00Z")]), "before the 2026-12-03T07:17:00Z dispatch are untested"),
+        (_baseline([("c" * 40, f"{SLOT}T07:16:59Z"), ("d" * 40, f"{SLOT}T09:00:00Z")]), "1 commit(s)"),
+        (_baseline(None), "not on main"),
+        (_baseline(None, sha=None), "No successful"),
+    ],
+)
+def test_m124_d_an_owed_run_that_never_ran_still_fails_no_apply(
+    decide: Any, baseline: dict[str, Any], detail: str
+) -> None:
+    ok, code, lines = decide(SLOT, [], {}, _always, baseline=baseline)
+    assert (ok, code) == (False, "NO_APPLY")
+    assert detail in lines[-1]
+
+
+def test_m124_e_unreadable_scheduling_evidence_fails_named(decide: Any) -> None:
+    baseline = {"status": "unavailable", "reason": "CalledProcessError: gh api returned 502"}
+    ok, code, lines = decide(SLOT, [], {}, _always, baseline=baseline)
+    assert (ok, code) == (False, "EVIDENCE_UNAVAILABLE")
+    assert "gh api returned 502" in lines[-1]
+
+
+def test_m124_without_a_baseline_a_missing_run_fails_as_before(decide: Any) -> None:
+    ok, code, _lines = decide(SLOT, [], {}, _always)
+    assert (ok, code) == (False, "NO_APPLY")

@@ -19,6 +19,13 @@
 # request head elsewhere (CI-DEDUP-CEG), so the nightly adds no duplicate.
 # It never dispatches deep-plan.yml: the Core scheduler owns that dispatch, and
 # a second apply for a slot is refused as a duplicate.
+#
+# Core dispatches a slot only when main changed since its last successful deep
+# run (l9-ci-core tools/nightly_dispatch.py _classify). With no apply for the
+# slot, the Deep slot job therefore checks that same evidence here: main equal
+# to the last successfully deep-tested revision, or changed only after the
+# 07:17 UTC dispatch, owed nothing (CICV-M124). Untested commits from before
+# the dispatch, or a history it cannot read, still fail the nightly.
 
 name: Nightly
 
@@ -195,6 +202,9 @@ jobs:
           CONTRACT = "ceg-deep/v1"
           ADMIT_JOB = "Admit deep dispatch"
           DEEP_JOB = "Deep plan"
+          # The cron of Core's scheduler (l9-ci-core org-nightly-dispatch.yml,
+          # "17 7 * * *"). A commit that lands after it is owed to the next slot.
+          DISPATCH_TIME = "07:17:00"
 
 
           def apply_slot(title):
@@ -220,7 +230,62 @@ jobs:
               return found[-1] if found else None
 
 
-          def decide(slot, runs, jobs, is_ancestor, default_branch="main"):
+          def judge_without_run(slot, baseline, lines, failure_code, failure_line, satisfied_code=None):
+              """Judge a slot with no admitted apply run (CICV-M124).
+
+              Core's scheduler (Quantum-L9/l9-ci-core tools/nightly_dispatch.py
+              _classify) dispatches CEG only when main changed since its last
+              successful deep run under this contract, and otherwise records
+              SKIPPED_INACTIVE / SKIPPED_ALREADY_TESTED. Its "outside_window" reason
+              is not taken on trust: the same evidence it reads, the successful
+              Deep plan runs in this repository, is checked here.
+
+              baseline: None (not gathered), or {"status": "unavailable", "reason": text},
+                        or {"status": "known", "run_id": int|None, "sha": str|None,
+                        "newer": [(sha, committed_at_iso), ...] on main's first parent after
+                        sha, or None when sha is not an ancestor of main}.
+              Returns (ok, code, lines):
+                (a) UNCHANGED_SINCE_SUCCESS: main is the last successfully deep-tested
+                    revision, so no run was owed;
+                (a) CHANGED_AFTER_DISPATCH: every newer commit landed after the slot's
+                    dispatch time, so it is owed to the next slot, not this one;
+                (b) satisfied_code (DUPLICATE_SATISFIED) for a duplicate refusal under
+                    either condition;
+                (d) failure_code when a run was owed and none ran;
+                (e) EVIDENCE_UNAVAILABLE when the history could not be read.
+              """
+              if baseline is None:
+                  return False, failure_code, [*lines, failure_line]
+              if baseline.get("status") != "known":
+                  return False, "EVIDENCE_UNAVAILABLE", [
+                      *lines,
+                      failure_line,
+                      f"Scheduling evidence unavailable: {baseline.get('reason') or 'unknown'}. "
+                      "Whether a deep run was owed cannot be decided.",
+                  ]
+              sha, run_id, newer = baseline.get("sha"), baseline.get("run_id"), baseline.get("newer")
+              if not sha:
+                  return False, failure_code, [*lines, failure_line,
+                                               f"No successful 'deep apply * {CONTRACT}' run exists; a deep run is owed."]
+              if newer is None:
+                  return False, failure_code, [*lines, failure_line,
+                                               f"Last successful deep run {run_id} tested {sha}, which is not on main; a deep run is owed."]
+              cutoff = f"{slot}T{DISPATCH_TIME}Z"
+              owed = [commit for commit, committed_at in newer if committed_at < cutoff]
+              if owed:
+                  return False, failure_code, [*lines, failure_line,
+                                               f"Last successful deep run {run_id} tested {sha}; {len(owed)} commit(s) on main "
+                                               f"before the {cutoff} dispatch are untested, newest {owed[-1]}. A deep run was owed."]
+              if newer:
+                  code = satisfied_code or "CHANGED_AFTER_DISPATCH"
+                  return True, code, [*lines, f"Last successful deep run {run_id} tested {sha}; the {len(newer)} newer commit(s) "
+                                              f"landed after the {cutoff} dispatch and are owed to the next slot."]
+              code = satisfied_code or "UNCHANGED_SINCE_SUCCESS"
+              return True, code, [*lines, f"main is {sha}, already deep-tested by successful run {run_id}; "
+                                          "Core owed no run for this slot."]
+
+
+          def decide(slot, runs, jobs, is_ancestor, default_branch="main", baseline=None):
               """Return (ok, code, lines) for one UTC slot.
 
               runs: Deep plan runs, each {id, display_title, event, head_branch, status,
@@ -229,6 +294,7 @@ jobs:
               jobs: run id -> {"admit": conclusion|None, "deep": conclusion|None,
                     "admit_status": status, "deep_status": status, "refusal": text|None}.
               is_ancestor: sha -> bool (sha is an ancestor of the checked-out main).
+              baseline: the last successful deep run, see judge_without_run.
               """
               lines = []
               titled = [r for r in runs if apply_slot(r.get("display_title")) == (slot, CONTRACT)]
@@ -243,7 +309,8 @@ jobs:
                       )
               applies.sort(key=lambda r: int(r["id"]))
               if not applies:
-                  return False, "NO_APPLY", [*lines, f"No 'deep apply {slot} {CONTRACT}' run on {default_branch} exists for today's slot."]
+                  return judge_without_run(slot, baseline, lines, "NO_APPLY",
+                                           f"No 'deep apply {slot} {CONTRACT}' run on {default_branch} exists for today's slot.")
               admitted, refused, ended, pending = [], [], [], []
               for run in applies:
                   info = jobs.get(run["id"], {})
@@ -270,6 +337,13 @@ jobs:
                       return False, "ADMISSION_PENDING", [*lines, f"Run {pending[-1]['id']}: admission has not finished."]
                   if ended and not refused:
                       return False, "NOT_ADMITTED", [*lines, "No apply run for this slot reached admission; no deep plan ran."]
+                  duplicates_only = bool(refused) and not ended and all(
+                      "duplicate apply" in (jobs.get(run["id"], {}).get("refusal") or "") for run in refused
+                  )
+                  if duplicates_only:
+                      return judge_without_run(slot, baseline, lines, "REFUSED_ADMISSION",
+                                               "No apply run for this slot was admitted; no deep plan ran.",
+                                               satisfied_code="DUPLICATE_SATISFIED")
                   return False, "REFUSED_ADMISSION", [*lines, "No apply run for this slot was admitted; no deep plan ran."]
               run = admitted[-1]
               info = jobs.get(run["id"], {})
@@ -300,7 +374,61 @@ jobs:
               return done.stdout if done.returncode == 0 else ""
 
 
+          def git_text(*args):
+              return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+
+
+          def last_success_baseline(repo, default_branch):
+              """The newest Deep plan apply under CONTRACT whose deep job succeeded,
+              and main's first-parent commits after it (UTC committer times)."""
+              data = gh_json(
+                  f"repos/{repo}/actions/workflows/deep-plan.yml/runs"
+                  f"?event=workflow_dispatch&branch={default_branch}&status=success&per_page=100"
+              )
+              for run in data.get("workflow_runs") or []:
+                  title = apply_slot(run.get("display_title"))
+                  if title is None or title[1] != CONTRACT or run.get("conclusion") != "success":
+                      continue
+                  listed = gh_json(f"repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100").get("jobs") or []
+                  deep = next((job for job in listed if job.get("name") == DEEP_JOB), {})
+                  if deep.get("conclusion") != "success":
+                      continue
+                  sha = run.get("head_sha") or ""
+                  if subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"]).returncode != 0:
+                      return {"status": "known", "run_id": run["id"], "sha": sha, "newer": None}
+                  newer = []
+                  for line in git_text("log", "--first-parent", "--reverse", "--format=%H %ct", f"{sha}..HEAD").splitlines():
+                      commit, stamp = line.split()
+                      when = datetime.datetime.fromtimestamp(int(stamp), datetime.timezone.utc)
+                      newer.append((commit, when.strftime("%Y-%m-%dT%H:%M:%SZ")))
+                  return {"status": "known", "run_id": run["id"], "sha": sha, "newer": newer}
+              return {"status": "known", "run_id": None, "sha": None, "newer": None}
+
+
           def main():
+              try:
+                  gathered = gather()
+              except (subprocess.CalledProcessError, ValueError, KeyError) as error:
+                  slot = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+                  baseline = {"status": "unavailable", "reason": f"{type(error).__name__}: {error}"}
+                  report(slot, *judge_without_run(slot, baseline, [], "NO_APPLY", "The slot's runs could not be read."))
+                  return
+              report(gathered["slot"], *decide(**gathered["decide"]))
+
+
+          def report(slot, ok, code, lines):
+              head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+              summary = [f"### Deep slot {slot} ({CONTRACT}): {'PASS' if ok else 'FAIL'} - {code}", "", f"- checked-out ref: `{os.environ.get('GITHUB_REF', '?')}` at `{head}`"]
+              summary += [f"- {line}" for line in lines]
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+                  handle.write("\n".join(summary) + "\n")
+              print("\n".join(summary))
+              if not ok:
+                  print(f"::error title=Deep slot {code}::{lines[-1]}")
+                  sys.exit(1)
+
+
+          def gather():
               repo = os.environ["REPOSITORY"]
               default_branch = gh_json(f"repos/{repo}").get("default_branch") or "main"
               slot = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
@@ -335,16 +463,20 @@ jobs:
                       return False
                   return subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"]).returncode == 0
 
-              ok, code, lines = decide(slot, runs, jobs, is_ancestor, default_branch)
-              head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-              summary = [f"### Deep slot {slot} ({CONTRACT}): {'PASS' if ok else 'FAIL'} - {code}", "", f"- checked-out ref: `{os.environ.get('GITHUB_REF', '?')}` at `{head}` (default branch: `{default_branch}`)"]
-              summary += [f"- {line}" for line in lines]
-              with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
-                  handle.write("\n".join(summary) + "\n")
-              print("\n".join(summary))
-              if not ok:
-                  print(f"::error title=Deep slot {code}::{lines[-1]}")
-                  sys.exit(1)
+              # Read only when no apply run was admitted; a read failure here leaves
+              # an admitted run's verdict untouched and turns a missing run into
+              # EVIDENCE_UNAVAILABLE, never into a pass.
+              try:
+                  baseline = last_success_baseline(repo, default_branch)
+              except (subprocess.CalledProcessError, ValueError, KeyError) as error:
+                  baseline = {"status": "unavailable", "reason": f"{type(error).__name__}: {error}"}
+              return {
+                  "slot": slot,
+                  "decide": {
+                      "slot": slot, "runs": runs, "jobs": jobs, "is_ancestor": is_ancestor,
+                      "default_branch": default_branch, "baseline": baseline,
+                  },
+              }
 
 
           if __name__ == "__main__":
