@@ -1172,6 +1172,13 @@ FILE_REGISTRY: list[FileMeta] = [
         "engine-team",
     ),
     FileMeta(
+        "tests/unit/test_discover_weights_hardening.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "pareto", "weight-discovery", "admin"],
+        "engine-team",
+    ),
+    FileMeta(
         "tests/property/test_pareto_equivalence_property.py",
         "engine-specific",
         ["test"],
