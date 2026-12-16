@@ -152,3 +152,33 @@ class TestMinimizeDirection:
         with patch("engine.scoring.weight_discovery.adaptive_weight_discovery", discover):
             await handle_admin("plasticos", {"subaction": "discover_weights", "domain_id": "plasticos"})
         assert discover.await_args.kwargs["directions"] is None
+
+
+class TestResponseEnvelope:
+    """CONTRACT-23: ``discover_weights`` answers carry ``status`` and ``subaction``.
+
+    The keys come from ``_admin_response_contract`` (RU-014), which wraps
+    ``handle_admin``; the branch's own return dicts do not set ``subaction``, so
+    these pin that every exit still reaches the caller stamped.
+    """
+
+    PAYLOAD: dict[str, Any] = {"subaction": "discover_weights", "domain_id": "plasticos", "n_samples": 7}
+
+    async def test_discovered_response_is_stamped(self, discovery_on: None) -> None:
+        from engine.scoring.pareto import WeightVector
+
+        await _seed([ParetoObjectiveSpec(dimension="revenue")])
+        vector = WeightVector(weights={"revenue": 1.0}, ndcg_score=0.5, coverage_score=1.0)
+        with patch("engine.scoring.weight_discovery.adaptive_weight_discovery", AsyncMock(return_value=[vector])):
+            result = await handle_admin("plasticos", self.PAYLOAD)
+        assert result["status"] == "weights_discovered"
+        assert result["subaction"] == "discover_weights"
+
+    async def test_insufficient_data_response_is_stamped(self, discovery_on: None) -> None:
+        arbitration = DecisionArbitrationSpec(
+            enabled=True, pareto_config=ParetoConfigSpec(objectives=[ParetoObjectiveSpec(dimension="revenue")])
+        )
+        _wire(_plasticos().model_copy(update={"decision_arbitration": arbitration}))
+        result = await handle_admin("plasticos", self.PAYLOAD)
+        assert result["status"] == "insufficient_data"
+        assert result["subaction"] == "discover_weights"
