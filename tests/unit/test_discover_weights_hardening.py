@@ -14,6 +14,10 @@ Admin ``discover_weights`` hardening.
 NUM-N0 (``pareto_n_samples_bounds_enabled``): ``n_samples`` defaults to
 ``pareto_n_samples`` and must be an integer in ``[1, pareto_n_samples_max]``;
 off restores ``int(payload.get("n_samples", 50))``.
+
+NUM-DIR (``pareto_weight_discovery_direction_enabled``): a ``minimize``
+objective is negated when a weight vector ranks outcomes; off restores
+maximise-all.
 """
 
 from __future__ import annotations
@@ -101,3 +105,50 @@ class TestHandlerWiring:
         with patch("engine.scoring.weight_discovery.adaptive_weight_discovery", discover):
             await handle_admin("plasticos", {"subaction": "discover_weights", "domain_id": "plasticos", "n_samples": 7})
         assert discover.await_args.kwargs["n_samples"] == 7
+
+
+class TestMinimizeDirection:
+    """NUM-DIR (``pareto_weight_discovery_direction_enabled``): a minimised
+    objective ranks lower values higher when a weight vector is evaluated."""
+
+    # Selected outcomes are the cheap ones; cost is minimised.
+    HISTORY: list[dict[str, Any]] = [{"dimension_scores": {"cost": 0.1 * i}, "was_selected": i < 3} for i in range(10)]
+
+    def test_minimised_objective_rewards_low_values(self) -> None:
+        from engine.scoring.pareto import _evaluate_weight_vector
+
+        ndcg_min, _, _ = _evaluate_weight_vector({"cost": 1.0}, self.HISTORY, 0.1, {"cost": "minimize"})
+        ndcg_max, _, _ = _evaluate_weight_vector({"cost": 1.0}, self.HISTORY, 0.1, None)
+        assert ndcg_min == pytest.approx(1.0)
+        assert ndcg_max < ndcg_min
+
+    def test_maximise_and_none_are_identical(self) -> None:
+        from engine.scoring.pareto import discover_pareto_weights
+
+        dims = ["cost", "quality"]
+        history = [
+            {"dimension_scores": {"cost": 0.1 * i, "quality": 0.05 * (i % 4)}, "was_selected": i % 3 == 0}
+            for i in range(12)
+        ]
+        plain = discover_pareto_weights(dims, {}, history, n_samples=40, seed=7)
+        explicit = discover_pareto_weights(
+            dims, {}, history, n_samples=40, seed=7, directions={"cost": "maximize", "quality": "maximize"}
+        )
+        assert plain == explicit
+
+    async def test_handler_passes_declared_directions(self, discovery_on: None) -> None:
+        await _seed(
+            [ParetoObjectiveSpec(dimension="revenue"), ParetoObjectiveSpec(dimension="cost", direction="minimize")]
+        )
+        discover = AsyncMock(return_value=[])
+        with patch("engine.scoring.weight_discovery.adaptive_weight_discovery", discover):
+            await handle_admin("plasticos", {"subaction": "discover_weights", "domain_id": "plasticos"})
+        assert discover.await_args.kwargs["directions"] == {"revenue": "maximize", "cost": "minimize"}
+
+    async def test_flag_off_restores_maximise_all(self, discovery_on: None, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(settings, "pareto_weight_discovery_direction_enabled", False)
+        await _seed([ParetoObjectiveSpec(dimension="cost", direction="minimize")])
+        discover = AsyncMock(return_value=[])
+        with patch("engine.scoring.weight_discovery.adaptive_weight_discovery", discover):
+            await handle_admin("plasticos", {"subaction": "discover_weights", "domain_id": "plasticos"})
+        assert discover.await_args.kwargs["directions"] is None
