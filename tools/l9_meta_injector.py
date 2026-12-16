@@ -1149,6 +1149,35 @@ FILE_REGISTRY: list[FileMeta] = [
         ["test", "fixtures", "native-authoring", "predecessor-parity"],
         "engine-team",
     ),
+    # --- Numerical predecessor parity (Pareto, weight discovery, KS drift) ---
+    FileMeta(
+        "tests/fixtures/numerical_golden.py",
+        "engine-specific",
+        ["test"],
+        ["test", "fixtures", "pareto", "calibration", "predecessor-parity"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tests/fixtures/numerical_golden_8eaa484.json",
+        "engine-specific",
+        ["test"],
+        ["test", "fixtures", "pareto", "calibration", "predecessor-parity"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tests/unit/test_numerical_equivalence.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "pareto", "calibration", "predecessor-parity"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tests/property/test_pareto_equivalence_property.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "property", "pareto"],
+        "engine-team",
+    ),
     # --- Domain admission rule catalogue (#400 WS-B, B3/B4) ---
     FileMeta(
         "docs/contracts/data/models/domain-admission-rules.json",
