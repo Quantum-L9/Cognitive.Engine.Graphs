@@ -385,6 +385,81 @@ def _evaluate_weight_vector(
     return ndcg_val, diversity, coverage
 
 
+# NUM-N3: weight vectors scored per chunk, so the outcome-by-vector matrices
+# stay bounded (``m * _WEIGHT_CHUNK`` float64 each).
+_WEIGHT_CHUNK = 256
+
+
+def _batch_ndcg(
+    samples: npt.NDArray[np.float64],
+    dimension_names: list[str],
+    outcome_history: list[dict[str, Any]],
+    directions: Mapping[str, str] | None,
+) -> list[float]:
+    """NDCG of every weight vector (row of ``samples``), bit-identical to
+    ``_evaluate_weight_vector``.
+
+    Exactness: each outcome's score is accumulated term by term in that
+    outcome's own key order (one IEEE multiply and add per term, the order
+    the scalar loop uses); a skipped term (non-finite value, unknown key) adds
+    nothing. Ties keep history order (stable sort), and DCG is a sequential
+    cumulative sum of the same ``1 / log2(i + 2)`` discounts. A vector whose
+    scores are not all finite is scored by the scalar path instead.
+    """
+    k = len(dimension_names)
+    column = {dim: i for i, dim in enumerate(dimension_names)}  # last wins, as in the weight dict
+    terms: list[list[tuple[int, float]]] = []
+    relevance = np.empty(len(outcome_history), dtype=np.float64)
+    for row_idx, outcome in enumerate(outcome_history):
+        raw_scores = outcome.get("dimension_scores", {})
+        dim_scores = raw_scores if isinstance(raw_scores, dict) else {}
+        row_terms: list[tuple[int, float]] = []
+        for dim, raw in dim_scores.items():
+            number = _finite_score(raw)
+            if number is None:
+                continue
+            if directions is not None and directions.get(dim) == _MINIMIZE:
+                number = -number
+            row_terms.append((column.get(dim, k), number))
+        terms.append(row_terms)
+        relevance[row_idx] = 1.0 if outcome.get("was_selected", False) else 0.0
+
+    m = len(outcome_history)
+    width = max((len(t) for t in terms), default=0)
+    term_col = np.full((m, width), k, dtype=np.int64)  # column k is the zero weight
+    term_val = np.zeros((m, width), dtype=np.float64)
+    term_on = np.zeros((m, width), dtype=np.bool_)
+    for row_idx, row_terms in enumerate(terms):
+        for pos, (col, number) in enumerate(row_terms):
+            term_col[row_idx, pos] = col
+            term_val[row_idx, pos] = number
+            term_on[row_idx, pos] = True
+
+    discount = np.array([1.0 / math.log2(i + 2) for i in range(m)], dtype=np.float64)
+    ideal = _dcg(sorted(relevance.tolist(), reverse=True))
+
+    scores_out: list[float] = []
+    for start in range(0, samples.shape[0], _WEIGHT_CHUNK):
+        chunk = samples[start : start + _WEIGHT_CHUNK]
+        weights = np.vstack([chunk.T, np.zeros((1, chunk.shape[0]), dtype=np.float64)])  # (k + 1, c)
+        scalarised = np.zeros((m, chunk.shape[0]), dtype=np.float64)
+        for pos in range(width):
+            contribution = weights[term_col[:, pos], :] * term_val[:, pos, None]
+            scalarised = np.where(term_on[:, pos, None], scalarised + contribution, scalarised)
+        order = np.argsort(-scalarised, axis=0, kind="stable")
+        dcg = np.add.accumulate(relevance[order] * discount[:, None], axis=0)[-1] if m else np.zeros(chunk.shape[0])
+        finite = np.isfinite(scalarised).all(axis=0)
+        for offset in range(chunk.shape[0]):
+            if not finite[offset]:
+                w = {dim: float(chunk[offset, i]) for i, dim in enumerate(dimension_names)}
+                scores_out.append(_evaluate_weight_vector(w, outcome_history, 0.1, directions)[0])
+            elif ideal == 0:
+                scores_out.append(0.0)
+            else:
+                scores_out.append(float(dcg[offset]) / ideal)
+    return scores_out
+
+
 def discover_pareto_weights(
     dimension_names: list[str],
     current_weights: dict[str, float],
@@ -438,19 +513,23 @@ def discover_pareto_weights(
 
     all_samples = np.vstack([baseline_arr.reshape(1, -1), raw_samples])
 
-    ema_alpha = 0.1
-
+    # NUM-N3: NDCG for every vector at once (bit-identical to the scalar
+    # _evaluate_weight_vector); diversity and coverage stay per vector.
+    ndcg_scores = (
+        _batch_ndcg(all_samples, dimension_names, outcome_history, directions)
+        if outcome_history
+        else [0.0] * all_samples.shape[0]
+    )
     weight_vectors: list[WeightVector] = []
-    for row in all_samples:
+    for row, ndcg_val in zip(all_samples, ndcg_scores, strict=True):
         # ``row`` is a float64 ndarray row (Dirichlet samples + normalised baseline).
         w = {dim: float(row[i]) for i, dim in enumerate(dimension_names)}
-        ndcg_val, div_val, cov_val = _evaluate_weight_vector(w, outcome_history, ema_alpha, directions)
         weight_vectors.append(
             WeightVector(
                 weights=w,
                 ndcg_score=ndcg_val,
-                diversity_score=div_val,
-                coverage_score=cov_val,
+                diversity_score=_shannon_entropy(w),
+                coverage_score=_coverage(w),
             )
         )
 

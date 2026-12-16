@@ -15,7 +15,8 @@ built from the repository's own scalar ``_dominates``.
 ``_dominates`` is the canonical dominance rule (non-finite loses to finite, two
 non-finite values tie, ``minimize`` compares negated values). The front is
 every candidate no other candidate dominates; rank ``r`` is the front of what
-remains once ranks below ``r`` are removed.
+remains once ranks below ``r`` are removed. The batched weight-vector NDCG
+is bit-identical to the scalar ``_evaluate_weight_vector``.
 """
 
 from __future__ import annotations
@@ -95,3 +96,43 @@ def test_front_is_the_set_nothing_dominates(problem: Any) -> None:
 def test_ranks_peel_successive_fronts(problem: Any) -> None:
     rows, dims, directions = problem
     assert non_dominated_ranks(rows, dims, directions) == _reference_ranks(rows, dims, directions)
+
+
+@st.composite
+def _weight_problem(draw: Any) -> tuple[list[str], list[dict[str, Any]], dict[str, str] | None, Any]:
+    import numpy as np
+
+    dims = draw(_DIMS)
+    keys = st.sampled_from([*dims, "extra"])
+    score = st.one_of(_VALUE, st.floats(min_value=-1e6, max_value=1e6, allow_nan=False), st.just("n/a"))
+    history = draw(
+        st.lists(
+            st.fixed_dictionaries(
+                {"dimension_scores": st.dictionaries(keys, score, max_size=len(dims) + 1)},
+                optional={"was_selected": st.booleans()},
+            ),
+            min_size=1,
+            max_size=40,
+        )
+    )
+    directions = draw(
+        st.one_of(st.none(), st.fixed_dictionaries({d: st.sampled_from(["minimize", "maximize"]) for d in dims}))
+    )
+    seed = draw(st.integers(min_value=0, max_value=2**32 - 1))
+    samples = np.random.default_rng(seed).dirichlet(np.ones(len(dims)), size=draw(st.integers(1, 30)))
+    return dims, history, directions, samples
+
+
+@settings(max_examples=150, deadline=None)
+@given(_weight_problem())
+def test_batch_ndcg_equals_scalar_evaluation(problem: Any) -> None:
+    """NUM-N3: the batched NDCG is bit-identical to ``_evaluate_weight_vector``."""
+    from engine.scoring.pareto import _batch_ndcg, _evaluate_weight_vector
+
+    dims, history, directions, samples = problem
+    batched = _batch_ndcg(samples, dims, history, directions)
+    scalar = [
+        _evaluate_weight_vector({d: float(row[i]) for i, d in enumerate(dims)}, history, 0.1, directions)[0]
+        for row in samples
+    ]
+    assert batched == scalar
