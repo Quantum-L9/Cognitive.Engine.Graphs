@@ -284,6 +284,13 @@ FILE_REGISTRY: list[FileMeta] = [
     ),
     # --- Tests: Performance ---
     FileMeta(
+        "tests/performance/test_pareto_numerics.py",
+        "engine-specific",
+        ["test"],
+        ["test", "performance", "pareto"],
+        "engine-team",
+    ),
+    FileMeta(
         "tests/performance/test_query_latency.py",
         "engine-specific",
         ["test"],
