@@ -4256,10 +4256,17 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
 
         from engine.scoring.weight_discovery import adaptive_weight_discovery
 
+        # NUM-DIR: rank outcomes with each objective's declared direction.
+        objective_directions = (
+            {obj.dimension: obj.direction for obj in spec.decision_arbitration.pareto_config.objectives}
+            if _pw_settings.pareto_weight_discovery_direction_enabled
+            else None
+        )
         weight_vectors = await adaptive_weight_discovery(
             dimension_names=dimension_names,
             outcome_history=outcome_history,
             n_samples=n_samples,
+            directions=objective_directions,
         )
 
         return {
