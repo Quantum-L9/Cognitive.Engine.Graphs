@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 logger = logging.getLogger(__name__)
 
@@ -154,13 +155,58 @@ def _front_dimensions(candidates: list[ParetoCandidate], dimension_names: list[s
     return sorted(keys)
 
 
+# NUM-N2: the block of rows compared against every row at once. Peak extra
+# memory is ``_DOMINANCE_BLOCK * n * d`` booleans plus the ``n * n`` result.
+_DOMINANCE_BLOCK = 256
+
+
+def _encode_objectives(
+    rows: list[dict[str, Any]],
+    dims: list[str],
+    directions: Mapping[str, str] | None,
+) -> npt.NDArray[np.float64]:
+    """Rows as an ``n x d`` matrix on which plain ``>=`` / ``>`` is ``_dominates``.
+
+    Each value goes through ``_finite_score`` with ``_dominates``'s ``0.0`` fill
+    for a missing key; a minimised dimension is negated; a non-finite or
+    non-numeric value becomes ``-inf``. ``-inf`` loses to every finite value and
+    ties with another ``-inf``, which is exactly how ``_dominates`` treats a
+    non-finite component, so the encoding is exact (no tolerance).
+    """
+    matrix = np.empty((len(rows), len(dims)), dtype=np.float64)
+    for col, dim in enumerate(dims):
+        negate = directions is not None and directions.get(dim) == _MINIMIZE
+        for row_idx, row in enumerate(rows):
+            number = _finite_score(row.get(dim, 0.0))
+            if number is None:
+                matrix[row_idx, col] = -math.inf
+            else:
+                matrix[row_idx, col] = -number if negate else number
+    return matrix
+
+
+def _dominance_matrix(matrix: npt.NDArray[np.float64]) -> npt.NDArray[np.bool_]:
+    """``D[i, j]`` is True iff row ``i`` strictly Pareto-dominates row ``j``.
+
+    Computed in row blocks so memory stays bounded; all objectives maximised.
+    """
+    n = matrix.shape[0]
+    dominance = np.zeros((n, n), dtype=np.bool_)
+    for start in range(0, n, _DOMINANCE_BLOCK):
+        block = matrix[start : start + _DOMINANCE_BLOCK, None, :]
+        all_geq = np.all(block >= matrix[None, :, :], axis=2)
+        any_gt = np.any(block > matrix[None, :, :], axis=2)
+        dominance[start : start + _DOMINANCE_BLOCK] = all_geq & any_gt
+    return dominance
+
+
 def compute_pareto_front(
     candidates: list[ParetoCandidate],
     directions: Mapping[str, str] | None = None,
     *,
     dimension_names: list[str] | None = None,
 ) -> ParetoFront:
-    """Compute the rank-0 Pareto front via O(n² · d) pairwise dominance.
+    """Compute the rank-0 Pareto front.
 
     Parameters
     ----------
@@ -177,7 +223,11 @@ def compute_pareto_front(
     Returns
     -------
     ParetoFront
-        Partitioned into non-dominated and dominated sets.
+        Partitioned into non-dominated and dominated sets, each in input order.
+
+    NUM-N2: one vectorised dominance matrix (O(n² · d) comparisons, bounded
+    blocks). A candidate is dominated iff some other candidate dominates it
+    under ``_dominates``; the result is identical to the pairwise loop.
     """
     if not candidates:
         return ParetoFront(
@@ -188,29 +238,14 @@ def compute_pareto_front(
         )
 
     dims = _front_dimensions(candidates, dimension_names)
-    n = len(candidates)
-
-    dominated_flags = [False] * n
-    for i in range(n):
-        if dominated_flags[i]:
-            continue
-        for j in range(n):
-            if i == j or dominated_flags[j]:
-                continue
-            if _dominates(
-                candidates[j].dimension_scores,
-                candidates[i].dimension_scores,
-                dims,
-                directions,
-            ):
-                dominated_flags[i] = True
-                candidates[i].is_dominated = True
-                break
+    matrix = _encode_objectives([c.dimension_scores for c in candidates], dims, directions)
+    dominated_flags = _dominance_matrix(matrix).any(axis=0)
 
     non_dominated: list[ParetoCandidate] = []
     dominated_list: list[ParetoCandidate] = []
     for idx, cand in enumerate(candidates):
         if dominated_flags[idx]:
+            cand.is_dominated = True
             dominated_list.append(cand)
         else:
             cand.is_dominated = False
@@ -231,51 +266,25 @@ def non_dominated_ranks(
     """Front rank of every vector: 0 for the non-dominated set, 1 for the set
     non-dominated once rank 0 is removed, and so on (fast non-dominated sort).
 
-    SI-06 (``pareto_precut_enabled``): one pairwise pass, O(n² · d) time and
-    O(n²) worst-case memory, so callers bound ``n``. Every vector must carry
-    every dimension in ``dims``: a missing value is never invented here.
+    SI-06 (``pareto_precut_enabled``): O(n² · d) time and O(n²) memory, so
+    callers bound ``n``. Every vector must carry every dimension in ``dims``: a
+    missing value is never invented here. NUM-N2: the pairwise dominance is
+    one vectorised matrix shared with ``compute_pareto_front``.
     """
-    dominates, dominated_count = _domination_graph(vectors, dims, directions)
-    return _peel_fronts(dominates, dominated_count)
-
-
-def _domination_graph(
-    vectors: list[dict[str, float]],
-    dims: list[str],
-    directions: Mapping[str, str] | None,
-) -> tuple[list[list[int]], list[int]]:
-    """For each vector, the indices it dominates and the count dominating it."""
     n = len(vectors)
-    dominated_count = [0] * n
-    dominates: list[list[int]] = [[] for _ in range(n)]
-    for i in range(n):
-        for j in range(i + 1, n):
-            if _dominates(vectors[i], vectors[j], dims, directions):
-                dominates[i].append(j)
-                dominated_count[j] += 1
-            elif _dominates(vectors[j], vectors[i], dims, directions):
-                dominates[j].append(i)
-                dominated_count[i] += 1
-    return dominates, dominated_count
-
-
-def _peel_fronts(dominates: list[list[int]], dominated_count: list[int]) -> list[int]:
-    """Assign front ranks by repeatedly removing the current non-dominated set."""
-    remaining = list(dominated_count)
-    ranks = [0] * len(remaining)
-    current = [i for i, count in enumerate(remaining) if count == 0]
+    if n == 0:
+        return []
+    dominance = _dominance_matrix(_encode_objectives(list(vectors), dims, directions))
+    remaining = dominance.sum(axis=0)
+    ranks = np.full(n, -1, dtype=np.int64)
+    current = np.flatnonzero(remaining == 0)
     rank = 0
-    while current:
-        following: list[int] = []
-        for i in current:
-            ranks[i] = rank
-            for j in dominates[i]:
-                remaining[j] -= 1
-                if remaining[j] == 0:
-                    following.append(j)
-        current = following
+    while current.size:
+        ranks[current] = rank
+        remaining = remaining - dominance[current].sum(axis=0)
+        current = np.flatnonzero((remaining == 0) & (ranks < 0))
         rank += 1
-    return ranks
+    return [int(r) for r in ranks]
 
 
 # ── Weight discovery via Dirichlet sampling ──────────────────────────────────
@@ -445,32 +454,14 @@ def discover_pareto_weights(
             )
         )
 
-    # Pareto-filter on (ndcg, diversity, coverage) — all maximised
+    # Pareto-filter on (ndcg, diversity, coverage) — all maximised (NUM-N2:
+    # the shared dominance kernel; every objective is finite)
     n_total = len(weight_vectors)
-    dominated_flags = [False] * n_total
-    objectives = ["ndcg_score", "diversity_score", "coverage_score"]
-
-    for i in range(n_total):
-        if dominated_flags[i]:
-            continue
-        for j in range(n_total):
-            if i == j or dominated_flags[j]:
-                continue
-            vi = weight_vectors[i]
-            vj = weight_vectors[j]
-            all_geq = True
-            any_strict = False
-            for obj in objectives:
-                a_val = getattr(vj, obj)
-                b_val = getattr(vi, obj)
-                if a_val < b_val:
-                    all_geq = False
-                    break
-                if a_val > b_val:
-                    any_strict = True
-            if all_geq and any_strict:
-                dominated_flags[i] = True
-                break
+    objective_matrix = np.array(
+        [[wv.ndcg_score, wv.diversity_score, wv.coverage_score] for wv in weight_vectors],
+        dtype=np.float64,
+    ).reshape(n_total, 3)
+    dominated_flags = _dominance_matrix(objective_matrix).any(axis=0)
 
     front = [wv for idx, wv in enumerate(weight_vectors) if not dominated_flags[idx]]
     front.sort(key=lambda wv: wv.ndcg_score, reverse=True)
