@@ -790,6 +790,57 @@ class TestContract23AdminSubactionRegistration:
         with pytest.raises(Exception, match="(?i)subaction|missing|required"):
             _require_key({}, "subaction", "admin", "t1")
 
+    # contract_23.yaml postcondition "Returns {status, subaction}": the envelope is
+    # stamped once, by _admin_response_contract on handle_admin (RU-014).
+
+    @pytest.mark.contract
+    def test_handle_admin_is_wrapped_by_response_contract(self):
+        tree = ast.parse((ROOT / "engine" / "handlers.py").read_text(encoding="utf-8"))
+        functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)}
+        assert "_admin_response_contract" in functions, "engine/handlers.py must define _admin_response_contract"
+        admin = functions.get("handle_admin")
+        assert isinstance(admin, ast.AsyncFunctionDef), "engine/handlers.py must define async handle_admin"
+        decorators = [d.id for d in admin.decorator_list if isinstance(d, ast.Name)]
+        assert "_admin_response_contract" in decorators, (
+            "handle_admin must be decorated with @_admin_response_contract (C-23 response envelope)"
+        )
+
+    @pytest.mark.contract
+    def test_registered_admin_handler_is_the_wrapped_one(self):
+        from engine import handlers
+
+        assert hasattr(handlers.handle_admin, "__wrapped__"), "handle_admin must be the wrapped (stamped) handler"
+        assert handlers.ACTION_HANDLERS["admin"] is handlers.handle_admin, (
+            "the 'admin' action must dispatch to the stamped handle_admin"
+        )
+
+    @pytest.mark.contract
+    async def test_response_contract_stamps_status_and_subaction(self):
+        from engine.handlers import _admin_response_contract
+
+        def wrap(response):
+            async def handler(tenant, payload):
+                return dict(response)
+
+            return _admin_response_contract(handler)
+
+        assert await wrap({"domains": []})("t1", {"subaction": "list_domains"}) == {
+            "domains": [],
+            "status": "success",
+            "subaction": "list_domains",
+        }
+        kept = await wrap({"status": "insufficient_data"})("t1", {"subaction": "discover_weights"})
+        assert kept == {"status": "insufficient_data", "subaction": "discover_weights"}
+        overwritten = await wrap({"status": "ok", "subaction": "other"})("t1", {"subaction": "gds_status"})
+        assert overwritten["subaction"] == "gds_status"
+
+        async def failing(tenant, payload):
+            msg = "boom"
+            raise RuntimeError(msg)
+
+        with pytest.raises(RuntimeError, match="boom"):
+            await _admin_response_contract(failing)("t1", {"subaction": "list_domains"})
+
 
 class TestContract24ResiliencePatterns:
     """CONTRACT 24: queries go through GraphDriver; caches are bounded."""
