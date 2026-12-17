@@ -24,7 +24,7 @@
       "!**/coverage",
       "!**/package-lock.json",
       "!**/npm-shrinkwrap.json",
-      "!docs/kge-audit"
+      "!docs"
     ]
   },
   "formatter": {

@@ -118,7 +118,7 @@ target-version = "py312"
 line-length = 120
 extend-exclude = [
     "odoo-consumer",    # pinned consumer checkout (.l9/external-checkout.json)
-    "docs/kge-audit",   # immutable audit evidence, digest-pinned by its MANIFEST files
+    "docs/**",          # root docs/ is not code-quality scope (Quantum-L9/.github ADR-0021)
 ]
 
 [tool.ruff.lint]
