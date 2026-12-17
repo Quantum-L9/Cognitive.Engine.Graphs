@@ -15,7 +15,8 @@ from typing import Any
 from engine.causal.identity import node_id_property
 from engine.config.schema import DomainSpec, KGESpec
 from engine.graph.driver import GraphDriver
-from engine.kge.compound_e3d import CompoundE3D
+from engine.kge.compound_e3d import CompoundE3D, CompoundE3DConfig
+from engine.kge.transformations import transformation_from_dict
 from engine.utils.security import sanitize_label
 
 
@@ -142,6 +143,49 @@ def serialize_model(model: CompoundE3D) -> dict[str, Any]:
     }
 
 
+def restore_model(artifact: dict[str, Any]) -> CompoundE3D:
+    """Restore a model artifact without training or mutating graph state."""
+    try:
+        dim = int(artifact["embedding_dim"])
+        seed = int(artifact["seed"])
+        relations = [str(value) for value in artifact["training_relations"]]
+        entity_values = artifact["entity_embeddings"]
+        relation_values = artifact["relation_embeddings"]
+        head_values = artifact["head_ops"]
+        tail_values = artifact["tail_ops"]
+        platt = artifact["platt"]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise KGERuntimeError("KGE model restoration refused: malformed artifact") from exc
+    model = CompoundE3D(CompoundE3DConfig(embedding_dim=dim, seed=seed, training_relations=relations))
+    import numpy as np
+
+    def vectors(values: dict[str, Any], kind: str) -> dict[str, Any]:
+        restored: dict[str, Any] = {}
+        for key, value in sorted(values.items()):
+            vector = np.asarray(value, dtype=np.float64)
+            if vector.shape != (dim,) or not np.all(np.isfinite(vector)):
+                raise KGERuntimeError(f"KGE model restoration refused: invalid {kind} vector {key!r}")
+            restored[str(key)] = vector
+        return restored
+
+    model._entity_embeddings = vectors(entity_values, "entity")
+    model._relation_embeddings = vectors(relation_values, "relation")
+    model._head_ops = {
+        str(key): [transformation_from_dict(value) for value in values]
+        for key, values in sorted(head_values.items())
+    }
+    model._tail_ops = {
+        str(key): [transformation_from_dict(value) for value in values]
+        for key, values in sorted(tail_values.items())
+    }
+    model._platt_alpha = float(platt["alpha"])
+    model._platt_beta = float(platt["beta"])
+    if not np.isfinite(model._platt_alpha) or not np.isfinite(model._platt_beta):
+        raise KGERuntimeError("KGE model restoration refused: non-finite calibration parameters")
+    model._trained = True
+    return model
+
+
 def _write_model_cypher() -> str:
     return (
         "MERGE (m:KGEModel {model_id: $model_id}) "
@@ -218,6 +262,48 @@ async def write_scores(
     return written
 
 
+async def verify_score_writeback(
+    graph_driver: GraphDriver,
+    tenant: str,
+    domain_id: str,
+    spec: DomainSpec,
+    receipt: KGEModelReceipt,
+    scores: list[dict[str, Any]],
+) -> bool:
+    """Verify every expected score property at the declared score grain."""
+    if tenant != domain_id or receipt.tenant != tenant:
+        raise KGERuntimeError("KGE verification refused: tenant/domain mismatch")
+    grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in scores:
+        label = sanitize_label(str(row["candidate_label"]))
+        relation = sanitize_label(str(row["relation"]))
+        grouped.setdefault((label, relation), []).append(
+            {"candidate": str(row["candidate"]), "score": float(row["score"])}
+        )
+    for (label, relation), batch in sorted(grouped.items()):
+        id_prop = sanitize_label(node_id_property(spec, label))
+        score_prop = sanitize_label("kge_score_" + relation)
+        result = await graph_driver.execute_read(
+            f"UNWIND $scores AS row MATCH (n:{label} {{{id_prop}: row.candidate}}) "
+            "WHERE n._tenant = $tenant AND n.kge_tenant = $tenant "
+            "AND n.kge_model_id = $model_id AND n.kge_spec_digest = $spec_digest "
+            "AND n.kge_graph_snapshot_fingerprint = $snapshot "
+            f"AND n.{score_prop} = row.score RETURN count(n) AS verified",
+            parameters={
+                "scores": batch,
+                "tenant": tenant,
+                "model_id": receipt.model_id,
+                "spec_digest": receipt.spec_digest,
+                "snapshot": receipt.graph_snapshot_fingerprint,
+            },
+            database=domain_id,
+        )
+        actual = int((result[0] or {}).get("verified", 0)) if result else 0
+        if actual != len(batch):
+            return False
+    return True
+
+
 async def run_lifecycle(graph_driver: GraphDriver, tenant: str, domain_id: str, spec: DomainSpec) -> KGEModelReceipt:
     if tenant != domain_id or spec.domain.id != tenant:
         raise KGERuntimeError("KGE lifecycle refused: tenant/domain/spec identity mismatch")
@@ -264,13 +350,8 @@ async def run_lifecycle(graph_driver: GraphDriver, tenant: str, domain_id: str, 
     if not persisted:
         raise KGERuntimeError("KGE lifecycle refused: model artifact persistence was not verified")
     count = await write_scores(graph_driver, tenant, domain_id, spec, receipt, scores)
-    verified = await graph_driver.execute_read(
-        "MATCH (n) WHERE n._tenant = $tenant AND n.kge_model_id = $model_id RETURN count(n) AS verified",
-        parameters={"ids": sorted({s["candidate"] for s in scores}), "tenant": tenant, "model_id": model_id}, database=domain_id,
-    )
-    actual = int((verified[0] or {}).get("verified", 0)) if verified else 0
-    if actual < len(set(s["candidate"] for s in scores)):
-        raise KGERuntimeError("KGE lifecycle refused: write verification did not observe all model-owned nodes")
+    if not await verify_score_writeback(graph_driver, tenant, domain_id, spec, receipt, scores):
+        raise KGERuntimeError("KGE lifecycle refused: exact score-grain write verification failed")
     return KGEModelReceipt(
         "kge_activated",
         tenant,
