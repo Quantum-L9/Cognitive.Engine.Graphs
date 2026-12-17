@@ -78,7 +78,7 @@ findings:
     title: No type-compatible candidate policy for negatives or evaluation
     severity: S3
     origin: extends D3 beyond KGE-036
-    evidence: [compound_e3d.py:178,189 corruption drawn from all entities regardless of relation domain]
+    evidence: [compound_e3d.py:178, 189 corruption drawn from all entities regardless of relation domain]
     measured: >
       receipts/e1_full.json: the unfiltered protocol understates every model
       (compound seed1 0.141 vs filtered 0.272) because other true tails count as

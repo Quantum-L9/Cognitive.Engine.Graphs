@@ -16,7 +16,7 @@ units:
     covers: [TRC-01, TRC-02..TRC-11]
     root_cause: RC-9
     owner: engine/scoring/assembler.py + docs/contracts/KGE_EMBEDDINGS.md, docs/FEATURE_GATES.md
-    surfaces: [assembler.py:935-986, KGE_EMBEDDINGS.md, FEATURE_GATES.md:51,636-654, .env.template:56-58]
+    surfaces: [assembler.py:935-986, KGE_EMBEDDINGS.md, FEATURE_GATES.md:51, 636-654, .env.template:56-58]
     reuse: [settings.kge_enabled, loader admission refusal patterns]
     decisions: [USD-05]
     dependencies: []

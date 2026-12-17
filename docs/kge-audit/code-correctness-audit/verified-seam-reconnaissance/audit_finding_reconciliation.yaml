@@ -70,7 +70,7 @@ named_findings:
     disposition: confirmed (as contract gap) + requires_semantic_decision
   - original_finding_id: KGE-031
     original_claim: no model persistence or writeback
-    exact_source_locations: [engine/kge/compound_e3d.py:108 (documents nonexistent write_to_graph), engine/scoring/assembler.py:954,957,979, engine/kge/ensemble.py:21,98,447]
+    exact_source_locations: [engine/kge/compound_e3d.py:108 (documents nonexistent write_to_graph), engine/scoring/assembler.py:954, 957, 979, engine/kge/ensemble.py:21, 98, 447]
     observed_result: no save/load, no GraphDriver write in engine/kge; nothing writes kge_score, variant_discovery_score, ensemble_confidence; only graph call is SHOW INDEXES
     reusable_primitives: [engine/graph/driver.py:705 execute_write, "driver.py:390 execute_read", engine/sync/generator.py UNWIND MERGE/SET]
     authoritative_owner: CEG engine; storage/transaction contract absent
