@@ -177,9 +177,7 @@ def test_icp_score_is_finite_for_unknown_candidate_at_alpha_zero(trained: Compou
     try:
         s = trained.score_against_icp("never-seen", "R")
     except (KeyError, ValueError):
-        return  # an explicit refusal of an unknown candidate also satisfies the witness
-    if s is None:
-        return  # an explicit unknown (the NF-03 repair) satisfies the witness: never 0.0, never NaN
+        return  # the repair refuses an unknown entity (UnknownKGEEntityError, a KeyError): never 0.0/NaN
     assert np.isfinite(s)
     assert 0.0 <= s <= 1.0
 
@@ -195,8 +193,6 @@ def test_icp_unknown_candidate_never_scores_high(trained: CompoundE3D) -> None:
         s = trained.score_against_icp("never-seen", "R")
     except (KeyError, ValueError):
         return
-    if s is None:
-        return  # an explicit unknown never scores high
     assert s < 0.5
 
 
@@ -241,6 +237,8 @@ def test_score_output_carries_context_identity(trained: CompoundE3D) -> None:
     out = trained.compute_kge_scores("h1", "R", ["t1", "t2"])
     value = next(iter(out.values()))
     assert not isinstance(value, float), "a score must carry model revision, snapshot, relation and tenant"
+    for name in ("score", "head", "relation", "tail", "model_id", "kge_config_digest", "graph_digest", "tenant_id"):
+        assert hasattr(value, name), f"KGE score carries no {name}"
 
 
 @pytest.mark.finding("NF-02")
@@ -252,8 +250,8 @@ def test_calibration_records_its_dataset_identity(trained: CompoundE3D) -> None:
 
     assert "split_id" in inspect.signature(trained.calibrate_platt).parameters, "calibrate_platt takes no split_id"
     trained.calibrate_platt([0.1, 0.9, 0.2, 1.4], [1, 0, 1, 0], split_id="witness-split")
-    identity = getattr(trained, "calibration", None)
-    assert isinstance(identity, dict), "no calibration identity recorded after a fit"
+    identity = getattr(trained, "calibration_provenance", None)
+    assert isinstance(identity, dict), "no calibration provenance recorded after a fit"
     assert {"dataset_digest", "n_pos", "n_neg", "split_id", "negative_policy"} <= set(identity)
     assert identity["split_id"] == "witness-split"
     assert (identity["n_pos"], identity["n_neg"]) == (2, 2)

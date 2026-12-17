@@ -95,19 +95,22 @@ def build_model(kind: str, *, dim: int, lr: float, margin: float, max_epochs: in
 def train(model: Any, triples: Sequence[Triple], *, seed: int, epochs: int) -> dict[str, Any]:
     if hasattr(model.config, "seed"):  # KGE-004 repaired: the declared seed is the authority
         model.config.seed = seed
-    with seeded_default_rng(seed):
         result: dict[str, Any] = model.train(list(triples), epochs=epochs)
+        return result
+    with seeded_default_rng(seed):  # fallback until KGE-004 lands: pin the unseeded default_rng()
+        result = model.train(list(triples), epochs=epochs)
     return result
 
 
-def calibrate(model: Any, distances: Sequence[float], labels: Sequence[int], *, split_id: str) -> None:
-    """Call ``calibrate_platt``, passing ``split_id`` where the engine declares it (NF-02 repaired)."""
+def calibrate(
+    model: Any, distances: Sequence[float], labels: Sequence[int], *, split_id: str, negative_policy: str
+) -> None:
+    """Call ``calibrate_platt``, passing the provenance keywords the engine declares (NF-02 repaired)."""
     import inspect
 
-    if "split_id" in inspect.signature(model.calibrate_platt).parameters:
-        model.calibrate_platt(list(distances), list(labels), split_id=split_id)
-    else:
-        model.calibrate_platt(list(distances), list(labels))
+    declared = inspect.signature(model.calibrate_platt).parameters
+    extra = {k: v for k, v in (("split_id", split_id), ("negative_policy", negative_policy)) if k in declared}
+    model.calibrate_platt(list(distances), list(labels), **extra)
 
 
 def parameter_digest(model: Any) -> str:
