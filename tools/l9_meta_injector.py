@@ -1833,11 +1833,6 @@ EXCLUDED_PATTERNS: dict[str, str] = {
         "generated: rewritten on every run by tools/audit_engine.py (write_report), "
         "tools/spec_extract.py and tools/audit_harness.py, which emit no header"
     ),
-    "docs/kge-audit/**": (
-        "immutable audit evidence: published byte-for-byte by the operator (PUBLICATION_RECEIPT.md) "
-        "and digest-pinned by code-correctness-audit/MANIFEST.sha256 and deep-audit/MANIFEST.json, "
-        "so a header would break the recorded digests"
-    ),
     "reports/end-session/**": (
         "generated: session and governance handoff reports written on every publish by "
         "the governance post-publish hook, which emits no header"
