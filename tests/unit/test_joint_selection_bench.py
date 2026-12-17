@@ -49,6 +49,17 @@ def test_correlated_knapsack_is_not_solved_at_the_root_node() -> None:
     assert row["default_feasible"] is False  # the first top_n by score breaks both budgets
 
 
+@pytest.mark.parametrize("raw", ["/etc/joint.json", "../../../../joint.json", "out.txt"])
+def test_output_path_refuses_traversal_and_wrong_suffix(raw: str) -> None:
+    with pytest.raises(SystemExit):
+        bench._output_path(raw, ".json")
+
+
+def test_output_path_accepts_a_repo_file() -> None:
+    target = bench.REPO_ROOT / "artifacts" / "joint.json"
+    assert bench._output_path(str(target), ".json") == target
+
+
 def test_negative_trap_milp_beats_the_feasible_default() -> None:
     family, uses_j, problem = next(x for x in bench.instances() if x[0] == "negative_trap")
     row = bench.run_one(family, uses_j, problem, time_limit=20.0)

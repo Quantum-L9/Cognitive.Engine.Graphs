@@ -42,8 +42,8 @@
       "milp_objective": 328.242528,
       "nodes": 3440,
       "gap": 0.0,
-      "default_latency_s": 1.0349999683967326e-06,
-      "milp_latency_s": 2.0051569979999613,
+      "default_latency_s": 1.1620001032497385e-06,
+      "milp_latency_s": 2.0052657690000615,
       "reps": 3
     },
     {
@@ -62,8 +62,8 @@
       "milp_objective": 103.601075,
       "nodes": 1,
       "gap": 0.0,
-      "default_latency_s": 1.0339999789721332e-06,
-      "milp_latency_s": 0.28069613700000673,
+      "default_latency_s": 1.4629999895987567e-06,
+      "milp_latency_s": 0.2725093050000851,
       "reps": 3
     },
     {
@@ -82,8 +82,8 @@
       "milp_objective": 15.0,
       "nodes": 1,
       "gap": 0.0,
-      "default_latency_s": 5.549999855247734e-07,
-      "milp_latency_s": 0.11548510000000078,
+      "default_latency_s": 6.640000265178969e-07,
+      "milp_latency_s": 0.11288630699993973,
       "reps": 3
     },
     {
@@ -102,8 +102,8 @@
       "milp_objective": 72.3,
       "nodes": 1,
       "gap": 0.0,
-      "default_latency_s": 7.410000080199097e-07,
-      "milp_latency_s": 0.06502961699999332,
+      "default_latency_s": 6.16000079389778e-07,
+      "milp_latency_s": 0.06260373700001765,
       "reps": 3
     },
     {
@@ -122,8 +122,8 @@
       "milp_objective": 122.490647,
       "nodes": 0,
       "gap": 0.0,
-      "default_latency_s": 6.000000212225132e-07,
-      "milp_latency_s": 0.011803963000033946,
+      "default_latency_s": 6.809999604229233e-07,
+      "milp_latency_s": 0.011320714000021326,
       "reps": 3
     },
     {
@@ -142,8 +142,8 @@
       "milp_objective": 117.29703,
       "nodes": 2,
       "gap": 0.48848313221897594,
-      "default_latency_s": 7.340000252042955e-07,
-      "milp_latency_s": 2.0132136760000208,
+      "default_latency_s": 1.204999989568023e-06,
+      "milp_latency_s": 2.0135665459999927,
       "reps": 3
     }
   ]

@@ -258,6 +258,32 @@ class _Model:
         }
 
 
+def _enumerate_ties(
+    p: Problem, m: _Model, order: list[str], *, first: list[str], best: float, deadline: float, max_optima: int
+) -> dict[str, Any]:
+    """Every optimum within the tie tolerance, by no-good cuts plus an objective floor,
+    inside the remaining deadline. Each is re-priced by the independent checker."""
+    optima = {tuple(first): best}
+    cuts: list[tuple[dict[int, float], float, float]] = []
+    last = set(first)
+    while len(optima) < max_optima:
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            return {"optima": optima, "best": best, "complete": False}
+        cuts.append(({k: (1 if order[k] in last else -1) for k in range(len(order))}, -np.inf, len(last) - 1))
+        floor = ({k: -m.c[k] for k in range(m.nv) if m.c[k]}, best - TIE_REL_TOL * max(1.0, abs(best)), np.inf)
+        nxt = m.run([floor, *cuts], remaining)
+        if nxt["status"] != "optimal":
+            return {"optima": optima, "best": best, "complete": nxt["status"] == "infeasible"}
+        v = check(p, nxt["selection"])
+        if not v["feasible"]:
+            return {"rejected": v}
+        optima[tuple(nxt["selection"])] = v["objective"]
+        best = max(best, v["objective"])
+        last = set(nxt["selection"])
+    return {"optima": optima, "best": best, "complete": False}
+
+
 def solve(p: Problem, *, time_limit: float = 1.0, max_optima: int = 16, ablate_lower: bool = False) -> dict[str, Any]:
     """Solve, verify and enumerate ties. Returns a result dict with ``status`` and, on
     success, ``selection`` (first optimum in canonical id order) and ``optima``."""
@@ -283,29 +309,13 @@ def solve(p: Problem, *, time_limit: float = 1.0, max_optima: int = 16, ablate_l
     inc = first["objective_incumbent"]
     if not chk["feasible"] or inc is None or abs(chk["objective"] - inc) > OBJ_ABS_TOL * max(1.0, abs(inc)):
         return {**out, "status": "checker_rejected", "selection": None, "check": chk}
-    optima, best = {tuple(first["selection"]): chk["objective"]}, chk["objective"]
+    ties = _enumerate_ties(
+        p, m, order, first=first["selection"], best=chk["objective"], deadline=deadline, max_optima=max_optima
+    )
+    if "rejected" in ties:
+        return {**out, "status": "checker_rejected", "selection": None, "check": ties["rejected"]}
+    optima, best, complete = ties["optima"], ties["best"], ties["complete"]
     idx = {cid: k for k, cid in enumerate(order)}
-    cuts: list[tuple[dict[int, float], float, float]] = []
-    last = set(first["selection"])
-    complete = True
-    while len(optima) < max_optima:
-        remaining = deadline - time.perf_counter()
-        if remaining <= 0:
-            complete = False
-            break
-        # no-good cut on the last optimum found, plus an objective floor at the tie tolerance
-        cuts.append(({k: (1 if order[k] in last else -1) for k in range(len(order))}, -np.inf, len(last) - 1))
-        floor = ({k: -m.c[k] for k in range(m.nv) if m.c[k]}, best - TIE_REL_TOL * max(1.0, abs(best)), np.inf)
-        nxt = m.run([floor, *cuts], remaining)
-        if nxt["status"] != "optimal":
-            complete = complete and nxt["status"] == "infeasible"
-            break
-        v = check(p, nxt["selection"])
-        if not v["feasible"]:
-            return {**out, "status": "checker_rejected", "selection": None, "check": v}
-        optima[tuple(nxt["selection"])] = v["objective"]
-        best = max(best, v["objective"])
-        last = set(nxt["selection"])
     tol = TIE_REL_TOL * max(1.0, abs(best))
     ranked = sorted((list(s) for s, v in optima.items() if v >= best - tol), key=lambda s: [idx[x] for x in s])
     return {
@@ -313,11 +323,31 @@ def solve(p: Problem, *, time_limit: float = 1.0, max_optima: int = 16, ablate_l
         "status": "optimal",
         "selection": ranked[0],
         "optima": ranked,
-        "optima_complete": complete and len(optima) < max_optima,
+        "optima_complete": complete,
         "objective": best,
         "check": check(p, ranked[0]),
         "frontier": _frontier(p, order, best, deadline),
     }
+
+
+def _classify(t: float | None, iv: Interval, status: str) -> str:
+    """Where an unknown utility's interval sits against its flip threshold ``t``."""
+    if t is None:
+        return "never_selectable" if status == "infeasible" else "not_evaluated"
+    if iv.lo is None and iv.hi is None:
+        return "threshold_only"
+    if iv.hi is not None and iv.hi < t:
+        return "known_only_robust"
+    if iv.hi is not None and iv.hi == t:
+        return "known_only_robust_tie_at_upper"
+    if iv.lo is not None and iv.lo > t:
+        return "flip_robust"
+    return "conditional"
+
+
+def _with_zero_utility(p: Problem, cid: str) -> Problem:
+    cands = [x.model_copy(update={"utility": 0.0}) if x.id == cid else x for x in p.candidates]
+    return p.model_copy(update={"candidates": cands})
 
 
 def _frontier(p: Problem, order: list[str], v0: float, deadline: float) -> list[dict[str, Any]]:
@@ -326,29 +356,15 @@ def _frontier(p: Problem, order: list[str], v0: float, deadline: float) -> list[
     for c in p.candidates:
         if c.utility is not None or c.eligible is False or c.id in p.forced:
             continue
-        zero = p.model_copy(
-            update={"candidates": [x.model_copy(update={"utility": 0.0}) if x.id == c.id else x for x in p.candidates]}
-        )
         remaining = deadline - time.perf_counter()
         if remaining <= 0:
             rows.append({"id": c.id, "flip_threshold": None, "classification": "not_evaluated_deadline"})
             continue
+        zero = _with_zero_utility(p, c.id)
         r = _Model(zero, order, force=c.id).run([], remaining)
         b = check(zero, r["selection"])["objective"] if r["status"] == "optimal" else None
         t = None if b is None else v0 - b
-        iv = c.utility_interval or Interval()
-        if t is None:
-            cls = "never_selectable" if r["status"] == "infeasible" else "not_evaluated"
-        elif iv.lo is None and iv.hi is None:
-            cls = "threshold_only"
-        elif iv.hi is not None and iv.hi < t:
-            cls = "known_only_robust"
-        elif iv.hi is not None and iv.hi == t:
-            cls = "known_only_robust_tie_at_upper"
-        elif iv.lo is not None and iv.lo > t:
-            cls = "flip_robust"
-        else:
-            cls = "conditional"
+        cls = _classify(t, c.utility_interval or Interval(), r["status"])
         rows.append({"id": c.id, "flip_threshold": t, "classification": cls})
     return rows
 
@@ -390,6 +406,42 @@ def _number(value: Any) -> tuple[float | None, str | None]:
     return float(value), None
 
 
+def _node_costs(
+    cid: str, node: dict[str, Any], budgets: dict[str, float], unknown: list[dict[str, str]]
+) -> tuple[dict[str, float], bool]:
+    """Costs for each budget property; False when any is unknown evidence (listed)."""
+    cost: dict[str, float] = {}
+    known = True
+    for prop in sorted(budgets):
+        value, why = _number(node.get(prop))
+        cost[prop] = 0.0 if value is None else value  # placeholder only: the candidate is then held out
+        if why:
+            known = False
+            unknown.append({"id": cid, "property": prop, "reason": why})
+    return cost, known
+
+
+def _node_prerequisite(
+    cid: str,
+    node: dict[str, Any],
+    prop: str,
+    *,
+    in_pool: set[str],
+    unknown: list[dict[str, str]],
+    prereqs: list[tuple[str, str]],
+) -> bool:
+    """Record ``(cid, required)``; False when the requirement cannot be resolved in the pool."""
+    if not prop or node.get(prop) in (None, ""):
+        return True
+    req = str(node[prop])
+    if req in in_pool and req != cid:
+        prereqs.append((cid, req))
+        return True
+    reason = "prerequisite_self" if req == cid else "prerequisite_outside_pool"
+    unknown.append({"id": cid, "property": prop, "reason": reason})
+    return False
+
+
 def problem_from_pool(
     rows: list[dict[str, Any]],
     *,
@@ -416,24 +468,13 @@ def problem_from_pool(
     groups: dict[str, list[str]] = {}
     prereqs: list[tuple[str, str]] = []
     for cid, node, row in zip(ids, nodes, rows, strict=True):
-        eligible: bool | None = True
-        cost: dict[str, float] = {}
-        for prop in sorted(budgets):
-            value, why = _number(node.get(prop))
-            cost[prop] = 0.0 if value is None else value
-            if why:
-                eligible = None
-                unknown.append({"id": cid, "property": prop, "reason": why})
+        cost, cost_known = _node_costs(cid, node, budgets, unknown)
         if exclusion_property and node.get(exclusion_property) not in (None, ""):
             groups.setdefault(str(node[exclusion_property]), []).append(cid)
-        if prerequisite_property and node.get(prerequisite_property) not in (None, ""):
-            req = str(node[prerequisite_property])
-            if req in in_pool and req != cid:
-                prereqs.append((cid, req))
-            else:
-                eligible = None
-                reason = "prerequisite_self" if req == cid else "prerequisite_outside_pool"
-                unknown.append({"id": cid, "property": prerequisite_property, "reason": reason})
+        prereq_known = _node_prerequisite(
+            cid, node, prerequisite_property, in_pool=in_pool, unknown=unknown, prereqs=prereqs
+        )
+        eligible: bool | None = True if cost_known and prereq_known else None
         score = row.get("score")
         cands.append(Candidate(id=cid, utility=None if score is None else float(score), eligible=eligible, cost=cost))
     problem = Problem(

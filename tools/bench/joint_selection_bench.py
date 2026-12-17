@@ -164,13 +164,36 @@ def _md_row(r: dict[str, Any]) -> str:
     )
 
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _output_path(raw: str, suffix: str) -> Path:
+    """An output file inside this repository or the system temp directory, with the expected suffix.
+
+    Refuses path traversal: the resolved path must stay under an allowed root.
+    """
+    import tempfile
+
+    path = Path(raw).expanduser().resolve()
+    roots = (REPO_ROOT, Path(tempfile.gettempdir()).resolve())
+    if not any(path.is_relative_to(r) for r in roots):
+        msg = f"output {raw!r} resolves outside {[str(r) for r in roots]}"
+        raise SystemExit(msg)
+    if path.suffix != suffix:
+        msg = f"output {raw!r} must end in {suffix}"
+        raise SystemExit(msg)
+    return path
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--time-limit", type=float, default=2.0)
     ap.add_argument("--reps", type=int, default=3)
-    ap.add_argument("--json", type=Path, required=True)
-    ap.add_argument("--markdown", type=Path)
+    ap.add_argument("--json", required=True)
+    ap.add_argument("--markdown")
     a = ap.parse_args()
+    a.json = _output_path(a.json, ".json")
+    a.markdown = _output_path(a.markdown, ".md") if a.markdown else None
     import numpy as np
     import scipy
 
