@@ -151,9 +151,7 @@ def main() -> int:
                     "auc": auc(sc_, labels),
                     "auc_ci95": auc_ci(sc_, labels),
                     "nonfinite": nonfinite,
-                    "outlier_ranks": {
-                        o: rank_of(sc_, o) for o in sorted(outliers) if o in sc_ and labels.get(o) == 1
-                    },
+                    "outlier_ranks": {o: rank_of(sc_, o) for o in sorted(outliers) if o in sc_ and labels.get(o) == 1},
                 }
             # I4 leverage: centroid displacement on dropping each seed (CompoundE3D embeddings)
             emb = np.stack([ce._entity_embeddings[s] for s in seeds])

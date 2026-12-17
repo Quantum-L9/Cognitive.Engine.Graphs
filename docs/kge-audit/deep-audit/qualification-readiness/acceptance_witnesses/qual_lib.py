@@ -229,9 +229,7 @@ def ranking_report(ranks: Sequence[float], ks: Sequence[int] = (1, 3, 10)) -> Ra
     )
 
 
-def recall_precision_at_k(
-    ranked: Sequence[str], relevant: set[str], k: int
-) -> tuple[float, float]:
+def recall_precision_at_k(ranked: Sequence[str], relevant: set[str], k: int) -> tuple[float, float]:
     """Recall@k and Precision@k for one query. Precision counts only observed
     later positives; unobserved items are unknown, so Precision is a lower bound."""
     top = list(ranked[:k])
@@ -335,8 +333,12 @@ def fit_platt_numpy(d: Sequence[float], y: Sequence[int], iters: int = 100) -> t
 
 # ---------------------------------------------------------------- 6. uncertainty
 def bootstrap_ci(
-    values: Sequence[float], stat: Callable[[np.ndarray], float] = np.mean, *, n_boot: int = 2000,
-    alpha: float = 0.05, seed: int = 0,
+    values: Sequence[float],
+    stat: Callable[[np.ndarray], float] = np.mean,
+    *,
+    n_boot: int = 2000,
+    alpha: float = 0.05,
+    seed: int = 0,
 ) -> tuple[float, float, float]:
     v = np.asarray(values, dtype=np.float64)
     rng = np.random.default_rng(seed)
@@ -410,9 +412,7 @@ def evaluate_scorer(
 ) -> RankingReport:
     ranks = []
     for h, r, t in queries:
-        cands = candidate_tails(
-            h, r, t, entities, policy=policy, known=known, entity_type=entity_type, domains=domains
-        )
+        cands = candidate_tails(h, r, t, entities, policy=policy, known=known, entity_type=entity_type, domains=domains)
         scores = {c: float(score(h, r, c)) for c in cands}
         ranks.append(realistic_rank(scores, t))
     return ranking_report(ranks, ks)

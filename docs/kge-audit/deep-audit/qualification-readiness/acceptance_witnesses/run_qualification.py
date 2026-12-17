@@ -185,7 +185,11 @@ def calibration_block(model, fx, valid_q, test_q, known, entities, seed):
 
     dv, yv = labelled(valid_q)
     dt, yt = labelled(test_q)
-    block: dict = {"valid_n": len(dv), "test_n": len(dt), "negatives": "type-compatible corruptions, fixture-known false"}
+    block: dict = {
+        "valid_n": len(dv),
+        "test_n": len(dt),
+        "negatives": "type-compatible corruptions, fixture-known false",
+    }
     a_np, b_np, conv = q.fit_platt_numpy(dv, yv)
     block["numpy_reference"] = {"alpha": a_np, "beta": b_np, "converged": conv}
     try:
