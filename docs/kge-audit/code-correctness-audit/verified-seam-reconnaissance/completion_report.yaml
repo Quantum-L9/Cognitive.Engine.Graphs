@@ -1,0 +1,32 @@
+schema: ceg_kge_recon.completion.v1
+final_status: partial
+meaning: reconnaissance obligation only; not subsystem correctness, merge, activation or production readiness
+reason_partial:
+  - LIM-01 input artifact absent -> 34 of 39 original findings and all supplied witnesses blocked_by_missing_evidence
+  - LIM-03 canonical receipts not obtained/validated
+acceptance:
+  all_original_findings_dispositioned: false  # 5 named dispositioned; 34 blocked (explicit, not dropped)
+  all_material_claims_bound_to_source_evidence: true
+  supplied_witnesses_replayed_or_explicitly_blocked: true (blocked)
+  positive_mathematical_controls_reconciled: true (independent controls; supplied controls blocked)
+  critical_execution_seams_inspected: true
+  producer_consumer_contracts_compared: true
+  authoritative_owners_identified_or_marked_unknown: true
+  existing_capabilities_censused: true
+  active_campaign_overlaps_identified: true
+  root_causes_clustered: true
+  semantic_decisions_separated_from_code_defects: true
+  candidate_work_units_dependency_ordered: true
+  repository_source_unchanged: true   # git status --short empty at c2093da0
+  production_parking_unchanged: true  # park bypassed only in scratch-process memory
+convergence_passes:
+  - census: pinned revisions, inventoried engine/kge (2711 LOC, 8 files), Foundation search, PR census
+  - behavioral: 3 math witnesses + 1 ensemble witness executed; scoped native tests 357 passed / 8515 deselected
+  - challenge: parent independently re-ran ensemble witness (receipt validation_receipts/ensemble_replay.txt) and re-read 7 load-bearing source sites
+  - reinspection: audit claims "trigger_kge false success" found already partly hardened by SI-04 index check; still reports activation with no work
+  - final_reconciliation: this file
+validation:
+  scoped_native_tests: "357 passed, 8515 deselected in 53.94s (-k kge|compound|transform|ensemble|beam|pareto)"
+  full_suite: NOT RUN (gate; CI-owned)
+  canonical_receipt_validation: NOT RUN
+next_required_input: upload CEG_KGE_Code_Correctness_and_Contract_Audit.zip to complete per-finding reconciliation of the remaining 34 findings

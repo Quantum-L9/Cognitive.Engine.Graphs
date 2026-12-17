@@ -30,3 +30,7 @@ Repository: Quantum-L9/Cognitive.Engine.Graphs | Baseline: main @ `c2093da0a3435
 
 ## How to read the evidence
 The sandbox has no network access, so the repository could not be cloned. Executed evidence comes from a **logic-faithful transcription** of the eight `engine/kge` modules (docstrings and comments removed, statements unchanged) with stubs for `engine.config` and `engine.scoring.pareto`. The repository's own test suite was **not** run. Witness tests use the real import paths and should be re-run in a checkout before any remediation is accepted. See `11_BLOCKERS_AND_LIMITATIONS.md`.
+
+## Supplementary verified seam reconnaissance
+
+The [`verified-seam-reconnaissance/`](verified-seam-reconnaissance/) directory preserves the supplied seam-reconnaissance pack, including its authority manifest, seam and contract inventories, finding reconciliation, execution traces, remediation work units, and validation witnesses. It is supplementary evidence and does not supersede the direct-checkout audit authority or authorize production implementation/activation.

@@ -1,0 +1,19 @@
+schema: ceg_kge_recon.reuse_matrix.v1
+detail: evidence/reuse_and_campaigns.md
+capabilities:
+  - {capability: shared_pareto_kernel, location: "engine/scoring/pareto.py:94 _dominates, :157 compute_pareto_front, :284 _shannon_entropy", class: reusable_with_bounded_extension, kge_use: "pareto_ensemble.py:38 imports private _dominates; :164-179 copies front loop; :64 duplicates entropy", constraint: "#774 drops internal _dominates callers; #772 bit-exact pins"}
+  - {capability: numpy, location: "pyproject.toml:22 numpy 2.5.5", class: directly_reusable}
+  - {capability: scipy_optimization, class: absent, note: "undeclared; only compound_e3d.py:501; MATH-BUILD lane owns optional-provider build-out"}
+  - {capability: solver_interfaces, class: absent}
+  - {capability: graph_driver, location: "engine/graph/driver.py:313 execute_query, :390 execute_read, :570 ensure_database, :705 execute_write", class: directly_reusable, kge_use: SHOW INDEXES only}
+  - {capability: sync_write_generators, location: engine/sync/generator.py, class: reusable_with_bounded_extension}
+  - {capability: withdrawn_edge_readers, location: "handlers.py:6526, gds/node_similarity.py:85; guard #745", class: directly_reusable, note: "guard will apply to any future triple-extraction Cypher"}
+  - {capability: relationship_aware_scoring, location: "assembler.py:926-933 traversalalias; handlers.py:1731-1746 dimension evidence edges", class: reusable_with_bounded_extension}
+  - {capability: kge_scoring_dimension, location: "assembler.py:935-986", class: exists_but_disconnected}
+  - {capability: tenant_domain_binding, location: "handlers.py:3389 _bind_admin_domain", class: directly_reusable}
+  - {capability: model_artifact_identity, location: "loader.py:123 ServedRevision; replay/outcome.py:42-46; feedback/graph_inference_trigger.py:146", class: reusable_with_bounded_extension}
+  - {capability: typed_refusals, location: "parked.py:59 ParkedSubsystemError; FeatureNotEnabled; ExecutionError; ValidationError", class: directly_reusable, kge_gap: "soft returns at compound_e3d.py:145, beam_search.py:567, ensemble.py:453"}
+  - {capability: deterministic_replay, location: "#772 bit-exact harness", class: reusable_with_bounded_extension, kge_gap: no kge coverage; no seed field}
+  - {capability: feature_gates, location: "settings.py:209-216", class: directly_reusable}
+  - {capability: lifecycle_readiness, location: "#748 EngineState; handlers.py:5956 health", class: reusable_with_bounded_extension}
+  - {capability: conformance_harnesses, location: "tests/contracts/test_contracts.py:669; tests/architecture/test_parked_subsystems_guard.py; tools/contract_scanner.py", class: reusable_with_bounded_extension}
