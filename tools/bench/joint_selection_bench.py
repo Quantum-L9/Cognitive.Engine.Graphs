@@ -223,8 +223,12 @@ def main() -> None:
         "owner": "engine-team",
         "status": "active",
     }
-    out = {"_l9_meta": meta, "class": "measured", "environment": env, "rows": rows}
-    a.json.write_text(json.dumps(out, indent=2) + "\n")
+    # one row per line: valid JSON that stays reviewable as a diff
+    body = ",\n".join(f"    {json.dumps(r)}" for r in rows)
+    a.json.write_text(
+        f'{{\n  "_l9_meta": {json.dumps(meta)},\n  "class": "measured",\n'
+        f'  "environment": {json.dumps(env)},\n  "rows": [\n{body}\n  ]\n}}\n'
+    )
     if a.markdown:
         head = (
             "| family | J | n | top_n | default feasible | default obj | MILP method (reason) | MILP obj | "

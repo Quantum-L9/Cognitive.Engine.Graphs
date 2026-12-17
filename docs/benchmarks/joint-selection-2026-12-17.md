@@ -30,12 +30,12 @@ selection has a 2 s wall-clock budget, which covers tie enumeration and the fron
 
 | family | J | n | top_n | default feasible | default obj | MILP method (reason) | MILP obj | nodes | gap | default ms | MILP ms |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| correlated_knapsack_2budget | no | 120 | 40 | False | 509.6712 | milp (-) | 328.2425 | 3440 | 0.00e+00 | 0.001 | 2005.3 |
-| tight_3budget | no | 80 | 20 | False | 183.1968 | milp (-) | 103.6011 | 1 | 0.00e+00 | 0.001 | 272.5 |
-| near_ties_budget | no | 60 | 15 | False | 15.0000 | milp (-) | 15.0000 | 1 | 0.00e+00 | 0.001 | 112.9 |
-| negative_trap | yes | 40 | 8 | True | -90.8000 | milp (-) | 72.3000 | 1 | 0.00e+00 | 0.001 | 62.6 |
-| prerequisite_chains | no | 50 | 20 | False | 163.1222 | milp (-) | 122.4906 | 0 | 0.00e+00 | 0.001 | 11.3 |
-| dense_interactions | yes | 45 | 15 | True | 117.2970 | default (time_limit) | 117.2970 | 2 | 4.88e-01 | 0.001 | 2013.6 |
+| correlated_knapsack_2budget | no | 120 | 40 | False | 509.6712 | milp (-) | 328.2425 | 3440 | 0.00e+00 | 0.001 | 2005.0 |
+| tight_3budget | no | 80 | 20 | False | 183.1968 | milp (-) | 103.6011 | 1 | 0.00e+00 | 0.001 | 270.4 |
+| near_ties_budget | no | 60 | 15 | False | 15.0000 | milp (-) | 15.0000 | 1 | 0.00e+00 | 0.001 | 111.2 |
+| negative_trap | yes | 40 | 8 | True | -90.8000 | milp (-) | 72.3000 | 1 | 0.00e+00 | 0.001 | 61.3 |
+| prerequisite_chains | no | 50 | 20 | False | 163.1222 | milp (-) | 122.4906 | 0 | 0.00e+00 | 0.001 | 11.1 |
+| dense_interactions | yes | 45 | 15 | True | 117.2970 | default (time_limit) | 117.2970 | 2 | 4.88e-01 | 0.001 | 2013.7 |
 
 Columns:
 - `J`: whether the instance has pairwise interactions. The `handle_match` seam never supplies interactions, so those
