@@ -1299,8 +1299,11 @@ class KGESpec(BaseModel):
     """Knowledge graph embedding configuration."""
 
     model: str = "CompoundE3D"
-    embeddingdim: int = 256
+    # MATH-10: the operators act on 3-blocks, so fewer than 3 dimensions is no embedding.
+    embeddingdim: int = Field(default=256, ge=3)
     trainingrelations: list[str] = Field(default_factory=list)
+    # KGE-004: the training seed; the same seed and data reproduce the same model.
+    seed: int = Field(default=0, ge=0)
     beamsearch: KGEBeamSearchSpec | None = None
     ensemble: KGEEnsembleSpec | None = None
     vectorindex: KGEVectorIndexSpec | None = None

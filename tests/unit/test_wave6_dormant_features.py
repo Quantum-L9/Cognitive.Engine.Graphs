@@ -201,6 +201,7 @@ def _make_kge_spec() -> MagicMock:
     kge.model = "CompoundE3D"
     kge.embeddingdim = 256
     kge.trainingrelations = ["SUPPLIES", "CONSUMES"]
+    kge.seed = 0
     kge.vectorindex = MagicMock()
     kge.vectorindex.name = "test_kge_index"
     spec.kge = kge
