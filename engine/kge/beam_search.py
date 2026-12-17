@@ -47,13 +47,13 @@ from enum import StrEnum
 from typing import Any
 
 import numpy as np
-import numpy.typing as npt
 
 from engine.config.schema import KGEBeamSearchSpec
 from engine.config.settings import settings
 from engine.kge.compound_e3d import CompoundE3D
 from engine.kge.parked import require_unparked
 from engine.kge.transformations import (
+    Cascade,
     Flip,
     Hyperplane,
     Rotation,
@@ -142,23 +142,9 @@ class BeamCandidate:
         }
 
 
-class _CascadeTransformation(Transformation3D):
-    """Ordered composition of transformations: ops[0] is applied first."""
-
-    def __init__(self, ops: list[Transformation3D]) -> None:
-        self.ops = list(ops)
-
-    def apply(self, embedding: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-        out = embedding
-        for op in self.ops:
-            out = op.apply(out)
-        return out
-
-    def inverse(self) -> Transformation3D:
-        return _CascadeTransformation([op.inverse() for op in reversed(self.ops)])
-
-    def to_dict(self) -> dict[str, Any]:
-        return {"type": "cascade", "ops": [op.to_dict() for op in self.ops]}
+# KGE-032: the cascade lives in engine.kge.transformations; the old private
+# name stays importable from here for existing callers.
+_CascadeTransformation = Cascade
 
 
 @dataclass
@@ -501,7 +487,7 @@ class BeamSearchEngine:
         """The transformation a candidate represents: its whole op chain, composed.
 
         A single-op chain is that op itself (so depth-1 validators see the same
-        object as before); a longer chain is the ordered ``_CascadeTransformation``
+        object as before); a longer chain is the ordered ``Cascade``
         (RU-121 follow-up: validating only the terminal op accepted a cascade
         whose earlier op violated the constraint).
         """
@@ -510,7 +496,7 @@ class BeamSearchEngine:
     @staticmethod
     def _compose(txs: list[Transformation3D]) -> Transformation3D:
         """Validator contract for scoring and pruning alike: one op is itself; more is a cascade."""
-        return txs[0] if len(txs) == 1 else _CascadeTransformation(txs)
+        return txs[0] if len(txs) == 1 else Cascade(txs)
 
     @staticmethod
     def _candidate_similarity(a: BeamCandidate, b: BeamCandidate) -> float:

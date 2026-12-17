@@ -584,6 +584,7 @@ FILE_REGISTRY: list[FileMeta] = [
     ),
     FileMeta("engine/kge/compound_e3d.py", "engine-specific", ["kge"], ["kge", "compound-e3d", "model"], "engine-team"),
     FileMeta("engine/kge/ensemble.py", "engine-specific", ["kge"], ["kge", "ensemble", "aggregation"], "engine-team"),
+    FileMeta("engine/kge/errors.py", "engine-specific", ["kge"], ["kge", "errors"], "engine-team"),
     FileMeta("engine/kge/transformations.py", "engine-specific", ["kge"], ["kge", "transformations"], "engine-team"),
     # --- Engine Compliance (additional) ---
     FileMeta("engine/compliance/engine.py", "engine-specific", ["compliance"], ["compliance", "engine"], "engine-team"),
