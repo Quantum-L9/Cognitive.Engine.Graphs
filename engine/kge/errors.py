@@ -26,3 +26,11 @@ class KGEConfigurationError(ValueError):
     Subclasses ``ValueError`` so callers that already refuse invalid values keep
     catching it.
     """
+
+
+class KGEDisabledError(RuntimeError):
+    """KGE is switched off (``KGE_ENABLED``) at call time; nothing was run.
+
+    ``engine/handlers.py`` maps it to ``FeatureNotEnabled``. It replaces the
+    ``{"status": "skipped"}`` result that callers could mistake for a run.
+    """

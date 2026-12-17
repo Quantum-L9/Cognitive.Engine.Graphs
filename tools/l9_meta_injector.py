@@ -429,6 +429,7 @@ FILE_REGISTRY: list[FileMeta] = [
         "engine-team",
     ),
     FileMeta("tests/unit/test_kge_ensemble.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"),
+    FileMeta("tests/unit/test_kge_training.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"),
     FileMeta(
         "tests/unit/test_kge_transformations.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"
     ),
