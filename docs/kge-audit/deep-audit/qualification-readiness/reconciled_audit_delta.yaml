@@ -1,0 +1,132 @@
+schema: l9.kge-audit-delta.v0-candidate
+status: candidate            # non-authoritative (.github authority_model.yaml:27-48)
+revision:
+  ceg_main: d453bad4         # docs/kge-audit committed here; engine/kge unchanged since c2093da0 for these lines
+  audit_one: docs/kge-audit/code-correctness-audit/findings.json   # KGE-001..KGE-039, pinned c2093da0
+  audit_two: docs/kge-audit/deep-audit/receipts/defect_inventory.json  # D1..D12
+first_agent:
+  session: "CEG KGE audit verification and seam reconnaissance"
+  scope_observed: read-only reconnaissance at c2093da0; findings ENS-01..30; no branch or PR touching engine/kge
+  open_ceg_prs_touching_engine_kge: []    # #738 #767 #768 #773 #774 #776 inspected via REST; none touches engine/kge
+  constraint_carried: "do not touch engine/scoring/pareto.py while #773/#774 open (09_REMEDIATION_PLAN.md)"
+
+method: >
+  Each audit-two defect is compared against audit-one findings by location
+  (engine/kge/compound_e3d.py line), obligation and expected behaviour. A
+  defect is DUPLICATE when an audit-one finding's expected behaviour already
+  implies the audit-two correction; EXTENDS when audit two adds an obligation
+  the audit-one remediation would not satisfy; NEW when no audit-one finding
+  covers it. Remediation of DUPLICATE and the overlapping part of EXTENDS is
+  owned by the first agent; this package adds no second obligation for them.
+
+dispositions:
+  D1:
+    title: Unseeded RNG and set iteration prevent reproducible training
+    disposition: DUPLICATE
+    covered_by: [KGE-004]
+    note: KGE-004 'observed' already names set iteration (hash-dependent init order).
+    evidence: [compound_e3d.py:164 default_rng(), compound_e3d.py:178 list(entities) from a set]
+    measured_here: >
+      Same seed, PYTHONHASHSEED 0 vs 7 -> different parameter digests
+      (compound sha256:059c3bd7 vs e9606977) and filtered MRR 0.272 vs 0.216
+      (receipts/e1_replay_h0.json, e1_replay_h7.json). Repair acceptance must
+      therefore be checked ACROSS hash seeds, not only by seeding the rng.
+    witness: test_repair_dependency_witnesses.py::test_seeded_training_is_hash_seed_independent
+    remediation_owner: first_agent
+  D2:
+    title: negative_sample_size ignored
+    disposition: DUPLICATE
+    covered_by: [KGE-029]
+    evidence: [compound_e3d.py:67 negative_sample_size=64, compound_e3d.py:189 one neg_t per positive]
+    witness: test_negative_sample_size_is_honoured
+    remediation_owner: first_agent
+  D3:
+    title: Uniform negatives can be known positives
+    disposition: EXTENDS
+    covered_by: [KGE-036]
+    overlapping_part: filter known positives (KGE-036 remediation, bounded resampling)
+    new_part: >
+      Type-compatible / relation-domain candidate policy for negatives and for
+      evaluation candidates; and "an unobserved triple is UNKNOWN, not false" in
+      real data. KGE-036 filters positives only; it does not restrict corruptions
+      to the relation's tail type, so Customer-buys-Supplier corruptions remain.
+      New obligation is filed as NF-05 (qualification protocol) and is NOT a
+      production change request until the CTO rules.
+    witness: test_known_positive_never_sampled_as_negative
+    remediation_owner: first_agent (overlap); this package (protocol, scratch only)
+  D4:
+    title: dim 256 / trailing-coordinate semantics
+    disposition: DUPLICATE
+    covered_by: [KGE-009, KGE-011]
+    witness: test_trailing_coordinate_rule_is_uniform
+    note: witness currently errors with TypeError (Translation has no offset_x) - it is an API-shape
+      probe; it must be re-expressed against whatever uniform rule the KGE-009 repair adopts.
+    remediation_owner: first_agent
+  D5:
+    title: Platt calibration lacks validation, optimiser-success check, independence
+    disposition: EXTENDS
+    covered_by: [KGE-023, KGE-022, KGE-007]
+    overlapping_part: finite distances, labels in {0,1}, both classes, optimiser success, alpha bound
+    new_part: calibration dataset identity and independence from training data (NF-02)
+    witnesses: [test_platt_refuses_nonfinite, test_platt_refuses_nonbinary_labels,
+                test_platt_refuses_single_class, test_calibration_records_its_dataset_identity]
+    remediation_owner: first_agent (overlap); NF-02 needs CTO assignment
+  D6:
+    title: SciPy runtime dependency unresolved
+    disposition: NEW
+    filed_as: NF-01
+    remediation_owner: UNASSIGNED - coordinate with the MATH-CTO MATH-BUILD SciPy provider lane before any manifest edit
+  D7:
+    title: Scalar score writeback lacks identity
+    disposition: DUPLICATE
+    covered_by: [KGE-024, KGE-025, KGE-026, KGE-031]
+    witness: test_score_output_carries_context_identity
+    remediation_owner: first_agent
+  D8:
+    title: Admin calibration action echoes the spec
+    disposition: ALREADY_DOCUMENTED
+    evidence: [engine/handlers.py:3472 calibration_run, docs/FEATURE_GATES.md §4, engine/scoring/calibration.py:21,
+               AGENTS.md 2026-11-26 correction "calibration ... is a spec echo"]
+    residual: >
+      Low: response label reads like a calibration report. Not a KGE defect and
+      not on the qualification path (KGE calibration is calibrate_platt, not
+      calibration_run). No obligation raised.
+  D9:
+    title: Beam search score is transformation magnitude
+    disposition: DUPLICATE
+    covered_by: [KGE-002, KGE-035]
+    qualification_scope: excluded - beam search stays parked; no new embedding architecture search is qualified
+  D10:
+    title: Broad ensemble except falls back to the mean
+    disposition: PARTIAL_DUPLICATE_WITH_RECORDED_DECISION
+    covered_by: [KGE-021]
+    recorded_decision: "docs/contracts/BROAD_EXCEPT_BOUNDARIES.md:160 (D22, ensemble.py:494 retained under #642)"
+    residual: >
+      Retention is an accepted #642 decision for a parked module. Ensembles are
+      out of qualification scope, so no reopening is requested. If ensembles are
+      ever qualified, D22 must be revisited first.
+  D11:
+    title: ICP centroid lacks segment/weighting/outlier/uncertainty semantics
+    disposition: NEW_QUALIFICATION_OBLIGATION
+    filed_as: [NF-04, NF-06]
+    addressed_by: ICP_qualification_plan.yaml (E3), dry run receipts/e3_icp.json
+  D12:
+    title: Runtime qualification not executable; no temporal receipt
+    disposition: NEW_QUALIFICATION_OBLIGATION
+    partially_discharged_here: >
+      Scratch environment executes CEG's own CompoundE3D with locked numpy 2.5.5
+      plus scratch scipy 1.16.3; receipts carry environment, hashes, metrics and
+      wall time (qual_lib.receipt). A controlled CI environment and a real
+      temporal receipt remain open (NF-01, NF-08).
+
+overlapping_obligations_summary:
+  owned_by_first_agent_no_duplication: [KGE-004, KGE-009, KGE-011, KGE-021, KGE-022, KGE-023, KGE-024,
+                                        KGE-025, KGE-026, KGE-029, KGE-031, KGE-036, KGE-037, KGE-002, KGE-035]
+  extensions_needing_assignment: [NF-02 (from D5), NF-05 (from D3)]
+  constraint_on_first_agent_repair: >
+    NF-03 challenges KGE-022's stated expected value "0.0 or an error":
+    qualification needs the error/unknown branch, not 0.0 (see additional_findings NF-03).
+    Raised to the CTO; not acted on.
+withdrawn:
+  - claim: "module docstring claims five transformation primitives"
+    reason: not reproducible against d453bad4 by search; dropped rather than asserted

@@ -1,0 +1,35 @@
+schema: l9.kge-temporal-benchmark-plan.v0-candidate
+status: candidate
+question: does a KGE trained on the graph as of time T rank edges that first appear after T better than deterministic CEG signals computed as of T?
+blocking_fact: NF-08 - CEG stores write time only; EIE odoo_ingress refuses *_at keys. The graph cannot be replayed to an as-of state.
+source_options:
+  S1_odoo_export:
+    what: source-of-record export of sale/purchase lines with event dates, mapped to CEG node ids
+    needs: [DEC-DATA (Founder), DEC-OUTVOC, read-only export path; no ingress change]
+    preferred: true
+  S2_outcome_records:
+    what: "CEG outcome nodes (handle_outcomes, #700 OUTCOME-BIND, #705, #666 withdrawal)"
+    limitation: created_at is write time (engine/handlers.py:4963,5161); usable only if writes were prompt - unverifiable
+  S3_synthetic:
+    what: experimental_fixtures/synthetic_commerce.py (seed 20261217, 795 events, digest sha256:299ff155...)
+    use: harness proof and regression only; never a value claim
+split:
+  rule: train <= T1 < valid <= T2 < test; qual_lib.chronological_split
+  leakage_controls:
+    - test triples already present in train are dropped (repeats are not prediction)
+    - test triples whose head or tail is unseen in train go to a cold_start slice, reported separately
+    - any graph-derived feature (GDS communities, nodeSimilarity, co-occurrence) is recomputed on the train snapshot only;
+      production GDS writes are never read (they include the future)
+    - withdrawn edges (#666) excluded as of their withdrawal time
+  assert: qual_lib.assert_no_leakage on every run
+arms_note: as in mathematical_qualification_plan.yaml, plus CEG deterministic comparators computed as of T1
+arms_extra:
+  - _handle_evaluate P/R/F1/NDCG@K pipeline (engine/handlers.py:4443) on match results
+  - SimilarityScorer (engine/resolution/similarity.py:87)
+  - Louvain community match (engine/gds) recomputed on the snapshot
+metrics: filtered MRR / Hits@k (link), NDCG@10 (match lists), Brier/ECE (calibrated arms), per-slice results
+rolling_origin: three cutoffs minimum; report each and the pooled paired bootstrap
+power: >
+  Minimum 300 test queries per cutoff for the primary relation; if not reached, the
+  benchmark reports "underpowered" and makes no comparison.
+receipt: qual_lib.receipt (environment, fixture/data digest, split, hyperparameters, metrics, wall time)
