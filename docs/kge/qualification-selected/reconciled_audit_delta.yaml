@@ -1,3 +1,12 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [docs]
+# tags: [kge, qualification-selected]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
 schema: l9.kge-audit-delta.v0-candidate
 status: candidate            # non-authoritative (.github authority_model.yaml:27-48)
 revision:

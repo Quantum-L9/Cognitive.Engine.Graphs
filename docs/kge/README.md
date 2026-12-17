@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, qualification-selected]
+owner: engine-team
+status: active
+/L9_META -->
+
 # KGE Documentation
 
 This directory contains selected KGE qualification artifacts that complement the full audit publication under [`../kge-audit/`](../kge-audit/).

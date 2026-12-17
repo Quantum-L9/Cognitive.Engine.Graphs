@@ -1852,6 +1852,42 @@ FILE_REGISTRY: list[FileMeta] = [
         ["kge", "audit", "qualification-readiness"],
         "engine-team",
     ),
+    # --- KGE selected qualification artifacts (docs/kge; b39168e9) ---
+    FileMeta(
+        "docs/kge/README.md",
+        "engine-specific",
+        ["docs"],
+        ["kge", "qualification-selected"],
+        "engine-team",
+    ),
+    FileMeta(
+        "docs/kge/qualification-selected/acceptance_witnesses/run_icp.py",
+        "engine-specific",
+        ["docs"],
+        ["kge", "qualification-selected"],
+        "engine-team",
+    ),
+    FileMeta(
+        "docs/kge/qualification-selected/additional_findings.yaml",
+        "engine-specific",
+        ["docs"],
+        ["kge", "qualification-selected"],
+        "engine-team",
+    ),
+    FileMeta(
+        "docs/kge/qualification-selected/qualification_dependency_graph.yaml",
+        "engine-specific",
+        ["docs"],
+        ["kge", "qualification-selected"],
+        "engine-team",
+    ),
+    FileMeta(
+        "docs/kge/qualification-selected/reconciled_audit_delta.yaml",
+        "engine-specific",
+        ["docs"],
+        ["kge", "qualification-selected"],
+        "engine-team",
+    ),
 ]
 
 
