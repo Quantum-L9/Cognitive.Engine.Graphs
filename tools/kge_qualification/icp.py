@@ -61,6 +61,19 @@ def _cosine(a: np.ndarray, b: np.ndarray) -> float:
     return float(a @ b / max(float(np.linalg.norm(a) * np.linalg.norm(b)), 1e-12))
 
 
+def _known_icp_score(model: Any, candidate: str, relation: str) -> float:
+    """``score_against_icp`` for a candidate that was trained; an unknown answer is a defect here.
+
+    Every I1/I2 candidate appears in TRAIN, so ``None`` (the NF-03 repair's explicit unknown)
+    means the model lost an entity it was trained on: refuse rather than score it.
+    """
+    raw = model.score_against_icp(candidate, relation)
+    if raw is None:
+        msg = f"score_against_icp returned unknown for trained candidate {candidate!r}"
+        raise ValueError(msg)
+    return float(raw)
+
+
 def run(ds: Dataset, *, seed: int, epochs: int, dim: int, lr: float, margin: float) -> dict[str, Any]:
     adapter.require_offline_unpark()
     if not ds.labels.converted:
@@ -100,7 +113,7 @@ def run(ds: Dataset, *, seed: int, epochs: int, dim: int, lr: float, margin: flo
         te_cent = te.build_icp_centroid(list(seeds))
         seed_mean = np.mean([tail_vector(s) for s in seeds], axis=0)
         scorers = {
-            "kge_icp": {c: float(ce.score_against_icp(c, rel)) for c in cands},
+            "kge_icp": {c: _known_icp_score(ce, c, rel) for c in cands},
             "kge_cosine": {c: _cosine(ce._entity_embeddings[c], ce_cent) for c in cands},
             "transe_cosine": {c: _cosine(te._entity_embeddings[c], te_cent) for c in cands},
             "activity": {c: float(sum(tails[c].values())) for c in cands},
@@ -152,11 +165,15 @@ def run(ds: Dataset, *, seed: int, epochs: int, dim: int, lr: float, margin: flo
     cold: dict[str, Any] = {}
     for c in absent:
         try:
-            v = float(ce.score_against_icp(c, rel))
+            raw = ce.score_against_icp(c, rel)
         except (KeyError, ValueError, RuntimeError) as exc:
             cold[c] = {"refused": type(exc).__name__}
         else:
-            cold[c] = {"score": v, "finite": math.isfinite(v)}
+            if raw is None:  # NF-03 repaired: an unknown candidate is an explicit unknown, not 0.0
+                cold[c] = {"unknown": True}
+            else:
+                v = float(raw)
+                cold[c] = {"score": v, "finite": math.isfinite(v)}
     results["I5_cold_start"] = {
         "absent_from_train": absent,
         "platt_alpha": float(ce._platt_alpha),
