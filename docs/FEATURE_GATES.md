@@ -4337,8 +4337,10 @@ limit is `JOINT_SELECTION_TIME_LIMIT_SECONDS` (`joint_selection_time_limit_secon
 `1.0`, at most `30`).
 
 **Dependency**: SciPy, from the optional `solver` extra (`pyproject.toml`
-`[project.optional-dependencies]`). No install profile installs it. SciPy is imported only inside a solve in
-`engine/scoring/joint_selection.py`, so the engine imports and runs without it.
+`[project.optional-dependencies]`). The `full` profile (`make setup`, CI, the devcontainer) installs it. The
+`runtime` profile, which every image installs, does not. SciPy is imported only inside a solve in
+`engine/scoring/joint_selection.py`, so the engine imports and runs without it. Under CI, the MILP tests fail
+rather than skip when SciPy is missing.
 
 With the flag on, and the SI-06 pre-cut not active (the pre-cut takes precedence when both are on):
 - `handle_match` binds the bounded pool (`precut_pool_limit(top_n)`).
