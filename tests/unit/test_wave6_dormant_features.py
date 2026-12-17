@@ -17,6 +17,7 @@ gds_status, gds_trigger, gds_health, feature_status.
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -394,24 +395,56 @@ class TestTriggerKGE:
 
     @pytest.mark.asyncio
     async def test_trigger_kge_success_when_unparked_and_index_verified(self):
-        """Under an explicit un-park, activation is reported only after the
-        vector index is verified to exist."""
+        """Activation requires the authoritative lifecycle receipt after index verification."""
+        driver = _make_graph_driver()
+        driver.execute_query = AsyncMock(return_value=[{"name": "test_kge_index"}])
+        init_dependencies(driver, _make_domain_loader(_make_kge_spec()))
+        receipt = SimpleNamespace(
+            to_dict=lambda: {
+                "status": "kge_activated",
+                "embedding_dim": 256,
+                "model": "CompoundE3D",
+                "training_relations": ["SUPPLIES", "CONSUMES"],
+                "write_verified": True,
+            }
+        )
+
+        with patch("engine.config.settings.settings") as mock_settings:
+            self._kge_settings(mock_settings, unparked=True)
+            with patch("engine.kge.lifecycle.run_lifecycle", new=AsyncMock(return_value=receipt)) as lifecycle:
+                result = await handle_admin(
+                    "test_domain",
+                    {"subaction": "trigger_kge", "domain_id": "test_domain"},
+                )
+
+        assert result["status"] == "kge_activated"
+        assert result["embedding_dim"] == 256
+        assert result["model"] == "CompoundE3D"
+        assert result["training_relations"] == ["SUPPLIES", "CONSUMES"]
+        assert result["write_verified"] is True
+        lifecycle.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_trigger_kge_refuses_lifecycle_failure(self):
+        """A verified index cannot turn an extraction or write failure into activation."""
+        from engine.handlers import ExecutionError
+        from engine.kge.lifecycle import KGERuntimeError
+
         driver = _make_graph_driver()
         driver.execute_query = AsyncMock(return_value=[{"name": "test_kge_index"}])
         init_dependencies(driver, _make_domain_loader(_make_kge_spec()))
 
         with patch("engine.config.settings.settings") as mock_settings:
             self._kge_settings(mock_settings, unparked=True)
-            result = await handle_admin(
-                "test_domain",
-                {"subaction": "trigger_kge", "domain_id": "test_domain"},
-            )
-
-        assert result["status"] == "kge_activated"
-        assert result["embedding_dim"] == 256
-        assert result["model"] == "CompoundE3D"
-        assert result["training_relations"] == ["SUPPLIES", "CONSUMES"]
-        assert result["smoke_test"]["ok"] is True
+            with patch(
+                "engine.kge.lifecycle.run_lifecycle",
+                new=AsyncMock(side_effect=KGERuntimeError("exact score-grain write verification failed")),
+            ):
+                with pytest.raises(ExecutionError, match="KGE not activated: exact score-grain"):
+                    await handle_admin(
+                        "test_domain",
+                        {"subaction": "trigger_kge", "domain_id": "test_domain"},
+                    )
 
     @pytest.mark.asyncio
     async def test_trigger_kge_refuses_when_index_missing(self):
