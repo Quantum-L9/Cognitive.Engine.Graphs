@@ -159,11 +159,15 @@ class Flip(Transformation3D):
 
 @dataclass(frozen=True)
 class Hyperplane(Transformation3D):
-    """Projection onto / reflection through a hyperplane ax+by+cz=d.
+    """Reflection through the plane ``a*x + b*y + c*z = d`` (applied per 3-block).
+
+    The normal need not be a unit vector: the plane is the one written with
+    the given ``(a, b, c)`` and ``d``, so both are scaled by ``1/||n||``
+    together (MATH-12). A zero normal leaves the embedding unchanged.
 
     Args:
         normal: (a, b, c) — plane normal.
-        d: Plane offset.
+        d: Plane offset, in the units of ``normal``.
     """
 
     normal: tuple[float, float, float] = (0.0, 0.0, 1.0)
@@ -175,10 +179,11 @@ class Hyperplane(Transformation3D):
         if norm < 1e-9:
             return embedding
         n = n / norm
+        offset = self.d / norm  # the plane n·x = d, written with the unit normal
         out = np.copy(embedding)
         for i in range(0, len(embedding) - 2, 3):
             v = embedding[i : i + 3]
-            dist = np.dot(v, n) - self.d
+            dist = np.dot(v, n) - offset
             out[i : i + 3] = v - 2 * dist * n  # reflection
         return out
 

@@ -52,6 +52,10 @@ _NORM_EPS = 1e-12
 # Lower bound for a learned Scale factor (Scale requires factor > 0).
 _MIN_SCALE = 1e-3
 
+# Rejection-sampling draws per side before a filtered negative falls back to
+# listing the valid entities (CompoundE3D._corrupt, MATH-06).
+_CORRUPT_ATTEMPTS = 16
+
 
 @dataclass
 class CompoundE3DConfig:
@@ -175,7 +179,8 @@ class CompoundE3D:
         self._build_relation_operators(sorted(relations), rng)
 
         # Simplified training loop (production: replace with PyTorch optim)
-        entity_list = list(entities)
+        entity_list = sorted(entities)
+        known = set(triples)
         losses: list[float] = []
         # Shuffle a local copy each epoch; the caller's list is never reordered
         # (CEG-COR-113).
@@ -184,16 +189,20 @@ class CompoundE3D:
             epoch_loss = 0.0
             rng.shuffle(order)
             for h, r, t in order:
+                # Filtered, two-sided negative (MATH-06): corrupt the head or
+                # the tail, never into a triple the training set holds as true.
+                negative = self._corrupt((h, r, t), entities=entity_list, known=known, rng=rng)
+                if negative is None:
+                    continue  # every corruption of this triple is a known positive
+                neg_h, neg_t = negative
                 pos_score = self._distance(h, r, t)
-                # Negative sampling — index the list so the type stays str
-                neg_t = entity_list[int(rng.integers(len(entity_list)))]
-                neg_score = self._distance(h, r, neg_t)
+                neg_score = self._distance(neg_h, r, neg_t)
                 loss = max(0.0, self.config.margin + pos_score - neg_score)
                 epoch_loss += loss
                 # SGD step along the gradient of the margin loss
-                # L = margin + d(h, r, t) - d(h, r, t') (CEG-COR-049, RU-119).
+                # L = margin + d(h, r, t) - d(h', r, t') (CEG-COR-049, RU-119).
                 if loss > 0:
-                    self._margin_sgd_step(h, r, t, neg_t)
+                    self._margin_sgd_step((h, r, t), neg_head=neg_h, neg_tail=neg_t)
             losses.append(epoch_loss / max(len(triples), 1))
 
         self._trained = True
@@ -204,6 +213,50 @@ class CompoundE3D:
             "num_entities": len(entities),
             "num_relations": len(relations),
         }
+
+    @staticmethod
+    def _corrupt(
+        triple: tuple[str, str, str],
+        *,
+        entities: list[str],
+        known: set[tuple[str, str, str]],
+        rng: np.random.Generator,
+    ) -> tuple[str, str] | None:
+        """A filtered negative ``(head', tail')`` for ``triple = (head, relation, tail)``.
+
+        One side is chosen uniformly and replaced by an entity drawn uniformly
+        from those that leave a triple outside ``known`` (the filtered setting):
+        the corrupted entity is never the original one, and the corrupted
+        triple is never a training positive. If that side has no such entity
+        the other side is tried. ``None`` means every corruption of the triple
+        is a known positive, so the triple has no negative this epoch.
+
+        Rejection sampling keeps the common case O(1); after
+        ``_CORRUPT_ATTEMPTS`` misses on a side the valid entities are listed
+        and one is drawn from them, so the draw stays uniform over valid
+        entities and a dense neighbourhood cannot loop.
+        """
+        head, relation, tail = triple
+
+        def corrupted(side: int, entity: str) -> tuple[str, str, str]:
+            return (entity, relation, tail) if side == 0 else (head, relation, entity)
+
+        def valid(side: int, entity: str) -> bool:
+            return entity != (head if side == 0 else tail) and corrupted(side, entity) not in known
+
+        first = int(rng.integers(2))
+        for side in (first, 1 - first):
+            for _ in range(_CORRUPT_ATTEMPTS):
+                pick = entities[int(rng.integers(len(entities)))]
+                if valid(side, pick):
+                    break
+            else:
+                pool = [e for e in entities if valid(side, e)]
+                if not pool:
+                    continue
+                pick = pool[int(rng.integers(len(pool)))]
+            return (pick, tail) if side == 0 else (head, pick)
+        return None
 
     def _build_relation_operators(self, relations: list[str], rng: np.random.Generator) -> None:
         """Build the CompoundE3D operator cascade for each relation that has none.
@@ -301,72 +354,89 @@ class CompoundE3D:
                 stepped.append(op)
         return stepped
 
-    def _compound_sgd_step(self, head: str, relation: str, tail: str, neg_tail: str) -> None:
-        """One SGD step on L = margin + d(h, r, t) - d(h, r, t') through the cascades.
+    def _compound_sgd_step(self, triple: tuple[str, str, str], *, neg_head: str, neg_tail: str) -> None:
+        """One SGD step on L = margin + d(h, r, t) - d(h', r, t') through the cascades.
 
         d(h, r, t) = ||H_r(h) + r - T_r(t)||. With g = residual / ||residual||
         for the positive and g' for the negative triple, the upstream gradient
-        is (g - g') into the head cascade and r, -g into T_r(t) and +g' into
-        T_r(t'). All deltas are computed before any parameter moves, so an
-        aliased entity receives the sum of its gradients.
+        is g into H_r(h), -g' into H_r(h'), (g - g') into r, -g into T_r(t)
+        and +g' into T_r(t'). A tail-corrupted negative (h' == h) reduces to
+        (g - g') into the head cascade, because the cascade's backward pass is
+        linear in its upstream gradient. All deltas are computed before any
+        parameter moves, so an aliased entity receives the sum of its gradients.
         """
         from engine.kge.beam_search import _CascadeTransformation
 
+        head, relation, tail = triple
         lr = self.config.learning_rate
         head_ops, tail_ops = self._effective_ops(relation)
         h_emb = self._entity_embeddings[head]
+        nh_emb = self._entity_embeddings[neg_head]
         r_emb = self._relation_embeddings[relation]
         t_emb = self._entity_embeddings[tail]
         n_emb = self._entity_embeddings[neg_tail]
         head_tx = _CascadeTransformation(head_ops)
         tail_tx = _CascadeTransformation(tail_ops)
-        mapped_h = head_tx.apply(h_emb.copy())
-        pos = mapped_h + r_emb - tail_tx.apply(t_emb.copy())
-        neg = mapped_h + r_emb - tail_tx.apply(n_emb.copy())
+        pos = head_tx.apply(h_emb.copy()) + r_emb - tail_tx.apply(t_emb.copy())
+        neg = head_tx.apply(nh_emb.copy()) + r_emb - tail_tx.apply(n_emb.copy())
         g_pos = pos / max(np.linalg.norm(pos).item(), _NORM_EPS)
         g_neg = neg / max(np.linalg.norm(neg).item(), _NORM_EPS)
 
-        grad_h, head_param_grads = self._cascade_backward(head_ops, h_emb, g_pos - g_neg)
+        grad_h, head_grads_pos = self._cascade_backward(head_ops, h_emb, g_pos)
+        grad_nh, head_grads_neg = self._cascade_backward(head_ops, nh_emb, -g_neg)
         grad_t, tail_grads_pos = self._cascade_backward(tail_ops, t_emb, -g_pos)
         grad_n, tail_grads_neg = self._cascade_backward(tail_ops, n_emb, g_neg)
 
         entity_deltas: dict[str, npt.NDArray[np.float64]] = {}
-        for eid, delta in ((head, -lr * grad_h), (tail, -lr * grad_t), (neg_tail, -lr * grad_n)):
+        for eid, delta in (
+            (head, -lr * grad_h),
+            (neg_head, -lr * grad_nh),
+            (tail, -lr * grad_t),
+            (neg_tail, -lr * grad_n),
+        ):
             entity_deltas[eid] = entity_deltas[eid] + delta if eid in entity_deltas else delta
         for eid, delta in entity_deltas.items():
             self._entity_embeddings[eid] = self._entity_embeddings[eid] + delta
         self._relation_embeddings[relation] = r_emb - lr * (g_pos - g_neg)
         if head_ops:
+            head_param_grads = [a + b for a, b in zip(head_grads_pos, head_grads_neg, strict=True)]
             self._head_ops[relation] = self._stepped_ops(head_ops, head_param_grads, lr)
         if tail_ops:
             tail_param_grads = [a + b for a, b in zip(tail_grads_pos, tail_grads_neg, strict=True)]
             self._tail_ops[relation] = self._stepped_ops(tail_ops, tail_param_grads, lr)
 
-    def _margin_sgd_step(self, head: str, relation: str, tail: str, neg_tail: str) -> None:
-        """One SGD step on the TransE margin loss for (h, r, t) against (h, r, t').
+    def _margin_sgd_step(self, triple: tuple[str, str, str], *, neg_head: str, neg_tail: str) -> None:
+        """One SGD step on the TransE margin loss for (h, r, t) against (h', r, t').
 
         A relation with an operator cascade (RU-119) steps through
         ``_compound_sgd_step`` instead; the TransE step below is the fallback
         for relations without operators.
 
-        With g = (h + r - t) / ||h + r - t|| and g' = (h + r - t') / ||h + r - t'||:
-        h -= lr * (g - g'); r -= lr * (g - g'); t += lr * g; t' -= lr * g'.
+        With g = (h + r - t) / ||h + r - t|| and g' = (h' + r - t') / ||h' + r - t'||:
+        h -= lr * g; h' += lr * g'; r -= lr * (g - g'); t += lr * g; t' -= lr * g'.
+        For a tail-corrupted negative (h' == h) that is h -= lr * (g - g').
         All deltas are computed before any embedding moves, so an aliased
-        entity (t' == h or t' == t) receives the sum of its gradients.
+        entity receives the sum of its gradients.
         """
+        head, relation, tail = triple
         if relation in self._head_ops:
-            self._compound_sgd_step(head, relation, tail, neg_tail)
+            self._compound_sgd_step(triple, neg_head=neg_head, neg_tail=neg_tail)
             return
         lr = self.config.learning_rate
         h_emb = self._entity_embeddings[head]
         r_emb = self._relation_embeddings[relation]
         pos = h_emb + r_emb - self._entity_embeddings[tail]
-        neg = h_emb + r_emb - self._entity_embeddings[neg_tail]
+        neg = self._entity_embeddings[neg_head] + r_emb - self._entity_embeddings[neg_tail]
         g_pos = pos / max(np.linalg.norm(pos).item(), _NORM_EPS)
         g_neg = neg / max(np.linalg.norm(neg).item(), _NORM_EPS)
 
         entity_deltas: dict[str, npt.NDArray[np.float64]] = {}
-        for eid, delta in ((head, -lr * (g_pos - g_neg)), (tail, lr * g_pos), (neg_tail, -lr * g_neg)):
+        for eid, delta in (
+            (head, -lr * g_pos),
+            (neg_head, lr * g_neg),
+            (tail, lr * g_pos),
+            (neg_tail, -lr * g_neg),
+        ):
             entity_deltas[eid] = entity_deltas[eid] + delta if eid in entity_deltas else delta
         for eid, delta in entity_deltas.items():
             self._entity_embeddings[eid] = self._entity_embeddings[eid] + delta
@@ -377,9 +447,15 @@ class CompoundE3D:
     # ------------------------------------------------------------------
 
     def score_triple(self, head: str, relation: str, tail: str) -> float:
-        """Score a (head, relation, tail) triple.  Lower distance = better fit.
+        """Score a (head, relation, tail) triple: ``sigmoid(margin - d)``.
 
-        Returns normalized score in [0, 1] where 1 = best.
+        Higher is better and the score falls as the distance ``d`` grows. Its
+        range is ``(0, sigmoid(margin)]``, not ``[0, 1]`` (MATH-07): the best
+        possible score, at ``d = 0``, is ``1 / (1 + e^-margin)``, which is
+        0.7311 at the default margin 1.0. A large margin saturates the score
+        near 1.0 for every small distance and loses resolution. The score is
+        uncalibrated; ``score_against_icp`` applies Platt scaling. An untrained
+        model returns 0.0.
         """
         if not self._trained:
             return 0.0
