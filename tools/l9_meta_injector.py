@@ -67,6 +67,91 @@ FILE_REGISTRY: list[FileMeta] = [
         "tools/l9_template_manifest.yaml", "l9-template", ["meta"], ["L9_TEMPLATE", "meta", "manifest"], "platform"
     ),
     FileMeta("tools/l9_meta_injector.py", "l9-template", ["meta"], ["L9_TEMPLATE", "meta", "injector"], "platform"),
+    # KGE qualification tools (offline; docs/kge-audit/deep-audit/qualification-readiness)
+    FileMeta(
+        "tools/kge_qualification/adapter.py",
+        "engine-specific",
+        ["tools"],
+        ["kge", "qualification", "evaluation", "parked"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tools/kge_qualification/baselines.py",
+        "engine-specific",
+        ["tools"],
+        ["kge", "qualification", "evaluation", "baselines"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tools/kge_qualification/dataset.py",
+        "engine-specific",
+        ["tools"],
+        ["kge", "qualification", "evaluation", "dataset"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tools/kge_qualification/icp.py",
+        "engine-specific",
+        ["tools"],
+        ["kge", "qualification", "evaluation", "icp"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tools/kge_qualification/link_prediction.py",
+        "engine-specific",
+        ["tools"],
+        ["kge", "qualification", "evaluation", "link-prediction", "calibration"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tools/kge_qualification/metrics.py",
+        "engine-specific",
+        ["tools"],
+        ["kge", "qualification", "evaluation", "metrics", "calibration"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tools/kge_qualification/receipt.py",
+        "engine-specific",
+        ["tools"],
+        ["kge", "qualification", "evaluation", "receipt"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tools/kge_qualification/splits.py",
+        "engine-specific",
+        ["tools"],
+        ["kge", "qualification", "evaluation", "temporal"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tests/fixtures/kge_qualification/synthetic_commerce.py",
+        "engine-specific",
+        ["test"],
+        ["test", "fixtures", "kge", "qualification"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tests/unit/kge_qualification/test_kge_repair_dependency_witnesses.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "kge", "qualification", "finding"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tests/unit/kge_qualification/test_qualification_harness.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "kge", "qualification"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tests/unit/kge_qualification/test_qualification_runs.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "kge", "qualification", "parked"],
+        "engine-team",
+    ),
     # --- CI/CD Workflows ---
     FileMeta(".github/workflows/audit.yml", "l9-template", ["ci"], ["L9_TEMPLATE", "ci", "audit"], "platform"),
     FileMeta(".github/workflows/ci.yml", "l9-template", ["ci"], ["L9_TEMPLATE", "ci", "pipeline"], "platform"),
@@ -1733,6 +1818,11 @@ EXCLUDED_PATTERNS: dict[str, str] = {
     "artifacts/**": (
         "generated: rewritten on every run by tools/audit_engine.py (write_report), "
         "tools/spec_extract.py and tools/audit_harness.py, which emit no header"
+    ),
+    "docs/kge-audit/**": (
+        "immutable audit evidence: published byte-for-byte by the operator (PUBLICATION_RECEIPT.md) "
+        "and digest-pinned by code-correctness-audit/MANIFEST.sha256 and deep-audit/MANIFEST.json, "
+        "so a header would break the recorded digests"
     ),
     "reports/end-session/**": (
         "generated: session and governance handoff reports written on every publish by "
