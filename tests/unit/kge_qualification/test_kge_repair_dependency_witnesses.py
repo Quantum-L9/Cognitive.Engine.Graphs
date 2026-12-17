@@ -177,6 +177,8 @@ def test_icp_score_is_finite_for_unknown_candidate_at_alpha_zero(trained: Compou
         s = trained.score_against_icp("never-seen", "R")
     except (KeyError, ValueError):
         return  # an explicit refusal of an unknown candidate also satisfies the witness
+    if s is None:
+        return  # an explicit unknown (the NF-03 repair) satisfies the witness: never 0.0, never NaN
     assert np.isfinite(s)
     assert 0.0 <= s <= 1.0
 
@@ -192,6 +194,8 @@ def test_icp_unknown_candidate_never_scores_high(trained: CompoundE3D) -> None:
         s = trained.score_against_icp("never-seen", "R")
     except (KeyError, ValueError):
         return
+    if s is None:
+        return  # an explicit unknown never scores high
     assert s < 0.5
 
 
@@ -243,6 +247,12 @@ def test_score_output_carries_context_identity(trained: CompoundE3D) -> None:
     strict=True, raises=CALIBRATION_RAISES, reason="NF-02 (+NF-01): calibration records no dataset identity"
 )
 def test_calibration_records_its_dataset_identity(trained: CompoundE3D) -> None:
-    trained.calibrate_platt([0.1, 0.9, 0.2, 1.4], [1, 0, 1, 0])
-    names = [a for a in vars(trained) if "calib" in a.lower() and ("digest" in a.lower() or "provenance" in a.lower())]
-    assert names
+    import inspect
+
+    assert "split_id" in inspect.signature(trained.calibrate_platt).parameters, "calibrate_platt takes no split_id"
+    trained.calibrate_platt([0.1, 0.9, 0.2, 1.4], [1, 0, 1, 0], split_id="witness-split")
+    identity = getattr(trained, "calibration", None)
+    assert isinstance(identity, dict), "no calibration identity recorded after a fit"
+    assert {"dataset_digest", "n_pos", "n_neg", "split_id", "negative_policy"} <= set(identity)
+    assert identity["split_id"] == "witness-split"
+    assert (identity["n_pos"], identity["n_neg"]) == (2, 2)
