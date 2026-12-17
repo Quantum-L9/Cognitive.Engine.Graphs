@@ -121,9 +121,9 @@ jobs:
           } >> sonar-project.properties
 
       - name: SonarQube Cloud scan with Analyze coverage
-        # Core's run-sonar with the CORE-COV input (l9-ci-core #670). Advance
-        # this pin to #670's merge commit when it lands.
-        uses: Quantum-L9/l9-ci-core/.github/actions/run-sonar@f5d2fabb8357ec462bf2bd4e623f3899011db9d1
+        # Core's run-sonar with the CORE-COV input, at l9-ci-core #670's merge
+        # commit.
+        uses: Quantum-L9/l9-ci-core/.github/actions/run-sonar@705ce8371a7e47af6ed5fed0a583149bd161ed68
         with:
           sonar-token: ${{ secrets.SONAR_TOKEN }}
           coverage-artifact: l9-core-coverage-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}-org-semgrep
