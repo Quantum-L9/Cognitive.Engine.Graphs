@@ -22,3 +22,7 @@ Both audits preserve production parking. Neither audit implements, activates, or
 - [`Pasted_content_100_02.txt`](Pasted_content_100_02.txt) — proposed division of repair and qualification ownership.
 
 These notes are preserved as supplied and are advisory planning material. They do not authorize production implementation or activation.
+
+## Qualification readiness supplement
+
+The original deep audit now includes the supplied [`qualification-readiness/`](deep-audit/qualification-readiness/) pack, containing its CTO handoff, qualification plans, acceptance witnesses, receipts, fixtures, and reconciled audit deltas. The pack is supplementary planning/evidence material and preserves production parking.

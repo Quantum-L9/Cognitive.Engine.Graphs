@@ -1,0 +1,43 @@
+schema: l9.kge-icp-qualification-plan.v0-candidate
+status: candidate
+subject: CompoundE3D.build_icp_centroid (compound_e3d.py:520-551) + score_against_icp (553-593)
+existing_capability_census:
+  non_kge_icp: none exists in CEG
+  deterministic_comparators:
+    - activity (train degree)
+    - profile_cos: cosine of a candidate's product-count vector to the seed mean (no embedding)
+    - SimilarityScorer, engine/resolution/similarity.py:87
+    - GDS nodeSimilarity, engine/gds/node_similarity.py (flag off; recompute on snapshot)
+    - Louvain community segments (communitymatch)
+    - ConfigurationMatcher / ScorePropagator (engine/feedback)
+  not_usable: personas (algebraic trait vectors, no account embedding)
+preconditions: [R-ICP-UNK, R-ICP-MUT, DEC-ICPSEM (NF-04)]
+experiments:
+  I1_global: seeds = half the converted accounts; candidates = other train accounts; label converted; AUC + bootstrap CI
+  I2_segment: per-segment seeds (outliers excluded); label converted AND same segment
+  I3_outlier: ranks of off-segment converters per scorer
+  I4_leverage: leave-one-out centroid displacement; is the most influential seed an outlier
+  I5_cold_start: accounts absent from training; refused / unknown / scored
+  I6_robust_alternatives (after DEC-ICPSEM): medoid, trimmed mean, per-segment centroids - computed in scratch only
+success: >
+  An ICP arm qualifies only if its AUC CI lower bound exceeds the best deterministic
+  comparator's point AUC on held-out labels in I1 AND in at least 2 of 3 segments,
+  with cold-start candidates refused or marked unknown (never 0.0).
+dry_run (receipts/e3_icp.json, seed 1, 40 epochs):
+  I1_global_auc: {kge_icp: 0.627, kge_cosine: 0.420, transe_cosine: 0.420, activity: 0.878, profile_cos: 0.514}
+  I1_ci95: {kge_icp: [0.43, 0.80], activity: [0.73, 0.99]}
+  I2_segment_auc:
+    seg0: {kge_icp: 0.688, kge_cosine: 0.562, transe_cosine: 0.611, activity: 0.691, profile_cos: 0.882}
+    seg1: {kge_icp: 0.639, kge_cosine: 0.715, transe_cosine: 0.778, activity: 0.625, profile_cos: 0.701}
+    seg2: {kge_icp: 0.361, kge_cosine: 0.285, transe_cosine: 0.472, activity: 0.792, profile_cos: 0.722}
+  I2_power: 3 seeds and 3 positives per segment; CIs span ~0.1-1.0 - underpowered by construction
+  I4: global centroid most displaced by an outlier converter (argmax_is_outlier=true)
+  I5: six cold-start accounts all score 0.0 (finite) - NF-03
+  verdict: >
+    No demonstrated leverage. On this fixture conversion is partly planted as
+    activity, and activity wins globally; this proves the harness and the
+    comparators, not that KGE ICP is worse on real data.
+fixture_changes_before_real_run:
+  - customers_per_segment >= 200 so each segment has >= 30 positives
+  - decouple conversion from activity in one arm (conversion driven by product mix only) so the test can discriminate
+  - keep the outlier and late-arrival structure
