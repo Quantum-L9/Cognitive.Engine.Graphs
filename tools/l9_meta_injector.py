@@ -421,6 +421,13 @@ FILE_REGISTRY: list[FileMeta] = [
     FileMeta(
         "tests/unit/test_kge_compound_e3d.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"
     ),
+    FileMeta(
+        "tests/unit/test_kge_dimension_admission.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "kge", "admission"],
+        "engine-team",
+    ),
     FileMeta("tests/unit/test_kge_ensemble.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"),
     FileMeta(
         "tests/unit/test_kge_transformations.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"
@@ -1734,6 +1741,11 @@ EXCLUDED_PATTERNS: dict[str, str] = {
         "generated: rewritten on every run by tools/audit_engine.py (write_report), "
         "tools/spec_extract.py and tools/audit_harness.py, which emit no header"
     ),
+    "docs/kge-audit/**": (
+        "immutable audit evidence: published byte-for-byte by the operator (PUBLICATION_RECEIPT.md) "
+        "and digest-pinned by code-correctness-audit/MANIFEST.sha256 and deep-audit/MANIFEST.json, "
+        "so a header would break the recorded digests"
+    ),
     "reports/end-session/**": (
         "generated: session and governance handoff reports written on every publish by "
         "the governance post-publish hook, which emits no header"
@@ -1764,6 +1776,10 @@ EXCLUDED_PATTERNS: dict[str, str] = {
         "org-managed render (Quantum-L9/.github ops/render-dependabot.js, ADR-0019): the org seed "
         "restores it byte-for-byte to the render, which carries its own provenance comment, so a "
         "header here would be stripped on the next seed"
+    ),
+    "docs/kge/**": (
+        "operator corpus: the published KGE qualification artifacts (docs/kge/README.md); root docs/ "
+        "is documentation, not code-quality scope (Quantum-L9/.github ADR-0021, amended 2026-12-17)"
     ),
 }
 

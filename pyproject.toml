@@ -116,7 +116,11 @@ exclude_lines = [
 [tool.ruff]
 target-version = "py312"
 line-length = 120
-extend-exclude = ["odoo-consumer"]  # pinned consumer checkout (.l9/external-checkout.json)
+extend-exclude = [
+    "docs/kge",         # operator corpus: published KGE qualification artifacts (ADR-0021: docs are not code scope)
+    "odoo-consumer",    # pinned consumer checkout (.l9/external-checkout.json)
+    "docs/kge-audit",   # immutable audit evidence, digest-pinned by its MANIFEST files
+]
 
 [tool.ruff.lint]
 select = [

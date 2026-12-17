@@ -31,6 +31,28 @@ CompoundE3D model and the Pareto and cross-dimensional ensembles have no live
 consumer (SI-03, SI-21); and admin `trigger_kge` reported `kge_activated`
 without checking anything (SI-04).
 
+## Superseding decision (recorded, not yet in effect)
+
+| Field | Value |
+|---|---|
+| Decision id | `CEG-KGE-UNPARK` |
+| Decided | 2026-12-17, by the operator in a governed Claude Code session: "Un-park KGE and finish it" and "SciPy becomes a dependency" |
+| Supersedes | `CEG-KGE-PARK` for CompoundE3D, the KGE beam search, the KGE Pareto ensemble and the cross-dimensional ensemble. HopRAG stays parked. |
+| In effect | Not yet. `PARKED_SUBSYSTEMS_ENABLED` stays `False` in code. The operator sets it per environment only after every closure condition below is met (step 3 of "How to un-park"). |
+| Evidence | `docs/kge-audit/` (the code-correctness audit, the deep audit and the verified seam reconnaissance, all at `c2093da0`) |
+
+Closure conditions. Each one closes findings that caused the parking or that the 2026-12-17 audits added:
+
+1. A `kge`-family scoring dimension never scores while KGE cannot produce it. This is closed by the admission gate (`docs/FEATURE_GATES.md` §1b, TRC-01).
+2. Entry points report only work actually done (KGE-012, MATH-05).
+3. Configuration is validated, and every declared field is either used or refused (MATH-02..04, MATH-09..11, MATH-13..15).
+4. The math fixes land: hyperplane offset, filtered two-sided negatives, and calibrated scoring through SciPy (MATH-06..08, MATH-12, DEP-01).
+5. Models are content-addressed by tenant, served spec digest, KGE config digest, graph-evidence digest, seed and engine version. A score stored under any other model id reads as missing (KGE-024).
+6. Triple extraction is tenant-bound and honours withdrawn edges.
+7. Beam search optimises filtered held-out link-prediction MRR, and its selection reaches the model (KGE-002).
+8. Each ensemble strategy implements the formula it is named for, and the Pareto ensemble uses the public kernel in `engine/scoring/pareto.py`.
+9. `trigger_kge` runs the whole pipeline. It writes `kge_score_<relation>` and `kge_model_id` per candidate, scored against the tenant's ICP centroid; the score is query-independent. `kge_status` and health report freshness (KGE-025, KGE-031).
+
 ## What is parked
 
 | Subsystem | Code | Entry point that refuses |

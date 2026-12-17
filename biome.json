@@ -20,10 +20,12 @@
       "!**/.git",
       "!**/.ruff_cache",
       "!**/.l9",
+      "!docs/kge",
       "!**/dist",
       "!**/coverage",
       "!**/package-lock.json",
-      "!**/npm-shrinkwrap.json"
+      "!**/npm-shrinkwrap.json",
+      "!docs/kge-audit"
     ]
   },
   "formatter": {
