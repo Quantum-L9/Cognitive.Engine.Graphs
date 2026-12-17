@@ -4355,6 +4355,25 @@ the checker rejects the result or the input is invalid, the response is the quer
 
 The response schema is unchanged. The record goes to the log only.
 
+Constraints (PR-2) are read from candidate node properties. All of them are empty by default, which means
+score-only:
+- `JOINT_SELECTION_BUDGETS` maps a node property to its limit, as env JSON, e.g. `{"cost_credits": 10}`.
+- `JOINT_SELECTION_EXCLUSION_PROPERTY`: candidates sharing a non-empty value pick at most one.
+- `JOINT_SELECTION_PREREQUISITE_PROPERTY`: the value names the id of the candidate required.
+
+A missing, non-finite or negative cost, or a prerequisite outside the gate-admitted pool, is unknown evidence. That
+candidate is held out and listed in the record's `unknown_evidence`; it is never priced as zero.
+
+The record also carries:
+- the default cut's objective, resource use and feasibility;
+- the decision delta (`added`, `removed`);
+- the latency.
+
+The time limit bounds the whole selection, including tie enumeration and the frontier. Selection runs only over the
+pool the Cypher gate admitted. It never re-filters eligibility in Python and never widens the fetch.
+
+Benchmark: `docs/benchmarks/joint-selection-2026-12-17.md`.
+
 Rollback: set `JOINT_SELECTION_ENABLED=false` (the default). The query then binds `$top_n = top_n`, as before.
 
 Witness: `tests/unit/test_joint_selection.py` runs without SciPy. It covers validation, the checker, every fallback

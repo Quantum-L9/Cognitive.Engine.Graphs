@@ -233,6 +233,14 @@ class Settings(BaseSettings):
     # cut plus a logged reason. Off: unchanged. Not a production default.
     joint_selection_enabled: bool = False
     joint_selection_time_limit_seconds: float = Field(default=1.0, gt=0.0, le=30.0)
+    # MATH-BUILD PR-2: constraints read from candidate node properties; all empty means
+    # score-only. budgets maps a node property to its limit (env JSON, e.g.
+    # {"cost_credits": 10}); exclusion: candidates sharing a non-empty value pick at most
+    # one; prerequisite: the value names the candidate id required. A missing,
+    # non-finite or negative value is unknown evidence: that candidate is held out.
+    joint_selection_budgets: dict[str, float] = Field(default_factory=dict)
+    joint_selection_exclusion_property: str = ""
+    joint_selection_prerequisite_property: str = ""
     # ND-ARB (ceg-scoring-audit L3, D4): decision_arbitration constraints run in
     # the match Cypher, before ORDER BY / LIMIT: a hard constraint is a WHERE on
     # the scoring WITH, a soft penalty multiplies score. No Python post-cut pass.
