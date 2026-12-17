@@ -34,6 +34,7 @@ needs it. Semantics are ported from the qualified offline harness
 from __future__ import annotations
 
 import importlib
+import logging
 import math
 import time
 from enum import StrEnum
@@ -41,6 +42,8 @@ from typing import Any
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
+
+logger = logging.getLogger(__name__)
 
 OBJ_ABS_TOL = 1e-6  # HiGHS default absolute MIP gap; milp exposes only mip_rel_gap (set 0)
 TIE_REL_TOL = 1e-9
@@ -358,3 +361,39 @@ def select_or_fallback(
     if res["status"] == "optimal" and res["selection"] is not None:
         return list(res["selection"]), {"method": "milp", "fallback_reason": None, **res}
     return list(default_selection), {"method": "default", "fallback_reason": str(_REASON[res["status"]]), **res}
+
+
+def select_rows(
+    rows: list[dict[str, Any]], *, id_key: str, top_n: int, time_limit: float
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """handle_match seam: ``rows`` is the bounded pool in the query's own order.
+
+    Utility is the row's composite ``score`` (a None score is missing evidence,
+    held out), cardinality is ``top_n``. The default is the query's own cut,
+    ``rows[:top_n]``; the kept rows stay in pool order. The match response
+    schema is unchanged: the record goes to the log only.
+    """
+    ids = [str((r.get("candidate") or {}).get(id_key, k)) for k, r in enumerate(rows)]
+    problem = Problem(
+        candidates=[
+            Candidate(id=i, utility=None if r.get("score") is None else float(r["score"]))
+            for i, r in zip(ids, rows, strict=True)
+        ],
+        max_selected=top_n,
+    )
+    chosen, rec = select_or_fallback(problem, ids[:top_n], time_limit=time_limit)
+    keep = set(chosen)
+    kept = [r for i, r in zip(ids, rows, strict=True) if i in keep][:top_n]
+    record = {
+        "method": rec["method"],
+        "fallback_reason": rec["fallback_reason"],
+        "status": rec["status"],
+        "pool_size": len(rows),
+        "top_n": top_n,
+        "selected_ids": [i for i in ids if i in keep][:top_n],
+        "default_ids": ids[:top_n],
+        "objective": check(problem, list(keep))["objective"],
+        "solver": {k: rec.get("solver", {}).get(k) for k in ("elapsed_s", "nodes", "gap", "message")},
+    }
+    logger.info("joint_selection %s", record)
+    return kept, record

@@ -226,6 +226,13 @@ class Settings(BaseSettings):
     # (pareto_integrator.precut_pool_limit), order it by Pareto front, then cut.
     # A missing objective value is never filled with 0.0. Off: unchanged.
     pareto_precut_enabled: bool = False
+    # MATH-BUILD: optional joint selection (engine/scoring/joint_selection.py, SciPy
+    # MILP from the `solver` extra). On, and the SI-06 pre-cut not active: fetch the
+    # same bounded pool, select top_n jointly, keep pool order. Any failure (no SciPy,
+    # time limit, infeasible, solver error, checker rejection) returns the default
+    # cut plus a logged reason. Off: unchanged. Not a production default.
+    joint_selection_enabled: bool = False
+    joint_selection_time_limit_seconds: float = Field(default=1.0, gt=0.0, le=30.0)
     # ND-ARB (ceg-scoring-audit L3, D4): decision_arbitration constraints run in
     # the match Cypher, before ORDER BY / LIMIT: a hard constraint is a WHERE on
     # the scoring WITH, a soft penalty multiplies score. No Python post-cut pass.
