@@ -42,7 +42,7 @@ import numpy.typing as npt
 from engine.config.schema import KGESpec
 from engine.config.settings import settings
 from engine.kge.parked import COMPOUND_E3D, require_unparked
-from engine.kge.transformations import Rotation, Scale, Transformation3D
+from engine.kge.transformations import Cascade, Rotation, Scale, Transformation3D
 
 logger = logging.getLogger(__name__)
 
@@ -310,16 +310,14 @@ class CompoundE3D:
         T_r(t'). All deltas are computed before any parameter moves, so an
         aliased entity receives the sum of its gradients.
         """
-        from engine.kge.beam_search import _CascadeTransformation
-
         lr = self.config.learning_rate
         head_ops, tail_ops = self._effective_ops(relation)
         h_emb = self._entity_embeddings[head]
         r_emb = self._relation_embeddings[relation]
         t_emb = self._entity_embeddings[tail]
         n_emb = self._entity_embeddings[neg_tail]
-        head_tx = _CascadeTransformation(head_ops)
-        tail_tx = _CascadeTransformation(tail_ops)
+        head_tx = Cascade(head_ops)
+        tail_tx = Cascade(tail_ops)
         mapped_h = head_tx.apply(h_emb.copy())
         pos = mapped_h + r_emb - tail_tx.apply(t_emb.copy())
         neg = mapped_h + r_emb - tail_tx.apply(n_emb.copy())
@@ -446,7 +444,7 @@ class CompoundE3D:
 
         ``d = ||H_r(h) + r - T_r(t)||`` where H_r / T_r are the ordered operator
         cascades in ``self._head_ops[relation]`` / ``self._tail_ops[relation]``
-        (applied with ``_CascadeTransformation``, ops[0] first) and ``r`` is the
+        (applied with ``Cascade``, ops[0] first) and ``r`` is the
         relation embedding (the cascade's translation component). Three
         scoring modes, controlled by ``self.config.scoring_mode``:
           'head'     : ||H_r(h) + r - t||          (CompoundE3D-Head)
@@ -470,11 +468,9 @@ class CompoundE3D:
         if relation not in self._head_ops:
             return float(np.linalg.norm((h_emb + r_emb) - t_emb))
 
-        from engine.kge.beam_search import _CascadeTransformation
-
         head_ops, tail_ops = self._effective_ops(relation)
-        transformed_h = _CascadeTransformation(head_ops).apply(h_emb.copy())
-        transformed_t = _CascadeTransformation(tail_ops).apply(t_emb.copy())
+        transformed_h = Cascade(head_ops).apply(h_emb.copy())
+        transformed_t = Cascade(tail_ops).apply(t_emb.copy())
         distance: float = np.linalg.norm(transformed_h + r_emb - transformed_t).item()
         return distance
 
