@@ -1,0 +1,78 @@
+from __future__ import annotations
+import logging
+import math
+from dataclasses import dataclass
+import numpy as np
+from engine.kge.ensemble import EnsembleController, EnsembleResult, FusionStrategy, VariantScore
+from engine.kge.parked import require_unparked
+from engine.scoring.pareto import _dominates
+
+logger = logging.getLogger(__name__)
+_STRATEGIES = (FusionStrategy.WEIGHTED_MEAN, FusionStrategy.RANK_AGGREGATION, FusionStrategy.MIXTURE_EXPERTS)
+_OBJ_KEYS = ("final_score", "min_confidence", "weight_entropy")
+
+def _min_confidence(result) -> float:
+    if not result.component_scores:
+        return 0.0
+    return min(vs.confidence for vs in result.component_scores)
+
+def _weight_entropy(result) -> float:
+    vals = np.array(list(result.weights.values()), dtype=np.float64)
+    vals = vals[vals > 0]
+    if len(vals) <= 1:
+        return 0.0
+    total = vals.sum()
+    if total == 0:
+        return 0.0
+    p = vals / total
+    raw_h = -float(np.sum(p * np.log(p)))
+    max_h = math.log(len(vals))
+    return raw_h / max_h if max_h > 0 else 0.0
+
+@dataclass
+class ParetoEnsembleResult:
+    all_results: list
+    pareto_front: list
+    def select_by_priority(self, priority: str = "accuracy"):
+        candidates = self.pareto_front if self.pareto_front else self.all_results
+        if not candidates:
+            raise ValueError("No ensemble results available for selection")
+        if priority == "accuracy":
+            return max(candidates, key=lambda r: r.final_score)
+        if priority == "robustness":
+            return max(candidates, key=_min_confidence)
+        if priority == "diversity":
+            return max(candidates, key=_weight_entropy)
+        raise ValueError(f"Unknown priority: {priority!r}")
+
+class ParetoEnsembleController(EnsembleController):
+    def __init__(self, spec=None) -> None:
+        require_unparked("KGE Pareto ensemble")
+        super().__init__(spec)
+    def predict_pareto(self, scores):
+        all_results = []
+        for strategy in _STRATEGIES:
+            try:
+                result = self.predict(scores, strategy=strategy)
+                all_results.append(result)
+            except Exception:
+                logger.warning("Strategy %s failed during Pareto ensemble; skipping", strategy, exc_info=True)
+        if not all_results:
+            return ParetoEnsembleResult(all_results=[], pareto_front=[])
+        obj_dicts = []
+        for r in all_results:
+            obj_dicts.append({"final_score": r.final_score, "min_confidence": _min_confidence(r), "weight_entropy": _weight_entropy(r)})
+        dims = list(_OBJ_KEYS)
+        n = len(all_results)
+        dominated_flags = [False] * n
+        for i in range(n):
+            if dominated_flags[i]:
+                continue
+            for j in range(n):
+                if i == j or dominated_flags[j]:
+                    continue
+                if _dominates(obj_dicts[j], obj_dicts[i], dims):
+                    dominated_flags[i] = True
+                    break
+        pareto_front = [r for idx, r in enumerate(all_results) if not dominated_flags[idx]]
+        return ParetoEnsembleResult(all_results=all_results, pareto_front=pareto_front)

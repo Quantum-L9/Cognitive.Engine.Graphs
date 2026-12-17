@@ -1,0 +1,18 @@
+{
+  "alias_update_expected_norm": 0.0007468402057127772,
+  "alias_update_is_sum_of_pos_and_neg": true,
+  "cascade_scale_gradient_abs_error": 1.2889155021067467e-11,
+  "flip_norm_preserved": true,
+  "ordered_scale_then_translation_first_block": [
+    3.0,
+    4.0,
+    6.0
+  ],
+  "platt_bounds": true,
+  "platt_monotonic_decreasing": true,
+  "reflection_twice_max_error": 0.0,
+  "rotation_inverse_max_error": 4.440892098500626e-16,
+  "scipy_available": false,
+  "scipy_calibration_runtime_status": "blocked: scipy is not installed in the audit environment",
+  "transe_gradient_directional_abs_error": 6.521866380282404e-12
+}
