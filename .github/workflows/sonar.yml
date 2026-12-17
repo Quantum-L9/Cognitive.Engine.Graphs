@@ -90,24 +90,29 @@ jobs:
             exit 1
           fi
 
-      # A workflow_run event is not a pull_request event, so the scanner cannot
-      # infer the pull request; run-sonar takes no extra scanner arguments, so
-      # the pull request coordinates go into the checked-out properties file it
-      # reads. Values come through env, never interpolated into the script.
+      # The scanner reads analysis settings, sonar.host.url included, from
+      # sonar-project.properties. The pull request's copy is not trusted with
+      # the token: the default branch's copy replaces it. A workflow_run event
+      # is not a pull_request event, so the scanner cannot infer the pull
+      # request, and run-sonar takes no extra scanner arguments; the pull
+      # request coordinates are appended to that trusted copy. Values come
+      # through env, never interpolated into the script.
       - name: Bind the analysis to the pull request
         env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
           PR_BRANCH: ${{ github.event.workflow_run.head_branch }}
           PR_BASE: ${{ github.event.workflow_run.pull_requests[0].base.ref }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          for v in PR_NUMBER PR_BRANCH PR_BASE HEAD_SHA; do
+          for v in DEFAULT_BRANCH PR_NUMBER PR_BRANCH PR_BASE HEAD_SHA; do
             if [ -z "${!v}" ]; then
               echo "::error::${v} is empty; the Analyze run names no pull request to bind"
               exit 1
             fi
           done
+          git show "refs/remotes/origin/${DEFAULT_BRANCH}:sonar-project.properties" > sonar-project.properties
           {
             printf '\nsonar.pullrequest.key=%s\n' "${PR_NUMBER}"
             printf 'sonar.pullrequest.branch=%s\n' "${PR_BRANCH}"
