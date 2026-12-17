@@ -47,7 +47,7 @@ PYTHON="${PYTHON:-python}"
 
 case "${1:-}" in
   ci) groups=(--only-group ci) ;;
-  full) groups=(--all-groups) ;;
+  full) groups=(--all-groups --extra solver) ;;  # CI and dev only; no image installs full
   runtime) groups=(--no-default-groups --group licenses) ;;
   tools) groups=(--only-group tools) ;;
   uv) groups=() ;;

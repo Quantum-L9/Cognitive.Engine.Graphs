@@ -23,7 +23,9 @@ decision delta in the joint-selection log record and asserts them.
 from __future__ import annotations
 
 import ast
+import importlib.util
 import logging
+import os
 import time
 from typing import Any
 from unittest.mock import MagicMock
@@ -34,6 +36,8 @@ from engine.config.settings import settings
 from engine.handlers import handle_match, init_dependencies
 from tests.fixtures.domain_contracts import synthetic_loader
 
+if os.environ.get("CI") and importlib.util.find_spec("scipy") is None:
+    pytest.fail("`solver` extra missing under CI: the witness must run, not skip", pytrace=False)
 pytest.importorskip("scipy.optimize", reason="optional `solver` extra not installed")
 
 pytestmark = pytest.mark.unit
