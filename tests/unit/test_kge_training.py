@@ -80,6 +80,7 @@ class TestDeterminism:
         script = textwrap.dedent(
             """
             import hashlib
+            import sys
             from engine.config.settings import settings
             settings.kge_enabled = True
             settings.parked_subsystems_enabled = True
@@ -94,7 +95,7 @@ class TestDeterminism:
                 for key in sorted(table):
                     digest.update(key.encode())
                     digest.update(table[key].tobytes())
-            print(digest.hexdigest())
+            sys.stdout.write(digest.hexdigest())
             """
         )
         digests = set()
