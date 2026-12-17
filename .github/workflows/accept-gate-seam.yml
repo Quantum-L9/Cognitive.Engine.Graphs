@@ -1,0 +1,185 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [ci]
+# tags: [ci, acceptance, node-mesh, seam]
+# owner: platform
+# status: active
+# --- /L9_META ---
+#
+# NODE-MESH (campaign cg-drain-12-16): CEG's acceptance check for the
+# Constellation.Gate release. Gate's l9-release.yml calls this workflow at an
+# exact CEG commit, the same 40-hex in its `uses:` ref and in `ceg_revision`,
+# and a workflow-ref binding moves both to CEG's main head (the
+# Meta -> Topology pattern: Topology accept-fed-packets.yml).
+#
+# It runs CEG's existing contract and seam checks, with no new test logic:
+#   tools/verify_contracts.py and tools/contract_scanner.py (contracts.yml),
+#   pytest tests/contracts and tests/architecture/test_seam_gate_only.py
+#   (CEG's side of the CEG <-> Gate seam: advertised actions, the SDK
+#   chassis, packets addressed to Gate, no peer awareness).
+# Those checks read only CEG code and the Gate SDK, so they qualify CEG at
+# `ceg_revision`. The calling Gate commit is recorded in the verdict, not
+# exercised: the three-repository EIE <-> Gate <-> CEG seam is Gate's own
+# live-seam harness (live-seam-nightly.yml), which Gate's accept-node-seam.yml
+# runs with CEG and EIE at pinned refs. This workflow does not copy it.
+#
+# A failing step fails the job; nothing is skipped to get green. The verdict
+# step runs on failure too (if: always()), so a rejection is reported.
+
+name: accept-gate-seam
+
+on:
+  workflow_call:
+    inputs:
+      ceg_revision:
+        description: >-
+          The exact 40-hex CEG commit to qualify: the same revision the caller
+          names in its `uses:` ref for this workflow. Inside a called workflow
+          the github context is the caller's, so CEG's revision is this input,
+          never a github-context revision.
+        required: true
+        type: string
+    outputs:
+      verdict:
+        description: The l9.ceg-acceptance-verdict/v1 document, compact JSON.
+        value: ${{ jobs.accept.outputs.verdict }}
+    secrets:
+      L9_GITHUB_READ_TOKEN:
+        description: >-
+          Optional read-only token. CEG is public, so the job token checks it
+          out; the token is used when a caller provides it.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  accept:
+    name: accept CEG for Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      verdict: ${{ steps.verdict.outputs.verdict }}
+    steps:
+      # An empty or abbreviated revision would let checkout fall back to a
+      # branch default, so it fails closed.
+      - name: Require the CEG revision
+        env:
+          CEG_REVISION: ${{ inputs.ceg_revision }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CEG_REVISION" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "ceg_revision is not an exact commit SHA: '$CEG_REVISION'" >&2
+            exit 2
+          }
+
+      - name: Checkout exact CEG revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          repository: Quantum-L9/Cognitive.Engine.Graphs
+          ref: ${{ inputs.ceg_revision }}
+          token: ${{ secrets.L9_GITHUB_READ_TOKEN || github.token }}
+          path: ceg
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Confirm the checked-out revision
+        working-directory: ceg
+        env:
+          CEG_REVISION: ${{ inputs.ceg_revision }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          head="$(git rev-parse HEAD)"
+          [[ "$head" == "$CEG_REVISION" ]] || {
+            echo "checked out $head, not ceg_revision $CEG_REVISION" >&2
+            exit 2
+          }
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+
+      - name: Install CEG's locked dependencies
+        working-directory: ceg
+        run: bash tools/deps/install_locked.sh full
+
+      - name: Verify contract files
+        id: contracts
+        working-directory: ceg
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/acceptance"
+          python tools/verify_contracts.py 2>&1 | tee "$RUNNER_TEMP/acceptance/verify-contracts.log"
+
+      - name: Scan for contract violations
+        id: scan
+        working-directory: ceg
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/contract_scanner.py 2>&1 | tee "$RUNNER_TEMP/acceptance/contract-scan.log"
+
+      - name: Run CEG's contract and seam tests
+        id: seam
+        working-directory: ceg
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pytest -q tests/contracts tests/architecture/test_seam_gate_only.py \
+            2>&1 | tee "$RUNNER_TEMP/acceptance/contract-seam-tests.log"
+
+      - name: Emit the acceptance verdict
+        id: verdict
+        if: always()
+        env:
+          CEG_REVISION: ${{ inputs.ceg_revision }}
+          CALLER_REPOSITORY: ${{ github.repository }}
+          CALLER_REVISION: ${{ github.sha }}
+          CONTRACTS: ${{ steps.contracts.outcome }}
+          SCAN: ${{ steps.scan.outcome }}
+          SEAM: ${{ steps.seam.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/acceptance"
+          accepted=false
+          if [[ "$CONTRACTS" == success && "$SCAN" == success && "$SEAM" == success ]]; then
+            accepted=true
+          fi
+          jq -cn \
+            --arg ceg "$CEG_REVISION" \
+            --arg caller_repo "$CALLER_REPOSITORY" \
+            --arg caller_rev "$CALLER_REVISION" \
+            --arg contracts "$CONTRACTS" --arg scan "$SCAN" --arg seam "$SEAM" \
+            --arg run_url "$RUN_URL" \
+            --argjson accepted "$accepted" \
+            '{schema: "l9.ceg-acceptance-verdict/v1",
+              producer: "Quantum-L9/Cognitive.Engine.Graphs",
+              producer_revision: $ceg,
+              link: "gate-ceg",
+              caller_repository: $caller_repo,
+              caller_revision: $caller_rev,
+              caller_exercised: false,
+              checks: {"verify-contracts": $contracts, "contract-scan": $scan, "contract-seam-tests": $seam},
+              accepted: $accepted,
+              run_url: $run_url}' > "$RUNNER_TEMP/acceptance/verdict.json"
+          cat "$RUNNER_TEMP/acceptance/verdict.json"
+          echo "verdict=$(cat "$RUNNER_TEMP/acceptance/verdict.json")" >> "$GITHUB_OUTPUT"
+          [[ "$accepted" == true ]]
+
+      - name: Upload the acceptance verdict and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ceg-acceptance-gate-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+          path: ${{ runner.temp }}/acceptance/
+          if-no-files-found: error
+          retention-days: 14
