@@ -35,7 +35,7 @@ from engine.kge.ensemble import (
     VariantScore,
 )
 from engine.kge.parked import require_unparked
-from engine.scoring.pareto import _dominates
+from engine.scoring.pareto import ParetoCandidate, compute_pareto_front
 
 logger = logging.getLogger(__name__)
 
@@ -134,11 +134,13 @@ class ParetoEnsembleController(EnsembleController):
         -------
         ParetoEnsembleResult
         """
+        require_unparked("KGE Pareto ensemble")
         all_results: list[EnsembleResult] = []
         for strategy in _STRATEGIES:
             try:
                 result = self.predict(scores, strategy=strategy)
-                all_results.append(result)
+                if result.fusion_strategy not in {"disabled", "identity", "fallback_mean"}:
+                    all_results.append(result)
             # broad-except retained (#642): a failing strategy is skipped (parked module)
             except Exception:
                 logger.warning(
@@ -161,21 +163,12 @@ class ParetoEnsembleController(EnsembleController):
                 }
             )
 
-        dims = list(_OBJ_KEYS)
-        n = len(all_results)
-        dominated_flags = [False] * n
-
-        for i in range(n):
-            if dominated_flags[i]:
-                continue
-            for j in range(n):
-                if i == j or dominated_flags[j]:
-                    continue
-                if _dominates(obj_dicts[j], obj_dicts[i], dims):
-                    dominated_flags[i] = True
-                    break
-
-        pareto_front = [r for idx, r in enumerate(all_results) if not dominated_flags[idx]]
+        candidates = [
+            ParetoCandidate(candidate_id=str(index), dimension_scores=objectives)
+            for index, objectives in enumerate(obj_dicts)
+        ]
+        front_ids = {int(candidate.candidate_id) for candidate in compute_pareto_front(candidates, dimension_names=list(_OBJ_KEYS)).non_dominated}
+        pareto_front = [r for idx, r in enumerate(all_results) if idx in front_ids]
 
         logger.info(
             "Pareto ensemble: %d/%d strategies on front",

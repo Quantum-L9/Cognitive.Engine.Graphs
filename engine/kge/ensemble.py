@@ -43,6 +43,7 @@ import numpy.typing as npt
 
 from engine.config.schema import KGEEnsembleSpec
 from engine.config.settings import settings
+from engine.kge.errors import KGEConfigurationError
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +147,13 @@ class WeightedDistributionScore(VariantEnsemble):
     ) -> None:
         self.weights = weights or {}
         self.temperature = temperature
+        if not np.isfinite(temperature) or temperature <= 0:
+            raise KGEConfigurationError("WDS temperature must be finite and > 0")
+        for variant_id, weight in self.weights.items():
+            if not np.isfinite(weight) or weight < 0:
+                raise KGEConfigurationError(f"WDS weight for {variant_id!r} must be finite and >= 0")
+        if self.weights and sum(self.weights.values()) <= 0:
+            raise KGEConfigurationError("WDS weights must sum to a positive value")
 
     def fuse(self, scores: list[VariantScore]) -> EnsembleResult:
         if not scores:
@@ -167,6 +175,8 @@ class WeightedDistributionScore(VariantEnsemble):
         for s in normalized:
             w[s.variant_id] = self.weights.get(s.variant_id, 1.0 / len(normalized))
         total = sum(w.values())
+        if total <= 0 or not np.isfinite(total):
+            raise KGEConfigurationError("WDS resolved weights must sum to a positive finite value")
         w = {k: v / total for k, v in w.items()}
 
         weighted_sum = 0.0
@@ -226,8 +236,10 @@ class RankAggregationEnsemble(VariantEnsemble):
 
         if self.method == RankAggregationMethod.PLURALITY:
             final, weights, explanation = self._plurality(ranked)
-        else:
+        elif self.method == RankAggregationMethod.BORDA:
             final, weights, explanation = self._borda_count(ranked)
+        else:
+            raise KGEConfigurationError(f"Rank aggregation method {self.method.value!r} is not implemented")
 
         return EnsembleResult(
             final_score=min(1.0, max(0.0, final)),
@@ -346,7 +358,9 @@ class MixtureOfExpertsEnsemble(VariantEnsemble):
         gate_logits = competencies / (1.0 + 1e-8)
         gate_weights = np.exp(gate_logits) / np.sum(np.exp(gate_logits))
 
-        final = float(np.clip(np.dot(gate_weights, competencies), 0.0, 1.0))
+        # Competency controls routing; final_score keeps the same score
+        # semantics as WDS and identity paths (KGE-016).
+        final = float(np.clip(np.dot(gate_weights, np.array([s.score for s in scores])), 0.0, 1.0))
 
         weights = {s.variant_id: float(w) for s, w in zip(scores, gate_weights, strict=False)}
 
@@ -451,16 +465,19 @@ class EnsembleController:
                 unknown or has no implementation (RU-124).
         """
         if not settings.kge_enabled:
-            logger.warning("EnsembleController.predict skipped — kge_enabled=False")
-            return EnsembleResult(
+            logger.warning("EnsembleController.predict refused — kge_enabled=False")
+            result = EnsembleResult(
                 final_score=0.0,
                 component_scores=[],
                 weights={},
                 fusion_strategy="disabled",
                 explanation="kge_enabled=False",
             )
+            self._audit("disabled", result, scores)
+            return result
 
         if not scores:
+            self._audit("rejected_empty", None, scores)
             raise ValueError("No scores to ensemble")
 
         resolved_strategy = self._resolve_strategy(strategy) if strategy is not None else self.default_strategy
@@ -469,22 +486,22 @@ class EnsembleController:
         threshold = settings.kge_confidence_threshold
         valid_scores = [s for s in scores if s.confidence >= threshold]
         if not valid_scores:
-            logger.warning(
-                "All %d scores below confidence threshold %.2f, using all",
-                len(scores),
-                threshold,
+            self._audit("rejected_below_threshold", None, scores)
+            raise KGEConfigurationError(
+                f"All {len(scores)} scores are below confidence threshold {threshold:.2f}"
             )
-            valid_scores = scores
 
         if len(valid_scores) == 1:
             single = valid_scores[0]
-            return EnsembleResult(
+            result = EnsembleResult(
                 final_score=single.score,
                 component_scores=valid_scores,
                 weights={single.variant_id: 1.0},
                 fusion_strategy="identity",
                 explanation=f"Single variant: {single.variant_id}",
             )
+            self._audit("identity", result, valid_scores)
+            return result
 
         impl = self.strategies[resolved_strategy]
 
@@ -495,26 +512,38 @@ class EnsembleController:
             logger.exception("Ensemble fusion failed, falling back to mean")
             mean_score = float(np.mean([s.score for s in valid_scores]))
             weights = {s.variant_id: 1.0 / len(valid_scores) for s in valid_scores}
-            return EnsembleResult(
+            result = EnsembleResult(
                 final_score=mean_score,
                 component_scores=valid_scores,
                 weights=weights,
                 fusion_strategy="fallback_mean",
                 explanation=f"Fallback to mean due to error: {e!s}",
             )
+            self._audit("fallback_mean", result, valid_scores)
+            return result
 
+        self._audit(resolved_strategy.value, result, valid_scores)
+
+        return result
+
+    def _audit(
+        self,
+        decision: str,
+        result: EnsembleResult | None,
+        scores: list[VariantScore],
+    ) -> None:
+        """Record refusals, identities, fallbacks, and successes alike (KGE-020)."""
         self.audit_log.append(
             {
-                "strategy": resolved_strategy.value,
-                "num_variants": len(valid_scores),
-                "final_score": result.final_score,
+                "strategy": decision,
+                "num_variants": len(scores),
+                "final_score": None if result is None else result.final_score,
+                "fusion_strategy": None if result is None else result.fusion_strategy,
                 "component_scores": [
-                    {"id": s.variant_id, "score": s.score, "confidence": s.confidence} for s in valid_scores
+                    {"id": s.variant_id, "score": s.score, "confidence": s.confidence} for s in scores
                 ],
             }
         )
-
-        return result
 
     def get_audit_log(self) -> list[dict[str, Any]]:
         """Return audit log of all ensemble predictions."""

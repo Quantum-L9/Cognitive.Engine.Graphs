@@ -3724,8 +3724,8 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 context=exc.to_context(),
             ) from exc
         config = model.config
-        # SI-04: activation is reported only once the vector index is verified
-        # to exist. A failed check or an empty SHOW INDEXES result refuses.
+        # An index is only a prerequisite. It is not evidence that extraction,
+        # training, ICP construction, writeback, or verification succeeded.
         index_name = spec.kge.vectorindex.name if spec.kge.vectorindex else f"{domain_id}_kge_index"
         try:
             rows = await graph_driver.execute_query(
@@ -3740,14 +3740,19 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         if not any(row.get("name") == index_name for row in rows or []):
             msg = f"KGE not activated: vector index '{index_name}' does not exist in database '{domain_id}'"
             raise ExecutionError(msg, action="admin", tenant=tenant)
-        return {
-            "status": "kge_activated",
-            "domain_id": domain_id,
-            "embedding_dim": config.embedding_dim,
-            "training_relations": config.training_relations,
-            "model": spec.kge.model,
-            "smoke_test": {"ok": True, "detail": f"vector index '{index_name}' exists"},
-        }
+        try:
+            from engine.kge.lifecycle import KGERuntimeError, run_lifecycle
+
+            receipt = await run_lifecycle(graph_driver, tenant, domain_id, spec)
+        except KGERuntimeError as exc:
+            raise ExecutionError(f"KGE not activated: {exc}", action="admin", tenant=tenant) from exc
+        except Exception as exc:
+            raise ExecutionError(
+                f"KGE not activated: lifecycle failed after index verification: {exc}",
+                action="admin",
+                tenant=tenant,
+            ) from exc
+        return receipt.to_dict()
 
     if subaction == "kge_status":
         from engine.config.settings import settings as _kge_s

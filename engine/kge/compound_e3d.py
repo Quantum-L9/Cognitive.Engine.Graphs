@@ -532,6 +532,8 @@ class CompoundE3D:
         if not self._trained:
             return 0.0
         dist = self._distance(head, relation, tail)
+        if dist == 0.0:
+            return 1.0
         # Convert distance to similarity score via sigmoid
         return float(1.0 / (1.0 + np.exp(dist - self.config.margin)))
 
@@ -552,7 +554,7 @@ class CompoundE3D:
         """
         if not self._trained:
             return []
-        pool = candidates or list(self._entity_embeddings.keys())
+        pool = list(self._entity_embeddings.keys()) if candidates is None else list(candidates)
         scored = [(eid, self.score_triple(head, relation, eid)) for eid in pool]
         scored.sort(key=lambda x: -x[1])
         return scored[:top_k]
@@ -584,6 +586,20 @@ class CompoundE3D:
         ``engine.scoring.assembler._compile_kge()``.
         """
         return {cid: self.score_triple(head, relation, cid) for cid in candidate_ids}
+
+    async def write_to_graph(
+        self,
+        graph_driver: Any,
+        tenant: str,
+        domain_id: str,
+        spec: Any,
+        receipt: Any,
+        scores: list[dict[str, Any]],
+    ) -> int:
+        """Write model-owned scores through the authoritative lifecycle seam."""
+        from engine.kge.lifecycle import write_scores
+
+        return await write_scores(graph_driver, tenant, domain_id, spec, receipt, scores)
 
     # ------------------------------------------------------------------
     # Internal
@@ -648,6 +664,10 @@ class CompoundE3D:
 
         d = np.array(val_distances, dtype=np.float64)
         y = np.array(val_labels, dtype=np.float64)
+        if not np.all(np.isfinite(d)):
+            raise ValueError("calibrate_platt: validation distances must be finite")
+        if not np.all(np.isin(y, [0.0, 1.0])) or len(np.unique(y)) < 2:
+            raise ValueError("calibrate_platt: labels must be binary and contain both classes")
 
         def nll(params: npt.NDArray[np.float64]) -> float:
             alpha, beta = params
@@ -657,7 +677,9 @@ class CompoundE3D:
             nll_value: float = -np.sum(y * np.log(prob) + (1 - y) * np.log(1 - prob))
             return nll_value
 
-        result = minimize(nll, x0=[1.0, 0.0], method="L-BFGS-B")
+        result = minimize(nll, x0=[1.0, 0.0], method="L-BFGS-B", bounds=[(0.0, None), (None, None)])
+        if not result.success or not np.all(np.isfinite(result.x)):
+            raise ValueError(f"calibrate_platt: optimizer failed: {result.message}")
         self._platt_alpha, self._platt_beta = (
             float(result.x[0]),
             float(result.x[1]),
@@ -720,20 +742,30 @@ class CompoundE3D:
         if not hasattr(self, "_icp_centroid"):
             msg = "score_against_icp: ICP centroid not built. Call build_icp_centroid(account_ids) first."
             raise RuntimeError(msg)
-        # Register the ICP centroid as a named entity for this one _distance
-        # call only (CEG-COR-112): leaving it in the table put it in
-        # predict_tail's candidate pool. Any prior value under the key returns.
-        icp_key = "__ICP_CENTROID__"
-        prior = self._entity_embeddings.get(icp_key)
-        self._entity_embeddings[icp_key] = self._icp_centroid
-        try:
-            raw_dist = self._distance(candidate_id, relation, icp_key)
-        finally:
-            if prior is None:
-                del self._entity_embeddings[icp_key]
-            else:
-                self._entity_embeddings[icp_key] = prior
+        candidate = self._entity_embeddings.get(candidate_id)
+        if candidate is None:
+            return 0.0
+        raw_dist = self._distance_to_vector(candidate, relation, self._icp_centroid)
+        if not np.isfinite(raw_dist):
+            return 0.0
         # Apply Platt calibration
         logit = -(self._platt_alpha * raw_dist - self._platt_beta)
         prob = 1.0 / (1.0 + np.exp(-logit))
         return float(np.clip(prob, 0.0, 1.0))
+
+    def _distance_to_vector(
+        self,
+        candidate: npt.NDArray[np.float64],
+        relation: str,
+        target: npt.NDArray[np.float64],
+    ) -> float:
+        """Distance to an external target vector without adding it to the table (KGE-037)."""
+        relation_embedding = self._relation_embeddings.get(relation)
+        if relation_embedding is None:
+            return float("inf")
+        if relation not in self._head_ops:
+            return float(np.linalg.norm(candidate + relation_embedding - target))
+        head_ops, tail_ops = self._effective_ops(relation)
+        transformed_candidate = Cascade(head_ops).apply(candidate.copy())
+        transformed_target = Cascade(tail_ops).apply(target.copy())
+        return float(np.linalg.norm(transformed_candidate + relation_embedding - transformed_target))
