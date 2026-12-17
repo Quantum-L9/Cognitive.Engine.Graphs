@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 logger = logging.getLogger(__name__)
 
@@ -154,13 +155,84 @@ def _front_dimensions(candidates: list[ParetoCandidate], dimension_names: list[s
     return sorted(keys)
 
 
+# NUM-N2: the block of rows compared against every row at once. Peak extra
+# memory is ``_DOMINANCE_BLOCK * n * d`` booleans plus the ``n * n`` result.
+_DOMINANCE_BLOCK = 256
+
+
+def _encode_objectives(
+    rows: list[dict[str, Any]],
+    dims: list[str],
+    directions: Mapping[str, str] | None,
+) -> npt.NDArray[np.float64]:
+    """Rows as an ``n x d`` matrix on which plain ``>=`` / ``>`` is ``_dominates``.
+
+    Each value goes through ``_finite_score`` with ``_dominates``'s ``0.0`` fill
+    for a missing key; a minimised dimension is negated; a non-finite or
+    non-numeric value becomes ``-inf``. ``-inf`` loses to every finite value and
+    ties with another ``-inf``, which is exactly how ``_dominates`` treats a
+    non-finite component, so the encoding is exact (no tolerance).
+    """
+    matrix = np.empty((len(rows), len(dims)), dtype=np.float64)
+    for col, dim in enumerate(dims):
+        negate = directions is not None and directions.get(dim) == _MINIMIZE
+        for row_idx, row in enumerate(rows):
+            number = _finite_score(row.get(dim, 0.0))
+            if number is None:
+                matrix[row_idx, col] = -math.inf
+            else:
+                matrix[row_idx, col] = -number if negate else number
+    return matrix
+
+
+def _dominance_matrix(matrix: npt.NDArray[np.float64]) -> npt.NDArray[np.bool_]:
+    """``D[i, j]`` is True iff row ``i`` strictly Pareto-dominates row ``j``.
+
+    Computed in row blocks so memory stays bounded; all objectives maximised.
+    """
+    n = matrix.shape[0]
+    dominance = np.zeros((n, n), dtype=np.bool_)
+    for start in range(0, n, _DOMINANCE_BLOCK):
+        block = matrix[start : start + _DOMINANCE_BLOCK, None, :]
+        all_geq = np.all(block >= matrix[None, :, :], axis=2)
+        any_gt = np.any(block > matrix[None, :, :], axis=2)
+        dominance[start : start + _DOMINANCE_BLOCK] = all_geq & any_gt
+    return dominance
+
+
+def _dominated_mask(matrix: npt.NDArray[np.float64]) -> npt.NDArray[np.bool_]:
+    """``mask[j]`` is True iff some row strictly Pareto-dominates row ``j``.
+
+    The rank-0 front only needs one bit per row, so no ``n x n`` matrix is built.
+    Rows are visited in order and a row already known to be dominated is skipped,
+    as the pairwise loop does. Each visited row costs one ``O(n * d)`` pass that
+    marks it if anything dominates it and marks every row it dominates. Strict
+    dominance is transitive, so a skipped row cannot dominate a row that some
+    visited row does not also dominate, and the mask is exact. Memory is
+    ``O(n * d)``; on fronts that dominate most rows, few rows are visited.
+    """
+    n = matrix.shape[0]
+    dominated = np.zeros(n, dtype=np.bool_)
+    for i in range(n):
+        if dominated[i]:
+            continue
+        geq = matrix >= matrix[i]
+        gt = matrix > matrix[i]
+        # Rows that dominate i: >= everywhere and > somewhere.
+        if np.any(np.all(geq, axis=1) & np.any(gt, axis=1)):
+            dominated[i] = True
+        # Rows that i dominates: <= everywhere and < somewhere.
+        dominated |= ~np.any(gt, axis=1) & ~np.all(geq, axis=1)
+    return dominated
+
+
 def compute_pareto_front(
     candidates: list[ParetoCandidate],
     directions: Mapping[str, str] | None = None,
     *,
     dimension_names: list[str] | None = None,
 ) -> ParetoFront:
-    """Compute the rank-0 Pareto front via O(n² · d) pairwise dominance.
+    """Compute the rank-0 Pareto front.
 
     Parameters
     ----------
@@ -177,7 +249,12 @@ def compute_pareto_front(
     Returns
     -------
     ParetoFront
-        Partitioned into non-dominated and dominated sets.
+        Partitioned into non-dominated and dominated sets, each in input order.
+
+    NUM-N2: a candidate is dominated iff some other candidate dominates it
+    under ``_dominates``; the result is identical to the pairwise loop.
+    ``_dominated_mask`` keeps the loop's skip of known-dominated rows and
+    builds no ``n x n`` matrix, so the ordinary path stays ``O(n * d)`` memory.
     """
     if not candidates:
         return ParetoFront(
@@ -188,29 +265,14 @@ def compute_pareto_front(
         )
 
     dims = _front_dimensions(candidates, dimension_names)
-    n = len(candidates)
-
-    dominated_flags = [False] * n
-    for i in range(n):
-        if dominated_flags[i]:
-            continue
-        for j in range(n):
-            if i == j or dominated_flags[j]:
-                continue
-            if _dominates(
-                candidates[j].dimension_scores,
-                candidates[i].dimension_scores,
-                dims,
-                directions,
-            ):
-                dominated_flags[i] = True
-                candidates[i].is_dominated = True
-                break
+    matrix = _encode_objectives([c.dimension_scores for c in candidates], dims, directions)
+    dominated_flags = _dominated_mask(matrix)
 
     non_dominated: list[ParetoCandidate] = []
     dominated_list: list[ParetoCandidate] = []
     for idx, cand in enumerate(candidates):
         if dominated_flags[idx]:
+            cand.is_dominated = True
             dominated_list.append(cand)
         else:
             cand.is_dominated = False
@@ -231,51 +293,25 @@ def non_dominated_ranks(
     """Front rank of every vector: 0 for the non-dominated set, 1 for the set
     non-dominated once rank 0 is removed, and so on (fast non-dominated sort).
 
-    SI-06 (``pareto_precut_enabled``): one pairwise pass, O(n² · d) time and
-    O(n²) worst-case memory, so callers bound ``n``. Every vector must carry
-    every dimension in ``dims``: a missing value is never invented here.
+    SI-06 (``pareto_precut_enabled``): O(n² · d) time and O(n²) memory, so
+    callers bound ``n``. Every vector must carry every dimension in ``dims``: a
+    missing value is never invented here. NUM-N2: the pairwise dominance is
+    one vectorised matrix shared with ``compute_pareto_front``.
     """
-    dominates, dominated_count = _domination_graph(vectors, dims, directions)
-    return _peel_fronts(dominates, dominated_count)
-
-
-def _domination_graph(
-    vectors: list[dict[str, float]],
-    dims: list[str],
-    directions: Mapping[str, str] | None,
-) -> tuple[list[list[int]], list[int]]:
-    """For each vector, the indices it dominates and the count dominating it."""
     n = len(vectors)
-    dominated_count = [0] * n
-    dominates: list[list[int]] = [[] for _ in range(n)]
-    for i in range(n):
-        for j in range(i + 1, n):
-            if _dominates(vectors[i], vectors[j], dims, directions):
-                dominates[i].append(j)
-                dominated_count[j] += 1
-            elif _dominates(vectors[j], vectors[i], dims, directions):
-                dominates[j].append(i)
-                dominated_count[i] += 1
-    return dominates, dominated_count
-
-
-def _peel_fronts(dominates: list[list[int]], dominated_count: list[int]) -> list[int]:
-    """Assign front ranks by repeatedly removing the current non-dominated set."""
-    remaining = list(dominated_count)
-    ranks = [0] * len(remaining)
-    current = [i for i, count in enumerate(remaining) if count == 0]
+    if n == 0:
+        return []
+    dominance = _dominance_matrix(_encode_objectives(list(vectors), dims, directions))
+    remaining = dominance.sum(axis=0)
+    ranks = np.full(n, -1, dtype=np.int64)
+    current = np.flatnonzero(remaining == 0)
     rank = 0
-    while current:
-        following: list[int] = []
-        for i in current:
-            ranks[i] = rank
-            for j in dominates[i]:
-                remaining[j] -= 1
-                if remaining[j] == 0:
-                    following.append(j)
-        current = following
+    while current.size:
+        ranks[current] = rank
+        remaining = remaining - dominance[current].sum(axis=0)
+        current = np.flatnonzero((remaining == 0) & (ranks < 0))
         rank += 1
-    return ranks
+    return [int(r) for r in ranks]
 
 
 # ── Weight discovery via Dirichlet sampling ──────────────────────────────────
@@ -376,6 +412,114 @@ def _evaluate_weight_vector(
     return ndcg_val, diversity, coverage
 
 
+# NUM-N3: weight vectors scored per chunk, so the outcome-by-vector matrices
+# stay bounded (``m * _WEIGHT_CHUNK`` float64 each).
+_WEIGHT_CHUNK = 256
+
+
+def _batch_ndcg(
+    samples: npt.NDArray[np.float64],
+    dimension_names: list[str],
+    outcome_history: list[dict[str, Any]],
+    directions: Mapping[str, str] | None,
+) -> list[float]:
+    """NDCG of every weight vector (row of ``samples``), bit-identical to
+    ``_evaluate_weight_vector``.
+
+    Exactness: each outcome's score is accumulated term by term in that
+    outcome's own key order (one IEEE multiply and add per term, the order
+    the scalar loop uses); a skipped term (non-finite value, unknown key) adds
+    nothing. Ties keep history order (stable sort), and DCG is a sequential
+    cumulative sum of the same ``1 / log2(i + 2)`` discounts. A vector whose
+    scores are not all finite is scored by the scalar path instead.
+    """
+    k = len(dimension_names)
+    column = {dim: i for i, dim in enumerate(dimension_names)}  # last wins, as in the weight dict
+    terms = [_outcome_terms(outcome, column, k, directions) for outcome in outcome_history]
+    relevance = np.array(
+        [1.0 if outcome.get("was_selected", False) else 0.0 for outcome in outcome_history], dtype=np.float64
+    )
+    term_col, term_val, term_on = _term_matrices(terms, k)
+    m = len(outcome_history)
+    discount = np.array([1.0 / math.log2(i + 2) for i in range(m)], dtype=np.float64)
+    ideal = _dcg(sorted(relevance.tolist(), reverse=True))
+
+    scores_out: list[float] = []
+    for start in range(0, samples.shape[0], _WEIGHT_CHUNK):
+        chunk = samples[start : start + _WEIGHT_CHUNK]
+        scalarised = _scalarise(chunk, term_col, term_val, term_on)
+        order = np.argsort(-scalarised, axis=0, kind="stable")
+        dcg = np.add.accumulate(relevance[order] * discount[:, None], axis=0)[-1] if m else np.zeros(chunk.shape[0])
+        finite = np.isfinite(scalarised).all(axis=0)
+        for offset in range(chunk.shape[0]):
+            if not finite[offset]:
+                w = {dim: float(chunk[offset, i]) for i, dim in enumerate(dimension_names)}
+                scores_out.append(_evaluate_weight_vector(w, outcome_history, 0.1, directions)[0])
+            else:
+                scores_out.append(0.0 if ideal == 0 else float(dcg[offset]) / ideal)
+    return scores_out
+
+
+def _outcome_terms(
+    outcome: dict[str, Any],
+    column: Mapping[str, int],
+    k: int,
+    directions: Mapping[str, str] | None,
+) -> list[tuple[int, float]]:
+    """One outcome's ``(weight column, signed value)`` terms in its own key order.
+
+    A non-finite or non-numeric value adds nothing (skipped, as the scalar loop
+    does); a key outside the weight dimensions maps to column ``k``, the zero
+    weight.
+    """
+    raw_scores = outcome.get("dimension_scores", {})
+    dim_scores = raw_scores if isinstance(raw_scores, dict) else {}
+    row_terms: list[tuple[int, float]] = []
+    for dim, raw in dim_scores.items():
+        number = _finite_score(raw)
+        if number is None:
+            continue
+        if directions is not None and directions.get(dim) == _MINIMIZE:
+            number = -number
+        row_terms.append((column.get(dim, k), number))
+    return row_terms
+
+
+def _term_matrices(
+    terms: list[list[tuple[int, float]]], k: int
+) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.float64], npt.NDArray[np.bool_]]:
+    """Pad per-outcome terms into ``(outcome, position)`` column, value and presence matrices."""
+    width = max((len(t) for t in terms), default=0)
+    term_col = np.full((len(terms), width), k, dtype=np.int64)  # column k is the zero weight
+    term_val = np.zeros((len(terms), width), dtype=np.float64)
+    term_on = np.zeros((len(terms), width), dtype=np.bool_)
+    for row_idx, row_terms in enumerate(terms):
+        for pos, (col, number) in enumerate(row_terms):
+            term_col[row_idx, pos] = col
+            term_val[row_idx, pos] = number
+            term_on[row_idx, pos] = True
+    return term_col, term_val, term_on
+
+
+def _scalarise(
+    chunk: npt.NDArray[np.float64],
+    term_col: npt.NDArray[np.int64],
+    term_val: npt.NDArray[np.float64],
+    term_on: npt.NDArray[np.bool_],
+) -> npt.NDArray[np.float64]:
+    """Every outcome's weighted score under every vector of ``chunk``: ``(outcome, vector)``.
+
+    Terms are added position by position, so each outcome's sum follows its own
+    key order with one multiply and one add per term, exactly as the scalar loop.
+    """
+    weights = np.vstack([chunk.T, np.zeros((1, chunk.shape[0]), dtype=np.float64)])  # (k + 1, c)
+    scalarised = np.zeros((term_col.shape[0], chunk.shape[0]), dtype=np.float64)
+    for pos in range(term_col.shape[1]):
+        contribution = weights[term_col[:, pos], :] * term_val[:, pos, None]
+        scalarised = np.where(term_on[:, pos, None], scalarised + contribution, scalarised)
+    return scalarised
+
+
 def discover_pareto_weights(
     dimension_names: list[str],
     current_weights: dict[str, float],
@@ -429,48 +573,34 @@ def discover_pareto_weights(
 
     all_samples = np.vstack([baseline_arr.reshape(1, -1), raw_samples])
 
-    ema_alpha = 0.1
-
+    # NUM-N3: NDCG for every vector at once (bit-identical to the scalar
+    # _evaluate_weight_vector); diversity and coverage stay per vector.
+    ndcg_scores = (
+        _batch_ndcg(all_samples, dimension_names, outcome_history, directions)
+        if outcome_history
+        else [0.0] * all_samples.shape[0]
+    )
     weight_vectors: list[WeightVector] = []
-    for row in all_samples:
+    for row, ndcg_val in zip(all_samples, ndcg_scores, strict=True):
         # ``row`` is a float64 ndarray row (Dirichlet samples + normalised baseline).
         w = {dim: float(row[i]) for i, dim in enumerate(dimension_names)}
-        ndcg_val, div_val, cov_val = _evaluate_weight_vector(w, outcome_history, ema_alpha, directions)
         weight_vectors.append(
             WeightVector(
                 weights=w,
                 ndcg_score=ndcg_val,
-                diversity_score=div_val,
-                coverage_score=cov_val,
+                diversity_score=_shannon_entropy(w),
+                coverage_score=_coverage(w),
             )
         )
 
-    # Pareto-filter on (ndcg, diversity, coverage) — all maximised
+    # Pareto-filter on (ndcg, diversity, coverage) — all maximised (NUM-N2:
+    # the shared rank-0 mask, no n x n matrix; every objective is finite)
     n_total = len(weight_vectors)
-    dominated_flags = [False] * n_total
-    objectives = ["ndcg_score", "diversity_score", "coverage_score"]
-
-    for i in range(n_total):
-        if dominated_flags[i]:
-            continue
-        for j in range(n_total):
-            if i == j or dominated_flags[j]:
-                continue
-            vi = weight_vectors[i]
-            vj = weight_vectors[j]
-            all_geq = True
-            any_strict = False
-            for obj in objectives:
-                a_val = getattr(vj, obj)
-                b_val = getattr(vi, obj)
-                if a_val < b_val:
-                    all_geq = False
-                    break
-                if a_val > b_val:
-                    any_strict = True
-            if all_geq and any_strict:
-                dominated_flags[i] = True
-                break
+    objective_matrix = np.array(
+        [[wv.ndcg_score, wv.diversity_score, wv.coverage_score] for wv in weight_vectors],
+        dtype=np.float64,
+    ).reshape(n_total, 3)
+    dominated_flags = _dominated_mask(objective_matrix)
 
     front = [wv for idx, wv in enumerate(weight_vectors) if not dominated_flags[idx]]
     front.sort(key=lambda wv: wv.ndcg_score, reverse=True)
