@@ -422,6 +422,13 @@ FILE_REGISTRY: list[FileMeta] = [
         "tests/unit/test_kge_compound_e3d.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"
     ),
     FileMeta(
+        "tests/unit/test_kge_settings_parity.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "kge", "settings"],
+        "engine-team",
+    ),
+    FileMeta(
         "tests/unit/test_kge_dimension_admission.py",
         "engine-specific",
         ["test"],

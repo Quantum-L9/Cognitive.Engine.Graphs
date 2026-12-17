@@ -82,10 +82,8 @@ class Settings(BaseSettings):
     # defaults with no caller were removed there and here.
     decay_transaction_halflife: float = 180.0  # days
 
-    # --- KGE (Phase 4) ---
-    kge_enabled: bool = False
-    kge_embedding_dim: int = 300
-    kge_confidence_threshold: float = 0.3
+    # KGE settings live only in engine/config/settings.py (KGE-027): this copy
+    # had no reader and carried kge_embedding_dim = 300 against the engine's 256.
 
     @model_validator(mode="after")
     def _validate_production_secrets(self) -> "Settings":
