@@ -304,6 +304,44 @@ async def verify_score_writeback(
     return True
 
 
+async def cleanup_lifecycle_writes(
+    graph_driver: GraphDriver,
+    tenant: str,
+    domain_id: str,
+    spec: DomainSpec,
+    receipt: KGEModelReceipt,
+    scores: list[dict[str, Any]],
+) -> None:
+    """Remove only the model-owned state from a failed lifecycle attempt."""
+    if tenant != domain_id or receipt.tenant != tenant:
+        raise KGERuntimeError("KGE cleanup refused: tenant/domain mismatch")
+    grouped = {
+        (sanitize_label(str(row["candidate_label"])), sanitize_label(str(row["relation"])))
+        for row in scores
+    }
+    for label, relation in sorted(grouped):
+        id_prop = sanitize_label(node_id_property(spec, label))
+        score_prop = sanitize_label("kge_score_" + relation)
+        await graph_driver.execute_write(
+            cypher=(
+                f"MATCH (n:{label}) WHERE n._tenant = $tenant AND n.kge_model_id = $model_id "
+                f"REMOVE n.{score_prop} "
+                "SET n.kge_model_id = null, n.kge_tenant = null, n.kge_spec_digest = null, "
+                "n.kge_graph_snapshot_fingerprint = null RETURN count(n) AS cleaned"
+            ),
+            parameters={"tenant": tenant, "model_id": receipt.model_id, "id_prop": id_prop},
+            database=domain_id,
+        )
+    await graph_driver.execute_write(
+        cypher=(
+            "MATCH (m:KGEModel {model_id: $model_id}) WHERE m._tenant = $tenant "
+            "DETACH DELETE m RETURN count(m) AS cleaned"
+        ),
+        parameters={"tenant": tenant, "model_id": receipt.model_id},
+        database=domain_id,
+    )
+
+
 async def run_lifecycle(graph_driver: GraphDriver, tenant: str, domain_id: str, spec: DomainSpec) -> KGEModelReceipt:
     if tenant != domain_id or spec.domain.id != tenant:
         raise KGERuntimeError("KGE lifecycle refused: tenant/domain/spec identity mismatch")
@@ -347,11 +385,20 @@ async def run_lifecycle(graph_driver: GraphDriver, tenant: str, domain_id: str, 
         False,
     )
     persisted = await write_model_artifact(graph_driver, tenant, domain_id, receipt, model)
-    if not persisted:
-        raise KGERuntimeError("KGE lifecycle refused: model artifact persistence was not verified")
-    count = await write_scores(graph_driver, tenant, domain_id, spec, receipt, scores)
-    if not await verify_score_writeback(graph_driver, tenant, domain_id, spec, receipt, scores):
-        raise KGERuntimeError("KGE lifecycle refused: exact score-grain write verification failed")
+    try:
+        if not persisted:
+            raise KGERuntimeError("KGE lifecycle refused: model artifact persistence was not verified")
+        count = await write_scores(graph_driver, tenant, domain_id, spec, receipt, scores)
+        if not await verify_score_writeback(graph_driver, tenant, domain_id, spec, receipt, scores):
+            raise KGERuntimeError("KGE lifecycle refused: exact score-grain write verification failed")
+    except Exception as exc:
+        try:
+            await cleanup_lifecycle_writes(graph_driver, tenant, domain_id, spec, receipt, scores)
+        except Exception as cleanup_exc:
+            raise KGERuntimeError(f"KGE lifecycle refused and cleanup failed: {cleanup_exc}") from exc
+        if isinstance(exc, KGERuntimeError):
+            raise
+        raise KGERuntimeError(f"KGE lifecycle refused: writeback failed: {exc}") from exc
     return KGEModelReceipt(
         "kge_activated",
         tenant,

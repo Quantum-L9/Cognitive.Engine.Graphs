@@ -14,6 +14,7 @@ from engine.kge.lifecycle import (
     restore_model,
     serialize_model,
     verify_score_writeback,
+    cleanup_lifecycle_writes,
     write_scores,
 )
 
@@ -123,3 +124,34 @@ def test_exact_writeback_verification_checks_relation_property_and_provenance() 
     assert "kge_score_R" in driver.cypher
     assert "kge_spec_digest = $spec_digest" in driver.cypher
     assert driver.database == "tenant-a"
+
+
+def test_cleanup_is_tenant_bound_and_removes_model_owned_state() -> None:
+    class Driver:
+        def __init__(self):
+            self.calls = []
+
+        async def execute_write(self, **kwargs):
+            self.calls.append(kwargs)
+            return {"status": "ok"}
+
+    spec = _spec()
+    spec.ontology.nodes = [SimpleNamespace(label="A", properties=[SimpleNamespace(name="id", required=True)])]
+    receipt = SimpleNamespace(tenant="tenant-a", model_id="m", spec_digest="s", graph_snapshot_fingerprint="g")
+    driver = Driver()
+    import asyncio
+
+    asyncio.run(
+        cleanup_lifecycle_writes(
+            driver,
+            "tenant-a",
+            "tenant-a",
+            spec,
+            receipt,
+            [{"candidate": "a", "candidate_label": "A", "relation": "R", "score": 0.5}],
+        )
+    )
+    assert len(driver.calls) == 2
+    assert all(call["parameters"]["tenant"] == "tenant-a" for call in driver.calls)
+    assert "REMOVE n.kge_score_R" in driver.calls[0]["cypher"]
+    assert "DETACH DELETE m" in driver.calls[1]["cypher"]
