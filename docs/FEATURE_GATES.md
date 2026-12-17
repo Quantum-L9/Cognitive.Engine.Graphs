@@ -922,10 +922,12 @@ and arbitration returns to metadata over the cut list.
 
 ### Numerical implementation (NUM-N0..N3)
 
-`compute_pareto_front`, `non_dominated_ranks` (the pre-cut ranks) and the
-weight-vector front of `discover_pareto_weights` share one vectorised dominance
-kernel (`engine/scoring/pareto.py` `_encode_objectives` + `_dominance_matrix`,
-row blocks of 256). The encoding (a `minimize` dimension negated, a non-finite
+All three dominance paths share one encoding (`engine/scoring/pareto.py`
+`_encode_objectives`). Full ranks (`non_dominated_ranks`, the pre-cut) build the
+`n x n` matrix (`_dominance_matrix`, row blocks of 256). The rank-0 fronts
+(`compute_pareto_front` and the weight-vector front of `discover_pareto_weights`)
+need one bit per row, so `_dominated_mask` keeps the pairwise loop's skip of
+rows already known to be dominated and allocates `O(n * d)`. The encoding (a `minimize` dimension negated, a non-finite
 or non-numeric value mapped to `-inf`) reproduces the scalar `_dominates`
 exactly; the weight-vector NDCG is batched (`_batch_ndcg`) and adds each
 outcome's terms in its own key order, so its result is bit-identical to
@@ -934,6 +936,9 @@ every output of `main` at `8eaa484` exactly, and
 `tests/property/test_pareto_equivalence_property.py` ties both to the scalar
 definitions. No flag gates these: outputs are unchanged. Measured at n = 1000:
 ranks 0.625 s → 0.066 s; 1000 weight samples × 1000 outcomes 1.416 s → 0.177 s.
+Front only, n = 1000, against `main`: 2 random dimensions 8.7 ms → 3.3 ms; an
+all-trade-off front (x, 1 − x) 587 ms → 99 ms; peak memory 40 to 77 KiB, where
+the full matrix needed 2.2 to 2.8 MiB.
 
 Two flags change `discover_weights` output and are listed in the table above:
 `pareto_n_samples_bounds_enabled` (NUM-N0) and

@@ -200,6 +200,32 @@ def _dominance_matrix(matrix: npt.NDArray[np.float64]) -> npt.NDArray[np.bool_]:
     return dominance
 
 
+def _dominated_mask(matrix: npt.NDArray[np.float64]) -> npt.NDArray[np.bool_]:
+    """``mask[j]`` is True iff some row strictly Pareto-dominates row ``j``.
+
+    The rank-0 front only needs one bit per row, so no ``n x n`` matrix is built.
+    Rows are visited in order and a row already known to be dominated is skipped,
+    as the pairwise loop does. Each visited row costs one ``O(n * d)`` pass that
+    marks it if anything dominates it and marks every row it dominates. Strict
+    dominance is transitive, so a skipped row cannot dominate a row that some
+    visited row does not also dominate, and the mask is exact. Memory is
+    ``O(n * d)``; on fronts that dominate most rows, few rows are visited.
+    """
+    n = matrix.shape[0]
+    dominated = np.zeros(n, dtype=np.bool_)
+    for i in range(n):
+        if dominated[i]:
+            continue
+        geq = matrix >= matrix[i]
+        gt = matrix > matrix[i]
+        # Rows that dominate i: >= everywhere and > somewhere.
+        if np.any(np.all(geq, axis=1) & np.any(gt, axis=1)):
+            dominated[i] = True
+        # Rows that i dominates: <= everywhere and < somewhere.
+        dominated |= ~np.any(gt, axis=1) & ~np.all(geq, axis=1)
+    return dominated
+
+
 def compute_pareto_front(
     candidates: list[ParetoCandidate],
     directions: Mapping[str, str] | None = None,
@@ -225,9 +251,10 @@ def compute_pareto_front(
     ParetoFront
         Partitioned into non-dominated and dominated sets, each in input order.
 
-    NUM-N2: one vectorised dominance matrix (O(n² · d) comparisons, bounded
-    blocks). A candidate is dominated iff some other candidate dominates it
+    NUM-N2: a candidate is dominated iff some other candidate dominates it
     under ``_dominates``; the result is identical to the pairwise loop.
+    ``_dominated_mask`` keeps the loop's skip of known-dominated rows and
+    builds no ``n x n`` matrix, so the ordinary path stays ``O(n * d)`` memory.
     """
     if not candidates:
         return ParetoFront(
@@ -239,7 +266,7 @@ def compute_pareto_front(
 
     dims = _front_dimensions(candidates, dimension_names)
     matrix = _encode_objectives([c.dimension_scores for c in candidates], dims, directions)
-    dominated_flags = _dominance_matrix(matrix).any(axis=0)
+    dominated_flags = _dominated_mask(matrix)
 
     non_dominated: list[ParetoCandidate] = []
     dominated_list: list[ParetoCandidate] = []
@@ -567,13 +594,13 @@ def discover_pareto_weights(
         )
 
     # Pareto-filter on (ndcg, diversity, coverage) — all maximised (NUM-N2:
-    # the shared dominance kernel; every objective is finite)
+    # the shared rank-0 mask, no n x n matrix; every objective is finite)
     n_total = len(weight_vectors)
     objective_matrix = np.array(
         [[wv.ndcg_score, wv.diversity_score, wv.coverage_score] for wv in weight_vectors],
         dtype=np.float64,
     ).reshape(n_total, 3)
-    dominated_flags = _dominance_matrix(objective_matrix).any(axis=0)
+    dominated_flags = _dominated_mask(objective_matrix)
 
     front = [wv for idx, wv in enumerate(weight_vectors) if not dominated_flags[idx]]
     front.sort(key=lambda wv: wv.ndcg_score, reverse=True)

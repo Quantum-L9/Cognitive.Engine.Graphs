@@ -24,10 +24,12 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from engine.scoring import pareto
 from engine.scoring.pareto import ParetoCandidate, _dominates, compute_pareto_front, non_dominated_ranks
 
 pytestmark = pytest.mark.unit
@@ -136,3 +138,51 @@ def test_batch_ndcg_equals_scalar_evaluation(problem: Any) -> None:
         for row in samples
     ]
     assert batched == scalar
+
+
+_CELL = st.sampled_from([0.0, 0.25, 0.5, 1.0, -math.inf])
+
+
+@settings(max_examples=200, deadline=None)
+@given(
+    st.integers(min_value=1, max_value=4).flatmap(
+        lambda d: st.lists(st.lists(_CELL, min_size=d, max_size=d), min_size=0, max_size=30)
+    )
+)
+def test_rank_zero_mask_equals_full_dominance_matrix(rows: list[list[float]]) -> None:
+    """The early-exit mask is the column ``any`` of the full matrix, ties and duplicates included."""
+    matrix = np.array(rows, dtype=np.float64).reshape(len(rows), len(rows[0]) if rows else 1)
+    expected = pareto._dominance_matrix(matrix).any(axis=0)
+    assert pareto._dominated_mask(matrix).tolist() == expected.tolist()
+
+
+def test_front_and_weight_discovery_never_build_the_n_by_n_matrix(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rank-0 paths stay O(n * d) memory; only full ranking uses the matrix."""
+
+    def _refuse(_matrix: Any) -> Any:
+        msg = "rank-0 path built the n x n dominance matrix"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(pareto, "_dominance_matrix", _refuse)
+    rng = np.random.default_rng(7)
+    cands = [ParetoCandidate(f"c{i}", {"a": float(x), "b": float(y)}) for i, (x, y) in enumerate(rng.random((300, 2)))]
+    front = compute_pareto_front(cands, {"a": "maximize", "b": "minimize"}, dimension_names=["a", "b"])
+    assert front.non_dominated
+    outcomes = [
+        {"dimension_scores": {"a": float(x), "b": float(y)}, "was_selected": bool(i % 3 == 0)}
+        for i, (x, y) in enumerate(rng.random((40, 2)))
+    ]
+    front_vectors = pareto.discover_pareto_weights(["a", "b"], {"a": 0.5, "b": 0.5}, outcomes, n_samples=50, seed=3)
+    assert front_vectors
+
+
+def test_reused_candidates_have_is_dominated_reset() -> None:
+    """A candidate dominated in one call and not in the next carries the new verdict."""
+    a = ParetoCandidate("a", {"x": 0.2})
+    b = ParetoCandidate("b", {"x": 0.9})
+    compute_pareto_front([a, b], None, dimension_names=["x"])
+    assert (a.is_dominated, b.is_dominated) == (True, False)
+    front = compute_pareto_front([a], None, dimension_names=["x"])
+    assert a.is_dominated is False
+    assert [c.candidate_id for c in front.non_dominated] == ["a"]
+    assert compute_pareto_front([], None, dimension_names=["x"]).non_dominated == []
