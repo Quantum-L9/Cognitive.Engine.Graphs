@@ -83,6 +83,13 @@ FILE_REGISTRY: list[FileMeta] = [
         "engine-team",
     ),
     FileMeta(
+        "tools/kge_qualification/cochange.py",
+        "engine-specific",
+        ["tools"],
+        ["kge", "qualification", "evaluation", "engineering", "git"],
+        "engine-team",
+    ),
+    FileMeta(
         "tools/kge_qualification/dataset.py",
         "engine-specific",
         ["tools"],
@@ -129,6 +136,13 @@ FILE_REGISTRY: list[FileMeta] = [
         "engine-specific",
         ["test"],
         ["test", "fixtures", "kge", "qualification"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tests/unit/kge_qualification/test_cochange.py",
+        "engine-specific",
+        ["tests"],
+        ["kge", "qualification", "evaluation", "engineering", "git"],
         "engine-team",
     ),
     FileMeta(
