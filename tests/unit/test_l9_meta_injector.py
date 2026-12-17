@@ -416,10 +416,10 @@ def test_registered_file_absent_from_tree_exits_1(scratch_repo: Path, monkeypatc
 
 
 def test_headerless_baseline_entry_is_exempt(scratch_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _write(scratch_repo, "docs/legacy.md", "# Legacy\n")
-    _git(scratch_repo, "add", "--", "docs/legacy.md")
+    _write(scratch_repo, "notes/legacy.md", "# Legacy\n")
+    _git(scratch_repo, "add", "--", "notes/legacy.md")
     assert _verdict(["check", "--root", str(scratch_repo)]) == 1
-    monkeypatch.setattr(inj, "HEADERLESS_BASELINE", frozenset({"docs/legacy.md"}))
+    monkeypatch.setattr(inj, "HEADERLESS_BASELINE", frozenset({"notes/legacy.md"}))
     assert _verdict(["check", "--root", str(scratch_repo)]) == 0
 
 
@@ -498,3 +498,14 @@ def test_markdown_example_in_code_fence_survives() -> None:
     once = inj.inject_meta("# Doc\n\n" + example, _meta("docs/x.md"), "graph")
     assert once.endswith(example)
     assert inj.inject_meta(once, _meta("docs/x.md"), "graph") == once
+
+
+def test_root_docs_are_excluded_except_registered_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-0021 (amended 2026-12-17): CI omits root docs/**, root-anchored; registered files stay checked."""
+    assert inj.is_excluded("docs/campaigns/lane/notes.md")
+    assert inj.is_excluded("docs/kge-audit/code-correctness-audit/findings.json")
+    assert not inj.is_excluded("agents/cursor/docs/readme.md")
+    registered = inj.FileMeta("docs/guide.md", "engine-specific", ["docs"], ["guide"], "engine-team")
+    assert inj.is_excluded("docs/guide.md")
+    monkeypatch.setattr(inj, "FILE_REGISTRY", [*inj.FILE_REGISTRY, registered])
+    assert not inj.is_excluded("docs/guide.md")
