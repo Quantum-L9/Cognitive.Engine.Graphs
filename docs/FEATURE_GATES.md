@@ -920,6 +920,27 @@ to "arbitration before `ORDER BY` / `LIMIT` in Cypher" (ceg-scoring-audit D4).
 Set `PARETO_PRECUT_ENABLED=false` (the default). The query binds `$top_n = top_n`
 and arbitration returns to metadata over the cut list.
 
+### Numerical implementation (NUM-N0..N3)
+
+`compute_pareto_front`, `non_dominated_ranks` (the pre-cut ranks) and the
+weight-vector front of `discover_pareto_weights` share one vectorised dominance
+kernel (`engine/scoring/pareto.py` `_encode_objectives` + `_dominance_matrix`,
+row blocks of 256). The encoding (a `minimize` dimension negated, a non-finite
+or non-numeric value mapped to `-inf`) reproduces the scalar `_dominates`
+exactly; the weight-vector NDCG is batched (`_batch_ndcg`) and adds each
+outcome's terms in its own key order, so its result is bit-identical to
+`_evaluate_weight_vector`. `tests/unit/test_numerical_equivalence.py` replays
+every output of `main` at `8eaa484` exactly, and
+`tests/property/test_pareto_equivalence_property.py` ties both to the scalar
+definitions. No flag gates these: outputs are unchanged. Measured at n = 1000:
+ranks 0.625 s → 0.066 s; 1000 weight samples × 1000 outcomes 1.416 s → 0.177 s.
+
+Two flags change `discover_weights` output and are listed in the table above:
+`pareto_n_samples_bounds_enabled` (NUM-N0) and
+`pareto_weight_discovery_direction_enabled` (NUM-DIR). The KS statistic in
+`engine/scoring/calibration.py` has one implementation (`_ks_statistic`, sort
+and binary search) behind both drift paths (NUM-N1); flags unchanged.
+
 ---
 
 ## 36a. Match Ordering (ceg-scoring-audit L3: ND-ARB, ND-TIE, SC-004)
