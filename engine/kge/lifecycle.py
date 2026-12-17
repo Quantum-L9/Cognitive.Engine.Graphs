@@ -384,8 +384,8 @@ async def run_lifecycle(graph_driver: GraphDriver, tenant: str, domain_id: str, 
         0,
         False,
     )
-    persisted = await write_model_artifact(graph_driver, tenant, domain_id, receipt, model)
     try:
+        persisted = await write_model_artifact(graph_driver, tenant, domain_id, receipt, model)
         if not persisted:
             raise KGERuntimeError("KGE lifecycle refused: model artifact persistence was not verified")
         count = await write_scores(graph_driver, tenant, domain_id, spec, receipt, scores)
