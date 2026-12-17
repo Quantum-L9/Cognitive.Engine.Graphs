@@ -1,4 +1,15 @@
-"""Harness self-witnesses: the qualification metrics and splits are right.
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, qualification-readiness]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+Harness self-witnesses: the qualification metrics and splits are right.
 
 These must PASS on any CEG revision; they test scratch code only."""
 

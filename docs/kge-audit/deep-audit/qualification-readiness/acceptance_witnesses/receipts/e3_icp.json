@@ -1,4 +1,19 @@
 {
+  "_l9_meta": {
+    "l9_schema": 1,
+    "origin": "engine-specific",
+    "engine": "graph",
+    "layer": [
+      "docs"
+    ],
+    "tags": [
+      "kge",
+      "audit",
+      "qualification-readiness"
+    ],
+    "owner": "engine-team",
+    "status": "active"
+  },
   "caveat": "planted fixture; conversion is partly activity-driven by construction; not a value claim",
   "environment": {
     "numpy": "2.5.5",

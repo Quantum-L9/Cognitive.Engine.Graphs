@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, qualification-readiness]
+owner: engine-team
+status: active
+/L9_META -->
+
 # CTO handoff: CEG KGE qualification readiness
 
 **Outcome:** I dispositioned all 12 of audit two's defects (D1–D12) against audit one's 39 findings. That left 9 findings that are new or extend audit one (NF-01..NF-09). Qualification experiments E1–E4 run today in scratch against CEG's own `CompoundE3D`. On planted structure they show **no demonstrated leverage** over deterministic baselines. No repository was changed and parking is preserved.

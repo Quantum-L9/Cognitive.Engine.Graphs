@@ -1,4 +1,15 @@
-"""Experiment 3 dry run: ICP centroid qualification on the synthetic fixture.
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, qualification-readiness]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+Experiment 3 dry run: ICP centroid qualification on the synthetic fixture.
 
 Scratch only. Same invocation as run_qualification.py.
 

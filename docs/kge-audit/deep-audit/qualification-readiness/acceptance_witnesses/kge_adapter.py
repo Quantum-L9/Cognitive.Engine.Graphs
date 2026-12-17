@@ -1,4 +1,15 @@
-"""Scratch-only adapter that drives the EXISTING CEG CompoundE3D class.
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, qualification-readiness]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+Scratch-only adapter that drives the EXISTING CEG CompoundE3D class.
 
 Parking: CEG-KGE-PARK stays in force in every repository, config file and
 deployed environment. This adapter flips the two in-memory settings fields only

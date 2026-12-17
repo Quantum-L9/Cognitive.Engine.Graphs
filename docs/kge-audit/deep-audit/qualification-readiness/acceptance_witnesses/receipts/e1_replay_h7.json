@@ -1,4 +1,19 @@
 {
+  "_l9_meta": {
+    "l9_schema": 1,
+    "origin": "engine-specific",
+    "engine": "graph",
+    "layer": [
+      "docs"
+    ],
+    "tags": [
+      "kge",
+      "audit",
+      "qualification-readiness"
+    ],
+    "owner": "engine-team",
+    "status": "active"
+  },
   "best_baseline_filtered": "adamic_adar",
   "calibration": {
     "compound_e3d": {

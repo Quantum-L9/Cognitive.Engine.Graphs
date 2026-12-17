@@ -1,3 +1,12 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [docs]
+# tags: [kge, audit, qualification-readiness]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
 schema: l9.kge-icp-qualification-plan.v0-candidate
 status: candidate
 subject: CompoundE3D.build_icp_centroid (compound_e3d.py:520-551) + score_against_icp (553-593)

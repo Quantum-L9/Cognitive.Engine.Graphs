@@ -1,4 +1,15 @@
-"""KGE qualification harness library (scratch; not repository code).
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, qualification-readiness]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+KGE qualification harness library (scratch; not repository code).
 
 Pure NumPy. No new embedding architecture, no new tensor framework. Every model
 under test is either an existing CEG class driven through its public/private

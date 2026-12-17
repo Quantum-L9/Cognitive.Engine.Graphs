@@ -1,4 +1,15 @@
-"""Deterministic synthetic temporal commerce graph (scratch fixture, no tenant data).
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, qualification-readiness]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+Deterministic synthetic temporal commerce graph (scratch fixture, no tenant data).
 
 Purpose: exercise the KGE qualification harness end to end before authorized
 Odoo history exists. It is NOT evidence of commercial value: every structure is

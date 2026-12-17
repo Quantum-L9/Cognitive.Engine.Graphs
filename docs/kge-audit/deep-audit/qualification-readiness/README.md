@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, qualification-readiness]
+owner: engine-team
+status: active
+/L9_META -->
+
 # CEG KGE Qualification Readiness Pack
 
 This directory preserves the supplied `CEG_KGE_Qualification_Readiness` archive alongside the original CEG KGE deep audit. It contains qualification plans, acceptance witnesses and receipts, synthetic experimental fixtures, reconciled audit deltas, and CTO handoff material.

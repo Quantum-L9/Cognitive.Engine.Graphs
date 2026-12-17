@@ -1,4 +1,15 @@
-"""Qualification preconditions on the first agent's repairs (and new findings).
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, qualification-readiness]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+Qualification preconditions on the first agent's repairs (and new findings).
 
 Each witness encodes behaviour the qualification plan REQUIRES before its
 experiment can be trusted. On CEG main @ c2093da0 / d453bad each is expected to

@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, qualification-readiness]
+owner: engine-team
+status: active
+/L9_META -->
+
 # experimental_fixtures
 
 `synthetic_commerce.py` builds a deterministic planted temporal commerce graph

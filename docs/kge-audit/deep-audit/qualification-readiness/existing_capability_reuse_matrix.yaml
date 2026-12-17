@@ -1,3 +1,12 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [docs]
+# tags: [kge, audit, qualification-readiness]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
 schema: l9.kge-capability-reuse-matrix.v0-candidate
 status: candidate
 rule: no duplicate numerical infrastructure - reuse what CEG/constellation already has; anything new is a candidate to land beside its nearest existing home.

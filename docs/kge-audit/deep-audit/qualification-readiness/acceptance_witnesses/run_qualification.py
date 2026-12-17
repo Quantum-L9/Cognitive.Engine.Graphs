@@ -1,4 +1,15 @@
-"""Experiment 1 dry run: mathematical/runtime qualification on the synthetic fixture.
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, qualification-readiness]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+Experiment 1 dry run: mathematical/runtime qualification on the synthetic fixture.
 
 Usage (scratch only; never from a CEG process):
   PYTHONHASHSEED=0 PYTHONPATH=<scratch>/_deps:<CEG_ROOT> <CEG_ROOT>/.venv/bin/python -I? (no: needs PYTHONPATH)
