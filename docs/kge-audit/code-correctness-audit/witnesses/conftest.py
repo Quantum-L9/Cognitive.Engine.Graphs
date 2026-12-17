@@ -10,7 +10,9 @@ status: active
 --- /L9_META ---
 """
 import pytest
+
 from engine.config.settings import settings
+
 
 @pytest.fixture(autouse=True)
 def _unparked_and_enabled(monkeypatch):

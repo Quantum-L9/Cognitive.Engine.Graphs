@@ -21,14 +21,13 @@ object; no repo file or config is touched.
 from __future__ import annotations
 
 import json
-import math
 import sys
 import warnings
 
 import numpy as np
 
 sys.path.insert(0, ".")
-from engine.config import settings as settings_module  # noqa: E402
+from engine.config import settings as settings_module
 
 S = settings_module.settings
 object.__setattr__(S, "parked_subsystems_enabled", True)
@@ -39,7 +38,6 @@ from engine.kge.beam_search import (  # noqa: E402
     BeamSearchConfig,
     BeamSearchEngine,
     CascadeVariant,
-    PruneStrategy,
     _CascadeTransformation,
 )
 from engine.kge.compound_e3d import CompoundE3D, CompoundE3DConfig  # noqa: E402

@@ -11,6 +11,8 @@ status: active
 
 HARNESS STUB - not repository code. Field names/defaults as observed at c2093da."""
 from dataclasses import dataclass, field
+
+
 @dataclass
 class KGEBeamSearchSpec:
     beamwidth: int = 10

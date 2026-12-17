@@ -9,7 +9,9 @@ owner: engine-team
 status: active
 --- /L9_META ---
 """
-import json, math
+import json
+import math
+
 import numpy as np
 
 results = {}
@@ -53,7 +55,7 @@ results['alias_update_expected_norm']=float(np.linalg.norm(alias_expected))
 results['alias_update_is_sum_of_pos_and_neg']=bool(np.allclose(alias_expected, lr*(gp-gn)))
 
 # Compound head cascade gradient witness for scale after rotation.
-angle=37.; axis=np.array([0.,0.,1.]);
+angle=37.; axis=np.array([0.,0.,1.])
 # normalized-axis Rodrigues matrix
 A=np.array([[0.,-1.,0.],[1.,0.,0.],[0.,0.,0.]])
 rad=math.radians(angle); Q=np.eye(3)*math.cos(rad)+(1-math.cos(rad))*np.outer(axis,axis)+math.sin(rad)*A

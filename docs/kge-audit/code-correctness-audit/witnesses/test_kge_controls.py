@@ -12,14 +12,16 @@ status: active
 Controls: behaviour the audit verified as CORRECT on the baseline. Expected to PASS."""
 import numpy as np
 import pytest
+
+from engine.config.schema import KGESpec
 from engine.config.settings import settings
+from engine.kge.beam_search import BeamSearchConfig, BeamSearchEngine, _CascadeTransformation
 from engine.kge.compound_e3d import CompoundE3D, CompoundE3DConfig
-from engine.kge.beam_search import BeamSearchEngine, BeamSearchConfig, _CascadeTransformation
 from engine.kge.cross_dimensional_ensemble import CrossDimensionalEnsemble
 from engine.kge.pareto_ensemble import ParetoEnsembleController
 from engine.kge.parked import ParkedSubsystemError, construct_compound_e3d, is_parked_model, require_unparked
 from engine.kge.transformations import Flip, Hyperplane, Rotation, Scale, Shear, Translation
-from engine.config.schema import KGESpec
+
 
 def test_parking_refuses_every_entry_point_by_default(monkeypatch):
     monkeypatch.setattr(settings, "parked_subsystems_enabled", False)

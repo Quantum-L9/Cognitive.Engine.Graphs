@@ -10,11 +10,13 @@ status: active
 --- /L9_META ---
 """
 from __future__ import annotations
+
 import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any
+
 import numpy as np
+
 
 class Transformation3D(ABC):
     @abstractmethod

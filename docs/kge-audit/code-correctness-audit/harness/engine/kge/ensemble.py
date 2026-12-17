@@ -10,13 +10,15 @@ status: active
 --- /L9_META ---
 """
 from __future__ import annotations
+
 import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
+
 import numpy as np
-from engine.config.schema import KGEEnsembleSpec
+
 from engine.config.settings import settings
 
 logger = logging.getLogger(__name__)

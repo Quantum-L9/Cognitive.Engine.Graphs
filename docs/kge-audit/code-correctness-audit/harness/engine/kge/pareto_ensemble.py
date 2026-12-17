@@ -10,11 +10,14 @@ status: active
 --- /L9_META ---
 """
 from __future__ import annotations
+
 import logging
 import math
 from dataclasses import dataclass
+
 import numpy as np
-from engine.kge.ensemble import EnsembleController, EnsembleResult, FusionStrategy, VariantScore
+
+from engine.kge.ensemble import EnsembleController, FusionStrategy
 from engine.kge.parked import require_unparked
 from engine.scoring.pareto import _dominates
 

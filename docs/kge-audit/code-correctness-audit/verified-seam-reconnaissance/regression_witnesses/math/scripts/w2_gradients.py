@@ -10,12 +10,16 @@ status: active
 --- /L9_META ---
 
 MATH witness 2: hand-written SGD gradients vs central finite differences."""
-import sys, math, copy
+import copy
+import math
+import sys
+
 sys.path.insert(0, "/tmp/claude-0/s/446461956240/scratchpad/pack/regression_witnesses/math/scripts")
-from _unpark import unpark
 import numpy as np
-from engine.kge.parked import ParkedSubsystemError
+from _unpark import unpark
+
 from engine.kge.compound_e3d import CompoundE3D, CompoundE3DConfig
+from engine.kge.parked import ParkedSubsystemError
 from engine.kge.transformations import Rotation, Scale
 
 # 0. parked refusal (before un-park)
@@ -28,7 +32,7 @@ unpark()
 def build(dim, seed, angle=23.0, factor=1.3, ops=True):
     rng = np.random.default_rng(seed)
     m = CompoundE3D(CompoundE3DConfig(embedding_dim=dim, learning_rate=1e-6))
-    for e in "h t n".split():
+    for e in ["h", "t", "n"]:
         m._entity_embeddings[e] = rng.normal(size=dim)
     m._relation_embeddings["r"] = rng.normal(size=dim)
     if ops:

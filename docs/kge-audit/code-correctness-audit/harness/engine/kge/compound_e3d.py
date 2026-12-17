@@ -10,15 +10,17 @@ status: active
 --- /L9_META ---
 """
 from __future__ import annotations
+
 import logging
 import math
 from dataclasses import dataclass, field
-from typing import Any
+
 import numpy as np
+
 from engine.config.schema import KGESpec
 from engine.config.settings import settings
 from engine.kge.parked import COMPOUND_E3D, require_unparked
-from engine.kge.transformations import Rotation, Scale, Transformation3D
+from engine.kge.transformations import Rotation, Scale
 
 logger = logging.getLogger(__name__)
 _NORM_EPS = 1e-12

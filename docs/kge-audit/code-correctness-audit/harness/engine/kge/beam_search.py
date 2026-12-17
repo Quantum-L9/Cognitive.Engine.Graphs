@@ -10,13 +10,15 @@ status: active
 --- /L9_META ---
 """
 from __future__ import annotations
+
 import functools
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+
 import numpy as np
+
 from engine.config.schema import KGEBeamSearchSpec
 from engine.config.settings import settings
 from engine.kge.compound_e3d import CompoundE3D

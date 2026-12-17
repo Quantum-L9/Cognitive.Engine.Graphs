@@ -10,11 +10,14 @@ status: active
 --- /L9_META ---
 
 MATH witness 1: transformation primitives (read-only; imports repo code)."""
-import sys, warnings, math
+import sys
+import warnings
+
 sys.path.insert(0, "/home/user/Cognitive.Engine.Graphs")
 import numpy as np
-from engine.kge.transformations import Rotation, Scale, Translation, Flip, Hyperplane, Shear, LinearMap3D
+
 from engine.kge.beam_search import _CascadeTransformation
+from engine.kge.transformations import Flip, Hyperplane, Rotation, Scale, Shear, Translation
 
 rng = np.random.default_rng(12345)
 def rt(T, x):

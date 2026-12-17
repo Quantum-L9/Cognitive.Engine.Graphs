@@ -12,6 +12,8 @@ status: active
 HARNESS STUB - not repository code. _dominates re-stated from the documented rule
 (non-finite loses to finite, two non-finite tie, missing key -> 0.0, all maximised)."""
 import math
+
+
 def _fin(v):
     return v if isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) else None
 def _dominates(a, b, dims, directions=None):

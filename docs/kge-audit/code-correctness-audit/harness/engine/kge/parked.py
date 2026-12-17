@@ -10,7 +10,9 @@ status: active
 --- /L9_META ---
 """
 from __future__ import annotations
+
 from typing import Any, Final
+
 PARKED_DECISION: Final = "CEG-KGE-PARK"
 PARKED_DECIDED: Final = "2026-11-14"
 PARKED_DOC: Final = "docs/PARKED_SUBSYSTEMS.md"

@@ -10,15 +10,19 @@ status: active
 --- /L9_META ---
 
 MATH witness 3: scoring contract, determinism, config usage, edge inputs, learning control."""
-import sys, math, copy
+import math
+import sys
+
 sys.path.insert(0, "/tmp/claude-0/s/446461956240/scratchpad/pack/regression_witnesses/math/scripts")
 from _unpark import unpark
+
 unpark()
 import numpy as np
+
 import engine.kge.compound_e3d as ce
-from engine.kge.compound_e3d import CompoundE3D, CompoundE3DConfig
-from engine.config.schema import KGESpec
 from engine.config import settings as sm
+from engine.config.schema import KGESpec
+from engine.kge.compound_e3d import CompoundE3D, CompoundE3DConfig
 
 _real_rng = np.random.default_rng
 def seeded(seed):

@@ -16,16 +16,24 @@ Imports use the real repository paths, so the file runs unmodified in a checkout
 (place under tests/unit/ with the conftest fixture, or reuse the repo's _unparked fixture).
 """
 import warnings
+
 import numpy as np
 import pytest
+
 from engine.config.settings import settings
-from engine.kge.beam_search import BeamCandidate, BeamSearchConfig, BeamSearchEngine, PruneStrategy
+from engine.kge.beam_search import BeamCandidate, BeamSearchConfig, BeamSearchEngine
 from engine.kge.compound_e3d import CompoundE3D, CompoundE3DConfig
 from engine.kge.cross_dimensional_ensemble import CrossDimensionalEnsemble, DimensionalScore
-from engine.kge.ensemble import (EnsembleController, FusionStrategy, MixtureOfExpertsEnsemble,
-    RankAggregationEnsemble, RankAggregationMethod, VariantScore, WeightedDistributionScore)
-from engine.kge.parked import ParkedSubsystemError
+from engine.kge.ensemble import (
+    EnsembleController,
+    FusionStrategy,
+    RankAggregationEnsemble,
+    RankAggregationMethod,
+    VariantScore,
+    WeightedDistributionScore,
+)
 from engine.kge.pareto_ensemble import ParetoEnsembleController
+from engine.kge.parked import ParkedSubsystemError
 from engine.kge.transformations import Flip, Hyperplane, Rotation, Scale
 
 TRIPLES = [(f"h{i}", "R", f"t{i}") for i in range(6)]
