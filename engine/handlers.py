@@ -2397,6 +2397,9 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             id_key=_candidate_id_property(domain_spec, candidate_labels[0]),
             top_n=top_n,
             time_limit=_match_settings.joint_selection_time_limit_seconds,
+            budgets=_match_settings.joint_selection_budgets,
+            exclusion_property=_match_settings.joint_selection_exclusion_property,
+            prerequisite_property=_match_settings.joint_selection_prerequisite_property,
         )
 
     # Build Pareto candidates from results and compute front metadata

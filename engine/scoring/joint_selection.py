@@ -272,6 +272,9 @@ def solve(p: Problem, *, time_limit: float = 1.0, max_optima: int = 16, ablate_l
     except ImportError:
         return {"status": "scipy_absent", "selection": None}
     m = _Model(p, order, ablate_lower=ablate_lower)
+    # one wall-clock budget for the whole selection: tie enumeration and the
+    # frontier only spend what the first solve left
+    deadline = time.perf_counter() + time_limit
     first = m.run([], time_limit)
     out: dict[str, Any] = {"solver": {k: v for k, v in first.items() if k != "selection"}}
     if first["status"] != "optimal":
@@ -284,12 +287,18 @@ def solve(p: Problem, *, time_limit: float = 1.0, max_optima: int = 16, ablate_l
     idx = {cid: k for k, cid in enumerate(order)}
     cuts: list[tuple[dict[int, float], float, float]] = []
     last = set(first["selection"])
+    complete = True
     while len(optima) < max_optima:
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            complete = False
+            break
         # no-good cut on the last optimum found, plus an objective floor at the tie tolerance
         cuts.append(({k: (1 if order[k] in last else -1) for k in range(len(order))}, -np.inf, len(last) - 1))
         floor = ({k: -m.c[k] for k in range(m.nv) if m.c[k]}, best - TIE_REL_TOL * max(1.0, abs(best)), np.inf)
-        nxt = m.run([floor, *cuts], time_limit)
+        nxt = m.run([floor, *cuts], remaining)
         if nxt["status"] != "optimal":
+            complete = complete and nxt["status"] == "infeasible"
             break
         v = check(p, nxt["selection"])
         if not v["feasible"]:
@@ -304,13 +313,14 @@ def solve(p: Problem, *, time_limit: float = 1.0, max_optima: int = 16, ablate_l
         "status": "optimal",
         "selection": ranked[0],
         "optima": ranked,
+        "optima_complete": complete and len(optima) < max_optima,
         "objective": best,
         "check": check(p, ranked[0]),
-        "frontier": _frontier(p, order, best, time_limit),
+        "frontier": _frontier(p, order, best, deadline),
     }
 
 
-def _frontier(p: Problem, order: list[str], v0: float, time_limit: float) -> list[dict[str, Any]]:
+def _frontier(p: Problem, order: list[str], v0: float, deadline: float) -> list[dict[str, Any]]:
     """Per unknown utility: flip threshold V - B (B = best with it forced in at utility 0)."""
     rows = []
     for c in p.candidates:
@@ -319,7 +329,11 @@ def _frontier(p: Problem, order: list[str], v0: float, time_limit: float) -> lis
         zero = p.model_copy(
             update={"candidates": [x.model_copy(update={"utility": 0.0}) if x.id == c.id else x for x in p.candidates]}
         )
-        r = _Model(zero, order, force=c.id).run([], time_limit)
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            rows.append({"id": c.id, "flip_threshold": None, "classification": "not_evaluated_deadline"})
+            continue
+        r = _Model(zero, order, force=c.id).run([], remaining)
         b = check(zero, r["selection"])["objective"] if r["status"] == "optimal" else None
         t = None if b is None else v0 - b
         iv = c.utility_interval or Interval()
@@ -363,36 +377,127 @@ def select_or_fallback(
     return list(default_selection), {"method": "default", "fallback_reason": str(_REASON[res["status"]]), **res}
 
 
+def _number(value: Any) -> tuple[float | None, str | None]:
+    """A node property as known evidence, or the reason it is unknown (never zero)."""
+    if value is None:
+        return None, "missing"
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None, "not_a_number"
+    if not math.isfinite(value):
+        return None, "non_finite"
+    if value < 0:
+        return None, "negative"
+    return float(value), None
+
+
+def problem_from_pool(
+    rows: list[dict[str, Any]],
+    *,
+    id_key: str,
+    top_n: int,
+    budgets: dict[str, float] | None = None,
+    exclusion_property: str = "",
+    prerequisite_property: str = "",
+) -> tuple[Problem, list[str], list[dict[str, str]]]:
+    """Build the problem from the gate-admitted pool and candidate node properties.
+
+    ``budgets`` maps a node property to its limit; ``exclusion_property`` makes
+    candidates sharing a non-empty value mutually exclusive;
+    ``prerequisite_property`` names the candidate id a candidate requires. A
+    missing / non-finite / negative cost, or a prerequisite outside the pool, is
+    unknown evidence: that candidate is held out (known-only) and listed.
+    """
+    budgets = budgets or {}
+    nodes = [r.get("candidate") or {} for r in rows]
+    ids = [str(n.get(id_key, k)) for k, n in enumerate(nodes)]
+    in_pool = set(ids)
+    unknown: list[dict[str, str]] = []
+    cands: list[Candidate] = []
+    groups: dict[str, list[str]] = {}
+    prereqs: list[tuple[str, str]] = []
+    for cid, node, row in zip(ids, nodes, rows, strict=True):
+        eligible: bool | None = True
+        cost: dict[str, float] = {}
+        for prop in sorted(budgets):
+            value, why = _number(node.get(prop))
+            cost[prop] = 0.0 if value is None else value
+            if why:
+                eligible = None
+                unknown.append({"id": cid, "property": prop, "reason": why})
+        if exclusion_property and node.get(exclusion_property) not in (None, ""):
+            groups.setdefault(str(node[exclusion_property]), []).append(cid)
+        if prerequisite_property and node.get(prerequisite_property) not in (None, ""):
+            req = str(node[prerequisite_property])
+            if req in in_pool and req != cid:
+                prereqs.append((cid, req))
+            else:
+                eligible = None
+                reason = "prerequisite_self" if req == cid else "prerequisite_outside_pool"
+                unknown.append({"id": cid, "property": prerequisite_property, "reason": reason})
+        score = row.get("score")
+        cands.append(Candidate(id=cid, utility=None if score is None else float(score), eligible=eligible, cost=cost))
+    problem = Problem(
+        candidates=cands,
+        budgets=dict(budgets),
+        max_selected=top_n,
+        exclusions=[sorted(g) for g in groups.values() if len(g) > 1],
+        prerequisites=prereqs,
+    )
+    return problem, ids, unknown
+
+
 def select_rows(
-    rows: list[dict[str, Any]], *, id_key: str, top_n: int, time_limit: float
+    rows: list[dict[str, Any]],
+    *,
+    id_key: str,
+    top_n: int,
+    time_limit: float,
+    budgets: dict[str, float] | None = None,
+    exclusion_property: str = "",
+    prerequisite_property: str = "",
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """handle_match seam: ``rows`` is the bounded pool in the query's own order.
 
     Utility is the row's composite ``score`` (a None score is missing evidence,
-    held out), cardinality is ``top_n``. The default is the query's own cut,
-    ``rows[:top_n]``; the kept rows stay in pool order. The match response
-    schema is unchanged: the record goes to the log only.
+    held out), cardinality is ``top_n``; constraints come from the operator's
+    node-property settings (all empty: score-only). The default is the query's
+    own cut, ``rows[:top_n]``; the kept rows stay in pool order. The match
+    response schema is unchanged: the record goes to the log only.
     """
-    ids = [str((r.get("candidate") or {}).get(id_key, k)) for k, r in enumerate(rows)]
-    problem = Problem(
-        candidates=[
-            Candidate(id=i, utility=None if r.get("score") is None else float(r["score"]))
-            for i, r in zip(ids, rows, strict=True)
-        ],
-        max_selected=top_n,
+    t0 = time.perf_counter()
+    problem, ids, unknown = problem_from_pool(
+        rows,
+        id_key=id_key,
+        top_n=top_n,
+        budgets=budgets,
+        exclusion_property=exclusion_property,
+        prerequisite_property=prerequisite_property,
     )
-    chosen, rec = select_or_fallback(problem, ids[:top_n], time_limit=time_limit)
+    default_ids = ids[:top_n]
+    chosen, rec = select_or_fallback(problem, default_ids, time_limit=time_limit)
     keep = set(chosen)
     kept = [r for i, r in zip(ids, rows, strict=True) if i in keep][:top_n]
+    selected = [i for i in ids if i in keep][:top_n]
+    sel_chk, def_chk = check(problem, selected), check(problem, default_ids)
     record = {
         "method": rec["method"],
         "fallback_reason": rec["fallback_reason"],
         "status": rec["status"],
         "pool_size": len(rows),
         "top_n": top_n,
-        "selected_ids": [i for i in ids if i in keep][:top_n],
-        "default_ids": ids[:top_n],
-        "objective": check(problem, list(keep))["objective"],
+        "selected_ids": selected,
+        "default_ids": default_ids,
+        "objective": sel_chk["objective"],
+        "resource_use": sel_chk["resource_use"],
+        "default_objective": def_chk["objective"],
+        "default_resource_use": def_chk["resource_use"],
+        "default_feasible": def_chk["feasible"],
+        "decision_delta": {
+            "added": sorted(set(selected) - set(default_ids)),
+            "removed": sorted(set(default_ids) - set(selected)),
+        },
+        "unknown_evidence": unknown,
+        "latency_s": time.perf_counter() - t0,
         "solver": {k: rec.get("solver", {}).get(k) for k in ("elapsed_s", "nodes", "gap", "message")},
     }
     logger.info("joint_selection %s", record)
