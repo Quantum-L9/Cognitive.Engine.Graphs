@@ -49,9 +49,8 @@ sys.path.insert(0, str(HERE.parent / "experimental_fixtures"))
 CEG_ROOT = os.environ.get("CEG_ROOT", "/home/user/Cognitive.Engine.Graphs")
 sys.path.insert(0, CEG_ROOT)
 
-import numpy as np  # noqa: E402
-
 import kge_adapter as ka  # noqa: E402
+import numpy as np  # noqa: E402
 import qual_lib as q  # noqa: E402
 import synthetic_commerce as sc  # noqa: E402
 
@@ -130,7 +129,7 @@ def main() -> int:
             ka.train(m, split.train, seed=args.seed, epochs=args.epochs)
             models[kind] = m
 
-        def scenario(name: str, seeds: list[str], label_fn) -> dict:  # noqa: ANN001
+        def scenario(name: str, seeds: list[str], label_fn) -> dict:
             cands = [c for c in train_customers if c not in set(seeds)]
             labels = {c: int(label_fn(c)) for c in cands}
             ce = models["compound_e3d"]
@@ -189,7 +188,7 @@ def main() -> int:
             try:
                 v = ce.score_against_icp(c, "buys")
                 cold[c] = {"score": v, "finite": math.isfinite(v)}
-            except Exception as exc:  # noqa: BLE001  # scratch witness: record whatever the shipped path does
+            except Exception as exc:  # scratch witness: record whatever the shipped path does
                 cold[c] = {"raised": type(exc).__name__}
         results["I5_cold_start"] = {
             "late_absent_from_train": late_absent,
