@@ -13,20 +13,24 @@
 # workflow replaces it. It runs no tests.
 #
 # Coverage source. CEG has no test job of its own on pull requests or push to
-# main: the only pull-request unit run is Core's `make test` inside the
-# required Analyze (central Core) job, which neither writes nor exports
-# coverage.xml. The only run that writes coverage.xml is the deep plan
-# (deep-plan.yml, main only), which uploads it as `ceg-deep-coverage`. So:
-#   * `sonar` (pull_request only): issues and duplication, no coverage.
+# main. The pull-request unit run is Core's `make test` inside the required
+# Analyze (central Core) job, which uploads the Cobertura reports it wrote as
+# `l9-core-coverage-<run_id>-<run_attempt>-<matrix_id>` (l9-ci-core #670,
+# CORE-COV). The deep plan (deep-plan.yml, main only) uploads its own
+# coverage.xml as `ceg-deep-coverage`. So:
+#   * `sonar` (after a successful Organization CI (Core) run for a same-repo
+#     pull request): the pull request's only analysis, on its head commit,
+#     with Analyze's coverage, imported by Core's run-sonar. It runs no test
+#     (the Core expense guard tags any pytest in a Sonar job SONAR_PYTEST),
+#     and fails closed when the artifact holds no Cobertura report.
 #   * `sonar-coverage` (after a successful Deep plan run on main): the only
 #     analysis of main, on the current main HEAD, with the deep plan's
 #     coverage.xml. It fails closed when the report is missing or when main
 #     has moved past the commit the deep plan measured.
-# Main gets no reportless analysis: Sonar analyses of one branch replace each
-# other, so a push-to-main scan without coverage would erase the imported
-# coverage. Main's Sonar state therefore advances with each deep plan run.
-# A Core step exporting `make test` coverage would let pull requests carry
-# coverage too; that is Core-lane work.
+# Each branch and pull request gets exactly one analysis with coverage:
+# analyses of one branch or pull request replace each other, so a reportless
+# scan beside these would erase the imported coverage. That is why there is
+# no `pull_request` scan any more.
 #
 # A missing token fails the job: no analysis is never reported as a pass.
 # Fork and Dependabot pull requests are skipped, since GitHub withholds the
@@ -34,9 +38,8 @@
 name: Sonar
 
 on:
-  pull_request:
   workflow_run:
-    workflows: ["Deep plan"]
+    workflows: ["Deep plan", "Organization CI (Core)"]
     types: [completed]
 
 permissions:
@@ -45,23 +48,35 @@ permissions:
 jobs:
   sonar:
     name: SonarQube Cloud
-    # Skipped, visibly, for fork and Dependabot pull requests: GitHub withholds
-    # Actions secrets from both, so the token step could only fail there.
+    # Only a successful Analyze run for a same-repository, non-Dependabot pull
+    # request: GitHub withholds Actions secrets from fork and Dependabot pull
+    # requests, so the token step could only fail there.
     if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login != 'dependabot[bot]'
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.name == 'Organization CI (Core)' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.actor.login != 'dependabot[bot]' &&
+      github.event.workflow_run.pull_requests[0] != null
     # Job-level, so only a run that passed the `if` enters the group: a newer
-    # scan of the same pull request supersedes an older one.
+    # Analyze run of the same pull request supersedes an older one's scan.
     concurrency:
-      group: sonar-pr-${{ github.event.pull_request.number }}
+      group: sonar-pr-${{ github.event.workflow_run.pull_requests[0].number }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      # run-sonar downloads the coverage artifact from the Analyze run.
+      actions: read
     steps:
-      - name: Checkout event revision
+      # The commit Analyze measured. The scanner parses it as data, as it parses
+      # the coverage XML; this job runs no code from the pull request.
+      - name: Checkout the measured commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           # Full history: Sonar computes new code and blame from it.
           fetch-depth: 0
           persist-credentials: false
@@ -75,14 +90,40 @@ jobs:
             exit 1
           fi
 
-      - name: SonarQube Cloud scan
-        uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4  # v8.5.0
-        with:
-          # The action default at this pin, stated so an action bump cannot
-          # float the scanner.
-          scannerVersion: 8.4.0.16527
+      # A workflow_run event is not a pull_request event, so the scanner cannot
+      # infer the pull request; run-sonar takes no extra scanner arguments, so
+      # the pull request coordinates go into the checked-out properties file it
+      # reads. Values come through env, never interpolated into the script.
+      - name: Bind the analysis to the pull request
         env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          PR_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          PR_BASE: ${{ github.event.workflow_run.pull_requests[0].base.ref }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          for v in PR_NUMBER PR_BRANCH PR_BASE HEAD_SHA; do
+            if [ -z "${!v}" ]; then
+              echo "::error::${v} is empty; the Analyze run names no pull request to bind"
+              exit 1
+            fi
+          done
+          {
+            printf '\nsonar.pullrequest.key=%s\n' "${PR_NUMBER}"
+            printf 'sonar.pullrequest.branch=%s\n' "${PR_BRANCH}"
+            printf 'sonar.pullrequest.base=%s\n' "${PR_BASE}"
+            printf 'sonar.scm.revision=%s\n' "${HEAD_SHA}"
+          } >> sonar-project.properties
+
+      - name: SonarQube Cloud scan with Analyze coverage
+        # Core's run-sonar with the CORE-COV input (l9-ci-core #670). Advance
+        # this pin to #670's merge commit when it lands.
+        uses: Quantum-L9/l9-ci-core/.github/actions/run-sonar@f5d2fabb8357ec462bf2bd4e623f3899011db9d1
+        with:
+          sonar-token: ${{ secrets.SONAR_TOKEN }}
+          coverage-artifact: l9-core-coverage-${{ github.event.workflow_run.id }}-${{ github.event.workflow_run.run_attempt }}-org-semgrep
+          coverage-run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
 
   sonar-coverage:
     name: SonarQube Cloud (deep-plan coverage, main)
