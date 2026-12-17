@@ -120,7 +120,7 @@ def calibration_block(
     a_ref, b_ref, converged = fit_platt_reference(dv, yv)
     block["reference_fit"] = {"alpha": a_ref, "beta": b_ref, "converged": converged}
     try:
-        adapter.calibrate(model, dv, yv, split_id=f"{ds.digest}:valid")
+        adapter.calibrate(model, dv, yv, split_id=f"{ds.digest}:valid", negative_policy="type_compatible_filtered")
     except ModuleNotFoundError as exc:  # NF-01: SciPy is imported by calibrate_platt but undeclared
         block["ceg_calibrate_platt"] = {"status": f"not_run: {exc}"}
         alpha, beta, source = a_ref, b_ref, "reference_fit"
@@ -130,9 +130,9 @@ def calibration_block(
     else:
         alpha, beta, source = float(model._platt_alpha), float(model._platt_beta), "ceg_calibrate_platt"
         block["ceg_calibrate_platt"] = {"status": "ran", "alpha": alpha, "beta": beta}
-        identity = getattr(model, "calibration", None)  # NF-02 repaired: the fit's dataset identity
+        identity = getattr(model, "calibration_provenance", None)  # NF-02 repaired: the fit's dataset identity
         if isinstance(identity, dict):
-            block["ceg_calibrate_platt"]["calibration"] = dict(identity)
+            block["ceg_calibrate_platt"]["calibration_provenance"] = dict(identity)
     if source == "reference_fit" and not converged:
         block["status"] = "refused: reference fit did not converge and calibrate_platt did not run"
         return block
