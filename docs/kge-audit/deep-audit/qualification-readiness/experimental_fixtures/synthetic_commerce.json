@@ -1,0 +1,5010 @@
+{
+ "converted": [
+  "C0_00",
+  "C0_01",
+  "C0_05",
+  "C0_09",
+  "C0_13",
+  "C0_17",
+  "C1_00",
+  "C1_01",
+  "C1_05",
+  "C1_09",
+  "C1_13",
+  "C1_17",
+  "C2_00",
+  "C2_01",
+  "C2_05",
+  "C2_09",
+  "C2_13",
+  "C2_17"
+ ],
+ "digest": "sha256:299ff1550bf0cbaada48d025bb7d2f957958963cf1866b915928100c232ae27b",
+ "domains": {
+  "buys": {
+   "head_type": "Customer",
+   "tail_type": "Product"
+  },
+  "made_of": {
+   "head_type": "Product",
+   "tail_type": "Material"
+  },
+  "supplied_by": {
+   "head_type": "Product",
+   "tail_type": "Supplier"
+  }
+ },
+ "entity_type": {
+  "C0_00": "Customer",
+  "C0_01": "Customer",
+  "C0_02": "Customer",
+  "C0_03": "Customer",
+  "C0_04": "Customer",
+  "C0_05": "Customer",
+  "C0_06": "Customer",
+  "C0_07": "Customer",
+  "C0_08": "Customer",
+  "C0_09": "Customer",
+  "C0_10": "Customer",
+  "C0_11": "Customer",
+  "C0_12": "Customer",
+  "C0_13": "Customer",
+  "C0_14": "Customer",
+  "C0_15": "Customer",
+  "C0_16": "Customer",
+  "C0_17": "Customer",
+  "C0_18": "Customer",
+  "C0_19": "Customer",
+  "C1_00": "Customer",
+  "C1_01": "Customer",
+  "C1_02": "Customer",
+  "C1_03": "Customer",
+  "C1_04": "Customer",
+  "C1_05": "Customer",
+  "C1_06": "Customer",
+  "C1_07": "Customer",
+  "C1_08": "Customer",
+  "C1_09": "Customer",
+  "C1_10": "Customer",
+  "C1_11": "Customer",
+  "C1_12": "Customer",
+  "C1_13": "Customer",
+  "C1_14": "Customer",
+  "C1_15": "Customer",
+  "C1_16": "Customer",
+  "C1_17": "Customer",
+  "C1_18": "Customer",
+  "C1_19": "Customer",
+  "C2_00": "Customer",
+  "C2_01": "Customer",
+  "C2_02": "Customer",
+  "C2_03": "Customer",
+  "C2_04": "Customer",
+  "C2_05": "Customer",
+  "C2_06": "Customer",
+  "C2_07": "Customer",
+  "C2_08": "Customer",
+  "C2_09": "Customer",
+  "C2_10": "Customer",
+  "C2_11": "Customer",
+  "C2_12": "Customer",
+  "C2_13": "Customer",
+  "C2_14": "Customer",
+  "C2_15": "Customer",
+  "C2_16": "Customer",
+  "C2_17": "Customer",
+  "C2_18": "Customer",
+  "C2_19": "Customer",
+  "M0": "Material",
+  "M1": "Material",
+  "M2": "Material",
+  "P0_00": "Product",
+  "P0_01": "Product",
+  "P0_02": "Product",
+  "P0_03": "Product",
+  "P0_04": "Product",
+  "P0_05": "Product",
+  "P0_06": "Product",
+  "P0_07": "Product",
+  "P0_08": "Product",
+  "P0_09": "Product",
+  "P0_10": "Product",
+  "P0_11": "Product",
+  "P0_12": "Product",
+  "P0_13": "Product",
+  "P0_14": "Product",
+  "P1_00": "Product",
+  "P1_01": "Product",
+  "P1_02": "Product",
+  "P1_03": "Product",
+  "P1_04": "Product",
+  "P1_05": "Product",
+  "P1_06": "Product",
+  "P1_07": "Product",
+  "P1_08": "Product",
+  "P1_09": "Product",
+  "P1_10": "Product",
+  "P1_11": "Product",
+  "P1_12": "Product",
+  "P1_13": "Product",
+  "P1_14": "Product",
+  "P2_00": "Product",
+  "P2_01": "Product",
+  "P2_02": "Product",
+  "P2_03": "Product",
+  "P2_04": "Product",
+  "P2_05": "Product",
+  "P2_06": "Product",
+  "P2_07": "Product",
+  "P2_08": "Product",
+  "P2_09": "Product",
+  "P2_10": "Product",
+  "P2_11": "Product",
+  "P2_12": "Product",
+  "P2_13": "Product",
+  "P2_14": "Product",
+  "S0_0": "Supplier",
+  "S0_1": "Supplier",
+  "S0_2": "Supplier",
+  "S0_3": "Supplier",
+  "S1_0": "Supplier",
+  "S1_1": "Supplier",
+  "S1_2": "Supplier",
+  "S1_3": "Supplier",
+  "S2_0": "Supplier",
+  "S2_1": "Supplier",
+  "S2_2": "Supplier",
+  "S2_3": "Supplier"
+ },
+ "events": [
+  {
+   "head": "P1_03",
+   "relation": "supplied_by",
+   "t": 0,
+   "tail": "S1_2"
+  },
+  {
+   "head": "P1_05",
+   "relation": "supplied_by",
+   "t": 0,
+   "tail": "S1_3"
+  },
+  {
+   "head": "P2_11",
+   "relation": "supplied_by",
+   "t": 0,
+   "tail": "S2_0"
+  },
+  {
+   "head": "P1_10",
+   "relation": "made_of",
+   "t": 1,
+   "tail": "M1"
+  },
+  {
+   "head": "P2_11",
+   "relation": "made_of",
+   "t": 1,
+   "tail": "M2"
+  },
+  {
+   "head": "P0_01",
+   "relation": "made_of",
+   "t": 2,
+   "tail": "M0"
+  },
+  {
+   "head": "P0_05",
+   "relation": "supplied_by",
+   "t": 2,
+   "tail": "S0_1"
+  },
+  {
+   "head": "P1_13",
+   "relation": "made_of",
+   "t": 3,
+   "tail": "M1"
+  },
+  {
+   "head": "P2_02",
+   "relation": "supplied_by",
+   "t": 3,
+   "tail": "S2_2"
+  },
+  {
+   "head": "P1_04",
+   "relation": "supplied_by",
+   "t": 4,
+   "tail": "S1_2"
+  },
+  {
+   "head": "P2_10",
+   "relation": "supplied_by",
+   "t": 4,
+   "tail": "S2_1"
+  },
+  {
+   "head": "P2_04",
+   "relation": "made_of",
+   "t": 6,
+   "tail": "M2"
+  },
+  {
+   "head": "P2_00",
+   "relation": "made_of",
+   "t": 7,
+   "tail": "M2"
+  },
+  {
+   "head": "P0_09",
+   "relation": "supplied_by",
+   "t": 8,
+   "tail": "S0_1"
+  },
+  {
+   "head": "P1_08",
+   "relation": "made_of",
+   "t": 8,
+   "tail": "M1"
+  },
+  {
+   "head": "P1_12",
+   "relation": "made_of",
+   "t": 8,
+   "tail": "M1"
+  },
+  {
+   "head": "P2_10",
+   "relation": "made_of",
+   "t": 8,
+   "tail": "M2"
+  },
+  {
+   "head": "C0_15",
+   "relation": "buys",
+   "t": 9,
+   "tail": "P0_00"
+  },
+  {
+   "head": "P0_13",
+   "relation": "supplied_by",
+   "t": 11,
+   "tail": "S0_2"
+  },
+  {
+   "head": "P1_05",
+   "relation": "supplied_by",
+   "t": 11,
+   "tail": "S1_0"
+  },
+  {
+   "head": "P0_03",
+   "relation": "supplied_by",
+   "t": 12,
+   "tail": "S0_1"
+  },
+  {
+   "head": "P0_14",
+   "relation": "supplied_by",
+   "t": 12,
+   "tail": "S0_1"
+  },
+  {
+   "head": "P1_13",
+   "relation": "supplied_by",
+   "t": 12,
+   "tail": "S1_0"
+  },
+  {
+   "head": "P2_04",
+   "relation": "supplied_by",
+   "t": 12,
+   "tail": "S2_1"
+  },
+  {
+   "head": "P2_07",
+   "relation": "supplied_by",
+   "t": 12,
+   "tail": "S2_2"
+  },
+  {
+   "head": "P2_08",
+   "relation": "made_of",
+   "t": 12,
+   "tail": "M2"
+  },
+  {
+   "head": "C0_15",
+   "relation": "buys",
+   "t": 13,
+   "tail": "P2_00"
+  },
+  {
+   "head": "P0_14",
+   "relation": "made_of",
+   "t": 13,
+   "tail": "M0"
+  },
+  {
+   "head": "P0_05",
+   "relation": "made_of",
+   "t": 14,
+   "tail": "M0"
+  },
+  {
+   "head": "P1_00",
+   "relation": "made_of",
+   "t": 14,
+   "tail": "M1"
+  },
+  {
+   "head": "P1_10",
+   "relation": "supplied_by",
+   "t": 14,
+   "tail": "S1_2"
+  },
+  {
+   "head": "P0_02",
+   "relation": "supplied_by",
+   "t": 15,
+   "tail": "S0_3"
+  },
+  {
+   "head": "P0_12",
+   "relation": "made_of",
+   "t": 15,
+   "tail": "M0"
+  },
+  {
+   "head": "P0_08",
+   "relation": "supplied_by",
+   "t": 16,
+   "tail": "S0_1"
+  },
+  {
+   "head": "P2_00",
+   "relation": "supplied_by",
+   "t": 16,
+   "tail": "S2_0"
+  },
+  {
+   "head": "C1_11",
+   "relation": "buys",
+   "t": 17,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C1_11",
+   "relation": "buys",
+   "t": 17,
+   "tail": "P1_01"
+  },
+  {
+   "head": "P0_07",
+   "relation": "supplied_by",
+   "t": 17,
+   "tail": "S0_0"
+  },
+  {
+   "head": "P1_07",
+   "relation": "supplied_by",
+   "t": 17,
+   "tail": "S1_0"
+  },
+  {
+   "head": "P1_07",
+   "relation": "supplied_by",
+   "t": 17,
+   "tail": "S1_2"
+  },
+  {
+   "head": "P2_09",
+   "relation": "made_of",
+   "t": 17,
+   "tail": "M2"
+  },
+  {
+   "head": "P0_08",
+   "relation": "supplied_by",
+   "t": 19,
+   "tail": "S0_3"
+  },
+  {
+   "head": "P0_11",
+   "relation": "made_of",
+   "t": 19,
+   "tail": "M0"
+  },
+  {
+   "head": "P0_11",
+   "relation": "supplied_by",
+   "t": 19,
+   "tail": "S0_0"
+  },
+  {
+   "head": "P0_12",
+   "relation": "supplied_by",
+   "t": 19,
+   "tail": "S0_1"
+  },
+  {
+   "head": "P1_01",
+   "relation": "made_of",
+   "t": 19,
+   "tail": "M1"
+  },
+  {
+   "head": "P1_11",
+   "relation": "supplied_by",
+   "t": 19,
+   "tail": "S1_0"
+  },
+  {
+   "head": "P1_14",
+   "relation": "made_of",
+   "t": 19,
+   "tail": "M1"
+  },
+  {
+   "head": "P0_11",
+   "relation": "supplied_by",
+   "t": 20,
+   "tail": "S0_3"
+  },
+  {
+   "head": "P0_13",
+   "relation": "made_of",
+   "t": 21,
+   "tail": "M0"
+  },
+  {
+   "head": "P1_11",
+   "relation": "made_of",
+   "t": 21,
+   "tail": "M1"
+  },
+  {
+   "head": "P0_10",
+   "relation": "supplied_by",
+   "t": 22,
+   "tail": "S0_2"
+  },
+  {
+   "head": "P1_00",
+   "relation": "supplied_by",
+   "t": 22,
+   "tail": "S1_1"
+  },
+  {
+   "head": "P0_02",
+   "relation": "supplied_by",
+   "t": 23,
+   "tail": "S0_1"
+  },
+  {
+   "head": "P0_07",
+   "relation": "supplied_by",
+   "t": 23,
+   "tail": "S0_2"
+  },
+  {
+   "head": "P2_11",
+   "relation": "supplied_by",
+   "t": 23,
+   "tail": "S2_2"
+  },
+  {
+   "head": "P1_06",
+   "relation": "supplied_by",
+   "t": 24,
+   "tail": "S1_1"
+  },
+  {
+   "head": "P2_07",
+   "relation": "made_of",
+   "t": 24,
+   "tail": "M2"
+  },
+  {
+   "head": "C2_01",
+   "relation": "buys",
+   "t": 25,
+   "tail": "P2_14"
+  },
+  {
+   "head": "P0_00",
+   "relation": "supplied_by",
+   "t": 25,
+   "tail": "S0_0"
+  },
+  {
+   "head": "P0_09",
+   "relation": "made_of",
+   "t": 25,
+   "tail": "M0"
+  },
+  {
+   "head": "P0_10",
+   "relation": "supplied_by",
+   "t": 25,
+   "tail": "S0_0"
+  },
+  {
+   "head": "P2_08",
+   "relation": "supplied_by",
+   "t": 25,
+   "tail": "S2_1"
+  },
+  {
+   "head": "P1_10",
+   "relation": "supplied_by",
+   "t": 26,
+   "tail": "S1_1"
+  },
+  {
+   "head": "C0_05",
+   "relation": "buys",
+   "t": 27,
+   "tail": "P1_00"
+  },
+  {
+   "head": "P0_01",
+   "relation": "supplied_by",
+   "t": 27,
+   "tail": "S0_2"
+  },
+  {
+   "head": "P1_03",
+   "relation": "made_of",
+   "t": 27,
+   "tail": "M1"
+  },
+  {
+   "head": "P0_14",
+   "relation": "supplied_by",
+   "t": 28,
+   "tail": "S0_2"
+  },
+  {
+   "head": "P2_08",
+   "relation": "supplied_by",
+   "t": 28,
+   "tail": "S2_3"
+  },
+  {
+   "head": "C1_17",
+   "relation": "buys",
+   "t": 29,
+   "tail": "P1_00"
+  },
+  {
+   "head": "P1_04",
+   "relation": "supplied_by",
+   "t": 29,
+   "tail": "S1_0"
+  },
+  {
+   "head": "P1_09",
+   "relation": "supplied_by",
+   "t": 29,
+   "tail": "S1_3"
+  },
+  {
+   "head": "P1_13",
+   "relation": "supplied_by",
+   "t": 29,
+   "tail": "S1_3"
+  },
+  {
+   "head": "C1_11",
+   "relation": "buys",
+   "t": 30,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_17",
+   "relation": "buys",
+   "t": 30,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_01",
+   "relation": "buys",
+   "t": 30,
+   "tail": "P1_03"
+  },
+  {
+   "head": "P0_05",
+   "relation": "supplied_by",
+   "t": 30,
+   "tail": "S0_3"
+  },
+  {
+   "head": "P1_02",
+   "relation": "supplied_by",
+   "t": 30,
+   "tail": "S1_1"
+  },
+  {
+   "head": "P2_02",
+   "relation": "made_of",
+   "t": 30,
+   "tail": "M2"
+  },
+  {
+   "head": "P2_12",
+   "relation": "supplied_by",
+   "t": 30,
+   "tail": "S2_2"
+  },
+  {
+   "head": "C2_00",
+   "relation": "buys",
+   "t": 31,
+   "tail": "P0_09"
+  },
+  {
+   "head": "P2_14",
+   "relation": "supplied_by",
+   "t": 31,
+   "tail": "S2_2"
+  },
+  {
+   "head": "C1_02",
+   "relation": "buys",
+   "t": 32,
+   "tail": "P1_00"
+  },
+  {
+   "head": "P2_13",
+   "relation": "supplied_by",
+   "t": 32,
+   "tail": "S2_2"
+  },
+  {
+   "head": "P2_12",
+   "relation": "supplied_by",
+   "t": 33,
+   "tail": "S2_1"
+  },
+  {
+   "head": "P0_06",
+   "relation": "supplied_by",
+   "t": 34,
+   "tail": "S0_2"
+  },
+  {
+   "head": "P1_08",
+   "relation": "supplied_by",
+   "t": 34,
+   "tail": "S1_1"
+  },
+  {
+   "head": "P2_01",
+   "relation": "made_of",
+   "t": 34,
+   "tail": "M2"
+  },
+  {
+   "head": "P0_03",
+   "relation": "supplied_by",
+   "t": 35,
+   "tail": "S0_2"
+  },
+  {
+   "head": "P1_09",
+   "relation": "supplied_by",
+   "t": 35,
+   "tail": "S1_1"
+  },
+  {
+   "head": "P1_12",
+   "relation": "supplied_by",
+   "t": 35,
+   "tail": "S1_1"
+  },
+  {
+   "head": "P0_09",
+   "relation": "supplied_by",
+   "t": 36,
+   "tail": "S0_2"
+  },
+  {
+   "head": "P2_14",
+   "relation": "made_of",
+   "t": 36,
+   "tail": "M2"
+  },
+  {
+   "head": "P2_05",
+   "relation": "made_of",
+   "t": 37,
+   "tail": "M2"
+  },
+  {
+   "head": "P2_03",
+   "relation": "supplied_by",
+   "t": 38,
+   "tail": "S2_0"
+  },
+  {
+   "head": "P2_09",
+   "relation": "supplied_by",
+   "t": 38,
+   "tail": "S2_3"
+  },
+  {
+   "head": "P0_00",
+   "relation": "supplied_by",
+   "t": 39,
+   "tail": "S0_2"
+  },
+  {
+   "head": "P0_12",
+   "relation": "supplied_by",
+   "t": 39,
+   "tail": "S0_0"
+  },
+  {
+   "head": "P0_13",
+   "relation": "supplied_by",
+   "t": 39,
+   "tail": "S0_1"
+  },
+  {
+   "head": "P1_03",
+   "relation": "supplied_by",
+   "t": 40,
+   "tail": "S1_0"
+  },
+  {
+   "head": "P2_01",
+   "relation": "supplied_by",
+   "t": 40,
+   "tail": "S2_3"
+  },
+  {
+   "head": "P0_03",
+   "relation": "made_of",
+   "t": 41,
+   "tail": "M0"
+  },
+  {
+   "head": "P1_14",
+   "relation": "supplied_by",
+   "t": 41,
+   "tail": "S1_1"
+  },
+  {
+   "head": "C0_12",
+   "relation": "buys",
+   "t": 42,
+   "tail": "P0_14"
+  },
+  {
+   "head": "C2_01",
+   "relation": "buys",
+   "t": 42,
+   "tail": "P2_07"
+  },
+  {
+   "head": "P1_11",
+   "relation": "supplied_by",
+   "t": 42,
+   "tail": "S1_2"
+  },
+  {
+   "head": "C2_01",
+   "relation": "buys",
+   "t": 43,
+   "tail": "P2_02"
+  },
+  {
+   "head": "P0_04",
+   "relation": "supplied_by",
+   "t": 43,
+   "tail": "S0_3"
+  },
+  {
+   "head": "P2_00",
+   "relation": "supplied_by",
+   "t": 43,
+   "tail": "S2_3"
+  },
+  {
+   "head": "C0_02",
+   "relation": "buys",
+   "t": 44,
+   "tail": "P0_09"
+  },
+  {
+   "head": "P2_04",
+   "relation": "supplied_by",
+   "t": 44,
+   "tail": "S2_2"
+  },
+  {
+   "head": "P2_09",
+   "relation": "supplied_by",
+   "t": 44,
+   "tail": "S2_2"
+  },
+  {
+   "head": "P2_13",
+   "relation": "supplied_by",
+   "t": 44,
+   "tail": "S2_0"
+  },
+  {
+   "head": "C1_14",
+   "relation": "buys",
+   "t": 45,
+   "tail": "P1_01"
+  },
+  {
+   "head": "P1_04",
+   "relation": "made_of",
+   "t": 45,
+   "tail": "M1"
+  },
+  {
+   "head": "P1_00",
+   "relation": "supplied_by",
+   "t": 47,
+   "tail": "S1_3"
+  },
+  {
+   "head": "P1_02",
+   "relation": "made_of",
+   "t": 47,
+   "tail": "M1"
+  },
+  {
+   "head": "P2_14",
+   "relation": "supplied_by",
+   "t": 47,
+   "tail": "S2_3"
+  },
+  {
+   "head": "C0_05",
+   "relation": "buys",
+   "t": 48,
+   "tail": "P0_06"
+  },
+  {
+   "head": "C0_17",
+   "relation": "buys",
+   "t": 48,
+   "tail": "P0_14"
+  },
+  {
+   "head": "P0_02",
+   "relation": "made_of",
+   "t": 48,
+   "tail": "M0"
+  },
+  {
+   "head": "P1_09",
+   "relation": "made_of",
+   "t": 48,
+   "tail": "M1"
+  },
+  {
+   "head": "P2_05",
+   "relation": "supplied_by",
+   "t": 48,
+   "tail": "S2_3"
+  },
+  {
+   "head": "C0_02",
+   "relation": "buys",
+   "t": 49,
+   "tail": "P0_04"
+  },
+  {
+   "head": "C0_02",
+   "relation": "buys",
+   "t": 49,
+   "tail": "P1_06"
+  },
+  {
+   "head": "C2_15",
+   "relation": "buys",
+   "t": 49,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_16",
+   "relation": "buys",
+   "t": 49,
+   "tail": "P1_00"
+  },
+  {
+   "head": "P2_03",
+   "relation": "supplied_by",
+   "t": 49,
+   "tail": "S2_2"
+  },
+  {
+   "head": "P2_06",
+   "relation": "supplied_by",
+   "t": 49,
+   "tail": "S2_2"
+  },
+  {
+   "head": "C0_17",
+   "relation": "buys",
+   "t": 50,
+   "tail": "P2_14"
+  },
+  {
+   "head": "C1_00",
+   "relation": "buys",
+   "t": 50,
+   "tail": "P2_00"
+  },
+  {
+   "head": "P1_08",
+   "relation": "supplied_by",
+   "t": 50,
+   "tail": "S1_2"
+  },
+  {
+   "head": "P2_02",
+   "relation": "supplied_by",
+   "t": 50,
+   "tail": "S2_0"
+  },
+  {
+   "head": "C1_02",
+   "relation": "buys",
+   "t": 51,
+   "tail": "P2_02"
+  },
+  {
+   "head": "P1_12",
+   "relation": "supplied_by",
+   "t": 51,
+   "tail": "S1_2"
+  },
+  {
+   "head": "C0_12",
+   "relation": "buys",
+   "t": 52,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_10",
+   "relation": "buys",
+   "t": 52,
+   "tail": "P2_00"
+  },
+  {
+   "head": "P0_06",
+   "relation": "made_of",
+   "t": 52,
+   "tail": "M0"
+  },
+  {
+   "head": "P0_10",
+   "relation": "made_of",
+   "t": 52,
+   "tail": "M0"
+  },
+  {
+   "head": "P2_03",
+   "relation": "made_of",
+   "t": 52,
+   "tail": "M2"
+  },
+  {
+   "head": "P2_05",
+   "relation": "supplied_by",
+   "t": 53,
+   "tail": "S2_0"
+  },
+  {
+   "head": "P2_06",
+   "relation": "made_of",
+   "t": 53,
+   "tail": "M2"
+  },
+  {
+   "head": "P2_06",
+   "relation": "supplied_by",
+   "t": 53,
+   "tail": "S2_3"
+  },
+  {
+   "head": "P2_07",
+   "relation": "supplied_by",
+   "t": 53,
+   "tail": "S2_3"
+  },
+  {
+   "head": "C1_07",
+   "relation": "buys",
+   "t": 54,
+   "tail": "P2_08"
+  },
+  {
+   "head": "P0_00",
+   "relation": "made_of",
+   "t": 54,
+   "tail": "M0"
+  },
+  {
+   "head": "P0_04",
+   "relation": "supplied_by",
+   "t": 54,
+   "tail": "S0_1"
+  },
+  {
+   "head": "P1_02",
+   "relation": "supplied_by",
+   "t": 54,
+   "tail": "S1_3"
+  },
+  {
+   "head": "P1_05",
+   "relation": "made_of",
+   "t": 54,
+   "tail": "M1"
+  },
+  {
+   "head": "P1_06",
+   "relation": "supplied_by",
+   "t": 54,
+   "tail": "S1_3"
+  },
+  {
+   "head": "P1_07",
+   "relation": "made_of",
+   "t": 54,
+   "tail": "M1"
+  },
+  {
+   "head": "P2_01",
+   "relation": "supplied_by",
+   "t": 54,
+   "tail": "S2_2"
+  },
+  {
+   "head": "P2_10",
+   "relation": "supplied_by",
+   "t": 54,
+   "tail": "S2_0"
+  },
+  {
+   "head": "P2_13",
+   "relation": "made_of",
+   "t": 54,
+   "tail": "M2"
+  },
+  {
+   "head": "P0_06",
+   "relation": "supplied_by",
+   "t": 55,
+   "tail": "S0_1"
+  },
+  {
+   "head": "P2_12",
+   "relation": "made_of",
+   "t": 55,
+   "tail": "M2"
+  },
+  {
+   "head": "C0_17",
+   "relation": "buys",
+   "t": 56,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C1_02",
+   "relation": "buys",
+   "t": 56,
+   "tail": "P1_00"
+  },
+  {
+   "head": "P0_01",
+   "relation": "supplied_by",
+   "t": 56,
+   "tail": "S0_0"
+  },
+  {
+   "head": "P0_07",
+   "relation": "made_of",
+   "t": 56,
+   "tail": "M0"
+  },
+  {
+   "head": "P0_08",
+   "relation": "made_of",
+   "t": 56,
+   "tail": "M0"
+  },
+  {
+   "head": "C2_00",
+   "relation": "buys",
+   "t": 57,
+   "tail": "P0_00"
+  },
+  {
+   "head": "P1_14",
+   "relation": "supplied_by",
+   "t": 57,
+   "tail": "S1_0"
+  },
+  {
+   "head": "P0_04",
+   "relation": "made_of",
+   "t": 58,
+   "tail": "M0"
+  },
+  {
+   "head": "P1_01",
+   "relation": "supplied_by",
+   "t": 58,
+   "tail": "S1_2"
+  },
+  {
+   "head": "P1_01",
+   "relation": "supplied_by",
+   "t": 58,
+   "tail": "S1_3"
+  },
+  {
+   "head": "P1_06",
+   "relation": "made_of",
+   "t": 58,
+   "tail": "M1"
+  },
+  {
+   "head": "C1_00",
+   "relation": "buys",
+   "t": 60,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_06",
+   "relation": "buys",
+   "t": 60,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_10",
+   "relation": "buys",
+   "t": 61,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_17",
+   "relation": "buys",
+   "t": 65,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C2_14",
+   "relation": "buys",
+   "t": 65,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C0_03",
+   "relation": "buys",
+   "t": 66,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_17",
+   "relation": "buys",
+   "t": 66,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C1_09",
+   "relation": "buys",
+   "t": 68,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_00",
+   "relation": "buys",
+   "t": 68,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C2_16",
+   "relation": "buys",
+   "t": 69,
+   "tail": "P1_14"
+  },
+  {
+   "head": "C0_11",
+   "relation": "buys",
+   "t": 70,
+   "tail": "P1_07"
+  },
+  {
+   "head": "C0_11",
+   "relation": "buys",
+   "t": 72,
+   "tail": "P0_09"
+  },
+  {
+   "head": "C0_12",
+   "relation": "buys",
+   "t": 72,
+   "tail": "P0_14"
+  },
+  {
+   "head": "C2_16",
+   "relation": "buys",
+   "t": 73,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C2_10",
+   "relation": "buys",
+   "t": 75,
+   "tail": "P1_09"
+  },
+  {
+   "head": "C0_04",
+   "relation": "buys",
+   "t": 76,
+   "tail": "P0_10"
+  },
+  {
+   "head": "C1_09",
+   "relation": "buys",
+   "t": 76,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_17",
+   "relation": "buys",
+   "t": 79,
+   "tail": "P0_12"
+  },
+  {
+   "head": "C2_00",
+   "relation": "buys",
+   "t": 79,
+   "tail": "P0_08"
+  },
+  {
+   "head": "C1_07",
+   "relation": "buys",
+   "t": 80,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C2_08",
+   "relation": "buys",
+   "t": 81,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C0_08",
+   "relation": "buys",
+   "t": 82,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_09",
+   "relation": "buys",
+   "t": 82,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C2_06",
+   "relation": "buys",
+   "t": 82,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_11",
+   "relation": "buys",
+   "t": 83,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_05",
+   "relation": "buys",
+   "t": 84,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_09",
+   "relation": "buys",
+   "t": 84,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_09",
+   "relation": "buys",
+   "t": 85,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C2_09",
+   "relation": "buys",
+   "t": 85,
+   "tail": "P2_07"
+  },
+  {
+   "head": "C2_14",
+   "relation": "buys",
+   "t": 85,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C0_01",
+   "relation": "buys",
+   "t": 86,
+   "tail": "P0_04"
+  },
+  {
+   "head": "C0_08",
+   "relation": "buys",
+   "t": 87,
+   "tail": "P0_08"
+  },
+  {
+   "head": "C0_17",
+   "relation": "buys",
+   "t": 88,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C1_04",
+   "relation": "buys",
+   "t": 89,
+   "tail": "P1_05"
+  },
+  {
+   "head": "C0_13",
+   "relation": "buys",
+   "t": 90,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C1_11",
+   "relation": "buys",
+   "t": 90,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C1_01",
+   "relation": "buys",
+   "t": 91,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C1_01",
+   "relation": "buys",
+   "t": 91,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C2_17",
+   "relation": "buys",
+   "t": 91,
+   "tail": "P2_12"
+  },
+  {
+   "head": "C2_01",
+   "relation": "buys",
+   "t": 92,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C2_08",
+   "relation": "buys",
+   "t": 92,
+   "tail": "P2_08"
+  },
+  {
+   "head": "C2_04",
+   "relation": "buys",
+   "t": 93,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_14",
+   "relation": "buys",
+   "t": 94,
+   "tail": "P2_07"
+  },
+  {
+   "head": "C0_15",
+   "relation": "buys",
+   "t": 95,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C1_01",
+   "relation": "buys",
+   "t": 95,
+   "tail": "P0_08"
+  },
+  {
+   "head": "C1_05",
+   "relation": "buys",
+   "t": 95,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_07",
+   "relation": "buys",
+   "t": 95,
+   "tail": "P1_13"
+  },
+  {
+   "head": "C1_05",
+   "relation": "buys",
+   "t": 96,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C0_00",
+   "relation": "buys",
+   "t": 97,
+   "tail": "P1_11"
+  },
+  {
+   "head": "C0_05",
+   "relation": "buys",
+   "t": 97,
+   "tail": "P0_07"
+  },
+  {
+   "head": "C0_09",
+   "relation": "buys",
+   "t": 97,
+   "tail": "P2_07"
+  },
+  {
+   "head": "C2_15",
+   "relation": "buys",
+   "t": 97,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_11",
+   "relation": "buys",
+   "t": 99,
+   "tail": "P0_06"
+  },
+  {
+   "head": "C1_05",
+   "relation": "buys",
+   "t": 99,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_05",
+   "relation": "buys",
+   "t": 99,
+   "tail": "P1_05"
+  },
+  {
+   "head": "C2_17",
+   "relation": "buys",
+   "t": 99,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_07",
+   "relation": "buys",
+   "t": 100,
+   "tail": "P0_10"
+  },
+  {
+   "head": "C2_10",
+   "relation": "buys",
+   "t": 101,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C2_03",
+   "relation": "buys",
+   "t": 102,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_09",
+   "relation": "buys",
+   "t": 103,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C1_02",
+   "relation": "buys",
+   "t": 103,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C1_09",
+   "relation": "buys",
+   "t": 103,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_07",
+   "relation": "buys",
+   "t": 104,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C1_00",
+   "relation": "buys",
+   "t": 104,
+   "tail": "P2_06"
+  },
+  {
+   "head": "C2_16",
+   "relation": "buys",
+   "t": 104,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C0_00",
+   "relation": "buys",
+   "t": 105,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_04",
+   "relation": "buys",
+   "t": 105,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C0_05",
+   "relation": "buys",
+   "t": 105,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_14",
+   "relation": "buys",
+   "t": 105,
+   "tail": "P0_07"
+  },
+  {
+   "head": "C0_17",
+   "relation": "buys",
+   "t": 105,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C1_05",
+   "relation": "buys",
+   "t": 105,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C2_03",
+   "relation": "buys",
+   "t": 105,
+   "tail": "P2_14"
+  },
+  {
+   "head": "C0_14",
+   "relation": "buys",
+   "t": 106,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C1_11",
+   "relation": "buys",
+   "t": 106,
+   "tail": "P1_05"
+  },
+  {
+   "head": "C2_01",
+   "relation": "buys",
+   "t": 106,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_09",
+   "relation": "buys",
+   "t": 106,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C2_15",
+   "relation": "buys",
+   "t": 106,
+   "tail": "P2_08"
+  },
+  {
+   "head": "C1_14",
+   "relation": "buys",
+   "t": 109,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C2_17",
+   "relation": "buys",
+   "t": 109,
+   "tail": "P1_07"
+  },
+  {
+   "head": "C1_05",
+   "relation": "buys",
+   "t": 111,
+   "tail": "P1_10"
+  },
+  {
+   "head": "C2_00",
+   "relation": "buys",
+   "t": 111,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_05",
+   "relation": "buys",
+   "t": 111,
+   "tail": "P2_07"
+  },
+  {
+   "head": "C0_13",
+   "relation": "buys",
+   "t": 113,
+   "tail": "P0_04"
+  },
+  {
+   "head": "C2_00",
+   "relation": "buys",
+   "t": 113,
+   "tail": "P2_11"
+  },
+  {
+   "head": "C2_06",
+   "relation": "buys",
+   "t": 115,
+   "tail": "P2_13"
+  },
+  {
+   "head": "C2_08",
+   "relation": "buys",
+   "t": 115,
+   "tail": "P2_13"
+  },
+  {
+   "head": "C0_10",
+   "relation": "buys",
+   "t": 116,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_13",
+   "relation": "buys",
+   "t": 116,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C1_16",
+   "relation": "buys",
+   "t": 116,
+   "tail": "P1_06"
+  },
+  {
+   "head": "C1_01",
+   "relation": "buys",
+   "t": 117,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C1_03",
+   "relation": "buys",
+   "t": 117,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_08",
+   "relation": "buys",
+   "t": 117,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C2_14",
+   "relation": "buys",
+   "t": 117,
+   "tail": "P0_07"
+  },
+  {
+   "head": "C0_01",
+   "relation": "buys",
+   "t": 118,
+   "tail": "P0_13"
+  },
+  {
+   "head": "C1_04",
+   "relation": "buys",
+   "t": 118,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_08",
+   "relation": "buys",
+   "t": 119,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C1_11",
+   "relation": "buys",
+   "t": 119,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C2_17",
+   "relation": "buys",
+   "t": 119,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_08",
+   "relation": "buys",
+   "t": 121,
+   "tail": "P0_05"
+  },
+  {
+   "head": "C2_13",
+   "relation": "buys",
+   "t": 121,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_13",
+   "relation": "buys",
+   "t": 122,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_02",
+   "relation": "buys",
+   "t": 123,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C0_11",
+   "relation": "buys",
+   "t": 123,
+   "tail": "P0_04"
+  },
+  {
+   "head": "C2_02",
+   "relation": "buys",
+   "t": 123,
+   "tail": "P2_07"
+  },
+  {
+   "head": "C2_12",
+   "relation": "buys",
+   "t": 123,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C0_01",
+   "relation": "buys",
+   "t": 124,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C0_16",
+   "relation": "buys",
+   "t": 125,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C1_01",
+   "relation": "buys",
+   "t": 125,
+   "tail": "P1_08"
+  },
+  {
+   "head": "C2_04",
+   "relation": "buys",
+   "t": 125,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_03",
+   "relation": "buys",
+   "t": 126,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_05",
+   "relation": "buys",
+   "t": 126,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C0_04",
+   "relation": "buys",
+   "t": 127,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C0_08",
+   "relation": "buys",
+   "t": 127,
+   "tail": "P0_05"
+  },
+  {
+   "head": "C0_16",
+   "relation": "buys",
+   "t": 127,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_05",
+   "relation": "buys",
+   "t": 128,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_13",
+   "relation": "buys",
+   "t": 129,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_09",
+   "relation": "buys",
+   "t": 130,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_13",
+   "relation": "buys",
+   "t": 130,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C2_03",
+   "relation": "buys",
+   "t": 130,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_00",
+   "relation": "buys",
+   "t": 131,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C2_01",
+   "relation": "buys",
+   "t": 131,
+   "tail": "P2_04"
+  },
+  {
+   "head": "C0_17",
+   "relation": "buys",
+   "t": 133,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C1_16",
+   "relation": "buys",
+   "t": 133,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C2_11",
+   "relation": "buys",
+   "t": 134,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C0_01",
+   "relation": "buys",
+   "t": 135,
+   "tail": "P0_13"
+  },
+  {
+   "head": "C0_13",
+   "relation": "buys",
+   "t": 135,
+   "tail": "P0_09"
+  },
+  {
+   "head": "C1_09",
+   "relation": "buys",
+   "t": 136,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_02",
+   "relation": "buys",
+   "t": 136,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C0_10",
+   "relation": "buys",
+   "t": 138,
+   "tail": "P2_10"
+  },
+  {
+   "head": "C1_08",
+   "relation": "buys",
+   "t": 138,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C0_04",
+   "relation": "buys",
+   "t": 140,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C0_06",
+   "relation": "buys",
+   "t": 140,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_05",
+   "relation": "buys",
+   "t": 142,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_03",
+   "relation": "buys",
+   "t": 142,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C2_06",
+   "relation": "buys",
+   "t": 142,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_13",
+   "relation": "buys",
+   "t": 144,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C1_14",
+   "relation": "buys",
+   "t": 144,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_16",
+   "relation": "buys",
+   "t": 144,
+   "tail": "P2_04"
+  },
+  {
+   "head": "C2_05",
+   "relation": "buys",
+   "t": 144,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_02",
+   "relation": "buys",
+   "t": 145,
+   "tail": "P0_13"
+  },
+  {
+   "head": "C2_03",
+   "relation": "buys",
+   "t": 145,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_12",
+   "relation": "buys",
+   "t": 146,
+   "tail": "P1_10"
+  },
+  {
+   "head": "C1_09",
+   "relation": "buys",
+   "t": 146,
+   "tail": "P1_10"
+  },
+  {
+   "head": "C2_11",
+   "relation": "buys",
+   "t": 146,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_02",
+   "relation": "buys",
+   "t": 147,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_10",
+   "relation": "buys",
+   "t": 149,
+   "tail": "P0_14"
+  },
+  {
+   "head": "C1_08",
+   "relation": "buys",
+   "t": 149,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C1_14",
+   "relation": "buys",
+   "t": 149,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_04",
+   "relation": "buys",
+   "t": 150,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C0_14",
+   "relation": "buys",
+   "t": 150,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C2_10",
+   "relation": "buys",
+   "t": 150,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_15",
+   "relation": "buys",
+   "t": 150,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_12",
+   "relation": "buys",
+   "t": 151,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_14",
+   "relation": "buys",
+   "t": 151,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_03",
+   "relation": "buys",
+   "t": 152,
+   "tail": "P2_05"
+  },
+  {
+   "head": "C1_01",
+   "relation": "buys",
+   "t": 153,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_10",
+   "relation": "buys",
+   "t": 153,
+   "tail": "P1_09"
+  },
+  {
+   "head": "C2_09",
+   "relation": "buys",
+   "t": 153,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_01",
+   "relation": "buys",
+   "t": 155,
+   "tail": "P0_07"
+  },
+  {
+   "head": "C1_13",
+   "relation": "buys",
+   "t": 155,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C2_15",
+   "relation": "buys",
+   "t": 156,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_03",
+   "relation": "buys",
+   "t": 157,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_02",
+   "relation": "buys",
+   "t": 157,
+   "tail": "P2_09"
+  },
+  {
+   "head": "C0_05",
+   "relation": "buys",
+   "t": 160,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C0_14",
+   "relation": "buys",
+   "t": 160,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_15",
+   "relation": "buys",
+   "t": 160,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_07",
+   "relation": "buys",
+   "t": 160,
+   "tail": "P0_14"
+  },
+  {
+   "head": "C1_12",
+   "relation": "buys",
+   "t": 161,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_15",
+   "relation": "buys",
+   "t": 161,
+   "tail": "P1_07"
+  },
+  {
+   "head": "C0_09",
+   "relation": "buys",
+   "t": 162,
+   "tail": "P0_14"
+  },
+  {
+   "head": "C2_04",
+   "relation": "buys",
+   "t": 162,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C2_09",
+   "relation": "buys",
+   "t": 162,
+   "tail": "P2_10"
+  },
+  {
+   "head": "C2_17",
+   "relation": "buys",
+   "t": 163,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C0_00",
+   "relation": "buys",
+   "t": 164,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_00",
+   "relation": "buys",
+   "t": 164,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_14",
+   "relation": "buys",
+   "t": 164,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C0_14",
+   "relation": "buys",
+   "t": 165,
+   "tail": "P0_07"
+  },
+  {
+   "head": "C1_08",
+   "relation": "buys",
+   "t": 165,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_10",
+   "relation": "buys",
+   "t": 166,
+   "tail": "P0_11"
+  },
+  {
+   "head": "C1_07",
+   "relation": "buys",
+   "t": 166,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C1_12",
+   "relation": "buys",
+   "t": 168,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C2_08",
+   "relation": "buys",
+   "t": 168,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_04",
+   "relation": "buys",
+   "t": 169,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C2_08",
+   "relation": "buys",
+   "t": 169,
+   "tail": "P2_06"
+  },
+  {
+   "head": "C2_13",
+   "relation": "buys",
+   "t": 169,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_04",
+   "relation": "buys",
+   "t": 170,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_04",
+   "relation": "buys",
+   "t": 171,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C1_10",
+   "relation": "buys",
+   "t": 171,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C1_12",
+   "relation": "buys",
+   "t": 172,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C2_10",
+   "relation": "buys",
+   "t": 172,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_14",
+   "relation": "buys",
+   "t": 173,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C1_15",
+   "relation": "buys",
+   "t": 173,
+   "tail": "P1_12"
+  },
+  {
+   "head": "C2_02",
+   "relation": "buys",
+   "t": 174,
+   "tail": "P1_09"
+  },
+  {
+   "head": "C1_03",
+   "relation": "buys",
+   "t": 176,
+   "tail": "P1_08"
+  },
+  {
+   "head": "C1_04",
+   "relation": "buys",
+   "t": 177,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_13",
+   "relation": "buys",
+   "t": 178,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_17",
+   "relation": "buys",
+   "t": 178,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_10",
+   "relation": "buys",
+   "t": 178,
+   "tail": "P0_13"
+  },
+  {
+   "head": "C2_07",
+   "relation": "buys",
+   "t": 178,
+   "tail": "P2_09"
+  },
+  {
+   "head": "C2_16",
+   "relation": "buys",
+   "t": 178,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C1_09",
+   "relation": "buys",
+   "t": 180,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C1_12",
+   "relation": "buys",
+   "t": 181,
+   "tail": "P1_11"
+  },
+  {
+   "head": "C0_04",
+   "relation": "buys",
+   "t": 183,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C1_00",
+   "relation": "buys",
+   "t": 183,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_16",
+   "relation": "buys",
+   "t": 184,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C1_14",
+   "relation": "buys",
+   "t": 184,
+   "tail": "P1_08"
+  },
+  {
+   "head": "C0_17",
+   "relation": "buys",
+   "t": 185,
+   "tail": "P0_12"
+  },
+  {
+   "head": "C1_05",
+   "relation": "buys",
+   "t": 185,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C2_04",
+   "relation": "buys",
+   "t": 185,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C2_10",
+   "relation": "buys",
+   "t": 185,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_07",
+   "relation": "buys",
+   "t": 186,
+   "tail": "P0_10"
+  },
+  {
+   "head": "C1_00",
+   "relation": "buys",
+   "t": 187,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C1_08",
+   "relation": "buys",
+   "t": 187,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_03",
+   "relation": "buys",
+   "t": 187,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_00",
+   "relation": "buys",
+   "t": 188,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_13",
+   "relation": "buys",
+   "t": 188,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_04",
+   "relation": "buys",
+   "t": 189,
+   "tail": "P1_14"
+  },
+  {
+   "head": "C2_04",
+   "relation": "buys",
+   "t": 189,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_09",
+   "relation": "buys",
+   "t": 190,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_12",
+   "relation": "buys",
+   "t": 190,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_08",
+   "relation": "buys",
+   "t": 190,
+   "tail": "P1_14"
+  },
+  {
+   "head": "C2_05",
+   "relation": "buys",
+   "t": 190,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C2_12",
+   "relation": "buys",
+   "t": 190,
+   "tail": "P2_06"
+  },
+  {
+   "head": "C0_15",
+   "relation": "buys",
+   "t": 193,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_08",
+   "relation": "buys",
+   "t": 193,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C1_04",
+   "relation": "buys",
+   "t": 194,
+   "tail": "P0_13"
+  },
+  {
+   "head": "C2_00",
+   "relation": "buys",
+   "t": 194,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C2_15",
+   "relation": "buys",
+   "t": 194,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_09",
+   "relation": "buys",
+   "t": 195,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C0_03",
+   "relation": "buys",
+   "t": 196,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_05",
+   "relation": "buys",
+   "t": 196,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_09",
+   "relation": "buys",
+   "t": 196,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_13",
+   "relation": "buys",
+   "t": 198,
+   "tail": "P1_12"
+  },
+  {
+   "head": "C2_16",
+   "relation": "buys",
+   "t": 198,
+   "tail": "P2_12"
+  },
+  {
+   "head": "C1_17",
+   "relation": "buys",
+   "t": 199,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C1_14",
+   "relation": "buys",
+   "t": 200,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_03",
+   "relation": "buys",
+   "t": 200,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C0_06",
+   "relation": "buys",
+   "t": 201,
+   "tail": "P0_04"
+  },
+  {
+   "head": "C1_14",
+   "relation": "buys",
+   "t": 203,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_17",
+   "relation": "buys",
+   "t": 204,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_04",
+   "relation": "buys",
+   "t": 205,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_09",
+   "relation": "buys",
+   "t": 205,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C0_13",
+   "relation": "buys",
+   "t": 205,
+   "tail": "P0_05"
+  },
+  {
+   "head": "C0_01",
+   "relation": "buys",
+   "t": 206,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_17",
+   "relation": "buys",
+   "t": 207,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C1_11",
+   "relation": "buys",
+   "t": 207,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_09",
+   "relation": "buys",
+   "t": 207,
+   "tail": "P2_10"
+  },
+  {
+   "head": "C0_15",
+   "relation": "buys",
+   "t": 208,
+   "tail": "P0_04"
+  },
+  {
+   "head": "C1_03",
+   "relation": "buys",
+   "t": 209,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C0_13",
+   "relation": "buys",
+   "t": 210,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_11",
+   "relation": "buys",
+   "t": 210,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_13",
+   "relation": "buys",
+   "t": 210,
+   "tail": "P2_09"
+  },
+  {
+   "head": "C0_10",
+   "relation": "buys",
+   "t": 212,
+   "tail": "P0_07"
+  },
+  {
+   "head": "C0_15",
+   "relation": "buys",
+   "t": 212,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_09",
+   "relation": "buys",
+   "t": 214,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C1_06",
+   "relation": "buys",
+   "t": 214,
+   "tail": "P2_06"
+  },
+  {
+   "head": "C2_07",
+   "relation": "buys",
+   "t": 214,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_05",
+   "relation": "buys",
+   "t": 215,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C2_00",
+   "relation": "buys",
+   "t": 216,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_12",
+   "relation": "buys",
+   "t": 218,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_16",
+   "relation": "buys",
+   "t": 219,
+   "tail": "P0_05"
+  },
+  {
+   "head": "C1_07",
+   "relation": "buys",
+   "t": 219,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C1_13",
+   "relation": "buys",
+   "t": 219,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C1_15",
+   "relation": "buys",
+   "t": 220,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_02",
+   "relation": "buys",
+   "t": 220,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_16",
+   "relation": "buys",
+   "t": 220,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_04",
+   "relation": "buys",
+   "t": 221,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C2_09",
+   "relation": "buys",
+   "t": 221,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C2_09",
+   "relation": "buys",
+   "t": 221,
+   "tail": "P2_04"
+  },
+  {
+   "head": "C0_05",
+   "relation": "buys",
+   "t": 222,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_07",
+   "relation": "buys",
+   "t": 222,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_12",
+   "relation": "buys",
+   "t": 222,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_01",
+   "relation": "buys",
+   "t": 223,
+   "tail": "P2_11"
+  },
+  {
+   "head": "C1_09",
+   "relation": "buys",
+   "t": 223,
+   "tail": "P1_14"
+  },
+  {
+   "head": "C1_13",
+   "relation": "buys",
+   "t": 224,
+   "tail": "P1_05"
+  },
+  {
+   "head": "C0_16",
+   "relation": "buys",
+   "t": 225,
+   "tail": "P0_13"
+  },
+  {
+   "head": "C1_11",
+   "relation": "buys",
+   "t": 225,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C2_15",
+   "relation": "buys",
+   "t": 225,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C0_07",
+   "relation": "buys",
+   "t": 226,
+   "tail": "P0_08"
+  },
+  {
+   "head": "C1_09",
+   "relation": "buys",
+   "t": 226,
+   "tail": "P1_05"
+  },
+  {
+   "head": "C1_07",
+   "relation": "buys",
+   "t": 230,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C0_01",
+   "relation": "buys",
+   "t": 231,
+   "tail": "P0_07"
+  },
+  {
+   "head": "C2_05",
+   "relation": "buys",
+   "t": 231,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C0_01",
+   "relation": "buys",
+   "t": 232,
+   "tail": "P1_08"
+  },
+  {
+   "head": "C0_16",
+   "relation": "buys",
+   "t": 232,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C0_17",
+   "relation": "buys",
+   "t": 232,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C1_17",
+   "relation": "buys",
+   "t": 232,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C2_01",
+   "relation": "buys",
+   "t": 232,
+   "tail": "P2_04"
+  },
+  {
+   "head": "C2_08",
+   "relation": "buys",
+   "t": 233,
+   "tail": "P2_13"
+  },
+  {
+   "head": "C0_07",
+   "relation": "buys",
+   "t": 234,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C0_07",
+   "relation": "buys",
+   "t": 234,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_11",
+   "relation": "buys",
+   "t": 234,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C0_14",
+   "relation": "buys",
+   "t": 234,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_17",
+   "relation": "buys",
+   "t": 234,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_05",
+   "relation": "buys",
+   "t": 235,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C1_06",
+   "relation": "buys",
+   "t": 235,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C1_12",
+   "relation": "buys",
+   "t": 235,
+   "tail": "P2_14"
+  },
+  {
+   "head": "C2_07",
+   "relation": "buys",
+   "t": 235,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C0_01",
+   "relation": "buys",
+   "t": 236,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C0_01",
+   "relation": "buys",
+   "t": 236,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C1_03",
+   "relation": "buys",
+   "t": 236,
+   "tail": "P1_07"
+  },
+  {
+   "head": "C0_17",
+   "relation": "buys",
+   "t": 237,
+   "tail": "P0_04"
+  },
+  {
+   "head": "C2_00",
+   "relation": "buys",
+   "t": 237,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_16",
+   "relation": "buys",
+   "t": 238,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C2_09",
+   "relation": "buys",
+   "t": 238,
+   "tail": "P2_09"
+  },
+  {
+   "head": "C2_13",
+   "relation": "buys",
+   "t": 238,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_17",
+   "relation": "buys",
+   "t": 239,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C1_13",
+   "relation": "buys",
+   "t": 240,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C2_11",
+   "relation": "buys",
+   "t": 240,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_06",
+   "relation": "buys",
+   "t": 241,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_09",
+   "relation": "buys",
+   "t": 241,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C0_13",
+   "relation": "buys",
+   "t": 241,
+   "tail": "P0_04"
+  },
+  {
+   "head": "C1_16",
+   "relation": "buys",
+   "t": 241,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C1_17",
+   "relation": "buys",
+   "t": 241,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_13",
+   "relation": "buys",
+   "t": 241,
+   "tail": "P1_05"
+  },
+  {
+   "head": "C0_01",
+   "relation": "buys",
+   "t": 242,
+   "tail": "P0_08"
+  },
+  {
+   "head": "C0_10",
+   "relation": "buys",
+   "t": 242,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C1_08",
+   "relation": "buys",
+   "t": 242,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C1_00",
+   "relation": "buys",
+   "t": 243,
+   "tail": "P2_05"
+  },
+  {
+   "head": "C1_12",
+   "relation": "buys",
+   "t": 243,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_15",
+   "relation": "buys",
+   "t": 243,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C0_00",
+   "relation": "buys",
+   "t": 245,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_09",
+   "relation": "buys",
+   "t": 245,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_03",
+   "relation": "buys",
+   "t": 246,
+   "tail": "P0_04"
+  },
+  {
+   "head": "C1_15",
+   "relation": "buys",
+   "t": 246,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_04",
+   "relation": "buys",
+   "t": 248,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_04",
+   "relation": "buys",
+   "t": 248,
+   "tail": "P2_06"
+  },
+  {
+   "head": "C2_12",
+   "relation": "buys",
+   "t": 248,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C1_10",
+   "relation": "buys",
+   "t": 250,
+   "tail": "P1_05"
+  },
+  {
+   "head": "C2_05",
+   "relation": "buys",
+   "t": 250,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_13",
+   "relation": "buys",
+   "t": 251,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C1_01",
+   "relation": "buys",
+   "t": 252,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C2_07",
+   "relation": "buys",
+   "t": 252,
+   "tail": "P2_04"
+  },
+  {
+   "head": "C2_13",
+   "relation": "buys",
+   "t": 252,
+   "tail": "P2_05"
+  },
+  {
+   "head": "C0_14",
+   "relation": "buys",
+   "t": 253,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C1_03",
+   "relation": "buys",
+   "t": 253,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C0_05",
+   "relation": "buys",
+   "t": 254,
+   "tail": "P0_09"
+  },
+  {
+   "head": "C2_09",
+   "relation": "buys",
+   "t": 254,
+   "tail": "P2_09"
+  },
+  {
+   "head": "C0_12",
+   "relation": "buys",
+   "t": 256,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C0_03",
+   "relation": "buys",
+   "t": 257,
+   "tail": "P2_04"
+  },
+  {
+   "head": "C1_01",
+   "relation": "buys",
+   "t": 257,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_10",
+   "relation": "buys",
+   "t": 257,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C2_01",
+   "relation": "buys",
+   "t": 257,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C2_01",
+   "relation": "buys",
+   "t": 258,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_03",
+   "relation": "buys",
+   "t": 259,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C0_06",
+   "relation": "buys",
+   "t": 259,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_06",
+   "relation": "buys",
+   "t": 259,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C2_07",
+   "relation": "buys",
+   "t": 259,
+   "tail": "P0_14"
+  },
+  {
+   "head": "C1_01",
+   "relation": "buys",
+   "t": 260,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C1_06",
+   "relation": "buys",
+   "t": 260,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C1_16",
+   "relation": "buys",
+   "t": 260,
+   "tail": "P1_06"
+  },
+  {
+   "head": "C0_15",
+   "relation": "buys",
+   "t": 261,
+   "tail": "P0_05"
+  },
+  {
+   "head": "C2_04",
+   "relation": "buys",
+   "t": 261,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_13",
+   "relation": "buys",
+   "t": 262,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C1_01",
+   "relation": "buys",
+   "t": 262,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C1_13",
+   "relation": "buys",
+   "t": 262,
+   "tail": "P2_08"
+  },
+  {
+   "head": "C2_11",
+   "relation": "buys",
+   "t": 262,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_00",
+   "relation": "buys",
+   "t": 264,
+   "tail": "P1_13"
+  },
+  {
+   "head": "C1_02",
+   "relation": "buys",
+   "t": 265,
+   "tail": "P1_11"
+  },
+  {
+   "head": "C1_12",
+   "relation": "buys",
+   "t": 265,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_14",
+   "relation": "buys",
+   "t": 265,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C2_16",
+   "relation": "buys",
+   "t": 265,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_01",
+   "relation": "buys",
+   "t": 266,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_00",
+   "relation": "buys",
+   "t": 266,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_16",
+   "relation": "buys",
+   "t": 266,
+   "tail": "P2_04"
+  },
+  {
+   "head": "C0_07",
+   "relation": "buys",
+   "t": 267,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_14",
+   "relation": "buys",
+   "t": 267,
+   "tail": "P0_14"
+  },
+  {
+   "head": "C1_17",
+   "relation": "buys",
+   "t": 267,
+   "tail": "P2_12"
+  },
+  {
+   "head": "C2_06",
+   "relation": "buys",
+   "t": 267,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_07",
+   "relation": "buys",
+   "t": 267,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C2_11",
+   "relation": "buys",
+   "t": 267,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C1_14",
+   "relation": "buys",
+   "t": 268,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_09",
+   "relation": "buys",
+   "t": 269,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_02",
+   "relation": "buys",
+   "t": 270,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C2_09",
+   "relation": "buys",
+   "t": 270,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C2_15",
+   "relation": "buys",
+   "t": 270,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_06",
+   "relation": "buys",
+   "t": 271,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_06",
+   "relation": "buys",
+   "t": 272,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_11",
+   "relation": "buys",
+   "t": 273,
+   "tail": "P0_08"
+  },
+  {
+   "head": "C0_12",
+   "relation": "buys",
+   "t": 273,
+   "tail": "P0_05"
+  },
+  {
+   "head": "C1_05",
+   "relation": "buys",
+   "t": 273,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C1_11",
+   "relation": "buys",
+   "t": 273,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C1_18",
+   "relation": "buys",
+   "t": 273,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C1_03",
+   "relation": "buys",
+   "t": 274,
+   "tail": "P0_13"
+  },
+  {
+   "head": "C1_16",
+   "relation": "buys",
+   "t": 274,
+   "tail": "P2_09"
+  },
+  {
+   "head": "C0_09",
+   "relation": "buys",
+   "t": 276,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_17",
+   "relation": "buys",
+   "t": 276,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_17",
+   "relation": "buys",
+   "t": 277,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C2_05",
+   "relation": "buys",
+   "t": 278,
+   "tail": "P0_05"
+  },
+  {
+   "head": "C2_12",
+   "relation": "buys",
+   "t": 278,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_08",
+   "relation": "buys",
+   "t": 279,
+   "tail": "P2_05"
+  },
+  {
+   "head": "C2_10",
+   "relation": "buys",
+   "t": 279,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_08",
+   "relation": "buys",
+   "t": 280,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_06",
+   "relation": "buys",
+   "t": 281,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C1_16",
+   "relation": "buys",
+   "t": 281,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C0_16",
+   "relation": "buys",
+   "t": 282,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_08",
+   "relation": "buys",
+   "t": 283,
+   "tail": "P1_07"
+  },
+  {
+   "head": "C1_12",
+   "relation": "buys",
+   "t": 283,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C1_13",
+   "relation": "buys",
+   "t": 283,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_00",
+   "relation": "buys",
+   "t": 284,
+   "tail": "P0_10"
+  },
+  {
+   "head": "C1_17",
+   "relation": "buys",
+   "t": 284,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C0_05",
+   "relation": "buys",
+   "t": 285,
+   "tail": "P2_09"
+  },
+  {
+   "head": "C0_08",
+   "relation": "buys",
+   "t": 285,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C0_17",
+   "relation": "buys",
+   "t": 285,
+   "tail": "P1_09"
+  },
+  {
+   "head": "C1_17",
+   "relation": "buys",
+   "t": 286,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_12",
+   "relation": "buys",
+   "t": 286,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C2_17",
+   "relation": "buys",
+   "t": 286,
+   "tail": "P2_07"
+  },
+  {
+   "head": "C2_18",
+   "relation": "buys",
+   "t": 286,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C1_03",
+   "relation": "buys",
+   "t": 287,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_14",
+   "relation": "buys",
+   "t": 287,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_16",
+   "relation": "buys",
+   "t": 287,
+   "tail": "P2_05"
+  },
+  {
+   "head": "C2_17",
+   "relation": "buys",
+   "t": 288,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C0_09",
+   "relation": "buys",
+   "t": 289,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C1_02",
+   "relation": "buys",
+   "t": 289,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_09",
+   "relation": "buys",
+   "t": 289,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C2_01",
+   "relation": "buys",
+   "t": 289,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_01",
+   "relation": "buys",
+   "t": 289,
+   "tail": "P2_04"
+  },
+  {
+   "head": "C0_12",
+   "relation": "buys",
+   "t": 290,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C1_06",
+   "relation": "buys",
+   "t": 291,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_09",
+   "relation": "buys",
+   "t": 292,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C0_16",
+   "relation": "buys",
+   "t": 293,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C0_18",
+   "relation": "buys",
+   "t": 293,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_04",
+   "relation": "buys",
+   "t": 294,
+   "tail": "P0_09"
+  },
+  {
+   "head": "C1_06",
+   "relation": "buys",
+   "t": 294,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C1_19",
+   "relation": "buys",
+   "t": 294,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C2_14",
+   "relation": "buys",
+   "t": 294,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_19",
+   "relation": "buys",
+   "t": 294,
+   "tail": "P2_08"
+  },
+  {
+   "head": "C0_13",
+   "relation": "buys",
+   "t": 295,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_17",
+   "relation": "buys",
+   "t": 295,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C2_14",
+   "relation": "buys",
+   "t": 295,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C0_02",
+   "relation": "buys",
+   "t": 296,
+   "tail": "P0_08"
+  },
+  {
+   "head": "C0_06",
+   "relation": "buys",
+   "t": 296,
+   "tail": "P0_05"
+  },
+  {
+   "head": "C0_07",
+   "relation": "buys",
+   "t": 297,
+   "tail": "P0_05"
+  },
+  {
+   "head": "C1_00",
+   "relation": "buys",
+   "t": 297,
+   "tail": "P2_05"
+  },
+  {
+   "head": "C2_02",
+   "relation": "buys",
+   "t": 297,
+   "tail": "P2_09"
+  },
+  {
+   "head": "C2_18",
+   "relation": "buys",
+   "t": 297,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_19",
+   "relation": "buys",
+   "t": 297,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C0_13",
+   "relation": "buys",
+   "t": 298,
+   "tail": "P0_06"
+  },
+  {
+   "head": "C1_10",
+   "relation": "buys",
+   "t": 298,
+   "tail": "P1_14"
+  },
+  {
+   "head": "C1_00",
+   "relation": "buys",
+   "t": 299,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_10",
+   "relation": "buys",
+   "t": 299,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_06",
+   "relation": "buys",
+   "t": 300,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_13",
+   "relation": "buys",
+   "t": 300,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_18",
+   "relation": "buys",
+   "t": 300,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_02",
+   "relation": "buys",
+   "t": 301,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C0_18",
+   "relation": "buys",
+   "t": 301,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_07",
+   "relation": "buys",
+   "t": 301,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C1_15",
+   "relation": "buys",
+   "t": 302,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C1_18",
+   "relation": "buys",
+   "t": 302,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_15",
+   "relation": "buys",
+   "t": 302,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C2_03",
+   "relation": "buys",
+   "t": 303,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C1_17",
+   "relation": "buys",
+   "t": 304,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C2_02",
+   "relation": "buys",
+   "t": 304,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C2_18",
+   "relation": "buys",
+   "t": 304,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_02",
+   "relation": "buys",
+   "t": 305,
+   "tail": "P0_04"
+  },
+  {
+   "head": "C1_13",
+   "relation": "buys",
+   "t": 305,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_13",
+   "relation": "buys",
+   "t": 305,
+   "tail": "P1_08"
+  },
+  {
+   "head": "C1_18",
+   "relation": "buys",
+   "t": 305,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_13",
+   "relation": "buys",
+   "t": 306,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_01",
+   "relation": "buys",
+   "t": 308,
+   "tail": "P1_05"
+  },
+  {
+   "head": "C2_04",
+   "relation": "buys",
+   "t": 308,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_13",
+   "relation": "buys",
+   "t": 308,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_10",
+   "relation": "buys",
+   "t": 310,
+   "tail": "P0_06"
+  },
+  {
+   "head": "C0_15",
+   "relation": "buys",
+   "t": 310,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C1_18",
+   "relation": "buys",
+   "t": 311,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_19",
+   "relation": "buys",
+   "t": 311,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C1_05",
+   "relation": "buys",
+   "t": 312,
+   "tail": "P1_11"
+  },
+  {
+   "head": "C2_01",
+   "relation": "buys",
+   "t": 312,
+   "tail": "P2_09"
+  },
+  {
+   "head": "C0_11",
+   "relation": "buys",
+   "t": 313,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_16",
+   "relation": "buys",
+   "t": 313,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C0_18",
+   "relation": "buys",
+   "t": 313,
+   "tail": "P0_06"
+  },
+  {
+   "head": "C1_15",
+   "relation": "buys",
+   "t": 313,
+   "tail": "P0_04"
+  },
+  {
+   "head": "C2_15",
+   "relation": "buys",
+   "t": 313,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C0_19",
+   "relation": "buys",
+   "t": 314,
+   "tail": "P0_14"
+  },
+  {
+   "head": "C1_07",
+   "relation": "buys",
+   "t": 314,
+   "tail": "P1_14"
+  },
+  {
+   "head": "C2_05",
+   "relation": "buys",
+   "t": 314,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_03",
+   "relation": "buys",
+   "t": 315,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C0_18",
+   "relation": "buys",
+   "t": 315,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_19",
+   "relation": "buys",
+   "t": 315,
+   "tail": "P0_09"
+  },
+  {
+   "head": "C1_06",
+   "relation": "buys",
+   "t": 315,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_17",
+   "relation": "buys",
+   "t": 315,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C2_19",
+   "relation": "buys",
+   "t": 315,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_03",
+   "relation": "buys",
+   "t": 316,
+   "tail": "P0_03"
+  },
+  {
+   "head": "C1_18",
+   "relation": "buys",
+   "t": 316,
+   "tail": "P2_14"
+  },
+  {
+   "head": "C2_17",
+   "relation": "buys",
+   "t": 316,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_10",
+   "relation": "buys",
+   "t": 317,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_19",
+   "relation": "buys",
+   "t": 317,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_13",
+   "relation": "buys",
+   "t": 317,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C1_19",
+   "relation": "buys",
+   "t": 317,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_01",
+   "relation": "buys",
+   "t": 317,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_19",
+   "relation": "buys",
+   "t": 317,
+   "tail": "P2_06"
+  },
+  {
+   "head": "C0_02",
+   "relation": "buys",
+   "t": 318,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C1_07",
+   "relation": "buys",
+   "t": 318,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C1_16",
+   "relation": "buys",
+   "t": 319,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_13",
+   "relation": "buys",
+   "t": 320,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_04",
+   "relation": "buys",
+   "t": 320,
+   "tail": "P2_04"
+  },
+  {
+   "head": "C2_18",
+   "relation": "buys",
+   "t": 320,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_13",
+   "relation": "buys",
+   "t": 321,
+   "tail": "P2_12"
+  },
+  {
+   "head": "C2_18",
+   "relation": "buys",
+   "t": 321,
+   "tail": "P1_09"
+  },
+  {
+   "head": "C1_15",
+   "relation": "buys",
+   "t": 322,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_06",
+   "relation": "buys",
+   "t": 323,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C1_18",
+   "relation": "buys",
+   "t": 323,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C1_02",
+   "relation": "buys",
+   "t": 324,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_09",
+   "relation": "buys",
+   "t": 324,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_02",
+   "relation": "buys",
+   "t": 324,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_09",
+   "relation": "buys",
+   "t": 324,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_13",
+   "relation": "buys",
+   "t": 324,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_01",
+   "relation": "buys",
+   "t": 325,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C1_10",
+   "relation": "buys",
+   "t": 325,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C2_12",
+   "relation": "buys",
+   "t": 325,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_06",
+   "relation": "buys",
+   "t": 326,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C2_05",
+   "relation": "buys",
+   "t": 326,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_08",
+   "relation": "buys",
+   "t": 326,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_01",
+   "relation": "buys",
+   "t": 327,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C0_03",
+   "relation": "buys",
+   "t": 327,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C0_19",
+   "relation": "buys",
+   "t": 327,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C1_12",
+   "relation": "buys",
+   "t": 327,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C1_16",
+   "relation": "buys",
+   "t": 327,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_17",
+   "relation": "buys",
+   "t": 327,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_18",
+   "relation": "buys",
+   "t": 327,
+   "tail": "P2_04"
+  },
+  {
+   "head": "C1_05",
+   "relation": "buys",
+   "t": 328,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C2_13",
+   "relation": "buys",
+   "t": 328,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_02",
+   "relation": "buys",
+   "t": 329,
+   "tail": "P2_04"
+  },
+  {
+   "head": "C0_14",
+   "relation": "buys",
+   "t": 329,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_02",
+   "relation": "buys",
+   "t": 329,
+   "tail": "P1_08"
+  },
+  {
+   "head": "C1_18",
+   "relation": "buys",
+   "t": 329,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C1_02",
+   "relation": "buys",
+   "t": 330,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_05",
+   "relation": "buys",
+   "t": 330,
+   "tail": "P2_06"
+  },
+  {
+   "head": "C2_10",
+   "relation": "buys",
+   "t": 330,
+   "tail": "P0_07"
+  },
+  {
+   "head": "C2_19",
+   "relation": "buys",
+   "t": 330,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_19",
+   "relation": "buys",
+   "t": 330,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_05",
+   "relation": "buys",
+   "t": 331,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C1_01",
+   "relation": "buys",
+   "t": 332,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_04",
+   "relation": "buys",
+   "t": 332,
+   "tail": "P2_14"
+  },
+  {
+   "head": "C2_14",
+   "relation": "buys",
+   "t": 332,
+   "tail": "P2_07"
+  },
+  {
+   "head": "C0_06",
+   "relation": "buys",
+   "t": 333,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C0_19",
+   "relation": "buys",
+   "t": 333,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_12",
+   "relation": "buys",
+   "t": 333,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_15",
+   "relation": "buys",
+   "t": 333,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C1_18",
+   "relation": "buys",
+   "t": 333,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_18",
+   "relation": "buys",
+   "t": 333,
+   "tail": "P2_04"
+  },
+  {
+   "head": "C1_19",
+   "relation": "buys",
+   "t": 333,
+   "tail": "P1_13"
+  },
+  {
+   "head": "C2_05",
+   "relation": "buys",
+   "t": 333,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_10",
+   "relation": "buys",
+   "t": 333,
+   "tail": "P2_05"
+  },
+  {
+   "head": "C0_05",
+   "relation": "buys",
+   "t": 334,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_12",
+   "relation": "buys",
+   "t": 334,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C1_08",
+   "relation": "buys",
+   "t": 335,
+   "tail": "P1_13"
+  },
+  {
+   "head": "C2_03",
+   "relation": "buys",
+   "t": 335,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_11",
+   "relation": "buys",
+   "t": 335,
+   "tail": "P2_09"
+  },
+  {
+   "head": "C2_19",
+   "relation": "buys",
+   "t": 335,
+   "tail": "P0_07"
+  },
+  {
+   "head": "C0_18",
+   "relation": "buys",
+   "t": 336,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C1_00",
+   "relation": "buys",
+   "t": 336,
+   "tail": "P2_05"
+  },
+  {
+   "head": "C1_19",
+   "relation": "buys",
+   "t": 336,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C0_15",
+   "relation": "buys",
+   "t": 337,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_03",
+   "relation": "buys",
+   "t": 337,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C2_07",
+   "relation": "buys",
+   "t": 337,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C2_08",
+   "relation": "buys",
+   "t": 338,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C2_12",
+   "relation": "buys",
+   "t": 338,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_17",
+   "relation": "buys",
+   "t": 338,
+   "tail": "P2_03"
+  },
+  {
+   "head": "C2_02",
+   "relation": "buys",
+   "t": 339,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C0_18",
+   "relation": "buys",
+   "t": 340,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_19",
+   "relation": "buys",
+   "t": 340,
+   "tail": "P0_09"
+  },
+  {
+   "head": "C0_09",
+   "relation": "buys",
+   "t": 341,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_11",
+   "relation": "buys",
+   "t": 341,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_18",
+   "relation": "buys",
+   "t": 341,
+   "tail": "P0_05"
+  },
+  {
+   "head": "C1_09",
+   "relation": "buys",
+   "t": 341,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C1_13",
+   "relation": "buys",
+   "t": 341,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C2_06",
+   "relation": "buys",
+   "t": 341,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_18",
+   "relation": "buys",
+   "t": 341,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_03",
+   "relation": "buys",
+   "t": 342,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_10",
+   "relation": "buys",
+   "t": 343,
+   "tail": "P2_14"
+  },
+  {
+   "head": "C0_12",
+   "relation": "buys",
+   "t": 343,
+   "tail": "P2_10"
+  },
+  {
+   "head": "C2_17",
+   "relation": "buys",
+   "t": 343,
+   "tail": "P2_06"
+  },
+  {
+   "head": "C0_13",
+   "relation": "buys",
+   "t": 345,
+   "tail": "P0_14"
+  },
+  {
+   "head": "C0_19",
+   "relation": "buys",
+   "t": 346,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_06",
+   "relation": "buys",
+   "t": 346,
+   "tail": "P1_09"
+  },
+  {
+   "head": "C1_06",
+   "relation": "buys",
+   "t": 346,
+   "tail": "P2_08"
+  },
+  {
+   "head": "C1_09",
+   "relation": "buys",
+   "t": 346,
+   "tail": "P1_11"
+  },
+  {
+   "head": "C1_11",
+   "relation": "buys",
+   "t": 346,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_19",
+   "relation": "buys",
+   "t": 346,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C0_07",
+   "relation": "buys",
+   "t": 347,
+   "tail": "P0_12"
+  },
+  {
+   "head": "C0_19",
+   "relation": "buys",
+   "t": 347,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C1_05",
+   "relation": "buys",
+   "t": 347,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C1_16",
+   "relation": "buys",
+   "t": 347,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C0_19",
+   "relation": "buys",
+   "t": 350,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_06",
+   "relation": "buys",
+   "t": 350,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_07",
+   "relation": "buys",
+   "t": 350,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_08",
+   "relation": "buys",
+   "t": 350,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_11",
+   "relation": "buys",
+   "t": 350,
+   "tail": "P2_02"
+  },
+  {
+   "head": "C2_19",
+   "relation": "buys",
+   "t": 350,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_11",
+   "relation": "buys",
+   "t": 351,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_18",
+   "relation": "buys",
+   "t": 351,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_07",
+   "relation": "buys",
+   "t": 351,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_18",
+   "relation": "buys",
+   "t": 351,
+   "tail": "P2_11"
+  },
+  {
+   "head": "C0_18",
+   "relation": "buys",
+   "t": 352,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C2_00",
+   "relation": "buys",
+   "t": 352,
+   "tail": "P0_10"
+  },
+  {
+   "head": "C0_07",
+   "relation": "buys",
+   "t": 353,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_08",
+   "relation": "buys",
+   "t": 353,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_18",
+   "relation": "buys",
+   "t": 353,
+   "tail": "P0_09"
+  },
+  {
+   "head": "C0_18",
+   "relation": "buys",
+   "t": 353,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C1_10",
+   "relation": "buys",
+   "t": 353,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C1_14",
+   "relation": "buys",
+   "t": 354,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C0_00",
+   "relation": "buys",
+   "t": 355,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_05",
+   "relation": "buys",
+   "t": 355,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C0_08",
+   "relation": "buys",
+   "t": 355,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_19",
+   "relation": "buys",
+   "t": 355,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C2_05",
+   "relation": "buys",
+   "t": 356,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_15",
+   "relation": "buys",
+   "t": 357,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C1_04",
+   "relation": "buys",
+   "t": 358,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C2_03",
+   "relation": "buys",
+   "t": 358,
+   "tail": "P2_01"
+  },
+  {
+   "head": "C2_19",
+   "relation": "buys",
+   "t": 358,
+   "tail": "P2_00"
+  },
+  {
+   "head": "C0_04",
+   "relation": "buys",
+   "t": 359,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C0_08",
+   "relation": "buys",
+   "t": 359,
+   "tail": "P0_01"
+  },
+  {
+   "head": "C1_19",
+   "relation": "buys",
+   "t": 359,
+   "tail": "P1_02"
+  },
+  {
+   "head": "C2_06",
+   "relation": "buys",
+   "t": 359,
+   "tail": "P1_03"
+  },
+  {
+   "head": "C0_19",
+   "relation": "buys",
+   "t": 360,
+   "tail": "P0_02"
+  },
+  {
+   "head": "C1_05",
+   "relation": "buys",
+   "t": 360,
+   "tail": "P1_04"
+  },
+  {
+   "head": "C1_19",
+   "relation": "buys",
+   "t": 360,
+   "tail": "P2_07"
+  },
+  {
+   "head": "C0_06",
+   "relation": "buys",
+   "t": 361,
+   "tail": "P0_00"
+  },
+  {
+   "head": "C2_11",
+   "relation": "buys",
+   "t": 361,
+   "tail": "P2_04"
+  },
+  {
+   "head": "C0_10",
+   "relation": "buys",
+   "t": 362,
+   "tail": "P2_08"
+  },
+  {
+   "head": "C1_10",
+   "relation": "buys",
+   "t": 362,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C2_18",
+   "relation": "buys",
+   "t": 362,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C1_19",
+   "relation": "buys",
+   "t": 363,
+   "tail": "P1_13"
+  },
+  {
+   "head": "C2_11",
+   "relation": "buys",
+   "t": 363,
+   "tail": "P1_00"
+  },
+  {
+   "head": "C0_05",
+   "relation": "buys",
+   "t": 364,
+   "tail": "P0_05"
+  },
+  {
+   "head": "C1_01",
+   "relation": "buys",
+   "t": 364,
+   "tail": "P1_01"
+  },
+  {
+   "head": "C1_19",
+   "relation": "buys",
+   "t": 364,
+   "tail": "P1_07"
+  }
+ ],
+ "late_customers": [
+  "C0_18",
+  "C0_19",
+  "C1_18",
+  "C1_19",
+  "C2_18",
+  "C2_19"
+ ],
+ "outliers": [
+  "C0_00",
+  "C1_00",
+  "C2_00"
+ ],
+ "seed": 20261217,
+ "segment": {
+  "C0_00": 0,
+  "C0_01": 0,
+  "C0_02": 0,
+  "C0_03": 0,
+  "C0_04": 0,
+  "C0_05": 0,
+  "C0_06": 0,
+  "C0_07": 0,
+  "C0_08": 0,
+  "C0_09": 0,
+  "C0_10": 0,
+  "C0_11": 0,
+  "C0_12": 0,
+  "C0_13": 0,
+  "C0_14": 0,
+  "C0_15": 0,
+  "C0_16": 0,
+  "C0_17": 0,
+  "C0_18": 0,
+  "C0_19": 0,
+  "C1_00": 1,
+  "C1_01": 1,
+  "C1_02": 1,
+  "C1_03": 1,
+  "C1_04": 1,
+  "C1_05": 1,
+  "C1_06": 1,
+  "C1_07": 1,
+  "C1_08": 1,
+  "C1_09": 1,
+  "C1_10": 1,
+  "C1_11": 1,
+  "C1_12": 1,
+  "C1_13": 1,
+  "C1_14": 1,
+  "C1_15": 1,
+  "C1_16": 1,
+  "C1_17": 1,
+  "C1_18": 1,
+  "C1_19": 1,
+  "C2_00": 2,
+  "C2_01": 2,
+  "C2_02": 2,
+  "C2_03": 2,
+  "C2_04": 2,
+  "C2_05": 2,
+  "C2_06": 2,
+  "C2_07": 2,
+  "C2_08": 2,
+  "C2_09": 2,
+  "C2_10": 2,
+  "C2_11": 2,
+  "C2_12": 2,
+  "C2_13": 2,
+  "C2_14": 2,
+  "C2_15": 2,
+  "C2_16": 2,
+  "C2_17": 2,
+  "C2_18": 2,
+  "C2_19": 2
+ },
+ "train_cutoff": 240,
+ "valid_cutoff": 300,
+ "version": "synthetic-commerce/1"
+}
