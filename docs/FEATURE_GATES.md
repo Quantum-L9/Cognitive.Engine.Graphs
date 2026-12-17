@@ -48,7 +48,7 @@ independently of the code default.
 
 | Feature | Flag | Default | Local `.env` | State |
 |---|---|---|---|---|
-| KGE (CompoundE3D) | `KGE_ENABLED` | `False` | `True` (dim=300) | parked (§1a); un-park approved 2026-12-17, not yet in effect |
+| KGE (CompoundE3D) | `KGE_ENABLED` | `False` | `False` (dim=256) | parked (§1a); un-park approved 2026-12-17, not yet in effect |
 | KGE dimension admission gate | `KGE_DIMENSION_ADMISSION_GATE_ENABLED` | `True` | — | active (§1b) |
 | GDPR Erasure | `GDPR_ERASURE_ENABLED` | `False` | `True` | active (dry-run) |
 | GDPR Dry-Run | `GDPR_DRY_RUN` | `True` | `True` | active — keep `True` until an operator explicitly opts into live erasure |
