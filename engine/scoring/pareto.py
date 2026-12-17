@@ -408,44 +408,19 @@ def _batch_ndcg(
     """
     k = len(dimension_names)
     column = {dim: i for i, dim in enumerate(dimension_names)}  # last wins, as in the weight dict
-    terms: list[list[tuple[int, float]]] = []
-    relevance = np.empty(len(outcome_history), dtype=np.float64)
-    for row_idx, outcome in enumerate(outcome_history):
-        raw_scores = outcome.get("dimension_scores", {})
-        dim_scores = raw_scores if isinstance(raw_scores, dict) else {}
-        row_terms: list[tuple[int, float]] = []
-        for dim, raw in dim_scores.items():
-            number = _finite_score(raw)
-            if number is None:
-                continue
-            if directions is not None and directions.get(dim) == _MINIMIZE:
-                number = -number
-            row_terms.append((column.get(dim, k), number))
-        terms.append(row_terms)
-        relevance[row_idx] = 1.0 if outcome.get("was_selected", False) else 0.0
-
+    terms = [_outcome_terms(outcome, column, k, directions) for outcome in outcome_history]
+    relevance = np.array(
+        [1.0 if outcome.get("was_selected", False) else 0.0 for outcome in outcome_history], dtype=np.float64
+    )
+    term_col, term_val, term_on = _term_matrices(terms, k)
     m = len(outcome_history)
-    width = max((len(t) for t in terms), default=0)
-    term_col = np.full((m, width), k, dtype=np.int64)  # column k is the zero weight
-    term_val = np.zeros((m, width), dtype=np.float64)
-    term_on = np.zeros((m, width), dtype=np.bool_)
-    for row_idx, row_terms in enumerate(terms):
-        for pos, (col, number) in enumerate(row_terms):
-            term_col[row_idx, pos] = col
-            term_val[row_idx, pos] = number
-            term_on[row_idx, pos] = True
-
     discount = np.array([1.0 / math.log2(i + 2) for i in range(m)], dtype=np.float64)
     ideal = _dcg(sorted(relevance.tolist(), reverse=True))
 
     scores_out: list[float] = []
     for start in range(0, samples.shape[0], _WEIGHT_CHUNK):
         chunk = samples[start : start + _WEIGHT_CHUNK]
-        weights = np.vstack([chunk.T, np.zeros((1, chunk.shape[0]), dtype=np.float64)])  # (k + 1, c)
-        scalarised = np.zeros((m, chunk.shape[0]), dtype=np.float64)
-        for pos in range(width):
-            contribution = weights[term_col[:, pos], :] * term_val[:, pos, None]
-            scalarised = np.where(term_on[:, pos, None], scalarised + contribution, scalarised)
+        scalarised = _scalarise(chunk, term_col, term_val, term_on)
         order = np.argsort(-scalarised, axis=0, kind="stable")
         dcg = np.add.accumulate(relevance[order] * discount[:, None], axis=0)[-1] if m else np.zeros(chunk.shape[0])
         finite = np.isfinite(scalarised).all(axis=0)
@@ -453,11 +428,69 @@ def _batch_ndcg(
             if not finite[offset]:
                 w = {dim: float(chunk[offset, i]) for i, dim in enumerate(dimension_names)}
                 scores_out.append(_evaluate_weight_vector(w, outcome_history, 0.1, directions)[0])
-            elif ideal == 0:
-                scores_out.append(0.0)
             else:
-                scores_out.append(float(dcg[offset]) / ideal)
+                scores_out.append(0.0 if ideal == 0 else float(dcg[offset]) / ideal)
     return scores_out
+
+
+def _outcome_terms(
+    outcome: dict[str, Any],
+    column: Mapping[str, int],
+    k: int,
+    directions: Mapping[str, str] | None,
+) -> list[tuple[int, float]]:
+    """One outcome's ``(weight column, signed value)`` terms in its own key order.
+
+    A non-finite or non-numeric value adds nothing (skipped, as the scalar loop
+    does); a key outside the weight dimensions maps to column ``k``, the zero
+    weight.
+    """
+    raw_scores = outcome.get("dimension_scores", {})
+    dim_scores = raw_scores if isinstance(raw_scores, dict) else {}
+    row_terms: list[tuple[int, float]] = []
+    for dim, raw in dim_scores.items():
+        number = _finite_score(raw)
+        if number is None:
+            continue
+        if directions is not None and directions.get(dim) == _MINIMIZE:
+            number = -number
+        row_terms.append((column.get(dim, k), number))
+    return row_terms
+
+
+def _term_matrices(
+    terms: list[list[tuple[int, float]]], k: int
+) -> tuple[npt.NDArray[np.int64], npt.NDArray[np.float64], npt.NDArray[np.bool_]]:
+    """Pad per-outcome terms into ``(outcome, position)`` column, value and presence matrices."""
+    width = max((len(t) for t in terms), default=0)
+    term_col = np.full((len(terms), width), k, dtype=np.int64)  # column k is the zero weight
+    term_val = np.zeros((len(terms), width), dtype=np.float64)
+    term_on = np.zeros((len(terms), width), dtype=np.bool_)
+    for row_idx, row_terms in enumerate(terms):
+        for pos, (col, number) in enumerate(row_terms):
+            term_col[row_idx, pos] = col
+            term_val[row_idx, pos] = number
+            term_on[row_idx, pos] = True
+    return term_col, term_val, term_on
+
+
+def _scalarise(
+    chunk: npt.NDArray[np.float64],
+    term_col: npt.NDArray[np.int64],
+    term_val: npt.NDArray[np.float64],
+    term_on: npt.NDArray[np.bool_],
+) -> npt.NDArray[np.float64]:
+    """Every outcome's weighted score under every vector of ``chunk``: ``(outcome, vector)``.
+
+    Terms are added position by position, so each outcome's sum follows its own
+    key order with one multiply and one add per term, exactly as the scalar loop.
+    """
+    weights = np.vstack([chunk.T, np.zeros((1, chunk.shape[0]), dtype=np.float64)])  # (k + 1, c)
+    scalarised = np.zeros((term_col.shape[0], chunk.shape[0]), dtype=np.float64)
+    for pos in range(term_col.shape[1]):
+        contribution = weights[term_col[:, pos], :] * term_val[:, pos, None]
+        scalarised = np.where(term_on[:, pos, None], scalarised + contribution, scalarised)
+    return scalarised
 
 
 def discover_pareto_weights(
