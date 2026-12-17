@@ -20,9 +20,11 @@ that repairs the named finding makes its witness XPASS, strict mode fails that
 pull request, and that pull request deletes the marker; the witness then stays
 as the finding's regression test. A witness is never weakened to pass.
 
-Owner: the KGE correctness remediation (audit one, docs/kge-audit/
-code-correctness-audit/09_REMEDIATION_PLAN.md) for KGE-*; NF-01/NF-02 are open
-for assignment (additional_findings.yaml).
+Owner: the KGE repair lane (audit one, docs/kge-audit/
+code-correctness-audit/09_REMEDIATION_PLAN.md) for KGE-* and NF-*. Each contract
+asserted here was confirmed by that lane before the witness was written; when a
+witness's file reaches main after its repair, whichever of the two pull requests
+merges second removes the marker.
 
 Calibration witnesses call ``CompoundE3D.calibrate_platt``, which imports SciPy;
 SciPy is not declared (NF-01), so they also accept ModuleNotFoundError: each
@@ -255,3 +257,70 @@ def test_calibration_records_its_dataset_identity(trained: CompoundE3D) -> None:
     assert {"dataset_digest", "n_pos", "n_neg", "split_id", "negative_policy"} <= set(identity)
     assert identity["split_id"] == "witness-split"
     assert (identity["n_pos"], identity["n_neg"]) == (2, 2)
+
+
+@pytest.mark.finding("KGE-033")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="KGE-033: train returns 'skipped' instead of refusing")
+def test_train_refuses_when_kge_disabled_at_call_time(unparked: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    m = adapter.build_model("compound_e3d", dim=6, lr=0.05, margin=1.0, max_epochs=1)
+    monkeypatch.setattr(settings, "kge_enabled", False)  # park stays lifted: isolates KGEDisabledError
+    refusal: RuntimeError | None = None
+    out: object = None
+    try:
+        out = m.train(TRIPLES, epochs=1)
+    except RuntimeError as exc:
+        refusal = exc
+    assert refusal is not None, f"train returned {out!r} with kge_enabled=False"
+    assert type(refusal).__name__ == "KGEDisabledError", f"refused with {type(refusal).__name__}"
+
+
+@pytest.mark.finding("KGE-030")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="KGE-030: scoring_mode is not a declared config field")
+def test_scoring_mode_is_declared_and_validated(unparked: None) -> None:
+    fields = CompoundE3DConfig.__dataclass_fields__
+    assert "scoring_mode" in fields, "scoring_mode is not a declared CompoundE3DConfig field"
+    assert fields["scoring_mode"].default == "complete"
+    assert _refuses(lambda: CompoundE3D(CompoundE3DConfig(scoring_mode="sideways")))  # type: ignore[arg-type]
+
+
+@pytest.mark.finding("KGE-030")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="train accepts empty input and epochs < 1")
+def test_train_refuses_empty_input_and_non_positive_epochs(unparked: None) -> None:
+    m = adapter.build_model("compound_e3d", dim=6, lr=0.05, margin=1.0, max_epochs=2)
+    assert _refuses(lambda: m.train([], epochs=1)), "train([]) did not refuse"
+    assert _refuses(lambda: m.train(TRIPLES, epochs=0)), "epochs=0 did not refuse"
+    assert _refuses(lambda: m.train(TRIPLES, epochs=-1)), "epochs=-1 did not refuse"
+    assert m._trained is False, "a refused train left the model marked trained"
+
+
+@pytest.mark.finding("KGE-011")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="KGE-011: degenerate axis / non-finite factor accepted")
+def test_transformations_refuse_degenerate_parameters() -> None:
+    from engine.kge.transformations import Rotation, Scale
+
+    assert _refuses(lambda: Rotation(angle=90.0, axis=(0.0, 0.0, 0.0))), "zero-length axis accepted"
+    assert _refuses(lambda: Rotation(angle=90.0, axis=(float("nan"), 0.0, 1.0))), "non-finite axis accepted"
+    assert _refuses(lambda: Scale(factor=float("nan"))), "non-finite scale factor accepted"
+    assert _refuses(lambda: Scale(factor=float("inf"))), "infinite scale factor accepted"
+    x = np.arange(6.0)
+    np.testing.assert_allclose(
+        Rotation(angle=30.0, axis=(0.0, 0.0, 5.0)).apply(x),
+        Rotation(angle=30.0, axis=(0.0, 0.0, 1.0)).apply(x),
+        atol=1e-12,
+    )
+
+
+@pytest.mark.finding("NF-07")
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="NF-07: training diverges to non-finite silently")
+def test_training_refuses_non_finite_parameters(unparked: None) -> None:
+    m = adapter.build_model("compound_e3d", dim=6, lr=1e300, margin=1.0, max_epochs=3)
+    refusal: ValueError | None = None
+    try:
+        with np.errstate(all="ignore"):
+            adapter.train(m, TRIPLES, seed=1, epochs=3)
+    except ValueError as exc:
+        refusal = exc
+    assert refusal is not None, "training reached non-finite parameters without refusing"
+    assert type(refusal).__name__ == "KGEConfigurationError", f"refused with {type(refusal).__name__}"
+    assert "non-finite" in str(refusal)
+    assert m._trained is False
