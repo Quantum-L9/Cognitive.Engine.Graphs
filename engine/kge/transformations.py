@@ -120,6 +120,11 @@ class Transformation3D(ABC):
     def to_dict(self) -> dict[str, Any]:
         """Serialize for the audit trail and model persistence."""
 
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Transformation3D:
+        """Restore any serialized transformation through the canonical factory."""
+        return transformation_from_dict(data)
+
     def __call__(self, embedding: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
         return self.apply(embedding)
 

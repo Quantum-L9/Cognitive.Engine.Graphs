@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from engine.kge.parked import require_unparked
+from engine.kge.errors import KGEConfigurationError
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +139,8 @@ class CrossDimensionalEnsemble:
         Returns:
             CrossDimensionalResult with fused score and breakdown.
         """
+        require_unparked("KGE cross-dimensional ensemble")
+        self._validate_scores(dimensional_scores)
         if not dimensional_scores:
             return CrossDimensionalResult(
                 final_score=0.0,
@@ -148,6 +151,9 @@ class CrossDimensionalEnsemble:
                 iteration_count=0,
             )
 
+        # KGE-015: query_context is retained for API compatibility, but no
+        # context contract exists yet.  Until one is specified, attention is
+        # score-agreement-only and the argument is intentionally ignored.
         query_context = query_context or {}
 
         # Pass 1: Static weighted fusion
@@ -175,6 +181,20 @@ class CrossDimensionalEnsemble:
             contributions=contributions,
             iteration_count=self._depth,
         )
+
+    @staticmethod
+    def _validate_scores(scores: list[DimensionalScore]) -> None:
+        """Validate the row-oriented input before any name-keyed aggregation."""
+        names = [ds.dimension_name for ds in scores]
+        if len(names) != len(set(names)):
+            raise KGEConfigurationError("Cross-dimensional scores require unique dimension names")
+        for ds in scores:
+            if not ds.dimension_name:
+                raise KGEConfigurationError("Cross-dimensional dimension names must be non-empty")
+            if not math.isfinite(ds.score) or not 0.0 <= ds.score <= 1.0:
+                raise KGEConfigurationError(f"Dimension {ds.dimension_name!r} score must be finite in [0, 1]")
+            if not math.isfinite(ds.weight) or ds.weight < 0.0:
+                raise KGEConfigurationError(f"Dimension {ds.dimension_name!r} weight must be finite and >= 0")
 
     def _static_fusion(self, scores: list[DimensionalScore]) -> float:
         """Pass 1: Weighted sum fusion using configured weights.
@@ -229,7 +249,13 @@ class CrossDimensionalEnsemble:
             uniform = 1.0 / len(scores) if scores else 0.0
             return {ds.dimension_name: uniform for ds in scores}
 
-        return {name: exp_val / total_exp for name, exp_val in exp_values.items()}
+        # Modulate attention by configured weights: a zero-weight dimension
+        # must not re-enter the fusion during pass 2 (KGE-013).
+        weighted = {ds.dimension_name: exp_values[ds.dimension_name] * ds.weight for ds in scores}
+        total_weight = sum(weighted.values())
+        if total_weight == 0:
+            return {ds.dimension_name: 0.0 for ds in scores}
+        return {name: value / total_weight for name, value in weighted.items()}
 
     def _attention_fusion(
         self,

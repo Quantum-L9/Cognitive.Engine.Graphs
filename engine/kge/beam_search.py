@@ -51,6 +51,7 @@ import numpy as np
 from engine.config.schema import KGEBeamSearchSpec
 from engine.config.settings import settings
 from engine.kge.compound_e3d import CompoundE3D
+from engine.kge.errors import KGEDisabledError, KGEConfigurationError
 from engine.kge.parked import require_unparked
 from engine.kge.transformations import (
     Cascade,
@@ -247,6 +248,13 @@ class BeamSearchEngine:
         if not sample_ids:
             return float(rng.uniform(0.0, 0.3))
 
+        relations = sorted(self.model._relation_embeddings)
+        head = sample_ids[0]
+        tail = sample_ids[1] if len(sample_ids) > 1 else head
+        relation = relations[0] if relations else "__beam_probe_relation__"
+        model_distance = self.model._distance(head, relation, tail)
+        model_score = 1.0 / (1.0 + float(model_distance)) if np.isfinite(model_distance) else 0.0
+
         # Compute quality score based on transformation consistency
         quality_scores = []
         for eid in sample_ids:
@@ -270,7 +278,7 @@ class BeamSearchEngine:
             except Exception:
                 constraint_score *= 0.7
 
-        return float(quality_score * constraint_score)
+        return float(quality_score * constraint_score * max(model_score, 1e-12))
 
     def _stopping_criterion(
         self,
@@ -460,8 +468,11 @@ class BeamSearchEngine:
         pruned: list[BeamCandidate] = []
 
         for candidate in sorted_cands[1:]:
-            min_sim = min(self._candidate_similarity(candidate, k) for k in kept)
-            if min_sim < self.config.diversity_threshold:
+            # A candidate is redundant when it is too similar to *any* kept
+            # candidate.  Using min() let a duplicate survive merely because
+            # it differed from one unrelated candidate (KGE-001).
+            max_sim = max(self._candidate_similarity(candidate, k) for k in kept)
+            if max_sim < self.config.diversity_threshold:
                 kept.append(candidate)
             else:
                 pruned.append(candidate)
@@ -550,17 +561,19 @@ class BeamSearchEngine:
         self.search_history = []
         self.pruned_candidates = []
 
+        require_unparked("KGE beam search")
         if not settings.kge_enabled:
-            logger.warning("BeamSearchEngine.search skipped — kge_enabled=False")
-            return {"variants": [], "status": "skipped", "reason": "kge_enabled=False"}
+            raise KGEDisabledError("BeamSearchEngine.search refused: kge_enabled is False")
 
-        # E-02 Guard: ensure model is set before running search
+        # E-02 Guard: ensure model is set before inspecting embeddings.
         if self.model is None:
-            msg = (  # type: ignore[unreachable]  # kge_enabled is runtime-configurable
+            msg = (
                 "BeamSearch: config.model must be set before running search. "
                 "Assign a trained CompoundE3D instance to config.model."
             )
-            raise ValueError(msg)
+            raise KGEConfigurationError(msg)
+        if not self.model._entity_embeddings:
+            raise KGEConfigurationError("BeamSearchEngine.search refused: model has no entity embeddings")
 
         initial = BeamCandidate(
             transformation_id=self._gen_id(),
@@ -580,7 +593,14 @@ class BeamSearchEngine:
 
             all_successors.sort(key=lambda c: -c.score)
             pruned_successors = self._prune_candidates(all_successors)
-            beam = pruned_successors[: self.config.beam_width]
+            if pruned_successors:
+                beam = pruned_successors[: self.config.beam_width]
+            elif beam:
+                # Preserve the last valid frontier rather than reporting a
+                # misleading empty successful search (KGE-003).
+                beam = beam[: self.config.beam_width]
+            else:
+                raise KGEConfigurationError("BeamSearchEngine.search refused: no candidates remain")
             depth_levels[depth] = beam
 
             self.search_history.append(
