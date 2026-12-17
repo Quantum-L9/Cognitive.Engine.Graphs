@@ -1777,6 +1777,10 @@ EXCLUDED_PATTERNS: dict[str, str] = {
         "restores it byte-for-byte to the render, which carries its own provenance comment, so a "
         "header here would be stripped on the next seed"
     ),
+    "docs/kge/**": (
+        "operator corpus: the published KGE qualification artifacts (docs/kge/README.md); root docs/ "
+        "is documentation, not code-quality scope (Quantum-L9/.github ADR-0021, amended 2026-12-17)"
+    ),
 }
 
 # Headerless files that are still eligible: when one does carry a header, the

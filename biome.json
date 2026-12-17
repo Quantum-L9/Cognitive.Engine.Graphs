@@ -20,6 +20,7 @@
       "!**/.git",
       "!**/.ruff_cache",
       "!**/.l9",
+      "!docs/kge",
       "!**/dist",
       "!**/coverage",
       "!**/package-lock.json",
