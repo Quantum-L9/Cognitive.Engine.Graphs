@@ -14,3 +14,11 @@ The deep audit was performed from read-only checkouts of the target and referenc
 The code-correctness audit is intentionally preserved as a complementary artifact. Its own limitations document says that its executed witnesses used a logic-faithful transcription and stubs because that audit environment could not clone the repository. Its findings should therefore be re-run in the canonical checkout before remediation acceptance. Where the two audits differ, the revision-bound direct-checkout evidence in `deep-audit/` is the primary source for current repository state, while the second audit remains valuable for its granular witness and defect proposals.
 
 Both audits preserve production parking. Neither audit implements, activates, or merges KGE production changes.
+
+## Additional supplied analysis notes
+
+- [`Pasted_content_100.txt`](Pasted_content_100.txt) — strategic synthesis of the two audits and qualification direction.
+- [`Pasted_content_100_01.txt`](Pasted_content_100_01.txt) — coordinated six-area KGE foundation campaign proposal.
+- [`Pasted_content_100_02.txt`](Pasted_content_100_02.txt) — proposed division of repair and qualification ownership.
+
+These notes are preserved as supplied and are advisory planning material. They do not authorize production implementation or activation.
