@@ -86,9 +86,13 @@ def build_model(kind: str, *, dim: int, lr: float, margin: float, max_epochs: in
     if kind not in MODEL_KINDS:
         msg = f"unknown model kind {kind!r}"
         raise ValueError(msg)
-    cfg = CompoundE3DConfig(embedding_dim=dim, learning_rate=lr, margin=margin, max_epochs=max_epochs)
-    if kind == "transe":
-        cfg.scoring_mode = "tail"  # type: ignore[attr-defined]  # KGE-030
+    kwargs: dict[str, Any] = {"embedding_dim": dim, "learning_rate": lr, "margin": margin, "max_epochs": max_epochs}
+    declared = "scoring_mode" in CompoundE3DConfig.__dataclass_fields__  # KGE-030 repaired: a validated field
+    if kind == "transe" and declared:
+        kwargs["scoring_mode"] = "tail"
+    cfg = CompoundE3DConfig(**kwargs)
+    if kind == "transe" and not declared:
+        cfg.scoring_mode = "tail"  # type: ignore[attr-defined]  # fallback until KGE-030 lands
     return CompoundE3D(cfg)
 
 
