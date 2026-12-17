@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -136,7 +137,9 @@ def main() -> int:
     out = q.receipt(
         experiment="E1-math-runtime-dry-run",
         claim_scope="harness proof on planted synthetic structure; no predictive or commercial value claim",
-        ceg_revision=os.popen(f"git -C {CEG_ROOT} rev-parse HEAD").read().strip(),
+        ceg_revision=subprocess.run(
+            ["git", "-C", str(CEG_ROOT), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip(),
         pythonhashseed=os.environ.get("PYTHONHASHSEED", "unset"),
         fixture={"version": fx.version, "digest": fx.digest, "seed": fx.seed},
         split={
