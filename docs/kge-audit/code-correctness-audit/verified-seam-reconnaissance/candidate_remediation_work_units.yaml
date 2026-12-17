@@ -1,0 +1,82 @@
+schema: ceg_kge_recon.work_units.v1
+authorize_implementation: false
+constraints: [preserve_production_parking, preserve_valid_mathematical_kernel, no_public_contract_change_without_authorization, no_speculative_abstractions]
+order: [WU-1, WU-2, WU-3, WU-4, WU-8, WU-10, WU-7, WU-6, WU-5, WU-9]
+units:
+  - id: WU-1
+    covers: [TRC-01, TRC-02..TRC-11]
+    root_cause: RC-9
+    owner: engine/scoring/assembler.py + docs/contracts/KGE_EMBEDDINGS.md, docs/FEATURE_GATES.md
+    surfaces: [assembler.py:935-986, KGE_EMBEDDINGS.md, FEATURE_GATES.md:51,636-654, .env.template:56-58]
+    reuse: [settings.kge_enabled, loader admission refusal patterns]
+    decisions: [USD-05]
+    dependencies: []
+    independent: true
+    only_production_reachable_unit: true
+    acceptance: "kge dimension behavior with KGE_ENABLED=false matches the contract text; docs state parked status and true capabilities"
+    witnesses: [TRC-01 compile check with kge_enabled=false]
+    conflicts: ["#773 settings.py adjacency"]
+  - id: WU-2
+    covers: [KGE-012, MATH-05, ENS-04, ENS-16, ENS-19, ENS-21, ENS-29]
+    root_cause: RC-3
+    owner: engine/handlers.py:3677-3750, engine/kge/*
+    reuse: [ParkedSubsystemError, FeatureNotEnabled, ExecutionError]
+    dependencies: []
+    independent: true
+    acceptance: "no success/activated/completed status without the named work; degenerate inputs refuse typed"
+    witnesses: ["train(epochs=-3)", "train([])", "trigger_kge unparked with mocked index"]
+    conflicts: ["#773 handlers.py", "BROAD_EXCEPT_BOUNDARIES.md if handlers.py:3727 changes"]
+  - id: WU-3
+    covers: [MATH-02, MATH-03, MATH-04, MATH-09, MATH-10, MATH-11, MATH-13, MATH-14, MATH-15, ENS-05, ENS-14, ENS-15, ENS-25, ENS-26]
+    root_cause: RC-6
+    owner: engine/kge + engine/config/schema.py KGESpec (ask-first per CLAUDE.md)
+    dependencies: []
+    independent: true
+    acceptance: "inert fields either wired or removed with decision; invalid dims/axes/weights refuse typed"
+  - id: WU-4
+    covers: [MATH-06, MATH-07, MATH-08, MATH-12]
+    root_cause: RC-7
+    owner: engine/kge/transformations.py, compound_e3d.py
+    dependencies: []
+    independent: true
+    acceptance: "Hyperplane reflects through documented plane; score_triple range honest; negatives filtered/both-sided per decision; positive controls unchanged (inverses, gradients, MRR)"
+    witnesses: [regression_witnesses/math/scripts/w1_transforms.py, w2_gradients.py, w3_train_score.py]
+  - id: WU-8
+    covers: [KGE-024, MATH-01]
+    root_cause: RC-4
+    reuse: [ServedRevision loader.py:123, replay/outcome.py digests, "#772 bit-exact harness"]
+    decisions: [USD-03]
+    dependencies: []
+    acceptance: "seedable, reproducible training; model identity carries the decided binding"
+  - id: WU-10
+    covers: [DEP-01, ENS-30]
+    root_cause: RC-10
+    decisions: [USD-06]
+    conflicts: ["#768 dependency hunk", MATH-BUILD lane]
+    acceptance: "calibrate_platt either has a declared provider or refuses typed; optimizer success checked"
+  - id: WU-7
+    covers: [ENS-28, ENS-29]
+    root_cause: RC-10
+    reuse: [compute_pareto_front pareto.py:157, _shannon_entropy pareto.py:284]
+    dependencies: ["#774 merged"]
+    acceptance: "pareto_ensemble calls public kernel; #772 pins green"
+  - id: WU-6
+    covers: [ENS-11, ENS-12, ENS-13, ENS-17, ENS-18, ENS-22, ENS-23, ENS-24]
+    root_cause: RC-8
+    dependencies: [USD-01]
+    acceptance: "each named strategy implements its formula or refuses; weights reported = weights used"
+  - id: WU-5
+    covers: [KGE-002, ENS-01, ENS-02, ENS-03, ENS-06, ENS-07, ENS-08]
+    root_cause: RC-2
+    decisions: [USD-01, USD-02]
+    dependencies: [WU-4, WU-8]
+    acceptance: "on the A2 synthetic witness, objective-best selection reaches MRR >= true-op control; selection reaches model"
+    witnesses: [regression_witnesses/ensemble/witness.py A1, A2]
+  - id: WU-9
+    covers: [KGE-031, KGE-025, TRC-05, TRC-10, TRC-12]
+    root_cause: [RC-1, RC-5]
+    decisions: [USD-01, USD-03, USD-04]
+    reuse: [driver.execute_write, sync/generator.py, "withdrawn readers + #745 guard", _bind_admin_domain, "EngineState #748"]
+    dependencies: [WU-2, WU-8]
+    kind: genuinely_missing_implementation
+    acceptance: "tenant-bound extraction honouring withdrawn edges; persisted model identity; writeback at decided grain; readiness reports freshness"

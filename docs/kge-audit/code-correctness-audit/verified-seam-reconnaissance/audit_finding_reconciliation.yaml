@@ -1,0 +1,127 @@
+schema: ceg_kge_recon.finding_reconciliation.v1
+current_revision: c2093da0a343548392223c1b9c50a06bada85c41
+audited_revision: UNKNOWN (LIM-01)
+original_findings_total_reported: 39
+dispositioned: 5
+blocked: 34
+named_findings:
+  - original_finding_id: KGE-002
+    original_claim: beam search objective is incorrect (stated concern only; original text unavailable)
+    original_severity: UNKNOWN
+    exact_source_locations: [engine/kge/beam_search.py:264-287, engine/kge/beam_search.py:247-256, engine/kge/beam_search.py:550-621]
+    governing_contract_references: [docs/contracts/KGE_EMBEDDINGS.md "Link prediction | Beam search"]
+    actual_execution_path: BeamSearchEngine.search -> _score_transformation; no caller outside tests; parked (beam_search.py:213)
+    reproduction_method: "regression_witnesses/ensemble/witness.py keys A1, A2 (re-run by parent -> validation_receipts/ensemble_replay.txt)"
+    observed_result: objective = mean 1/(1+||T(e)-e||) x validator penalty; identity 1.0, flip∘flip 1.0, true relation op 0.3075; objective-best pick MRR 0.2245 < identity baseline 0.2382 < true op 1.0
+    expected_result: objective rewards transformations that improve link prediction on training relations
+    root_cause: objective measures embedding displacement, not relational fit; ignores triples, relations and model operators
+    affected_consumers: none at runtime (unreachable + parked); assembler.py:947-963 docstring claims writeback that does not exist
+    authoritative_owner: CEG engine (engine/kge); objective semantics require operator/CTO decision (USD-02)
+    revised_severity: high (latent; would mis-select if unparked)
+    evidence_confidence: high
+    disposition: confirmed
+    related_new_findings: [ENS-01, ENS-02, ENS-03, ENS-04, ENS-05, ENS-06, ENS-07, ENS-08]
+  - original_finding_id: KGE-012
+    original_claim: activation reports success falsely
+    original_severity: UNKNOWN
+    exact_source_locations: [engine/handlers.py:3677-3750]
+    governing_contract_references: [docs/PARKED_SUBSYSTEMS.md:56-57 "never a fake success"]
+    actual_execution_path: admin trigger_kge -> kge_enabled check -> spec kge section -> dim check -> construct_compound_e3d (parked refusal -> FeatureNotEnabled) -> SHOW INDEXES name check -> return kge_activated
+    reproduction_method: source read by parent; tests/unit/test_wave6_dormant_features.py:409 asserts success with mocked driver
+    observed_result: when unparked, status kge_activated + smoke_test.ok true after zero training/extraction/persistence; model is a discarded local; index checked by name only (not type, dimension, similarity, population)
+    expected_result: activation reports only work actually performed, or refuses with typed status
+    root_cause: activation conflates config validation with operational readiness; downstream pipeline absent (RC-1)
+    affected_consumers: admin operators; PARKED_SUBSYSTEMS un-park procedure
+    authoritative_owner: CEG engine/handlers.py admin subactions
+    revised_severity: medium (unreachable while parked — refuses correctly; false success only after un-park)
+    evidence_confidence: high
+    disposition: partially_confirmed   # parked path is correct; SI-04 index check already narrowed the claim
+  - original_finding_id: KGE-024
+    original_claim: model not bound to graph revision
+    exact_source_locations: [engine/kge/compound_e3d.py:111-206, engine/kge/compound_e3d.py:164]
+    governing_contract_references: [docs/contracts/KGE_EMBEDDINGS.md "Tenant isolation"]
+    observed_result: model carries no tenant, spec digest, graph revision, timestamp; no freshness/invalidation; unseeded RNG -> two runs differ (MATH-01)
+    expected_result: UNDEFINED by any contract (no revision-binding clause exists)
+    root_cause: no persistence exists (RC-1) and no contract defines model identity (USD-03)
+    reusable_primitives: [engine/config/loader.py:123 ServedRevision, engine/replay/outcome.py:42-46 digests, feedback/graph_inference_trigger.py:146 evidence_revision, sync/generator.py:1816-1829 evidence_ref/version]
+    authoritative_owner: CEG engine for identity mechanics; semantics UNKNOWN owner (USD-03)
+    revised_severity: medium (latent)
+    evidence_confidence: high
+    disposition: requires_semantic_decision
+  - original_finding_id: KGE-025
+    original_claim: relationship score grain mismatch
+    exact_source_locations: [engine/kge/compound_e3d.py:379-438, engine/scoring/assembler.py:935-945, engine/scoring/assembler.py:1206-1230]
+    observed_result: producer scores (h,r,t) / tail given (h,r); consumer reads one scalar per candidate node or alias node, not keyed by query entity or relation
+    expected_result: UNDEFINED; no contract fixes KGE score grain
+    root_cause: consumer contract designed as generic node-property reader (PARKED_SUBSYSTEMS.md:25) with no producer grain agreement
+    reusable_paths: [traversalalias (assembler.py:926-933), dimension evidence edges (handlers.py:1731-1746), customcypher]
+    authoritative_owner: CEG scoring contract (engine/config/schema.py ComputationType.KGE) — semantic decision USD-04
+    revised_severity: high-if-activated; currently latent
+    evidence_confidence: high
+    disposition: confirmed (as contract gap) + requires_semantic_decision
+  - original_finding_id: KGE-031
+    original_claim: no model persistence or writeback
+    exact_source_locations: [engine/kge/compound_e3d.py:108 (documents nonexistent write_to_graph), engine/scoring/assembler.py:954,957,979, engine/kge/ensemble.py:21,98,447]
+    observed_result: no save/load, no GraphDriver write in engine/kge; nothing writes kge_score, variant_discovery_score, ensemble_confidence; only graph call is SHOW INDEXES
+    reusable_primitives: [engine/graph/driver.py:705 execute_write, "driver.py:390 execute_read", engine/sync/generator.py UNWIND MERGE/SET]
+    authoritative_owner: CEG engine; storage/transaction contract absent
+    revised_severity: high (blocks any activation); not a malfunction while parked
+    evidence_confidence: high
+    disposition: confirmed
+remaining_original_findings:
+  ids: UNKNOWN (34 findings)
+  disposition: blocked_by_missing_evidence
+  note: not dropped; candidate matches are pre-staged in new_findings (MATH/ENS/TRC) for one-pass mapping once the zip is supplied
+supplied_witnesses: {status: blocked_by_missing_evidence}
+supplied_positive_controls: {status: blocked_by_missing_evidence, independent_controls: regression_witnesses/math/REPORT.md}
+new_findings:   # discovered independently; full detail in regression_witnesses/*/REPORT.md
+  production_reachable:
+    - id: TRC-01
+      claim: kge scoring dimension compiles and scores any candidate.kge_score property regardless of KGE_ENABLED
+      location: engine/scoring/assembler.py:935-945
+      contradicts: docs/FEATURE_GATES.md:653 "Set KGE_ENABLED=False. KGE scoring dimensions return 0.0."; FEATURE_FLAG_DISCIPLINE.md:18
+      severity: medium   # the only live surface; exposure depends on a pack declaring a kge dimension and an external writer (LIM-04)
+      disposition: confirmed
+  contract_doc_drift:
+    - "TRC-02 KGE_EMBEDDINGS.md omits park"
+    - 'TRC-03 training relations "derived from ontology.edges" vs spec.kge.trainingrelations'
+    - 'TRC-04 "Link prediction | Beam search" false'
+    - "TRC-05 vector index never created/used"
+    - "TRC-06 example uses invalid custom_cypher/weight"
+    - 'TRC-07 "verified by tests" only schema defaults'
+    - 'TRC-08 FEATURE_GATES.md:51 "active (opt-in)" vs parked'
+    - "TRC-09 :647 key enabled vs kge_enabled"
+    - 'TRC-10 :654 "embeddings remain in Neo4j" never written'
+    - "TRC-11 .env.template KGE_ENABLED=true dim 300 vs template pack 256"
+  latent_parked_or_unreachable:
+    math:
+      - "MATH-01 unseedable"
+      - "MATH-02 four inert config params"
+      - "MATH-03 trainingrelations unenforced"
+      - "MATH-04 epochs=0 -> max_epochs"
+      - "MATH-05 completed on no work"
+      - "MATH-06 unfiltered tail-only negatives (31.6% false)"
+      - "MATH-07 score_triple range max 0.731 / saturates"
+      - "MATH-08 uncalibrated Platt defaults <=0.5"
+      - "MATH-09 scoring_mode phantom"
+      - "MATH-10 dim unvalidated"
+      - "MATH-11 Flip axis unvalidated"
+      - "MATH-12 hyperplane d not normalised"
+      - "MATH-13 Scale NaN/inf"
+      - "MATH-14 bare LinAlgError"
+      - "MATH-15 predict_tail([]) returns all"
+    ensemble:
+      - "ENS-01..ENS-08 beam"
+      - "ENS-11..ENS-22 ensemble"
+      - "ENS-23..ENS-26 cross-dimensional"
+      - "ENS-28..ENS-30 pareto/scipy"
+    observability:
+      - "TRC-12 health/readiness has no KGE probe (handlers.py:5956)"
+    dependency:
+      - "DEP-01 scipy undeclared; calibrate_platt (compound_e3d.py:501) raises ModuleNotFoundError"
+positive_controls_confirmed:
+  - all transformation inverses <=1.8e-15; rotation det +1, flip det -1; stable 1e-300..1e150
+  - analytic gradients match finite differences <=6.7e-10
+  - synthetic training MRR 0.13-0.16 -> 0.95-1.0 over 3 seeds
+  - parked constructors refuse with typed ParkedSubsystemError; trigger_kge maps to FeatureNotEnabled(detail=parked)
+  - pareto_ensemble dominance direction correct; RRF correct when called

@@ -1,0 +1,30 @@
+schema: l9.kge-commercial-qualification-plan.v0-candidate
+status: candidate
+product: Quantum Match (stand-in in CEG - PlasticOS design pack under tests/fixtures/design_packs/, which has no kge block)
+claim_discipline: >
+  L9-SV-003 (.github strategic_value_model.yaml:299-300): predictions and
+  realized outcomes are separate evidence classes. A KGE score is a
+  model_derived_candidate and never a fact (Meta corpus_embeddings.ts:21-24
+  precedent). No commercial value is claimed from offline metrics.
+questions:
+  Q1: does KGE re-ranking of CEG match results raise realized conversion over CEG's deterministic ranking?
+  Q2: does ICP scoring of prospects raise realized win rate over the deterministic profile comparator?
+preconditions: [E1, E4, E3_icp, R-CTX (score carries model/snapshot/relation/tenant), DEC-DATA, DEC-OUTVOC, E5_temporal_real]
+stages:
+  C1_offline_backtest:
+    data: Odoo export with event times (temporal_benchmark_plan S1); outcomes mapped through one vocabulary (DEC-OUTVOC)
+    method: rank as of T with CEG deterministic vs CEG + KGE re-rank; measure realized outcomes after T
+    metric: NDCG@10 and precision@10 over realized wins; paired bootstrap
+    pass: CI lower bound > 0 at 2 of 3 cutoffs
+  C2_shadow:
+    method: KGE score computed and logged beside live match results, never shown, never used to rank
+    needs: production activation decision - OUT OF SCOPE here; listed so the plan is complete
+    outcome_join: handle_outcomes with OUTCOME-BIND (#700); unattached signals (#705) counted; withdrawn edges (#666) excluded
+  C3_randomized:
+    method: holdout arm per tenant; pre-registered; Founder approval
+    out_of_scope: yes (activation)
+cost_value_ledger:
+  measured: {compound_train_s_planted_120_entities: ~5, transe_train_s: ~0.25}
+  unknown: [training cost at tenant scale, persistence cost (KGE-031 open), operator burden]
+  rule: Unknown is recorded as unknown, never as zero (architect strategic-value evaluation)
+stop_rule: if C1 shows no demonstrated leverage at all cutoffs, qualification ends with that verdict; KGE stays parked

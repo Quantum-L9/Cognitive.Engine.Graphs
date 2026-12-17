@@ -1,0 +1,11 @@
+schema: ceg_kge_recon.campaign_matrix.v1
+constraint: no active campaign altered; coordination reported to CEG CTO
+rows:
+  - {pr: 773, state: open, head: d0293c03, surfaces: [engine/config/settings.py (hunk ~219, adjacent to KGE 209-216), engine/handlers.py, engine/scoring/pareto.py], risk: textual adjacency for KGE settings/handler edits}
+  - {pr: 774, state: open, head: 8dba72d0, stacked_on: 773, surfaces: [engine/scoring/pareto.py], risk: "leaves pareto_ensemble.py the only production caller of private _dominates", action: "KGE Pareto WU must stack on #774 or avoid pareto.py"}
+  - {pr: 776, state: open, head: c51ca64c, surfaces: [sonar workflow], risk: "Sonar new-code coverage blocks #773/#774 and future KGE PRs", order: land first}
+  - {pr: 772, state: merged, head: 97140bff, note: "bit-exact pins; changing _dominates semantics breaks it"}
+  - {pr: 768, state: open, note: "adding scipy collides with dependency hunk"}
+  - {lane: "MATH-BUILD (Cursor-Governance #2194 17f0caf0 evidence)", note: "owns SciPy optional-provider; SciPy MILP qualified offline only; coordinate DEP-01"}
+  - {pr: "722-734", state: merged, note: "broad-except ledger; touching pareto_ensemble.py:146 or handlers.py:3727 requires BROAD_EXCEPT_BOUNDARIES.md update, one lane at a time"}
+merge_order: ["#776", "#773", "#774", "KGE work units touching pareto.py"]

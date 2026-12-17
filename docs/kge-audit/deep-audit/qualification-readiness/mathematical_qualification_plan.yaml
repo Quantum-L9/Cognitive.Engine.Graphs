@@ -1,0 +1,58 @@
+schema: l9.kge-math-qualification-plan.v0-candidate
+status: candidate
+scope: >
+  Qualify the EXISTING CompoundE3D (head [Rotation, Scale], identity tail;
+  docs/contracts/KGE_EMBEDDINGS.md:37) and the EXISTING TransE configuration
+  of the same class (scoring_mode='tail' -> empty cascades, d=||h+r-t||). No new
+  embedding architecture. Parking preserved: runs flip settings in memory in a
+  scratch process only (kge_adapter.scratch_unpark), never in CEG config.
+preregistration:
+  rule: arms, metrics, thresholds and split are fixed in this file before any non-dry run (S4/S4-R precedent)
+  arms: [popularity, relation_popularity, adamic_adar, common_neighbours, transe, compound_e3d]
+  primary_metric: filtered MRR on TEST, relation of interest, type_compatible candidates
+  secondary: [Hits@1/3/10, uniform MRR (reported, never headlined), per-slice MRR (cold-start, head-degree tertiles)]
+  comparator: best deterministic baseline chosen on VALID, not TEST
+  test: paired bootstrap of per-query reciprocal rank, 10000 resamples, one-sided
+  success: >
+    KGE arm's paired delta CI lower bound > 0 vs the best baseline on TEST, for
+    at least 2 of 3 seeds, AND seed MRR std < 0.25 * |delta|. Otherwise the
+    verdict is "no demonstrated leverage" (a valid outcome).
+  multiplicity: two KGE arms -> Holm correction on the one-sided p-values
+protocols:
+  ranks: realistic (ties averaged, NaN/inf last) - qual_lib.realistic_rank
+  filtering: all known true triples from train+valid+test removed except the target
+  candidates: type_compatible via relation domain (qual_lib.candidate_tails)
+  negatives_in_training: inherit production behaviour; after R-NEG-F/R-NEG-N, re-run
+experiments:
+  E1:
+    what: link prediction, planted fixture now; real temporal data in E5
+    dry_run_result (receipts/e1_full.json, seeds 1-3, 40 epochs, PYTHONHASHSEED=0):
+      filtered_MRR: {popularity: 0.218, relation_popularity: 0.247, adamic_adar: 0.252,
+                     compound_e3d: [0.272, 0.202, 0.207], transe: [0.277, 0.187, 0.170]}
+      compound_seed1_vs_adamic_adar: {delta: 0.020, ci95: [-0.058, 0.100]}
+      transe_seed1_vs_adamic_adar: {delta: 0.025, ci95: [-0.044, 0.095]}
+      compound_vs_transe_seed1: {delta: -0.004, ci95: [-0.044, 0.034]}
+      seed_std: {compound: 0.032, transe: 0.047}
+      verdict: no demonstrated leverage on planted structure; CompoundE3D adds nothing measurable over TransE here
+      cost: {compound_train_s: ~5, transe_train_s: ~0.25}
+  E2_reproducibility:
+    protocol: same seed x PYTHONHASHSEED {0, 7, random} x 2 processes; compare parameter digest and metrics
+    dry_run: same hash seed -> identical digests; different hash seed -> different digests, MRR 0.272 vs 0.216
+    pass: identical digests across hash seeds after R-SEED
+  E2b_sensitivity:
+    grid: {dim: [12, 32, 64, 256], lr: [0.01, 0.05], margin: [0.5, 1.0, 2.0], negative_sample_size: [1, 8, 64], epochs: [40, 100]}
+    selection: on VALID only; report the TEST result of the VALID-selected config plus the full grid spread
+    requires: R-SEED, R-NEG-N (otherwise negative_sample_size is a no-op)
+  E4_calibration:
+    protocol: fit Platt on VALID (CEG calibrate_platt), evaluate on TEST; Brier, log loss, ECE (10 bins), reliability table
+    negatives: type-compatible corruptions; on real data reported as a LOWER BOUND (unobserved is unknown, not false)
+    dry_run (compound): {alpha: 0.713, beta: 1.302, test_brier: 0.175, test_ece: 0.032,
+                         uncalibrated_score_triple: {brier: 0.201, ece: 0.152}}
+    numpy_reference_agreement: "|alpha diff| < 1e-6, |beta diff| < 3e-6, converged (after line-search fix)"
+    pass: calibrated ECE <= 0.05 on TEST and Brier strictly below the uncalibrated mapping, with dataset identity recorded (R-CALID)
+  E9_stability:
+    record: entity norm range, cosine concentration, scale-factor range, non-finite count
+    dry_run: {nonfinite: 0, norm: [0.97, 2.87], scale: [0.047, 1.23]}
+    flag: scale near floor -> NF-07 observation
+numerics_reuse: see existing_capability_reuse_matrix.yaml (no new numerical provider; the scratch
+  qual_lib metrics are candidates to land beside tools/release_eval.py, not a second library)

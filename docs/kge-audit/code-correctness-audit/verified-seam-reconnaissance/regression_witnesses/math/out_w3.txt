@@ -1,0 +1,39 @@
+  bound = np.sqrt(6.0 / self.dim)
+KGE training skipped — kge_enabled=False
+RANDOM baseline expected filtered MRR ≈ 0.2023 H10≈ 0.588
+LEARN seed=1: untrained(lr=0) train={'MRR': 0.1578, 'H1': 0.007, 'H10': 0.579} heldout={'MRR': 0.1555, 'H1': 0.0, 'H10': 0.6}
+LEARN seed=1:   trained          train={'MRR': 1.0, 'H1': 1.0, 'H10': 1.0} heldout={'MRR': 1.0, 'H1': 1.0, 'H10': 1.0} final_loss=0.3051
+LEARN seed=2: untrained(lr=0) train={'MRR': 0.1619, 'H1': 0.013, 'H10': 0.566} heldout={'MRR': 0.1489, 'H1': 0.0, 'H10': 0.625}
+LEARN seed=2:   trained          train={'MRR': 1.0, 'H1': 1.0, 'H10': 1.0} heldout={'MRR': 0.9525, 'H1': 0.925, 'H10': 1.0} final_loss=0.3192
+LEARN seed=3: untrained(lr=0) train={'MRR': 0.1557, 'H1': 0.0, 'H10': 0.625} heldout={'MRR': 0.1327, 'H1': 0.0, 'H10': 0.625}
+LEARN seed=3:   trained          train={'MRR': 1.0, 'H1': 1.0, 'H10': 1.0} heldout={'MRR': 0.9875, 'H1': 0.975, 'H10': 1.0} final_loss=0.3186
+DETERMINISM unseeded two runs identical: False
+DETERMINISM seeded (patched rng) two runs identical: True | score_triple equal: True
+DETERMINISM CompoundE3DConfig has a seed field: False
+CONFIG regularization=10.0: result identical to default -> True
+CONFIG batch_size=1: result identical to default -> True
+CONFIG negative_sample_size=1000: result identical to default -> True
+CONFIG training_relations=['other']: result identical to default -> True
+CONFIG learning_rate=0.01: result identical to default -> False
+CONFIG margin=3.0: result identical to default -> False
+CONFIG from_kge_spec: {'embedding_dim': 30, 'learning_rate': 0.001, 'margin': 1.0, 'max_epochs': 200, 'training_relations': ['x']}
+CONFIG training_relations=['x'] but trained relation 'not_x': completed relations: ['not_x']
+EPOCHS epochs=0 requested -> 7 epochs run
+EPOCHS epochs=-3 requested -> {'status': 'completed', 'epochs': -3, 'final_loss': 0.0, 'num_entities': 2, 'num_relations': 1}
+EMPTY triples -> {'status': 'completed', 'epochs': 5, 'final_loss': 0.0, 'num_entities': 0, 'num_relations': 0} | _trained: True
+DIM 0 -> raised ZeroDivisionError: float division by zero
+DIM -3 -> raised OverflowError: high - low range exceeds valid bounds
+DIM 2 (not %3) -> completed (no validation)
+DIM 4 (not %3) -> completed (no validation)
+DIM 10 (not %3) -> completed (no validation)
+BAD triple shape -> raised ValueError
+KGE_DISABLED -> {'status': 'skipped', 'reason': 'kge_enabled=False'}
+NEGSAMPLE: 760 negatives, 240 are true triples (31.6%), head ever corrupted: False
+SCORE direction: true=0.0994 wrong-cluster=0.0131 (higher=better: True)
+SCORE at distance 0: 0.7311 (docstring: [0,1], 1=best); sup = 1/(1+e^-margin) = 0.7311
+SCORE margin=50, d=0: 1.000000; d=5: computed 1.000000
+SCORE unknown tail -> 0.0 | unknown relation -> 0.0
+SCORE untrained -> 0.0
+PREDICT candidates=[] -> returns 25 results (all entities)
+CONFIG has scoring_mode field: False | any non-empty tail cascade: False
+ICP Platt uncalibrated: score_against_icp(head) = 0.0390 (alpha=1,beta=0 => <=0.5 always)
