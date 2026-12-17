@@ -71,7 +71,7 @@ def seeded_default_rng(seed: int) -> Iterator[None]:
         np.random.default_rng = real  # type: ignore[assignment]
 
 
-def build_model(kind: str, *, dim: int, lr: float, margin: float, max_epochs: int):  # noqa: ANN201
+def build_model(kind: str, *, dim: int, lr: float, margin: float, max_epochs: int):
     from engine.kge.compound_e3d import CompoundE3D, CompoundE3DConfig
 
     cfg = CompoundE3DConfig(embedding_dim=dim, learning_rate=lr, margin=margin, max_epochs=max_epochs)
@@ -83,12 +83,12 @@ def build_model(kind: str, *, dim: int, lr: float, margin: float, max_epochs: in
     return CompoundE3D(cfg)
 
 
-def train(model, triples: Sequence[tuple[str, str, str]], *, seed: int, epochs: int) -> dict:  # noqa: ANN001
+def train(model, triples: Sequence[tuple[str, str, str]], *, seed: int, epochs: int) -> dict:
     with seeded_default_rng(seed):
         return model.train(list(triples), epochs=epochs)
 
 
-def parameter_digest(model) -> str:  # noqa: ANN001
+def parameter_digest(model) -> str:
     h = hashlib.sha256()
     for table in (model._entity_embeddings, model._relation_embeddings):
         for key in sorted(table):
@@ -99,7 +99,7 @@ def parameter_digest(model) -> str:  # noqa: ANN001
     return "sha256:" + h.hexdigest()
 
 
-def negative_distance_scorer(model):  # noqa: ANN001, ANN201
+def negative_distance_scorer(model):
     """Higher is better: -distance (avoids the margin-sigmoid saturation of score_triple)."""
 
     def score(h: str, r: str, t: str) -> float:
@@ -108,7 +108,7 @@ def negative_distance_scorer(model):  # noqa: ANN001, ANN201
     return score
 
 
-def embedding_diagnostics(model) -> dict[str, float]:  # noqa: ANN001
+def embedding_diagnostics(model) -> dict[str, float]:
     e = np.stack([model._entity_embeddings[k] for k in sorted(model._entity_embeddings)])
     norms = np.linalg.norm(e, axis=1)
     unit = e / np.maximum(norms[:, None], 1e-12)
@@ -116,7 +116,7 @@ def embedding_diagnostics(model) -> dict[str, float]:  # noqa: ANN001
     iu = np.triu_indices(len(e), 1)
     scales = [op.factor for ops in model._head_ops.values() for op in ops if hasattr(op, "factor")]
     return {
-        "n_entities": int(len(e)),
+        "n_entities": len(e),
         "norm_mean": float(norms.mean()),
         "norm_min": float(norms.min()),
         "norm_max": float(norms.max()),

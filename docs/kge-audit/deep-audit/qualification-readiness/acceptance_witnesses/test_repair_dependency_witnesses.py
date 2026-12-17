@@ -42,7 +42,7 @@ import kge_adapter as ka  # noqa: E402
 TRIPLES = [(f"h{i}", "R", f"t{i % 7}") for i in range(30)] + [(f"t{i}", "S", f"h{(i * 3) % 30}") for i in range(7)]
 
 
-def _trained(kind: str = "compound_e3d", **cfg: object):  # noqa: ANN202
+def _trained(kind: str = "compound_e3d", **cfg: object):
     with ka.scratch_unpark():
         m = ka.build_model(kind, dim=6, lr=0.05, margin=1.0, max_epochs=3)
         for k, v in cfg.items():

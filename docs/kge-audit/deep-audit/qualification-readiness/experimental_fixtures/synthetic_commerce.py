@@ -38,7 +38,7 @@ from dataclasses import asdict, dataclass
 import numpy as np
 
 sys.path.insert(0, __file__.rsplit("/experimental_fixtures/", 1)[0] + "/acceptance_witnesses")
-from qual_lib import RelationDomain, TimedTriple, canonical_digest  # noqa: E402
+from qual_lib import RelationDomain, TimedTriple, canonical_digest
 
 FIXTURE_VERSION = "synthetic-commerce/1"
 

@@ -46,9 +46,8 @@ sys.path.insert(0, str(HERE.parent / "experimental_fixtures"))
 CEG_ROOT = os.environ.get("CEG_ROOT", "/home/user/Cognitive.Engine.Graphs")
 sys.path.insert(0, CEG_ROOT)
 
-import numpy as np  # noqa: E402
-
 import kge_adapter as ka  # noqa: E402
+import numpy as np  # noqa: E402
 import qual_lib as q  # noqa: E402
 import synthetic_commerce as sc  # noqa: E402
 
@@ -75,7 +74,7 @@ def main() -> int:
     results: dict[str, dict] = {}
     rr: dict[str, list[float]] = {}
 
-    def run_eval(name: str, scorer) -> None:  # noqa: ANN001
+    def run_eval(name: str, scorer) -> None:
         t0 = time.perf_counter()
         per = {}
         for pol in ("uniform", "filtered", "type_compatible"):
@@ -167,10 +166,10 @@ def main() -> int:
     return 0
 
 
-def calibration_block(model, fx, valid_q, test_q, known, entities, seed):  # noqa: ANN001, ANN201
+def calibration_block(model, fx, valid_q, test_q, known, entities, seed):
     rng = np.random.default_rng(seed + 1000)
 
-    def labelled(queries):  # noqa: ANN001, ANN202
+    def labelled(queries):
         d, y = [], []
         for h, r, t in queries:
             d.append(float(model._distance(h, r, t)))
