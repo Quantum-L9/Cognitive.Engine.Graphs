@@ -24,12 +24,13 @@ from typing import Any
 
 import pytest
 
-from tests.fixtures.numerical_golden import GOLDEN_PATH, PINNED_REVISION, SCHEMA, case_params, output_record, run_case
+from tests.fixtures.numerical_golden import GOLDEN_PATH, PINNED_REVISION, SCHEMA, case_id, case_params, pinned_record
 
 pytestmark = pytest.mark.unit
 
 _DOCUMENT: dict[str, Any] = json.loads(GOLDEN_PATH.read_text(encoding="utf-8"))
-_CASES: list[dict[str, Any]] = _DOCUMENT["cases"]
+_CASES: dict[str, str] = _DOCUMENT["cases"]
+_PARAMS: list[dict[str, Any]] = case_params()
 
 
 def test_fixture_is_pinned_to_the_predecessor() -> None:
@@ -38,19 +39,13 @@ def test_fixture_is_pinned_to_the_predecessor() -> None:
 
 
 def test_case_list_is_unchanged() -> None:
-    """The builder's case list is the fixture's, case for case (append-only)."""
-    assert [case["params"] for case in _CASES] == case_params()
+    """The builder's case list is the fixture's, case for case and in order (append-only)."""
+    assert [case_id(params) for params in _PARAMS] == list(_CASES)
 
 
-@pytest.mark.parametrize(
-    "case",
-    _CASES,
-    ids=[f"{c['params']['kind']}-{c['params']['seed']}" for c in _CASES],
-)
-def test_output_matches_predecessor_exactly(case: dict[str, Any]) -> None:
-    input_digest, output = run_case(case["params"])
-    assert input_digest == case["input_sha256"], "case inputs drifted; the builder changed"
-    record = output_record(output)
-    if "value" in case["output"]:
-        assert record.get("value") == case["output"]["value"]
-    assert record["sha256"] == case["output"]["sha256"]
+@pytest.mark.parametrize("params", _PARAMS, ids=[case_id(p) for p in _PARAMS])
+def test_output_matches_predecessor_exactly(params: dict[str, Any]) -> None:
+    expected_input, expected_output = _CASES[case_id(params)].split(":")
+    actual_input, actual_output = pinned_record(params).split(":")
+    assert actual_input == expected_input, "case inputs drifted; the builder changed"
+    assert actual_output == expected_output, "output differs from the predecessor at 8eaa484"

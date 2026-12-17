@@ -14,8 +14,9 @@ Numerical predecessor parity for the Pareto, weight-discovery and KS-drift owner
 ``tests/fixtures/numerical_golden_8eaa484.json`` holds the outputs that
 ``main`` at ``8eaa484`` produced for the cases this module builds. The cases
 are rebuilt from their seeds (``random.Random`` is reproducible across Python
-versions), so the fixture stores only each case's parameters, a digest of its
-inputs and the predecessor's outputs. Every float, in inputs and outputs, is
+versions), so the fixture stores, per case id (``<kind>-<seed>``), only a digest
+of its inputs and a digest of the predecessor's output, as
+``"<input sha256>:<output sha256>"``. The parameters live in ``case_params()``. Every float, in inputs and outputs, is
 compared through ``float.hex``: replay is exact, with no tolerance.
 
 Regenerate only at the pinned revision (``python -m tests.fixtures.numerical_golden
@@ -29,6 +30,7 @@ import hashlib
 import json
 import math
 import random
+import re
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -42,7 +44,7 @@ from engine.scoring.pareto import ParetoCandidate, compute_pareto_front, discove
 
 PINNED_REVISION = "8eaa484784d0d9362f86d4eacf816cb9279873e9"
 GOLDEN_PATH = Path(__file__).with_name("numerical_golden_8eaa484.json")
-SCHEMA = "ceg.numerical-predecessor-parity/v1"
+SCHEMA = "ceg.numerical-predecessor-parity/v2"
 
 _SPECIALS: tuple[Any, ...] = (math.nan, math.inf, -math.inf, None, "x", True, 1)
 
@@ -313,7 +315,8 @@ def case_params() -> list[dict[str, Any]]:
     return cases
 
 
-INLINE_OUTPUT_LIMIT = 1500  # bytes of canonical JSON; larger outputs are pinned by digest only
+def case_id(params: dict[str, Any]) -> str:
+    return f"{params['kind']}-{params['seed']}"
 
 
 def run_case(params: dict[str, Any]) -> tuple[str, Any]:
@@ -322,20 +325,18 @@ def run_case(params: dict[str, Any]) -> tuple[str, Any]:
     return digest(inputs), encode(runner(inputs))
 
 
-def output_record(output: Any) -> dict[str, Any]:
-    """The pinned form of an output: always its digest, inline too when small."""
+def output_sha256(output: Any) -> str:
+    """Digest of an encoded output; ``float.hex`` encoding makes it exact."""
     blob = json.dumps(output, sort_keys=True, separators=(",", ":"))
-    record: dict[str, Any] = {"sha256": hashlib.sha256(blob.encode()).hexdigest()}
-    if len(blob) <= INLINE_OUTPUT_LIMIT:
-        record["value"] = output
-    return record
+    return hashlib.sha256(blob.encode()).hexdigest()
+
+
+def pinned_record(params: dict[str, Any]) -> str:
+    input_digest, output = run_case(params)
+    return f"{input_digest}:{output_sha256(output)}"
 
 
 def _write() -> None:
-    cases = []
-    for params in case_params():
-        input_digest, output = run_case(params)
-        cases.append({"params": params, "input_sha256": input_digest, "output": output_record(output)})
     document = {
         "_l9_meta": {
             "l9_schema": 1,
@@ -352,12 +353,23 @@ def _write() -> None:
             "method": "python -m tests.fixtures.numerical_golden --write at the pinned revision",
             "python_version": ".".join(str(p) for p in sys.version_info[:3]),
         },
-        "cases": cases,
+        "cases": {case_id(params): pinned_record(params) for params in case_params()},
     }
-    lines = [json.dumps({k: v for k, v in document.items() if k != "cases"}, indent=1)[:-2] + ',\n "cases": [']
-    lines.append(",\n".join("  " + json.dumps(case, separators=(",", ":")) for case in cases))
-    lines.append(" ]\n}\n")
-    GOLDEN_PATH.write_text("\n".join(lines), encoding="utf-8")
+    GOLDEN_PATH.write_text(_biome_layout(json.dumps(document, indent=2)) + "\n", encoding="utf-8")
+
+
+def _biome_layout(text: str) -> str:
+    """Biome's JSON layout: two-space indent, a list of strings on one line when it fits in 100 columns."""
+
+    def collapse(match: re.Match[str]) -> str:
+        items = re.findall(r'"[^"\n]*"', match.group(2))
+        line = f"{match.group(1)}[{', '.join(items)}]"
+        return line if len(line) + 1 <= _BIOME_LINE_WIDTH else match.group(0)
+
+    return re.sub(r'(?m)^( *"[^"\n]+": )\[\n((?: *"[^"\n]*",?\n)+) *\]', collapse, text)
+
+
+_BIOME_LINE_WIDTH = 100
 
 
 if __name__ == "__main__":
