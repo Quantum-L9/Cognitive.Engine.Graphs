@@ -209,6 +209,12 @@ class Settings(BaseSettings):
     kge_enabled: bool = False
     kge_embedding_dim: int = 256  # Must match KGESpec.embeddingdim default (schema.py)
     kge_confidence_threshold: float = 0.3
+    # TRC-01 (KGE verified seam reconnaissance, 2026-12-17): a pack whose scoring
+    # declares a KGE-family dimension (kge, variantdiscovery, ensembleconfidence)
+    # is withheld at admission unless KGE_ENABLED and PARKED_SUBSYSTEMS_ENABLED
+    # are both on, so a disabled KGE never scores. Off: such a dimension reads
+    # its stored node property whatever those flags say (the pre-gate behavior).
+    kge_dimension_admission_gate_enabled: bool = True
     # CEG-KGE-PARK (operator decision 2026-11-14): HopRAG and CompoundE3D are
     # parked — their entry points refuse with ParkedSubsystemError. True only
     # for engine mechanism tests or a recorded un-park decision
