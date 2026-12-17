@@ -93,6 +93,7 @@ def test_seeded_training_is_hash_seed_independent() -> None:
     assert "seed" in CompoundE3DConfig.__dataclass_fields__, "CompoundE3DConfig has no seed field"
     code = textwrap.dedent(
         f"""
+        import sys
         from engine.config.settings import settings
         settings.kge_enabled = True
         settings.parked_subsystems_enabled = True
@@ -100,7 +101,7 @@ def test_seeded_training_is_hash_seed_independent() -> None:
         m = adapter.build_model("compound_e3d", dim=6, lr=0.05, margin=1.0, max_epochs=2)
         m.config.seed = 11
         m.train({TRIPLES!r}, epochs=2)
-        print(adapter.parameter_digest(m))
+        sys.stdout.write(adapter.parameter_digest(m))
         """
     )
     digests = set()
