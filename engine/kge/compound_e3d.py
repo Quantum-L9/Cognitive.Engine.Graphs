@@ -34,13 +34,14 @@ from __future__ import annotations
 import logging
 import math
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Final, Literal
 
 import numpy as np
 import numpy.typing as npt
 
 from engine.config.schema import KGESpec
 from engine.config.settings import settings
+from engine.kge.errors import KGEConfigurationError, KGEDisabledError
 from engine.kge.parked import COMPOUND_E3D, require_unparked
 from engine.kge.transformations import Cascade, Rotation, Scale, Transformation3D
 
@@ -51,6 +52,11 @@ _NORM_EPS = 1e-12
 
 # Lower bound for a learned Scale factor (Scale requires factor > 0).
 _MIN_SCALE = 1e-3
+# KGE-036: a negative is redrawn at most this many times when the draw is a
+# known positive (or the true tail); after that, that negative is skipped.
+_NEGATIVE_REDRAWS: Final = 10
+ScoringMode = Literal["head", "tail", "complete"]
+_SCORING_MODES: Final[frozenset[str]] = frozenset({"head", "tail", "complete"})
 
 
 @dataclass
@@ -64,11 +70,43 @@ class CompoundE3DConfig:
     embedding_dim: int = 256
     learning_rate: float = 1e-3
     margin: float = 1.0
+    # KGE-029: each positive is trained against this many filtered negatives.
     negative_sample_size: int = 64
+    # KGE-029: L2 weight on every parameter a step touches (0 disables it).
     regularization: float = 1e-5
     max_epochs: int = 200
-    batch_size: int = 512
+    # KGE-029: when non-empty, only triples of these relations are trained.
     training_relations: list[str] = field(default_factory=list)
+    # KGE-004: the only source of randomness in training.
+    seed: int = 0
+    # KGE-030: 'head' scores H_r(h) + r - t, 'tail' h + r - T_r(t) (the tail
+    # cascade is the identity, so 'tail' is TransE), 'complete' both.
+    scoring_mode: ScoringMode = "complete"
+
+    def __post_init__(self) -> None:
+        """Refuse a configuration training could not honour (KGE-029/030, MATH-10)."""
+        problems: list[str] = []
+        if isinstance(self.embedding_dim, bool) or not isinstance(self.embedding_dim, int) or self.embedding_dim < 3:
+            problems.append(f"embedding_dim must be an integer >= 3, got {self.embedding_dim!r}")
+        for name in ("learning_rate", "margin"):
+            value = getattr(self, name)
+            if not (isinstance(value, int | float) and math.isfinite(value) and value > 0):
+                problems.append(f"{name} must be a finite number > 0, got {value!r}")
+        if not (isinstance(self.regularization, int | float) and math.isfinite(self.regularization)) or (
+            self.regularization < 0
+        ):
+            problems.append(f"regularization must be a finite number >= 0, got {self.regularization!r}")
+        for name in ("negative_sample_size", "max_epochs"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                problems.append(f"{name} must be an integer >= 1, got {value!r}")
+        if isinstance(self.seed, bool) or not isinstance(self.seed, int) or self.seed < 0:
+            problems.append(f"seed must be an integer >= 0, got {self.seed!r}")
+        if self.scoring_mode not in _SCORING_MODES:
+            problems.append(f"scoring_mode must be one of {sorted(_SCORING_MODES)}, got {self.scoring_mode!r}")
+        if problems:
+            msg = "Invalid CompoundE3DConfig: " + "; ".join(problems)
+            raise KGEConfigurationError(msg)
 
     @classmethod
     def from_kge_spec(cls, spec: KGESpec) -> CompoundE3DConfig:
@@ -76,6 +114,7 @@ class CompoundE3DConfig:
         return cls(
             embedding_dim=spec.embeddingdim,
             training_relations=list(spec.trainingrelations),
+            seed=spec.seed,
         )
 
     @classmethod
@@ -138,32 +177,47 @@ class CompoundE3D:
         triples: list[tuple[str, str, str]],
         epochs: int | None = None,
     ) -> dict[str, Any]:
-        """Train on (head_id, relation_type, tail_id) triples.
+        """Train on (head_id, relation_type, tail_id) triples; return training metrics.
 
-        Returns training metrics dict.
+        Refuses, leaving the model untrained, instead of reporting a run that
+        did not happen:
+
+        - ``ParkedSubsystemError`` while CompoundE3D is parked, and
+          ``KGEDisabledError`` while ``kge_enabled`` is off, both judged at call
+          time (KGE-033).
+        - ``KGEConfigurationError`` for no triples, no triple of
+          ``training_relations``, or ``epochs < 1`` (KGE-005, KGE-006), and when
+          a parameter becomes non-finite or out of range (NF-07).
+
+        Training is deterministic for a given ``config.seed`` (KGE-004):
+        entities and relations are initialised in sorted order and every draw
+        comes from ``default_rng(seed)``. Each positive is trained against
+        ``negative_sample_size`` negatives (KGE-029). A negative replaces the tail
+        with another tail observed for the same relation (type-compatible,
+        NF-05) and is redrawn when it is a known positive (filtered, KGE-036);
+        after ``_NEGATIVE_REDRAWS`` misses it is skipped and counted. The
+        positive distance is computed once per positive, so one positive costs
+        exactly ``1 + negative_sample_size`` distance evaluations when no
+        negative is skipped.
         """
-        if not settings.kge_enabled:
-            logger.warning("KGE training skipped — kge_enabled=False")
-            return {"status": "skipped", "reason": "kge_enabled=False"}
-
-        epochs = epochs or self.config.max_epochs
+        trained, epochs = self._admit_training(triples, epochs)
         logger.info(
-            "CompoundE3D.train: %d triples, dim=%d, epochs=%d",
+            "CompoundE3D.train: %d of %d triples, dim=%d, epochs=%d, seed=%d",
+            len(trained),
             len(triples),
             self.dim,
             epochs,
+            self.config.seed,
         )
 
-        # Collect unique entities and relations
-        entities: set[str] = set()
-        relations: set[str] = set()
-        for h, r, t in triples:
-            entities.update([h, t])
-            relations.add(r)
+        entities = sorted({e for h, _, t in trained for e in (h, t)})
+        relations = sorted({r for _, r, _ in trained})
+        positives = set(trained)
+        tails_by_relation = {r: sorted({t for _, rel, t in trained if rel == r}) for r in relations}
 
-        rng = np.random.default_rng()
+        rng = np.random.default_rng(self.config.seed)
 
-        # Initialize embeddings (Xavier uniform)
+        # Initialize embeddings (Xavier uniform), in sorted order (KGE-004).
         bound = np.sqrt(6.0 / self.dim)
         for eid in entities:
             if eid not in self._entity_embeddings:
@@ -172,38 +226,105 @@ class CompoundE3D:
             if rid not in self._relation_embeddings:
                 self._relation_embeddings[rid] = rng.uniform(-bound, bound, size=self.dim)
         # Per-relation operator cascades, trained jointly with the embeddings.
-        self._build_relation_operators(sorted(relations), rng)
+        self._build_relation_operators(relations, rng)
 
-        # Simplified training loop (production: replace with PyTorch optim)
-        entity_list = list(entities)
         losses: list[float] = []
+        skipped = 0
         # Shuffle a local copy each epoch; the caller's list is never reordered
         # (CEG-COR-113).
-        order = list(triples)
-        for _ in range(epochs):
+        order = list(trained)
+        for epoch in range(1, epochs + 1):
             epoch_loss = 0.0
             rng.shuffle(order)
             for h, r, t in order:
                 pos_score = self._distance(h, r, t)
-                # Negative sampling — index the list so the type stays str
-                neg_t = entity_list[int(rng.integers(len(entity_list)))]
-                neg_score = self._distance(h, r, neg_t)
-                loss = max(0.0, self.config.margin + pos_score - neg_score)
-                epoch_loss += loss
-                # SGD step along the gradient of the margin loss
-                # L = margin + d(h, r, t) - d(h, r, t') (CEG-COR-049, RU-119).
-                if loss > 0:
-                    self._margin_sgd_step(h, r, t, neg_t)
-            losses.append(epoch_loss / max(len(triples), 1))
+                pool = tails_by_relation[r]
+                for _ in range(self.config.negative_sample_size):
+                    neg_t = self._filtered_negative(h, r, t, pool=pool, positives=positives, rng=rng)
+                    if neg_t is None:
+                        skipped += 1
+                        continue
+                    neg_score = self._distance(h, r, neg_t)
+                    loss = max(0.0, self.config.margin + pos_score - neg_score)
+                    epoch_loss += loss
+                    # SGD step along the gradient of the margin loss
+                    # L = margin + d(h, r, t) - d(h, r, t') (CEG-COR-049, RU-119).
+                    if loss > 0:
+                        try:
+                            self._margin_sgd_step(h, r, t, neg_t)
+                        except KGEConfigurationError as exc:
+                            raise self._diverged(epoch, str(exc)) from exc
+            self._require_finite_parameters(epoch)
+            losses.append(epoch_loss / len(trained))
 
         self._trained = True
         return {
             "status": "completed",
             "epochs": epochs,
-            "final_loss": losses[-1] if losses else 0.0,
+            "final_loss": losses[-1],
             "num_entities": len(entities),
             "num_relations": len(relations),
+            "num_triples": len(trained),
+            "skipped_negatives": skipped,
+            "seed": self.config.seed,
         }
+
+    def _admit_training(
+        self,
+        triples: list[tuple[str, str, str]],
+        epochs: int | None,
+    ) -> tuple[list[tuple[str, str, str]], int]:
+        """The triples and epoch count ``train`` will use, or a typed refusal (KGE-005/006/029/030/033)."""
+        require_unparked(COMPOUND_E3D)
+        if not settings.kge_enabled:
+            msg = "CompoundE3D.train refused: kge_enabled is False"
+            raise KGEDisabledError(msg)
+        resolved = self.config.max_epochs if epochs is None else epochs
+        if isinstance(resolved, bool) or not isinstance(resolved, int) or resolved < 1:
+            msg = f"CompoundE3D.train refused: epochs must be an integer >= 1, got {resolved!r}"
+            raise KGEConfigurationError(msg)
+        if not triples:
+            msg = "CompoundE3D.train refused: no triples to train on"
+            raise KGEConfigurationError(msg)
+        allowed = set(self.config.training_relations)
+        trained = [triple for triple in triples if not allowed or triple[1] in allowed]
+        if not trained:
+            msg = (
+                f"CompoundE3D.train refused: none of the {len(triples)} triples uses a training relation "
+                f"({sorted(allowed)})"
+            )
+            raise KGEConfigurationError(msg)
+        self._effective_ops("")  # validate scoring_mode at call time (KGE-030)
+        return trained, resolved
+
+    @staticmethod
+    def _filtered_negative(
+        head: str,
+        relation: str,
+        tail: str,
+        *,
+        pool: list[str],
+        positives: set[tuple[str, str, str]],
+        rng: np.random.Generator,
+    ) -> str | None:
+        """A tail from ``pool`` that makes ``(head, relation, tail')`` a non-positive, or ``None``."""
+        for _ in range(_NEGATIVE_REDRAWS):
+            candidate = pool[int(rng.integers(len(pool)))]
+            if candidate != tail and (head, relation, candidate) not in positives:
+                return candidate
+        return None
+
+    @staticmethod
+    def _diverged(epoch: int, detail: str) -> KGEConfigurationError:
+        msg = f"CompoundE3D.train diverged at epoch {epoch}: non-finite or out-of-range parameters ({detail})"
+        return KGEConfigurationError(msg)
+
+    def _require_finite_parameters(self, epoch: int) -> None:
+        """NF-07: refuse a run whose parameters stopped being finite."""
+        for kind, table in (("entity", self._entity_embeddings), ("relation", self._relation_embeddings)):
+            for key, vector in table.items():
+                if not np.all(np.isfinite(vector)):
+                    raise self._diverged(epoch, f"{kind} embedding {key!r} is non-finite")
 
     def _build_relation_operators(self, relations: list[str], rng: np.random.Generator) -> None:
         """Build the CompoundE3D operator cascade for each relation that has none.
@@ -233,8 +354,15 @@ class CompoundE3D:
             self._tail_ops[relation] = []
 
     def _effective_ops(self, relation: str) -> tuple[list[Transformation3D], list[Transformation3D]]:
-        """Head and tail cascades used by ``_distance`` for ``scoring_mode``."""
-        mode = getattr(self.config, "scoring_mode", "complete")
+        """Head and tail cascades used by ``_distance`` for ``scoring_mode``.
+
+        The mode is read at call time, so a value set after construction is
+        honoured, and it is validated here too (KGE-030).
+        """
+        mode = self.config.scoring_mode
+        if mode not in _SCORING_MODES:
+            msg = f"scoring_mode must be one of {sorted(_SCORING_MODES)}, got {mode!r}"
+            raise KGEConfigurationError(msg)
         head_ops = [] if mode == "tail" else list(self._head_ops.get(relation, []))
         tail_ops = [] if mode == "head" else list(self._tail_ops.get(relation, []))
         return head_ops, tail_ops
@@ -328,12 +456,11 @@ class CompoundE3D:
         grad_t, tail_grads_pos = self._cascade_backward(tail_ops, t_emb, -g_pos)
         grad_n, tail_grads_neg = self._cascade_backward(tail_ops, n_emb, g_neg)
 
-        entity_deltas: dict[str, npt.NDArray[np.float64]] = {}
-        for eid, delta in ((head, -lr * grad_h), (tail, -lr * grad_t), (neg_tail, -lr * grad_n)):
-            entity_deltas[eid] = entity_deltas[eid] + delta if eid in entity_deltas else delta
-        for eid, delta in entity_deltas.items():
-            self._entity_embeddings[eid] = self._entity_embeddings[eid] + delta
-        self._relation_embeddings[relation] = r_emb - lr * (g_pos - g_neg)
+        self._apply_step(
+            relation,
+            ((head, grad_h), (tail, grad_t), (neg_tail, grad_n)),
+            g_pos - g_neg,
+        )
         if head_ops:
             self._head_ops[relation] = self._stepped_ops(head_ops, head_param_grads, lr)
         if tail_ops:
@@ -355,7 +482,6 @@ class CompoundE3D:
         if relation in self._head_ops:
             self._compound_sgd_step(head, relation, tail, neg_tail)
             return
-        lr = self.config.learning_rate
         h_emb = self._entity_embeddings[head]
         r_emb = self._relation_embeddings[relation]
         pos = h_emb + r_emb - self._entity_embeddings[tail]
@@ -363,12 +489,36 @@ class CompoundE3D:
         g_pos = pos / max(np.linalg.norm(pos).item(), _NORM_EPS)
         g_neg = neg / max(np.linalg.norm(neg).item(), _NORM_EPS)
 
-        entity_deltas: dict[str, npt.NDArray[np.float64]] = {}
-        for eid, delta in ((head, -lr * (g_pos - g_neg)), (tail, lr * g_pos), (neg_tail, -lr * g_neg)):
-            entity_deltas[eid] = entity_deltas[eid] + delta if eid in entity_deltas else delta
-        for eid, delta in entity_deltas.items():
-            self._entity_embeddings[eid] = self._entity_embeddings[eid] + delta
-        self._relation_embeddings[relation] = r_emb - lr * (g_pos - g_neg)
+        self._apply_step(
+            relation,
+            ((head, g_pos - g_neg), (tail, -g_pos), (neg_tail, g_neg)),
+            g_pos - g_neg,
+        )
+
+    def _apply_step(
+        self,
+        relation: str,
+        entity_grads: tuple[tuple[str, npt.NDArray[np.float64]], ...],
+        relation_grad: npt.NDArray[np.float64],
+    ) -> None:
+        """Move each touched embedding one SGD step, with L2 regularization (KGE-029).
+
+        The step minimizes ``L + (regularization / 2) * sum ||x||^2`` over the
+        distinct embeddings ``x`` of this step, so each entity and the relation
+        receive ``regularization * x`` once on top of their loss gradient. All
+        gradients are summed before any embedding moves, so an aliased entity
+        (``t' == h`` or ``t' == t``) receives the sum of its gradients.
+        """
+        lr = self.config.learning_rate
+        reg = self.config.regularization
+        summed: dict[str, npt.NDArray[np.float64]] = {}
+        for eid, grad in entity_grads:
+            summed[eid] = summed[eid] + grad if eid in summed else grad
+        for eid, grad in summed.items():
+            emb = self._entity_embeddings[eid]
+            self._entity_embeddings[eid] = emb - lr * (grad + reg * emb)
+        r_emb = self._relation_embeddings[relation]
+        self._relation_embeddings[relation] = r_emb - lr * (relation_grad + reg * r_emb)
 
     # ------------------------------------------------------------------
     # Inference
