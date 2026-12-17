@@ -1,4 +1,15 @@
-"""HARNESS STUB - not repository code. _dominates re-stated from the documented rule
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, code-correctness]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+HARNESS STUB - not repository code. _dominates re-stated from the documented rule
 (non-finite loses to finite, two non-finite tie, missing key -> 0.0, all maximised)."""
 import math
 def _fin(v):

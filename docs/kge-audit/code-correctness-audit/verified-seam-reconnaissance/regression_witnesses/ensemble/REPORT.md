@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, code-correctness]
+owner: engine-team
+status: active
+/L9_META -->
+
 # KGE beam search + ensembles: regression witnesses (CEG main c2093da0)
 
 The CEG tree was only read: `git status --short` is empty before and after. The park was lifted only inside the scratch process, by setting `settings.parked_subsystems_enabled` and `kge_enabled` in memory. No repo config was changed.

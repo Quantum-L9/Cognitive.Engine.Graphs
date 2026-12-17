@@ -1,4 +1,15 @@
-"""MATH witness 2: hand-written SGD gradients vs central finite differences."""
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, code-correctness]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+MATH witness 2: hand-written SGD gradients vs central finite differences."""
 import sys, math, copy
 sys.path.insert(0, "/tmp/claude-0/s/446461956240/scratchpad/pack/regression_witnesses/math/scripts")
 from _unpark import unpark

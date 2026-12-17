@@ -1,4 +1,15 @@
-"""Regression witnesses for the KGE code-correctness audit (baseline c2093da).
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, code-correctness]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+Regression witnesses for the KGE code-correctness audit (baseline c2093da).
 
 Every test asserts the EXPECTED behaviour and is expected to FAIL on the baseline.
 Imports use the real repository paths, so the file runs unmodified in a checkout

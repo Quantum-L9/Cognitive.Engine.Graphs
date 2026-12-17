@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, code-correctness]
+owner: engine-team
+status: active
+/L9_META -->
+
 # Open pull requests at audit time (2026-12-17)
 
 | PR | Title | Head | Inspected |

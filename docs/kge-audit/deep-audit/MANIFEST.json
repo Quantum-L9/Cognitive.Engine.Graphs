@@ -1,4 +1,19 @@
 {
+  "_l9_meta": {
+    "l9_schema": 1,
+    "origin": "engine-specific",
+    "engine": "graph",
+    "layer": [
+      "docs"
+    ],
+    "tags": [
+      "kge",
+      "audit",
+      "deep-audit"
+    ],
+    "owner": "engine-team",
+    "status": "active"
+  },
   "artifact": "CEG_KGE_Deep_Audit_and_Qualification_Plan",
   "generated": "2026-12-17",
   "read_only": true,

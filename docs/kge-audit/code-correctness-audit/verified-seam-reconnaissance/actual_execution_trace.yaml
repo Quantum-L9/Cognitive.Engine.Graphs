@@ -1,3 +1,12 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [docs]
+# tags: [kge, audit, code-correctness]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
 schema: ceg_kge_recon.execution_trace.v1
 revision: c2093da0a343548392223c1b9c50a06bada85c41
 summary: No production code path connects graph data to KGE scoring. Reachable pieces are admin trigger_kge/kge_status and the ungated property reader _compile_kge.

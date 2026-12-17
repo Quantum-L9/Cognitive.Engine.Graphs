@@ -1,1 +1,25 @@
-{"defaultBranchRef":{"name":"main"},"description":"","isPrivate":false,"nameWithOwner":"Quantum-L9/Cognitive.Engine.Graphs","updatedAt":"2026-11-20T17:43:05Z","url":"https://github.com/Quantum-L9/Cognitive.Engine.Graphs"}
+{
+  "_l9_meta": {
+    "l9_schema": 1,
+    "origin": "engine-specific",
+    "engine": "graph",
+    "layer": [
+      "docs"
+    ],
+    "tags": [
+      "kge",
+      "audit",
+      "deep-audit"
+    ],
+    "owner": "engine-team",
+    "status": "active"
+  },
+  "defaultBranchRef": {
+    "name": "main"
+  },
+  "description": "",
+  "isPrivate": false,
+  "nameWithOwner": "Quantum-L9/Cognitive.Engine.Graphs",
+  "updatedAt": "2026-11-20T17:43:05Z",
+  "url": "https://github.com/Quantum-L9/Cognitive.Engine.Graphs"
+}

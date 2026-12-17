@@ -1,4 +1,15 @@
-"""Controls: behaviour the audit verified as CORRECT on the baseline. Expected to PASS."""
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, code-correctness]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+Controls: behaviour the audit verified as CORRECT on the baseline. Expected to PASS."""
 import numpy as np
 import pytest
 from engine.config.settings import settings

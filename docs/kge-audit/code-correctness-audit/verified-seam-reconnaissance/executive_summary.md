@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, code-correctness]
+owner: engine-team
+status: active
+/L9_META -->
+
 # CEG KGE: verified seam reconnaissance
 
 **Status: partial.** The supplied audit ZIP was not available in this session (LIM-01). Five named findings are dispositioned against source. The other 34 are `blocked_by_missing_evidence` and none has been dropped. Everything else in the contract is complete at CEG `c2093da0` and Foundation `.github@56e0bb25` (v3.60.0).

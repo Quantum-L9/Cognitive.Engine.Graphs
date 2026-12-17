@@ -1,3 +1,14 @@
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, code-correctness]
+owner: engine-team
+status: active
+--- /L9_META ---
+"""
 from __future__ import annotations
 import math
 from abc import ABC, abstractmethod

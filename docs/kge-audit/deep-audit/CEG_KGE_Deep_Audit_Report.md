@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, deep-audit]
+owner: engine-team
+status: active
+/L9_META -->
+
 # CEG KGE deep audit and qualification plan
 
 The CEG Knowledge Graph Embedding subsystem at `Quantum-L9/Cognitive.Engine.Graphs` `main` is a substantial but dormant implementation. Its geometric primitives and several analytical gradient paths are numerically consistent in bounded witnesses, yet the production model is not qualified, not operational, and not economically demonstrated. Production activation is not recommended. The existing `CEG-KGE-PARK` decision remains valid for CompoundE3D, HopRAG, beam search, the Pareto ensemble, and the cross-dimensional ensemble.

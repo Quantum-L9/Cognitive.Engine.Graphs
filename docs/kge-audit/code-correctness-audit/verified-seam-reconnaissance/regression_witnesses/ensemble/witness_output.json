@@ -1,497 +1,512 @@
 {
- "A1_identity_score": 1.0,
- "A1_true_relation_op_score": 0.3075452506193144,
- "A1_flip_flip_noop_score": 1.0,
- "A2_n_depth1_candidates": 52,
- "A2_identity_baseline_mrr": 0.2381639986925313,
- "A2_true_op_mrr": 1.0,
- "A2_objective_best": {
-  "type": "translation",
-  "params": {
-   "offset_x": 0.1,
-   "offset_y": 0.0,
-   "offset_z": 0.0
+  "_l9_meta": {
+    "l9_schema": 1,
+    "origin": "engine-specific",
+    "engine": "graph",
+    "layer": [
+      "docs"
+    ],
+    "tags": [
+      "kge",
+      "audit",
+      "code-correctness"
+    ],
+    "owner": "engine-team",
+    "status": "active"
   },
-  "score": 0.8761006569007046,
-  "mrr": 0.22453454060566624
- },
- "A2_mrr_best": {
-  "type": "rotation",
-  "params": {
-   "angle": 90.0,
-   "axis_x": 0.0,
-   "axis_y": 0.0,
-   "axis_z": 1.0
+  "A1_identity_score": 1.0,
+  "A1_true_relation_op_score": 0.3075452506193144,
+  "A1_flip_flip_noop_score": 1.0,
+  "A2_n_depth1_candidates": 52,
+  "A2_identity_baseline_mrr": 0.2381639986925313,
+  "A2_true_op_mrr": 1.0,
+  "A2_objective_best": {
+    "type": "translation",
+    "params": {
+      "offset_x": 0.1,
+      "offset_y": 0.0,
+      "offset_z": 0.0
+    },
+    "score": 0.8761006569007046,
+    "mrr": 0.22453454060566624
   },
-  "score": 0.3075452506193144,
-  "mrr": 1.0
- },
- "A2_spearman_objective_vs_mrr": 0.34295227524972255,
- "A3_depth1_top3": [
-  [
-   0.8761,
-   [
-    "translation"
-   ],
-   [
-    {
-     "offset_x": 0.1,
-     "offset_y": 0.0,
-     "offset_z": 0.0
-    }
-   ]
+  "A2_mrr_best": {
+    "type": "rotation",
+    "params": {
+      "angle": 90.0,
+      "axis_x": 0.0,
+      "axis_y": 0.0,
+      "axis_z": 1.0
+    },
+    "score": 0.3075452506193144,
+    "mrr": 1.0
+  },
+  "A2_spearman_objective_vs_mrr": 0.34295227524972255,
+  "A3_depth1_top3": [
+    [
+      0.8761,
+      [
+        "translation"
+      ],
+      [
+        {
+          "offset_x": 0.1,
+          "offset_y": 0.0,
+          "offset_z": 0.0
+        }
+      ]
+    ],
+    [
+      0.7388,
+      [
+        "translation"
+      ],
+      [
+        {
+          "offset_x": 0.0,
+          "offset_y": 0.25,
+          "offset_z": 0.0
+        }
+      ]
+    ],
+    [
+      0.7388,
+      [
+        "translation"
+      ],
+      [
+        {
+          "offset_x": 0.0,
+          "offset_y": 0.0,
+          "offset_z": 0.25
+        }
+      ]
+    ]
   ],
-  [
-   0.7388,
-   [
-    "translation"
-   ],
-   [
-    {
-     "offset_x": 0.0,
-     "offset_y": 0.25,
-     "offset_z": 0.0
-    }
-   ]
+  "A3_depth2_top3": [
+    [
+      0.8333,
+      [
+        "translation",
+        "translation"
+      ],
+      [
+        {
+          "offset_x": 0.1,
+          "offset_y": 0.0,
+          "offset_z": 0.0
+        },
+        {
+          "offset_x": 0.0,
+          "offset_y": 0.1,
+          "offset_z": 0.0
+        }
+      ]
+    ],
+    [
+      0.7242,
+      [
+        "translation",
+        "translation"
+      ],
+      [
+        {
+          "offset_x": 0.1,
+          "offset_y": 0.0,
+          "offset_z": 0.0
+        },
+        {
+          "offset_x": 0.0,
+          "offset_y": 0.0,
+          "offset_z": 0.25
+        }
+      ]
+    ],
+    [
+      0.7242,
+      [
+        "translation",
+        "translation"
+      ],
+      [
+        {
+          "offset_x": 0.0,
+          "offset_y": 0.25,
+          "offset_z": 0.0
+        },
+        {
+          "offset_x": 0.1,
+          "offset_y": 0.0,
+          "offset_z": 0.0
+        }
+      ]
+    ]
   ],
-  [
-   0.7388,
-   [
-    "translation"
-   ],
-   [
-    {
-     "offset_x": 0.0,
-     "offset_y": 0.0,
-     "offset_z": 0.25
-    }
-   ]
-  ]
- ],
- "A3_depth2_top3": [
-  [
-   0.8333,
-   [
-    "translation",
-    "translation"
-   ],
-   [
-    {
-     "offset_x": 0.1,
-     "offset_y": 0.0,
-     "offset_z": 0.0
-    },
-    {
-     "offset_x": 0.0,
-     "offset_y": 0.1,
-     "offset_z": 0.0
-    }
-   ]
+  "A3_depth3_top3": [
+    [
+      0.8032,
+      [
+        "translation",
+        "translation",
+        "translation"
+      ],
+      [
+        {
+          "offset_x": 0.1,
+          "offset_y": 0.0,
+          "offset_z": 0.0
+        },
+        {
+          "offset_x": 0.0,
+          "offset_y": 0.1,
+          "offset_z": 0.0
+        },
+        {
+          "offset_x": 0.0,
+          "offset_y": 0.0,
+          "offset_z": 0.1
+        }
+      ]
+    ],
+    [
+      0.7111,
+      [
+        "translation",
+        "translation",
+        "translation"
+      ],
+      [
+        {
+          "offset_x": 0.1,
+          "offset_y": 0.0,
+          "offset_z": 0.0
+        },
+        {
+          "offset_x": 0.0,
+          "offset_y": 0.0,
+          "offset_z": 0.25
+        },
+        {
+          "offset_x": 0.0,
+          "offset_y": 0.1,
+          "offset_z": 0.0
+        }
+      ]
+    ],
+    [
+      0.7111,
+      [
+        "translation",
+        "translation",
+        "translation"
+      ],
+      [
+        {
+          "offset_x": 0.0,
+          "offset_y": 0.25,
+          "offset_z": 0.0
+        },
+        {
+          "offset_x": 0.1,
+          "offset_y": 0.0,
+          "offset_z": 0.0
+        },
+        {
+          "offset_x": 0.0,
+          "offset_y": 0.0,
+          "offset_z": 0.1
+        }
+      ]
+    ]
   ],
-  [
-   0.7242,
-   [
-    "translation",
-    "translation"
-   ],
-   [
-    {
-     "offset_x": 0.1,
-     "offset_y": 0.0,
-     "offset_z": 0.0
-    },
-    {
-     "offset_x": 0.0,
-     "offset_y": 0.0,
-     "offset_z": 0.25
-    }
-   ]
+  "A3_final_top_variant_mrr": 0.21316901297466714,
+  "A3_final_top_is_noop": false,
+  "A3_result_keys": [
+    "audit_trail",
+    "depth_levels",
+    "pruned",
+    "search_config",
+    "variants"
   ],
-  [
-   0.7242,
-   [
-    "translation",
-    "translation"
-   ],
-   [
-    {
-     "offset_x": 0.0,
-     "offset_y": 0.25,
-     "offset_z": 0.0
-    },
-    {
-     "offset_x": 0.1,
-     "offset_y": 0.0,
-     "offset_z": 0.0
+  "A4_bw0_md3": {
+    "n_variants": 0,
+    "status": null,
+    "variant_types": [],
+    "audit": [
+      [
+        1,
+        40,
+        0
+      ],
+      [
+        2,
+        0,
+        0
+      ],
+      [
+        3,
+        0,
+        0
+      ]
+    ]
+  },
+  "A4_bw1_md3": {
+    "n_variants": 1,
+    "status": null,
+    "variant_types": [
+      "translation"
+    ],
+    "audit": [
+      [
+        1,
+        40,
+        1
+      ],
+      [
+        2,
+        40,
+        1
+      ],
+      [
+        3,
+        40,
+        1
+      ]
+    ]
+  },
+  "A4_bw-1_md1": {
+    "n_variants": 39,
+    "status": null,
+    "variant_types": [
+      "translation",
+      "translation",
+      "translation"
+    ],
+    "audit": [
+      [
+        1,
+        40,
+        39
+      ]
+    ]
+  },
+  "A4_bw10_md0": {
+    "n_variants": 1,
+    "status": null,
+    "variant_types": [
+      "identity"
+    ],
+    "audit": []
+  },
+  "A4_bw10_md-2": {
+    "n_variants": 1,
+    "status": null,
+    "variant_types": [
+      "identity"
+    ],
+    "audit": []
+  },
+  "A4_no_embeddings": {
+    "n_variants": 0,
+    "status": null,
+    "n_pruned": 52,
+    "distinct_scores": [
+      0.191089
+    ],
+    "warnings": 52
+  },
+  "A5_raising_validator": "propagated RuntimeError: validator boom",
+  "A6_stopping_criterion_value": true,
+  "A7_head_ops_unchanged_after_search": true,
+  "A8_kge_disabled_search": {
+    "variants": [],
+    "status": "skipped",
+    "reason": "kge_enabled=False"
+  },
+  "A8_kge_disabled_predict": {
+    "final": 0.0,
+    "strategy": "disabled"
+  },
+  "D3_pareto_with_kge_disabled": {
+    "n_all": 3,
+    "n_front": 3,
+    "strategies": [
+      "disabled",
+      "disabled",
+      "disabled"
+    ],
+    "accuracy_pick": 0.0
+  },
+  "B1_moe_all_scores_1_conf_0.5_final": 0.5,
+  "B2_moe_gate_weights_extreme_experts": {
+    "a": 0.7310585766638855,
+    "b": 0.2689414233361144
+  },
+  "B3_moe_zero_conf_expert_weight": {
+    "a": 0.7109495007755012,
+    "b": 0.28905049922449877
+  },
+  "B4_wds_zero_conf_expert_excluded": {
+    "final": 0.9,
+    "reported_weights": {
+      "a": 0.5,
+      "b": 0.5
     }
-   ]
-  ]
- ],
- "A3_depth3_top3": [
-  [
-   0.8032,
-   [
-    "translation",
-    "translation",
-    "translation"
-   ],
-   [
-    {
-     "offset_x": 0.1,
-     "offset_y": 0.0,
-     "offset_z": 0.0
-    },
-    {
-     "offset_x": 0.0,
-     "offset_y": 0.1,
-     "offset_z": 0.0
-    },
-    {
-     "offset_x": 0.0,
-     "offset_y": 0.0,
-     "offset_z": 0.1
+  },
+  "B5_wds_all_conf_zero_fallback_mean": 0.5,
+  "B6_wds_zero_weights": "ZeroDivisionError: float division by zero",
+  "B7_wds_negative_weight_final": -0.5,
+  "B8_wds_partial_weights_mixed_scale": {
+    "final": 0.047619047619047616,
+    "weights": {
+      "a": 0.9523809523809523,
+      "b": 0.047619047619047616
     }
-   ]
+  },
+  "B9_wds_duplicate_id": {
+    "final": 0.6666666666666666,
+    "weights": {
+      "a": 0.5,
+      "b": 0.5
+    },
+    "weights_sum": 1.0
+  },
+  "B10_controller_fusion_error": {
+    "final": 0.5,
+    "strategy": "fallback_mean",
+    "expl": "Fallback to mean due to error: float division by zero",
+    "audit_len": 0
+  },
+  "B11_borda_tie_final_equal": [
+    0.4333333333333333,
+    0.4333333333333333
   ],
-  [
-   0.7111,
-   [
-    "translation",
-    "translation",
-    "translation"
-   ],
-   [
+  "B11_borda_tie_weights_order_dependent": [
     {
-     "offset_x": 0.1,
-     "offset_y": 0.0,
-     "offset_z": 0.0
+      "a": 0.5,
+      "b": 0.3333333333333333,
+      "c": 0.16666666666666666
     },
     {
-     "offset_x": 0.0,
-     "offset_y": 0.0,
-     "offset_z": 0.25
-    },
-    {
-     "offset_x": 0.0,
-     "offset_y": 0.1,
-     "offset_z": 0.0
+      "b": 0.5,
+      "a": 0.3333333333333333,
+      "c": 0.16666666666666666
     }
-   ]
   ],
-  [
-   0.7111,
-   [
-    "translation",
-    "translation",
-    "translation"
-   ],
-   [
-    {
-     "offset_x": 0.0,
-     "offset_y": 0.25,
-     "offset_z": 0.0
-    },
-    {
-     "offset_x": 0.1,
-     "offset_y": 0.0,
-     "offset_z": 0.0
-    },
-    {
-     "offset_x": 0.0,
-     "offset_y": 0.0,
-     "offset_z": 0.1
+  "B12_condorcet_kemeny_equal_borda": [
+    0.5666666666666668,
+    0.5666666666666668,
+    0.5666666666666668,
+    0.9
+  ],
+  "B12_borda_vs_mean": [
+    0.5666666666666668,
+    0.43333333333333335
+  ],
+  "B13_rrf_standalone": {
+    "e1": 0.6648648648648648,
+    "e2": 1.0,
+    "e3": 0.3297297297297297
+  },
+  "B14_all_below_conf_threshold_uses_all": {
+    "final": 0.55,
+    "strategy": "weightedaverage"
+  },
+  "B15_low_conf_variant_filtered_single_identity": {
+    "final": 0.9,
+    "strategy": "identity"
+  },
+  "B16_strategy_median": "ValueError: Ensemble strategy 'median' has no implementation; accepted values: weightedaverage, rankaggregation, mixtureofexperts",
+  "B16_strategy_max": "ValueError: Ensemble strategy 'max' has no implementation; accepted values: weightedaverage, rankaggregation, mixtureofexperts",
+  "B16_strategy_nope": "ValueError: Unknown ensemble strategy 'nope'; accepted values: weightedaverage, rankaggregation, mixtureofexperts",
+  "C1_weight0_dimension_affects_final": {
+    "pass1": 0.9,
+    "final": 0.6398545523625037,
+    "contrib": {
+      "good": 0.6398545523625035,
+      "disabled": 0.0
     }
-   ]
-  ]
- ],
- "A3_final_top_variant_mrr": 0.21316901297466714,
- "A3_final_top_is_noop": false,
- "A3_result_keys": [
-  "audit_trail",
-  "depth_levels",
-  "pruned",
-  "search_config",
-  "variants"
- ],
- "A4_bw0_md3": {
-  "n_variants": 0,
-  "status": null,
-  "variant_types": [],
-  "audit": [
-   [
-    1,
-    40,
-    0
-   ],
-   [
-    2,
-    0,
-    0
-   ],
-   [
-    3,
-    0,
-    0
-   ]
-  ]
- },
- "A4_bw1_md3": {
-  "n_variants": 1,
-  "status": null,
-  "variant_types": [
-   "translation"
+  },
+  "C2_query_context_ignored": true,
+  "C3_opposite_weights_final": [
+    0.8200000000000001,
+    0.6238027684850554,
+    0.18000000000000002,
+    0.3761972315149447
   ],
-  "audit": [
-   [
-    1,
-    40,
+  "C4_duplicate_dimension_names": {
+    "pass1": 0.6666666666666666,
+    "pass2_raw": 1.1651404129246294,
+    "final": 1.0,
+    "contrib": {
+      "a": 0.5825702064623147,
+      "b": 0.0
+    }
+  },
+  "C5_out_of_range_scores_accepted": {
+    "pass1": 1.0,
+    "final": 1.0,
+    "conf": 0.0
+  },
+  "C6_near_zero_total_weight": {
+    "pass1": 800.0999999999993,
+    "final": 0.6519795849020823
+  },
+  "C7_empty": "CrossDimensionalResult(final_score=0.0, confidence=0.0, pass_1_score=0.0, pass_2_score=0.0, contributions={}, iteration_count=0)",
+  "C8_depth1_pass2_equals_pass1": [
+    0.5,
+    0.5,
     1
-   ],
-   [
-    2,
-    40,
-    1
-   ],
-   [
-    3,
-    40,
-    1
-   ]
-  ]
- },
- "A4_bw-1_md1": {
-  "n_variants": 39,
-  "status": null,
-  "variant_types": [
-   "translation",
-   "translation",
-   "translation"
   ],
-  "audit": [
-   [
-    1,
-    40,
-    39
-   ]
-  ]
- },
- "A4_bw10_md0": {
-  "n_variants": 1,
-  "status": null,
-  "variant_types": [
-   "identity"
+  "C9_depth_0": "ValueError",
+  "C9_depth_6": "ValueError",
+  "D1_pareto_objectives": [
+    [
+      "weightedaverage",
+      0.5292,
+      0.7,
+      1.0
+    ],
+    [
+      "borda",
+      0.6167,
+      0.7,
+      0.9206
+    ],
+    [
+      "mixtureofexperts",
+      0.5073,
+      0.7,
+      0.9614
+    ]
   ],
-  "audit": []
- },
- "A4_bw10_md-2": {
-  "n_variants": 1,
-  "status": null,
-  "variant_types": [
-   "identity"
+  "D1_front": [
+    "weightedaverage",
+    "borda"
   ],
-  "audit": []
- },
- "A4_no_embeddings": {
-  "n_variants": 0,
-  "status": null,
-  "n_pruned": 52,
-  "distinct_scores": [
-   0.191089
+  "D2_shared_kernel_front_same": true,
+  "D4_fallback_in_pareto": [
+    [
+      "weightedaverage",
+      0.6647
+    ],
+    [
+      "borda",
+      0.7333
+    ],
+    [
+      "fallback_mean",
+      0.65
+    ]
   ],
-  "warnings": 52
- },
- "A5_raising_validator": "propagated RuntimeError: validator boom",
- "A6_stopping_criterion_value": true,
- "A7_head_ops_unchanged_after_search": true,
- "A8_kge_disabled_search": {
-  "variants": [],
-  "status": "skipped",
-  "reason": "kge_enabled=False"
- },
- "A8_kge_disabled_predict": {
-  "final": 0.0,
-  "strategy": "disabled"
- },
- "D3_pareto_with_kge_disabled": {
-  "n_all": 3,
-  "n_front": 3,
-  "strategies": [
-   "disabled",
-   "disabled",
-   "disabled"
-  ],
-  "accuracy_pick": 0.0
- },
- "B1_moe_all_scores_1_conf_0.5_final": 0.5,
- "B2_moe_gate_weights_extreme_experts": {
-  "a": 0.7310585766638855,
-  "b": 0.2689414233361144
- },
- "B3_moe_zero_conf_expert_weight": {
-  "a": 0.7109495007755012,
-  "b": 0.28905049922449877
- },
- "B4_wds_zero_conf_expert_excluded": {
-  "final": 0.9,
-  "reported_weights": {
-   "a": 0.5,
-   "b": 0.5
-  }
- },
- "B5_wds_all_conf_zero_fallback_mean": 0.5,
- "B6_wds_zero_weights": "ZeroDivisionError: float division by zero",
- "B7_wds_negative_weight_final": -0.5,
- "B8_wds_partial_weights_mixed_scale": {
-  "final": 0.047619047619047616,
-  "weights": {
-   "a": 0.9523809523809523,
-   "b": 0.047619047619047616
-  }
- },
- "B9_wds_duplicate_id": {
-  "final": 0.6666666666666666,
-  "weights": {
-   "a": 0.5,
-   "b": 0.5
+  "D5_single_variant_pareto": {
+    "n_all": 3,
+    "front": [
+      "identity",
+      "identity",
+      "identity"
+    ]
   },
-  "weights_sum": 1.0
- },
- "B10_controller_fusion_error": {
-  "final": 0.5,
-  "strategy": "fallback_mean",
-  "expl": "Fallback to mean due to error: float division by zero",
-  "audit_len": 0
- },
- "B11_borda_tie_final_equal": [
-  0.4333333333333333,
-  0.4333333333333333
- ],
- "B11_borda_tie_weights_order_dependent": [
-  {
-   "a": 0.5,
-   "b": 0.3333333333333333,
-   "c": 0.16666666666666666
-  },
-  {
-   "b": 0.5,
-   "a": 0.3333333333333333,
-   "c": 0.16666666666666666
-  }
- ],
- "B12_condorcet_kemeny_equal_borda": [
-  0.5666666666666668,
-  0.5666666666666668,
-  0.5666666666666668,
-  0.9
- ],
- "B12_borda_vs_mean": [
-  0.5666666666666668,
-  0.43333333333333335
- ],
- "B13_rrf_standalone": {
-  "e1": 0.6648648648648648,
-  "e2": 1.0,
-  "e3": 0.3297297297297297
- },
- "B14_all_below_conf_threshold_uses_all": {
-  "final": 0.55,
-  "strategy": "weightedaverage"
- },
- "B15_low_conf_variant_filtered_single_identity": {
-  "final": 0.9,
-  "strategy": "identity"
- },
- "B16_strategy_median": "ValueError: Ensemble strategy 'median' has no implementation; accepted values: weightedaverage, rankaggregation, mixtureofexperts",
- "B16_strategy_max": "ValueError: Ensemble strategy 'max' has no implementation; accepted values: weightedaverage, rankaggregation, mixtureofexperts",
- "B16_strategy_nope": "ValueError: Unknown ensemble strategy 'nope'; accepted values: weightedaverage, rankaggregation, mixtureofexperts",
- "C1_weight0_dimension_affects_final": {
-  "pass1": 0.9,
-  "final": 0.6398545523625037,
-  "contrib": {
-   "good": 0.6398545523625035,
-   "disabled": 0.0
-  }
- },
- "C2_query_context_ignored": true,
- "C3_opposite_weights_final": [
-  0.8200000000000001,
-  0.6238027684850554,
-  0.18000000000000002,
-  0.3761972315149447
- ],
- "C4_duplicate_dimension_names": {
-  "pass1": 0.6666666666666666,
-  "pass2_raw": 1.1651404129246294,
-  "final": 1.0,
-  "contrib": {
-   "a": 0.5825702064623147,
-   "b": 0.0
-  }
- },
- "C5_out_of_range_scores_accepted": {
-  "pass1": 1.0,
-  "final": 1.0,
-  "conf": 0.0
- },
- "C6_near_zero_total_weight": {
-  "pass1": 800.0999999999993,
-  "final": 0.6519795849020823
- },
- "C7_empty": "CrossDimensionalResult(final_score=0.0, confidence=0.0, pass_1_score=0.0, pass_2_score=0.0, contributions={}, iteration_count=0)",
- "C8_depth1_pass2_equals_pass1": [
-  0.5,
-  0.5,
-  1
- ],
- "C9_depth_0": "ValueError",
- "C9_depth_6": "ValueError",
- "D1_pareto_objectives": [
-  [
-   "weightedaverage",
-   0.5292,
-   0.7,
-   1.0
-  ],
-  [
-   "borda",
-   0.6167,
-   0.7,
-   0.9206
-  ],
-  [
-   "mixtureofexperts",
-   0.5073,
-   0.7,
-   0.9614
-  ]
- ],
- "D1_front": [
-  "weightedaverage",
-  "borda"
- ],
- "D2_shared_kernel_front_same": true,
- "D4_fallback_in_pareto": [
-  [
-   "weightedaverage",
-   0.6647
-  ],
-  [
-   "borda",
-   0.7333
-  ],
-  [
-   "fallback_mean",
-   0.65
-  ]
- ],
- "D5_single_variant_pareto": {
-  "n_all": 3,
-  "front": [
-   "identity",
-   "identity",
-   "identity"
-  ]
- },
- "D6_platt_nan_input": "ModuleNotFoundError: No module named 'scipy'",
- "D7_platt_separable": "ModuleNotFoundError: No module named 'scipy'"
+  "D6_platt_nan_input": "ModuleNotFoundError: No module named 'scipy'",
+  "D7_platt_separable": "ModuleNotFoundError: No module named 'scipy'"
 }

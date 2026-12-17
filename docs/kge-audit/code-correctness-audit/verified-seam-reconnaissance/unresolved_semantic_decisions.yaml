@@ -1,3 +1,12 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [docs]
+# tags: [kge, audit, code-correctness]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
 schema: ceg_kge_recon.semantic_decisions.v1
 decisions:
   - {id: USD-01, question: "Is KGE to be un-parked and completed, or retained parked with consumer gated/retired?", owner: operator (CEG-KGE-PARK holder), blocks: [WU-5, WU-6, WU-7, WU-9], evidence: "PARKED_SUBSYSTEMS.md; no producer exists"}

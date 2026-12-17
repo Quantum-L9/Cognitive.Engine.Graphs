@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, publication]
+owner: engine-team
+status: active
+/L9_META -->
+
 # CEG KGE audits
 
 This directory contains two read-only audits of the CEG Knowledge Graph Embedding subsystem at `Quantum-L9/Cognitive.Engine.Graphs` `main` commit `c2093da0a343548392223c1b9c50a06bada85c41`.

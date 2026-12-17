@@ -1,3 +1,12 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [docs]
+# tags: [kge, audit, code-correctness]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
 schema: ceg_kge_recon.root_causes.v1
 clusters:
   - {id: RC-1, name: producer_absent_pipeline, findings: [KGE-031, KGE-012(part), TRC-05, TRC-10], cause: "no extraction, persistence or writeback was ever built; docs describe them", owner: CEG engine, kind: genuinely_missing_implementation + semantic_decision(USD-01)}

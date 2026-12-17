@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, code-correctness]
+owner: engine-team
+status: active
+/L9_META -->
+
 # GitHub code-search observations at c2093da (index-based)
 
 - `kge_score`: engine/scoring/assembler.py (reader: `coalesce({alias}.{prop}, {default})` with `prop = dim.candidateprop or "kge_score"`; source-property resolver returns `dim.candidateprop or ("kge_score" if dim.alias else None)`), engine/scoring/confidence.py (divergence check described as a Wave 6 stub), docstrings in engine/kge/ensemble.py and compound_e3d.py, and tests. No write site.

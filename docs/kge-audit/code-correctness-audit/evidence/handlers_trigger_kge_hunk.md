@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, code-correctness]
+owner: engine-team
+status: active
+/L9_META -->
+
 # trigger_kge / kge_status as introduced by commit 7bba1c69 (#489), engine/handlers.py @@ -1701
 
 Source: GitHub commit patch. At baseline c2093da a code search confirms the same return block

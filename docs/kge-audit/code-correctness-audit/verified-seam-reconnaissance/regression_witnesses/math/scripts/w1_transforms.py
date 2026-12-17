@@ -1,4 +1,15 @@
-"""MATH witness 1: transformation primitives (read-only; imports repo code)."""
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, code-correctness]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+MATH witness 1: transformation primitives (read-only; imports repo code)."""
 import sys, warnings, math
 sys.path.insert(0, "/home/user/Cognitive.Engine.Graphs")
 import numpy as np

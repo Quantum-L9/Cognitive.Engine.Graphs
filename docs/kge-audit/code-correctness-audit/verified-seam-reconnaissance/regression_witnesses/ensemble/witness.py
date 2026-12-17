@@ -1,4 +1,15 @@
-"""Scratch-only witnesses for engine/kge beam search + ensembles (CEG c2093da0).
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, code-correctness]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+Scratch-only witnesses for engine/kge beam search + ensembles (CEG c2093da0).
 
 Run from the repo root (read-only) with:
   cd /home/user/Cognitive.Engine.Graphs && .venv/bin/python -W ignore \

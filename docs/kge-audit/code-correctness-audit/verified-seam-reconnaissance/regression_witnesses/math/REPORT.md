@@ -1,3 +1,13 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [kge, audit, code-correctness]
+owner: engine-team
+status: active
+/L9_META -->
+
 # KGE math regression witnesses — CEG main c2093da0a343548392223c1b9c50a06bada85c41
 
 Scope: `engine/kge/transformations.py`, `engine/kge/compound_e3d.py`, `engine/kge/parked.py`, and the scoped KGE tests.

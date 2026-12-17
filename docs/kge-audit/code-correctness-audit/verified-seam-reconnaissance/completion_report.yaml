@@ -1,3 +1,12 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [docs]
+# tags: [kge, audit, code-correctness]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
 schema: ceg_kge_recon.completion.v1
 final_status: partial
 meaning: reconnaissance obligation only; not subsystem correctness, merge, activation or production readiness

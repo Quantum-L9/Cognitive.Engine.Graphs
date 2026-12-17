@@ -1,3 +1,12 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [docs]
+# tags: [kge, audit, code-correctness]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
 schema: ceg_kge_recon.work_units.v1
 authorize_implementation: false
 constraints: [preserve_production_parking, preserve_valid_mathematical_kernel, no_public_contract_change_without_authorization, no_speculative_abstractions]

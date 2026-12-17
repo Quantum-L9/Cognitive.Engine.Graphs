@@ -1,4 +1,19 @@
 {
+  "_l9_meta": {
+    "l9_schema": 1,
+    "origin": "engine-specific",
+    "engine": "graph",
+    "layer": [
+      "docs"
+    ],
+    "tags": [
+      "kge",
+      "audit",
+      "deep-audit"
+    ],
+    "owner": "engine-team",
+    "status": "active"
+  },
   "alias_update_expected_norm": 0.0007468402057127772,
   "alias_update_is_sum_of_pos_and_neg": true,
   "cascade_scale_gradient_abs_error": 1.2889155021067467e-11,

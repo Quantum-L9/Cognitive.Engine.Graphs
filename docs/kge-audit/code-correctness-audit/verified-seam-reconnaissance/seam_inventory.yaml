@@ -1,3 +1,12 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [docs]
+# tags: [kge, audit, code-correctness]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
 schema: ceg_kge_recon.seam_inventory.v1
 seams:
   - {seam: mathematical_kernel, owner: engine/kge/transformations.py + compound_e3d.py, contract: KGE_EMBEDDINGS.md (no math clauses), state: correct_core_with_defective_edges, defects: [MATH-10, MATH-11, MATH-12, MATH-13, MATH-14], positive_controls: inverses/dets/gradients/learning, counterexample: "Hyperplane(normal=(0,0,2),d=2) maps (5,-3,1)->(5,-3,3)"}
