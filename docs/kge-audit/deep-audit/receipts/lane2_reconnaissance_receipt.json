@@ -1,0 +1,46 @@
+{
+  "schema": "ceg.kge-lane2-reconnaissance/v1",
+  "created_at": "2026-12-18T22:24:47Z",
+  "repository": "Quantum-L9/Cognitive.Engine.Graphs",
+  "branch": "kge-remediation-28",
+  "scope": "CTO convergence directive Lane 2: qualification and delta reconnaissance",
+  "source_artifacts": [
+    "docs/kge-audit/code-correctness-audit/findings.json",
+    "docs/kge-audit/deep-audit/receipts/defect_inventory.json",
+    "docs/kge-audit/deep-audit/receipts/kge_qualification_receipt.json",
+    "docs/kge-audit/deep-audit/qualification-readiness/acceptance_witnesses/receipts/e1_full.log",
+    "open PRs #781, #784, #787, #789, #792"
+  ],
+  "delta": {
+    "duplicate_or_already_addressed": ["D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "KGE-027"],
+    "qualification_only_or_new": ["admission_and_score_grain_governance", "explicit_operator_contracts", "explicit_training_contracts", "engineering_cochange_adapter"],
+    "pr_792_dry_run": {
+      "commits": 796,
+      "commits_used": 494,
+      "events": 26102,
+      "queries_by_threshold": {"0.6": 254, "0.7": 210, "0.8": 94},
+      "declared_query_floor": 300,
+      "qualification_claim": false
+    }
+  },
+  "evidence": {
+    "focused_kge_tests": "passed",
+    "lane1_numerical_evidence": "passed; see lane1_numerical_evidence.json",
+    "synthetic_filtered_link_prediction": "present; not authorized temporal evidence",
+    "authorized_temporal_dataset": "Unknown",
+    "independent_transe_runner": "Unknown / not present in checkout",
+    "holdout_calibration_metrics": "Unknown",
+    "resource_measurements": "Unknown",
+    "economic_outcome": "Unknown",
+    "full_ci_and_sonar": "Unknown"
+  },
+  "qualification": {
+    "implementation_ready": true,
+    "qualified": false,
+    "operational": false,
+    "production_activation": "disabled",
+    "verdict": "incomplete"
+  },
+  "next_action": "Obtain authorized chronological data and build a qualification-only split/evaluation adapter plus independent TransE baseline.",
+  "parking_preserved": true
+}
