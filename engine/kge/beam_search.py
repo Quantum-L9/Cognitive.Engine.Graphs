@@ -47,13 +47,14 @@ from enum import StrEnum
 from typing import Any
 
 import numpy as np
-import numpy.typing as npt
 
 from engine.config.schema import KGEBeamSearchSpec
 from engine.config.settings import settings
 from engine.kge.compound_e3d import CompoundE3D
+from engine.kge.errors import KGEDisabledError, KGEConfigurationError
 from engine.kge.parked import require_unparked
 from engine.kge.transformations import (
+    Cascade,
     Flip,
     Hyperplane,
     Rotation,
@@ -142,23 +143,9 @@ class BeamCandidate:
         }
 
 
-class _CascadeTransformation(Transformation3D):
-    """Ordered composition of transformations: ops[0] is applied first."""
-
-    def __init__(self, ops: list[Transformation3D]) -> None:
-        self.ops = list(ops)
-
-    def apply(self, embedding: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
-        out = embedding
-        for op in self.ops:
-            out = op.apply(out)
-        return out
-
-    def inverse(self) -> Transformation3D:
-        return _CascadeTransformation([op.inverse() for op in reversed(self.ops)])
-
-    def to_dict(self) -> dict[str, Any]:
-        return {"type": "cascade", "ops": [op.to_dict() for op in self.ops]}
+# KGE-032: the cascade lives in engine.kge.transformations; the old private
+# name stays importable from here for existing callers.
+_CascadeTransformation = Cascade
 
 
 @dataclass
@@ -179,6 +166,10 @@ class BeamSearchConfig:
     diversity_threshold: float = 0.8
     constraint_validators: list[Callable[[Transformation3D], bool]] = field(default_factory=list)
     log_pruned: bool = True
+    # D9: a beam is qualified only when an explicit validation objective is
+    # supplied. The legacy transformation proxy remains experimental.
+    validation_objective: Callable[[Transformation3D, CompoundE3D], float] | None = None
+    objective_name: str = "experimental_transformation_proxy"
 
     @classmethod
     def from_spec(cls, spec: KGEBeamSearchSpec | None) -> BeamSearchConfig:
@@ -244,6 +235,14 @@ class BeamSearchEngine:
         """
         import warnings
 
+        if self.config.validation_objective is not None:
+            value = float(self.config.validation_objective(transformation, self.model))
+            if not np.isfinite(value) or not 0.0 <= value <= 1.0:
+                raise KGEConfigurationError(
+                    f"BeamSearch validation objective must return a finite score in [0, 1], got {value!r}"
+                )
+            return value
+
         rng = np.random.default_rng(0)
 
         # Check if model has trained embeddings
@@ -260,6 +259,13 @@ class BeamSearchEngine:
         sample_ids = entity_ids or list(self.model._entity_embeddings.keys())[:100]
         if not sample_ids:
             return float(rng.uniform(0.0, 0.3))
+
+        relations = sorted(self.model._relation_embeddings)
+        head = sample_ids[0]
+        tail = sample_ids[1] if len(sample_ids) > 1 else head
+        relation = relations[0] if relations else "__beam_probe_relation__"
+        model_distance = self.model._distance(head, relation, tail)
+        model_score = 1.0 / (1.0 + float(model_distance)) if np.isfinite(model_distance) else 0.0
 
         # Compute quality score based on transformation consistency
         quality_scores = []
@@ -284,7 +290,7 @@ class BeamSearchEngine:
             except Exception:
                 constraint_score *= 0.7
 
-        return float(quality_score * constraint_score)
+        return float(quality_score * constraint_score * max(model_score, 1e-12))
 
     def _stopping_criterion(
         self,
@@ -474,8 +480,11 @@ class BeamSearchEngine:
         pruned: list[BeamCandidate] = []
 
         for candidate in sorted_cands[1:]:
-            min_sim = min(self._candidate_similarity(candidate, k) for k in kept)
-            if min_sim < self.config.diversity_threshold:
+            # A candidate is redundant when it is too similar to *any* kept
+            # candidate.  Using min() let a duplicate survive merely because
+            # it differed from one unrelated candidate (KGE-001).
+            max_sim = max(self._candidate_similarity(candidate, k) for k in kept)
+            if max_sim < self.config.diversity_threshold:
                 kept.append(candidate)
             else:
                 pruned.append(candidate)
@@ -501,7 +510,7 @@ class BeamSearchEngine:
         """The transformation a candidate represents: its whole op chain, composed.
 
         A single-op chain is that op itself (so depth-1 validators see the same
-        object as before); a longer chain is the ordered ``_CascadeTransformation``
+        object as before); a longer chain is the ordered ``Cascade``
         (RU-121 follow-up: validating only the terminal op accepted a cascade
         whose earlier op violated the constraint).
         """
@@ -510,7 +519,7 @@ class BeamSearchEngine:
     @staticmethod
     def _compose(txs: list[Transformation3D]) -> Transformation3D:
         """Validator contract for scoring and pruning alike: one op is itself; more is a cascade."""
-        return txs[0] if len(txs) == 1 else _CascadeTransformation(txs)
+        return txs[0] if len(txs) == 1 else Cascade(txs)
 
     @staticmethod
     def _candidate_similarity(a: BeamCandidate, b: BeamCandidate) -> float:
@@ -564,17 +573,19 @@ class BeamSearchEngine:
         self.search_history = []
         self.pruned_candidates = []
 
+        require_unparked("KGE beam search")
         if not settings.kge_enabled:
-            logger.warning("BeamSearchEngine.search skipped — kge_enabled=False")
-            return {"variants": [], "status": "skipped", "reason": "kge_enabled=False"}
+            raise KGEDisabledError("BeamSearchEngine.search refused: kge_enabled is False")
 
-        # E-02 Guard: ensure model is set before running search
+        # E-02 Guard: ensure model is set before inspecting embeddings.
         if self.model is None:
-            msg = (  # type: ignore[unreachable]  # kge_enabled is runtime-configurable
+            msg = (
                 "BeamSearch: config.model must be set before running search. "
                 "Assign a trained CompoundE3D instance to config.model."
             )
-            raise ValueError(msg)
+            raise KGEConfigurationError(msg)
+        if not self.model._entity_embeddings:
+            raise KGEConfigurationError("BeamSearchEngine.search refused: model has no entity embeddings")
 
         initial = BeamCandidate(
             transformation_id=self._gen_id(),
@@ -594,7 +605,14 @@ class BeamSearchEngine:
 
             all_successors.sort(key=lambda c: -c.score)
             pruned_successors = self._prune_candidates(all_successors)
-            beam = pruned_successors[: self.config.beam_width]
+            if pruned_successors:
+                beam = pruned_successors[: self.config.beam_width]
+            elif beam:
+                # Preserve the last valid frontier rather than reporting a
+                # misleading empty successful search (KGE-003).
+                beam = beam[: self.config.beam_width]
+            else:
+                raise KGEConfigurationError("BeamSearchEngine.search refused: no candidates remain")
             depth_levels[depth] = beam
 
             self.search_history.append(
@@ -617,5 +635,9 @@ class BeamSearchEngine:
                 "max_depth": self.config.max_depth,
                 "prune_strategy": self.config.prune_strategy.value,
                 "score_threshold": self.config.score_threshold,
+            },
+            "objective": {
+                "name": self.config.objective_name,
+                "qualified": self.config.validation_objective is not None,
             },
         }

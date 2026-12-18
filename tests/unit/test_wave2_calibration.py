@@ -337,7 +337,7 @@ class TestCalibrationReport:
         calibrator = ScoreCalibrator(spec)
         report = calibrator.generate_calibration_report("test_domain")
 
-        assert report["status"] == "no_calibration_spec"
+        assert report["status"] == "calibration_spec_unavailable"
         assert report["total_pairs"] == 0
 
     def test_with_calibration_spec(self):
@@ -351,12 +351,12 @@ class TestCalibrationReport:
         calibrator = ScoreCalibrator(spec)
         report = calibrator.generate_calibration_report("test_domain")
 
-        assert report["status"] == "calibration_spec_loaded"
+        assert report["status"] == "calibration_spec_inspection"
         assert report["total_pairs"] == 1
         assert report["weight_set"] == "default"
 
     def test_report_is_an_honest_spec_echo(self):
-        """D6: the report echoes the declaration; its message never claims scores were verified."""
+        """D8: inspection echoes the declaration; it never claims calibration executed."""
         cal = CalibrationSpec(
             pairs=[CalibrationPair(node_a="A", node_b="B", expected_score_min=0.3, expected_score_max=0.7, label="ab")],
             weight_set="default",
@@ -375,7 +375,7 @@ class TestCalibrationReport:
         calibrator = ScoreCalibrator(spec)
         report = calibrator.generate_calibration_report("test_domain")
 
-        assert report["status"] == "no_calibration_spec"
+        assert report["status"] == "calibration_spec_unavailable"
 
 
 @pytest.mark.unit

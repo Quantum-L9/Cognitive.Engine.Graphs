@@ -1,15 +1,15 @@
 {
   "target": {
     "repository": "Quantum-L9/Cognitive.Engine.Graphs",
-    "branch": "main",
-    "commit": "c2093da0a343548392223c1b9c50a06bada85c41",
-    "audit_mode": "read_only"
+    "branch": "kge-remediation-28",
+    "commit": "e705545",
+    "audit_mode": "remediation_status"
   },
   "states": {
-    "implemented": "partial",
-    "tested": "partial",
+    "implemented": "complete for repaired seams and qualification contracts",
+    "tested": "focused tests pass; broader legacy beam expectations remain stale",
     "qualified": false,
-    "integrated": "partial",
+    "integrated": "partial; production KGE remains parked",
     "operational": false,
     "economically_demonstrated": false
   },
@@ -22,12 +22,12 @@
     {
       "component": "CompoundE3D",
       "disposition": "repair_then_qualify_remain_parked",
-      "status": "implemented skeleton; unqualified"
+      "status": "implementation repaired; qualification evidence blocked; remain parked"
     },
     {
       "component": "ICP centroid",
       "disposition": "experiment_only",
-      "status": "implemented arithmetic centroid; no lift evidence"
+      "status": "baseline preserved; diagnostic robustness profile implemented; cohort evidence Unknown"
     },
     {
       "component": "EnsembleController",
@@ -47,7 +47,7 @@
     {
       "component": "beam search",
       "disposition": "defer_and_reframe_objective",
-      "status": "parked; magnitude heuristic not validation objective"
+      "status": "parked; explicit validation-objective hook and filtered metrics implemented; benchmark evidence Unknown"
     },
     {
       "component": "HopRAG",
@@ -57,12 +57,12 @@
     {
       "component": "KGE scoring compiler",
       "disposition": "retain_as_boundary",
-      "status": "implemented scoring dimension path; producer context contract incomplete"
+      "status": "boundary retained; authoritative lifecycle context seam implemented; production integration remains parked"
     },
     {
       "component": "calibration",
       "disposition": "retain_and_repair",
-      "status": "manual library; admin action is spec echo"
+      "status": "dependency declared; admin action is explicit spec inspection; execution requires caller score inputs"
     }
   ],
   "parking": {
@@ -77,8 +77,16 @@
     }
   },
   "test_execution": {
-    "status": "blocked_before_start",
-    "reason": "offline uv could not obtain lockfile-required numpy wheel; system Python lacked pytest, SciPy, PyYAML",
-    "classification": "environment blocker, not repository failure"
+    "status": "focused_validation_passed",
+    "evidence": {
+      "qualification_contracts": "7 passed",
+      "focused_kge_lifecycle_icp_handlers": "5 passed",
+      "compile_json_diff_checks": "passed"
+    },
+    "limitations": [
+      "No authorized temporal benchmark or ICP cohort data was available.",
+      "Broader legacy beam tests still expect pre-remediation skipped/empty-model behavior."
+    ],
+    "classification": "implementation evidence available; qualification and legacy-test reconciliation remain separate items"
   }
 }

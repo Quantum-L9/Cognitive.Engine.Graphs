@@ -22,6 +22,7 @@ import pytest
 
 from engine.config.settings import settings
 from engine.kge.compound_e3d import CompoundE3D, CompoundE3DConfig
+from engine.kge.errors import KGEDisabledError
 
 
 @pytest.fixture(autouse=True)
@@ -90,9 +91,11 @@ class TestCompoundE3DConfig:
         spec = MagicMock()
         spec.embeddingdim = 128
         spec.trainingrelations = ["REL_A", "REL_B"]
+        spec.seed = 7
         c = CompoundE3DConfig.from_kge_spec(spec)
         assert c.embedding_dim == 128
         assert c.training_relations == ["REL_A", "REL_B"]
+        assert c.seed == 7
 
     def test_from_settings(self) -> None:
         """from_settings reads kge_embedding_dim."""
@@ -106,13 +109,14 @@ class TestCompoundE3DConfig:
 class TestCompoundE3DTraining:
     """Test CompoundE3D training."""
 
-    def test_train_skips_when_disabled(self, config: CompoundE3DConfig) -> None:
-        """train() skips when kge_enabled=False."""
+    @pytest.mark.finding("KGE-033")
+    def test_train_refuses_when_disabled(self, config: CompoundE3DConfig) -> None:
+        """KGE-033: train() refuses with KGEDisabledError when kge_enabled=False (was a 'skipped' result)."""
         model = CompoundE3D(config)
         with patch("engine.kge.compound_e3d.settings") as mock_settings:
             mock_settings.kge_enabled = False
-            result = model.train(TRAINING_TRIPLES)
-            assert result["status"] == "skipped"
+            with pytest.raises(KGEDisabledError, match="kge_enabled is False"):
+                model.train(TRAINING_TRIPLES)
             assert not model._trained
 
     def test_train_completes(self, config: CompoundE3DConfig) -> None:

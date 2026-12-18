@@ -13,6 +13,7 @@ All in Settings class, controllable via env vars. Contract 21: every behavioral 
 |------|---------|---------|
 | gds_enabled | True | GDS scheduler toggle |
 | kge_enabled | False | KGE embedding scoring dimension |
+| kge_dimension_admission_gate_enabled | True | TRC-01: a pack declaring a `kge`/`variantdiscovery`/`ensembleconfidence` dimension is withheld unless `kge_enabled` and `parked_subsystems_enabled` are both on (FEATURE_GATES §1b); off restores reading the stored property |
 | pareto_enabled | True | Multi-objective Pareto-optimal scoring |
 | pareto_weight_discovery_enabled | False | Learned weight trade-offs from outcomes |
 

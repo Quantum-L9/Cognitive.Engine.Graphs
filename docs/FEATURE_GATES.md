@@ -48,7 +48,8 @@ independently of the code default.
 
 | Feature | Flag | Default | Local `.env` | State |
 |---|---|---|---|---|
-| KGE (CompoundE3D) | `KGE_ENABLED` | `False` | `True` (dim=300) | active (opt-in) |
+| KGE (CompoundE3D) | `KGE_ENABLED` | `False` | `True` (dim=300) | parked (§1a); un-park approved 2026-12-17, not yet in effect |
+| KGE dimension admission gate | `KGE_DIMENSION_ADMISSION_GATE_ENABLED` | `True` | — | active (§1b) |
 | GDPR Erasure | `GDPR_ERASURE_ENABLED` | `False` | `True` | active (dry-run) |
 | GDPR Dry-Run | `GDPR_DRY_RUN` | `True` | `True` | active — keep `True` until an operator explicitly opts into live erasure |
 | GDS Scheduler | `GDS_ENABLED` | `True` | `True` | active |
@@ -644,14 +645,22 @@ refuses while it is parked, whatever `KGE_ENABLED` says.
 4. Verify with `kge_status` subaction.
 
 ### Validation
-- `kge_status` returns `enabled: true` with config details, and a `parked` block.
-- `trigger_kge` reports `kge_activated` only after `SHOW INDEXES` returns the
-  vector index; a failed check or a missing index raises `ExecutionError`
+- `kge_status` returns `kge_enabled: true` with config details, and a `parked` block.
+- `trigger_kge` reports `kge_activated` only after `SHOW INDEXES` returns an
+  index of that name; a failed check or a missing index raises `ExecutionError`
   (SI-04). There is no `kge_activated_with_warnings` any more.
+- Known gap (KGE-012, recorded 2026-12-17): un-parked, `kge_activated` means only
+  that the config validated and an index of that name exists. No triples are
+  extracted, no model is trained or stored and no score is written; the index's
+  type, dimension and similarity are not checked. Closed by the un-park work in
+  `docs/PARKED_SUBSYSTEMS.md` (`CEG-KGE-UNPARK`).
 
 ### Rollback
-- Set `KGE_ENABLED=False`. KGE scoring dimensions return 0.0.
-- No data deletion needed — embeddings remain in Neo4j but are unused.
+- Set `KGE_ENABLED=False`. A pack declaring a `kge`, `variantdiscovery` or
+  `ensembleconfidence` dimension is then withheld at admission (§1b); it is never
+  scored 0.0 silently.
+- No data deletion needed. The engine writes no embeddings or KGE scores today,
+  so there is nothing to remove.
 
 ---
 
@@ -681,6 +690,27 @@ before; the parked model is refused at use, not at admission.
 Guard: `tests/architecture/test_parked_subsystems_guard.py` fails if
 `engine/handlers.py`, `engine/boot.py`, `chassis/`, `engine/scoring/` or
 `engine/gds/` imports parked code other than through `engine.kge.parked`.
+
+---
+
+## 1b. KGE Dimension Admission Gate (TRC-01)
+
+**State**: Active
+**Flag**: `KGE_DIMENSION_ADMISSION_GATE_ENABLED` (`kge_dimension_admission_gate_enabled`), default `True`
+**Code**: `engine/config/loader.py` `_kge_dimension_withholding_reason`, called from `withholding_reason`
+
+The `kge`, `variantdiscovery` and `ensembleconfidence` scoring compilers read a
+stored node property. While `KGE_ENABLED` or `PARKED_SUBSYSTEMS_ENABLED` is off,
+the engine writes no such property, so a declared dimension would rank on
+whatever another writer left. A pack that declares one of these dimensions is
+therefore withheld at admission unless both flags are on. The reason names the
+dimensions and the flags that are off. No pack override serves it, including
+`UNVALIDATED_DOMAIN_PACKS_ENABLED`.
+
+Off restores the pre-gate behavior: the dimension reads its property whatever
+the KGE flags say. No pack in this repository declares such a dimension.
+
+Tests: `tests/unit/test_kge_dimension_admission.py`.
 
 ---
 
