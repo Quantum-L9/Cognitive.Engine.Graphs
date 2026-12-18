@@ -65,6 +65,15 @@ Hard rules:
 
 ## EVIDENCE (builder)
 
+- Line-neutral by design. The first head (903d8645) added a 5-line comment above `end-of-file-fixer`, and that
+  shifted `check-added-large-files` from `.pre-commit-config.yaml:236-237` to `:242-243`.
+  `tests/unit/test_ci_dedup_ceg.py::test_the_finding_lists_every_hook_that_reads_only_the_staging_area` pins those lines
+  against the CI-DEDUP-CEG Finding table, so it failed in Core's `make test-fast`. Analyze failed with it, and the
+  SonarQube Cloud job then had no coverage to import. The ADR-0021 note now lives in the existing two comment lines
+  and as inline comments on the two `exclude:` lines, so the file stays 238 lines and no hook moves. The five tests that
+  read `.pre-commit-config.yaml` (`test_supply_chain_hardening`, `test_ci_dedup_ceg`,
+  `test_precommit_ci_change_range`, `test_check_core_toolchain`, `test_domain_pack_shape`) exit 0 locally.
+
 - P1, pre-commit 4.7.0 on 363a9790 plus this change: `pre-commit run end-of-file-fixer --all-files` and
   `pre-commit run trailing-whitespace --all-files` both `Passed`, exit 0, no tracked file modified.
   `pre-commit run --all-files` modified no tracked file. It exited 1 on exactly three hooks, which the CI pre-commit
