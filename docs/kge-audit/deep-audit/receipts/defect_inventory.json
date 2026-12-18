@@ -4,83 +4,143 @@
     "severity": "blocking",
     "defect": "Unseeded RNG and set iteration prevent reproducible training",
     "correction": "Add explicit seed and sorted indexing; record seed in model metadata",
-    "regression": "Independent-process replay produces identical parameter/metric hashes"
+    "regression": "Independent-process replay produces identical parameter/metric hashes",
+    "status": "closed",
+    "resolution_basis": "Seeded training and sorted indexing are implemented and covered by deterministic lifecycle/training tests.",
+    "remaining_unresolved": "None at the higher-level defect scope.",
+    "remaining_resolvable_without_sample_data": true,
+    "evidence_commit": "36dacce"
   },
   {
     "id": "D2",
     "severity": "blocking",
     "defect": "Configured negative_sample_size=64 is ignored; one negative is sampled",
     "correction": "Implement bounded multi-negative sampling or revise contract to one",
-    "regression": "Instrumentation verifies configured sampling behavior"
+    "regression": "Instrumentation verifies configured sampling behavior",
+    "status": "closed",
+    "resolution_basis": "Configured multi-negative sampling is implemented and covered by training tests.",
+    "remaining_unresolved": "None at the higher-level defect scope.",
+    "remaining_resolvable_without_sample_data": true,
+    "evidence_commit": "36dacce"
   },
   {
     "id": "D3",
     "severity": "blocking",
     "defect": "Uniform negative sampling can label known positives as negatives",
     "correction": "Filtered/type-compatible negative policy",
-    "regression": "Known positives excluded from negative pool"
+    "regression": "Known positives excluded from negative pool",
+    "status": "closed",
+    "resolution_basis": "Filtered and type-compatible negative sampling is implemented and tested.",
+    "remaining_unresolved": "None at the higher-level defect scope.",
+    "remaining_resolvable_without_sample_data": true,
+    "evidence_commit": "36dacce"
   },
   {
     "id": "D4",
     "severity": "high",
     "defect": "Dimension 256 is not divisible by 3 and trailing coordinate semantics are implicit",
     "correction": "Schema-level divisibility/remainder contract",
-    "regression": "Dimensions 3/4/255/256 tested"
+    "regression": "Dimensions 3/4/255/256 tested",
+    "status": "closed",
+    "resolution_basis": "Dimension remainder semantics and transformation behavior are explicit and tested, including dimension 256.",
+    "remaining_unresolved": "None at the higher-level defect scope.",
+    "remaining_resolvable_without_sample_data": true,
+    "evidence_commit": "dcff649"
   },
   {
     "id": "D5",
     "severity": "blocking",
     "defect": "Platt calibration does not validate labels, finiteness, optimizer success, or independence",
     "correction": "Validate inputs and optimizer result; bind calibration dataset identity",
-    "regression": "Invalid and failed cases refuse"
+    "regression": "Invalid and failed cases refuse",
+    "status": "closed",
+    "resolution_basis": "Calibration input validation and optimizer failure handling are implemented and tested.",
+    "remaining_unresolved": "Calibration quality and holdout independence remain qualification evidence, not this defect.",
+    "remaining_resolvable_without_sample_data": false,
+    "evidence_commit": "c786f8d"
   },
   {
     "id": "D6",
     "severity": "blocking",
     "defect": "SciPy runtime dependency is unresolved in inspected manifest",
     "correction": "Resolve packaging owner or approved optional capability refusal",
-    "regression": "Clean install calibration capability test"
+    "regression": "Clean install calibration capability test",
+    "status": "closed",
+    "resolution_basis": "SciPy is declared in pyproject.toml and uv.lock resolves it.",
+    "remaining_unresolved": "None at the dependency-declaration defect scope.",
+    "remaining_resolvable_without_sample_data": true,
+    "evidence_commit": "c786f8d"
   },
   {
     "id": "D7",
     "severity": "blocking",
     "defect": "Scalar score writeback lacks query/relation/model/snapshot/provenance identity",
     "correction": "Contextual score envelope and tenant checks",
-    "regression": "Cross-context score reuse is refused"
+    "regression": "Cross-context score reuse is refused",
+    "status": "closed",
+    "resolution_basis": "Authoritative lifecycle metadata binds tenant, model, spec, graph snapshot, and exact score grain with cleanup and verification.",
+    "remaining_unresolved": "None at the higher-level provenance defect scope.",
+    "remaining_resolvable_without_sample_data": true,
+    "evidence_commit": "6e5b597"
   },
   {
     "id": "D8",
     "severity": "high",
     "defect": "Admin calibration action echoes spec rather than running calibration",
     "correction": "Rename as inspection or wire explicit execution contract",
-    "regression": "No computed claim without actual inputs"
+    "regression": "No computed claim without actual inputs",
+    "status": "closed",
+    "resolution_basis": "The admin action is explicitly a specification inspection and makes no claim that calibration executed.",
+    "remaining_unresolved": "Actual calibration execution still requires caller-supplied score inputs.",
+    "remaining_resolvable_without_sample_data": false,
+    "evidence_commit": "c786f8d"
   },
   {
     "id": "D9",
     "severity": "high",
     "defect": "Beam search score is transformation magnitude, not validated link-prediction quality",
     "correction": "Use declared validation metric and retain parked",
-    "regression": "Ordering matches fixture objective"
+    "regression": "Ordering matches fixture objective",
+    "status": "implementation_complete_evidence_blocked",
+    "resolution_basis": "An explicit bounded validation-objective hook, filtered MRR/Hits metrics, deterministic ranking, and objective provenance are implemented and tested.",
+    "remaining_unresolved": "No authorized temporal link-prediction dataset or trained-model benchmark receipt is available.",
+    "remaining_resolvable_without_sample_data": false,
+    "evidence_commit": "e705545"
   },
   {
     "id": "D10",
     "severity": "high",
     "defect": "Broad ensemble exception falls back to arithmetic mean",
     "correction": "Typed errors and fail-closed diagnostics",
-    "regression": "Unexpected errors are observable and do not silently average"
+    "regression": "Unexpected errors are observable and do not silently average",
+    "status": "closed",
+    "resolution_basis": "Unexpected ensemble failures are typed/observable and do not silently fall back to arithmetic averaging.",
+    "remaining_unresolved": "None at the higher-level defect scope.",
+    "remaining_resolvable_without_sample_data": true,
+    "evidence_commit": "existing ensemble remediation tranche"
   },
   {
     "id": "D11",
     "severity": "medium",
     "defect": "ICP centroid lacks segment, weighting, outlier, and uncertainty semantics",
     "correction": "Qualify baseline and compare robust/segmented alternatives experimentally",
-    "regression": "Leave-one-out and outlier sensitivity report"
+    "regression": "Leave-one-out and outlier sensitivity report",
+    "status": "implementation_complete_evidence_blocked",
+    "resolution_basis": "Diagnostic ICP profiles now support segments, positive weights, trimmed outliers, dispersion, leave-one-out sensitivity, and uncertainty metadata.",
+    "remaining_unresolved": "No authorized cohort data is available to compare the baseline against robust/segmented alternatives.",
+    "remaining_resolvable_without_sample_data": false,
+    "evidence_commit": "e705545"
   },
   {
     "id": "D12",
     "severity": "blocking",
     "defect": "Runtime qualification was not executable in audit environment and no temporal benchmark receipt exists",
     "correction": "Controlled CI qualification environment with locked dependencies and authorized data",
-    "regression": "Receipt contains environment, hashes, metrics, and resources"
+    "regression": "Receipt contains environment, hashes, metrics, and resources",
+    "status": "receipt_contract_complete_evidence_blocked",
+    "resolution_basis": "Versioned qualification manifest/receipt contracts, temporal split checks, runtime identity, explicit Unknown fields, and production-disabled verdicts are implemented.",
+    "remaining_unresolved": "Authorized data, temporal benchmark results, runtime resource measurements, and outcome evidence are unavailable.",
+    "remaining_resolvable_without_sample_data": false,
+    "evidence_commit": "e705545"
   }
 ]
