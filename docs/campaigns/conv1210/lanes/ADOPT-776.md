@@ -70,3 +70,8 @@ Hard rules:
 
 ## LINT (C4)
 `yamllint -c .yamllint.yml .github/workflows/sonar.yml` and `actionlint .github/workflows/sonar.yml` both exit 0 with no warnings. The four long lines this PR added, and the one long line in `sonar-coverage`, are reflowed with no change in behavior.
+
+## Why republished (master ruling Z, D34)
+- A PR against a non-default base runs no required checks. Ruleset 21895545 targets `~DEFAULT_BRANCH`, and `ci-quality` and the other quality workflows run only for `main`/`develop`. So #776, retargeted onto #795's branch, could not prove itself green.
+- The ADR-0052 footprint gate (§6.2.10) refused to fold `.github/workflows/sonar.yml` into #795, because the file was outside #795's original scope (`scope_expansion`).
+- Under master ruling Z, the work is republished as one fresh PR against `main` (lane ADR0021-SONAR-FOLD). Its original scope is all 7 files: the ADR-0021 root `docs/**` exclusion (`.yamllint.yml`, `biome.json`, `pyproject.toml`, `tools/l9_meta_injector.py`, `tests/unit/test_l9_meta_injector.py`), this spec, and `.github/workflows/sonar.yml`. It supersedes #795, #776 and #797, which close after it merges.
