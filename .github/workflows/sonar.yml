@@ -10,14 +10,21 @@
 #
 # SonarQube Cloud CI-based analysis. Automatic Analysis is off for project
 # Quantum-L9_Cognitive.Engine.Graphs, because it cannot import coverage; this
-# workflow replaces it. It runs no tests.
+# workflow replaces it.
 #
-# Coverage source. CEG has no test job of its own on pull requests or push to
-# main: the only pull-request unit run is Core's `make test` inside the
-# required Analyze (central Core) job, which neither writes nor exports
-# coverage.xml. The only run that writes coverage.xml is the deep plan
-# (deep-plan.yml, main only), which uploads it as `ceg-deep-coverage`. So:
-#   * `sonar` (pull_request only): issues and duplication, no coverage.
+# Coverage source. Core's `make test` inside the required Analyze (central
+# Core) job runs the unit suite on pull requests but neither writes nor
+# exports coverage.xml, and the deep plan (deep-plan.yml, main only) is the
+# only other run that writes one (artifact `ceg-deep-coverage`). So:
+#   * `sonar` (pull_request only): runs the existing unit suite
+#     (`pytest tests/ -m unit`, the same selection as `make test` /
+#     repo-test) under pytest-cov on the pull request's head, writes
+#     coverage-reports/coverage.xml, and passes it to the scan with
+#     sonar.python.coverage.reportPaths. A failing unit test or a missing or
+#     empty report fails the job; no reportless pull-request analysis runs.
+#     This is a second pull-request unit run beside Core's `make test` (CTO
+#     ruling B, campaign conv1210, lane SONAR-PR-COV); a Core step exporting
+#     `make test` coverage would remove it, and that is Core-lane work.
 #   * `sonar-coverage` (after a successful Deep plan run on main): the only
 #     analysis of main, on the current main HEAD, with the deep plan's
 #     coverage.xml. It fails closed when the report is missing or when main
@@ -25,8 +32,6 @@
 # Main gets no reportless analysis: Sonar analyses of one branch replace each
 # other, so a push-to-main scan without coverage would erase the imported
 # coverage. Main's Sonar state therefore advances with each deep plan run.
-# A Core step exporting `make test` coverage would let pull requests carry
-# coverage too; that is Core-lane work.
 #
 # A missing token fails the job: no analysis is never reported as a pass.
 # Fork and Dependabot pull requests are skipped, since GitHub withholds the
@@ -57,7 +62,7 @@ jobs:
       group: sonar-pr-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout event revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -75,12 +80,45 @@ jobs:
             exit 1
           fi
 
-      - name: SonarQube Cloud scan
+      # The repository's pinned interpreter and locked full profile, as the
+      # deep plan installs them (deep-plan.yml), so the unit suite imports
+      # exactly what uv.lock records plus Core's pytest pins.
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: bash tools/deps/install_locked.sh full
+
+      # The existing unit suite, the selection `make test` (repo-test) runs,
+      # measured over the `engine` source that [tool.coverage.run] names.
+      # Nothing is skipped or deselected here: a failing unit test fails the
+      # job, and the configured fail_under still applies.
+      - name: Run the unit suite with coverage
+        run: |
+          mkdir -p coverage-reports
+          PYTHONPATH="${PYTHONPATH:-}:." python -m pytest tests/ -m unit \
+            --cov=engine \
+            --cov-report=xml:coverage-reports/coverage.xml \
+            --cov-report=term \
+            --tb=short -q
+
+      - name: Require the coverage report
+        run: |
+          if [ ! -s coverage-reports/coverage.xml ]; then
+            echo "::error::coverage-reports/coverage.xml is missing or empty; no coverage was analysed"
+            exit 1
+          fi
+
+      - name: SonarQube Cloud scan with coverage
         uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4  # v8.5.0
         with:
           # The action default at this pin, stated so an action bump cannot
           # float the scanner.
           scannerVersion: 8.4.0.16527
+          args: >-
+            -Dsonar.python.coverage.reportPaths=coverage-reports/coverage.xml
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
