@@ -1,0 +1,40 @@
+{
+  "created_at": "2026-12-18T02:20:46.378356+00:00",
+  "economic_outcome": "Unknown",
+  "icp": {
+    "status": "Unknown"
+  },
+  "manifest": {
+    "dataset_ids": [],
+    "graph_snapshot_fingerprint": "Unknown",
+    "model_id": "Unknown",
+    "runtime": {
+      "numpy": "2.5.5",
+      "platform": "Linux-6.18.38+-aarch64-with-glibc2.39",
+      "python": "3.12.3",
+      "scipy": "1.18.1"
+    },
+    "schema": "ceg.kge-qualification-manifest/v1",
+    "seed": 0,
+    "spec_digest": "Unknown",
+    "tenant": "Unknown",
+    "train_snapshot": "Unknown-train",
+    "validation_snapshot": "Unknown-validation"
+  },
+  "manifest_digest": "8ef1d7688f15dbe48cf75deadcf7e4910d524c66b8ca9ad75e89d8cec593ba83",
+  "metrics": {
+    "status": "Unknown"
+  },
+  "production_activation": "disabled",
+  "resources": {
+    "status": "Unknown"
+  },
+  "schema": "ceg.kge-qualification-receipt/v1",
+  "unknowns": [
+    "economic_outcome",
+    "resource_measurements",
+    "metrics",
+    "icp_profile"
+  ],
+  "verdict": "incomplete"
+}
