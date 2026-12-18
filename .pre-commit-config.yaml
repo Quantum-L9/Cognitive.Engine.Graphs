@@ -225,10 +225,15 @@ repos:
           )$
       # Unified diffs are data: a blank context line is a single space, and
       # stripping it corrupts the patch (tests/e2e/constellation_odoo/patches).
+      # Root docs/ is skipped too: Quantum-L9/.github ADR-0021 (.github#427)
+      # has CI omit root docs/** org-wide, and docs/kge-audit/** holds
+      # digest-pinned audit evidence that must stay byte-for-byte. `^docs/`
+      # is root-anchored, so nested docs/ directories, docsx/ and .github/
+      # are still fixed.
       - id: end-of-file-fixer
-        exclude: \.(diff|patch)$
+        exclude: ^docs/|\.(diff|patch)$
       - id: trailing-whitespace
-        exclude: \.(diff|patch)$
+        exclude: ^docs/|\.(diff|patch)$
       # CEG-PRECOMMIT-CI: --enforce-all checks every file name the hook is
       # given. Without it the hook keeps only `git diff --staged
       # --diff-filter=A`, which is empty in CI, and this hook has no other CI
