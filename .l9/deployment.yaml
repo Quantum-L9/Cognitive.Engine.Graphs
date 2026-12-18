@@ -207,7 +207,7 @@ targets:
       ssh:
         user: l9deploy
         port: 22
-      host_key: PENDING-C2-HOST-KEY
+      host_key: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIC1P2wkkpRvjFt/96wUZpYADc7B+lTMAC9zeMJaeidwv
     host:
       docker: managed
       backup_tools: postgres
