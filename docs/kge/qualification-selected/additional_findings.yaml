@@ -1,0 +1,113 @@
+schema: l9.kge-additional-findings.v0-candidate
+status: candidate
+revision: {ceg_main: d453bad4, eie_main: as cloned (read-only)}
+rule: every finding cites file:line and either an executed witness or a measured receipt.
+      None is a predictive-value claim.
+
+findings:
+  - id: NF-01
+    title: SciPy is a runtime import of calibrate_platt but is not declared
+    severity: S2 (blocks calibration qualification in any locked environment)
+    origin: audit-two D6
+    evidence:
+      - engine/kge/compound_e3d.py:501 "from scipy.optimize import minimize" (sole SciPy import in engine/kge)
+      - engine/kge/compound_e3d.py:514 L-BFGS-B fit
+      - pyproject.toml and uv.lock contain no scipy entry (grep, d453bad4)
+      - CEG .venv: numpy 2.5.5 present, scipy absent; calibrate_platt raises ImportError there
+    witness: test_scipy_declared_or_calibration_refuses_explicitly (xfail strict; fails on main)
+    options:
+      - declare scipy via uv add + uv lock
+      - "replace the fit with a NumPy Newton fit (reference: acceptance_witnesses/qual_lib.py fit_platt_numpy, agrees with SciPy to 1e-6 in E1)"
+    decision_owner: CTO, coordinating with the MATH-CTO MATH-BUILD SciPy provider lane (no duplicate numerical provider)
+    authority_needed: "dependency change (CLAUDE/AGENTS - ask before adding a runtime dependency)"
+
+  - id: NF-02
+    title: Calibration records no dataset identity and cannot show independence from training
+    severity: S2
+    origin: extends D5 (not covered by KGE-022/KGE-023/KGE-007)
+    evidence:
+      - engine/kge/compound_e3d.py:481-518 calibrate_platt stores only _platt_alpha/_platt_beta
+      - no field binds the validation set digest, split, or its disjointness from train triples
+    witness: test_calibration_records_its_dataset_identity (xfail strict)
+    measured: E1 shows Platt fit on VALID improves TEST ECE 0.152 -> 0.032 (compound) only because
+              VALID is disjoint by construction; nothing in the model can prove that for real data.
+    proposed_obligation: calibration carries {dataset_digest, split_id, cutoff, n_pos, n_neg, negative_policy}
+
+  - id: NF-03
+    title: Unknown ICP candidate is reported as a confident non-match (0.0), and NaN at alpha=0
+    severity: S2
+    origin: new; constrains the KGE-022 repair
+    evidence:
+      - compound_e3d.py:465,467 _distance returns inf for an unknown entity
+      - "compound_e3d.py:553-593 score_against_icp computes logit = -(alpha*inf - beta)"
+      - "default alpha=1, beta=0 -> 0.0 for every cold-start account (measured in receipts/e3_icp.json I5; all six late customers C*_18/C*_19 score 0.0)"
+      - alpha=0 -> 0*inf = NaN (witness test_icp_score_is_finite_for_unknown_candidate_at_alpha_zero)
+      - "KGE-022 expected value is '0.0 or an error'"
+    why_it_matters: >
+      0.0 is indistinguishable from a known account that scored badly. Org semantics
+      treat Unknown as never zero (architect strategic-value evaluation order:
+      "Unknown is never zero"), and L9-SV-003 separates predictions from outcomes.
+      For a cold-start prospect, the 0.0 branch of KGE-022 would rank every new
+      account last.
+    request: CTO to direct the KGE-022 repair to the refusal/explicit-unknown branch. Not acted on here.
+
+  - id: NF-04
+    title: score_against_icp scores (candidate, r, centroid) for a relation whose tail type is not the centroid's type
+    severity: S3 (semantic; unauthorized to change)
+    origin: D11
+    evidence:
+      - compound_e3d.py:520-551 centroid is the mean of ACCOUNT embeddings (head-type entities)
+      - compound_e3d.py:553-593 scores d(candidate, relation, centroid): the centroid is placed in TAIL position
+      - tests/unit/test_kge_compound_e3d.py:297-327 exercise the call only with SUPPLIES_TO; no test states the semantics
+    measured: >
+      receipts/e3_icp.json: kge_icp and relation-free cosine-to-centroid disagree
+      (I1 AUC 0.627 vs 0.420; I2 seg1 0.639 vs 0.715). The relation is doing
+      work no contract describes.
+    request: CTO/Founder decide the intended ICP semantics before qualification claims any ICP result.
+
+  - id: NF-05
+    title: No type-compatible candidate policy for negatives or evaluation
+    severity: S3
+    origin: extends D3 beyond KGE-036
+    evidence: [compound_e3d.py:178,189 corruption drawn from all entities regardless of relation domain]
+    measured: >
+      receipts/e1_full.json: the unfiltered protocol understates every model
+      (compound seed1 0.141 vs filtered 0.272) because other true tails count as
+      errors. Type-compatible candidates barely move KGE (0.272 -> 0.273) but move
+      the popularity baseline 0.218 -> 0.247, so the protocol choice changes the
+      baseline ranking the KGE claim is measured against. Protocol must be fixed
+      before any comparison is reported.
+    proposal: qualification protocol requires type_compatible; production change only if the CTO assigns it.
+
+  - id: NF-06
+    title: Centroid has no robustness to off-segment converters
+    severity: S3
+    origin: D11
+    measured: >
+      receipts/e3_icp.json I1: dropping one seed moves the global centroid most for
+      an outlier converter (argmax_is_outlier=true). Outlier ranks under kge_icp
+      are 37/44/29 of ~50 candidates; the activity baseline ranks C2_00 4th.
+    proposal: qualify medoid / trimmed mean / per-segment centroids experimentally before any change.
+
+  - id: NF-07
+    title: Training has no finite-value or divergence monitoring
+    severity: S4 (observation)
+    evidence: compound_e3d.py:136-206 train loop reports only loss; no finiteness or norm check
+    measured: E1 scale factors reach 0.047 (towards the floor) with no signal; 0 non-finite in E1.
+
+  - id: NF-08
+    title: Production event time is not stored, so a real temporal benchmark cannot be built from the graph
+    severity: blocking for temporal qualification (not a code defect)
+    evidence:
+      - engine/sync/generator.py:1085 "n.updated_at = datetime()" (write time, not event time)
+      - engine/handlers.py:4963, 5161 outcome created_at = datetime() (write time)
+      - outcome payload carries no caller event time
+      - Enrichment.Inference.Engine app/services/crm/odoo_ingress.py:70 refuses any *_at key ("v1 carries no time field")
+    consequence: temporal splits must come from a source-of-record export (Odoo) with event times, under a data-use decision.
+
+  - id: NF-09
+    title: calibrate_platt has no unit test in the product suite
+    severity: S4
+    evidence: tests/unit/test_kge_compound_e3d.py has no calibrate_platt test; only audit witnesses under
+              docs/kge-audit/code-correctness-audit/witnesses/test_kge_regression_witnesses.py:169,182 exercise it
+    note: overlaps the KGE-023 regression test obligation; listed so the first agent's tests land in tests/unit.
