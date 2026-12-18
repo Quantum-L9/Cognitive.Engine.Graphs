@@ -166,6 +166,10 @@ class BeamSearchConfig:
     diversity_threshold: float = 0.8
     constraint_validators: list[Callable[[Transformation3D], bool]] = field(default_factory=list)
     log_pruned: bool = True
+    # D9: a beam is qualified only when an explicit validation objective is
+    # supplied. The legacy transformation proxy remains experimental.
+    validation_objective: Callable[[Transformation3D, CompoundE3D], float] | None = None
+    objective_name: str = "experimental_transformation_proxy"
 
     @classmethod
     def from_spec(cls, spec: KGEBeamSearchSpec | None) -> BeamSearchConfig:
@@ -230,6 +234,14 @@ class BeamSearchEngine:
         non-deterministic, meaningless beam search results.
         """
         import warnings
+
+        if self.config.validation_objective is not None:
+            value = float(self.config.validation_objective(transformation, self.model))
+            if not np.isfinite(value) or not 0.0 <= value <= 1.0:
+                raise KGEConfigurationError(
+                    f"BeamSearch validation objective must return a finite score in [0, 1], got {value!r}"
+                )
+            return value
 
         rng = np.random.default_rng(0)
 
@@ -623,5 +635,9 @@ class BeamSearchEngine:
                 "max_depth": self.config.max_depth,
                 "prune_strategy": self.config.prune_strategy.value,
                 "score_threshold": self.config.score_threshold,
+            },
+            "objective": {
+                "name": self.config.objective_name,
+                "qualified": self.config.validation_objective is not None,
             },
         }

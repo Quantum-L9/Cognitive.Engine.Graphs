@@ -718,6 +718,35 @@ class CompoundE3D:
         self._icp_centroid = centroid
         return centroid
 
+    def build_icp_profile(
+        self,
+        account_ids: list[str],
+        *,
+        weights: dict[str, float] | None = None,
+        segments: dict[str, str] | None = None,
+        segment: str | None = None,
+        outlier_policy: str = "none",
+        trim_fraction: float = 0.0,
+    ) -> dict[str, Any]:
+        """Build a diagnostic ICP profile without changing score state.
+
+        This is the non-production D11 experiment surface. It reports segment,
+        weighting, outlier, dispersion, leave-one-out, and uncertainty fields;
+        callers must explicitly choose whether to use its centroid. The
+        existing ``build_icp_centroid`` baseline remains unchanged.
+        """
+        from engine.kge.qualification import build_icp_profile
+
+        return build_icp_profile(
+            self._entity_embeddings,
+            account_ids,
+            weights=weights,
+            segments=segments,
+            segment=segment,
+            outlier_policy=outlier_policy,
+            trim_fraction=trim_fraction,
+        )
+
     def score_against_icp(
         self,
         candidate_id: str,
