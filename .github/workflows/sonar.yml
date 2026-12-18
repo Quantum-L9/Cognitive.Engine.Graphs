@@ -71,6 +71,9 @@ jobs:
       contents: read
       # Reads this head's Analyze run and downloads its coverage artifact.
       actions: read
+      # Finds that run through the head commit's `Analyze (central Core)`
+      # check run (see the wait step).
+      checks: read
     steps:
       - name: Checkout event revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -108,24 +111,37 @@ jobs:
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           ANALYZE_WORKFLOW: Organization CI (Core)
+          ANALYZE_CHECK: Analyze (central Core)
           # org-ci.yml `coverage_upload` names its artifact
           # l9-core-coverage-<run_id>-<run_attempt>-<matrix_id>; Analyze's
           # default matrix id is org-semgrep (run-sonar `coverage-artifact`).
           MATRIX_ID: org-semgrep
           WAIT_SECONDS: "1800"
           POLL_SECONDS: "30"
-          # Newest run of ANALYZE_WORKFLOW for this head, as id, attempt,
+          # The run is located through this head's ANALYZE_CHECK check run,
+          # not the runs list: `actions/runs?head_sha=` omits the org-required
+          # Analyze run on a synchronize push (#798 552baf3c: run 50338182916
+          # completed but was never listed, so this step timed out).
+          # Newest Analyze run id named by this head's ANALYZE_CHECK check runs.
+          CHECK_FILTER: >-
+            [.check_runs[] | .details_url // ""
+            | capture("/actions/runs/(?<id>[0-9]+)/")? | .id | tonumber]
+            | max // empty
+          # That run, if it is ANALYZE_WORKFLOW on this head, as id, attempt,
           # status, conclusion.
           RUN_FILTER: >-
-            [.workflow_runs[] | select(.name == env.ANALYZE_WORKFLOW)]
-            | sort_by(.id) | last // empty
+            select(.name == env.ANALYZE_WORKFLOW and .head_sha == env.HEAD_SHA)
             | [.id, .run_attempt, .status, (.conclusion // "")] | @tsv
         run: |
           set -euo pipefail
           deadline=$(( $(date +%s) + WAIT_SECONDS ))
-          runs="repos/${REPO}/actions/runs?head_sha=${HEAD_SHA}&event=pull_request&per_page=100"
+          checks="repos/${REPO}/commits/${HEAD_SHA}/check-runs?per_page=100"
           while :; do
-            run="$(gh api "${runs}" --jq "${RUN_FILTER}")"
+            run=""
+            run_id="$(gh api -X GET "${checks}" -f check_name="${ANALYZE_CHECK}" --jq "${CHECK_FILTER}")"
+            if [ -n "${run_id}" ]; then
+              run="$(gh api "repos/${REPO}/actions/runs/${run_id}" --jq "${RUN_FILTER}")"
+            fi
             if [ -n "${run}" ]; then
               IFS=$'\t' read -r run_id attempt status conclusion <<< "${run}"
               if [ "${status}" = "completed" ]; then
