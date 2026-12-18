@@ -225,6 +225,18 @@ class Settings(BaseSettings):
     pareto_enabled: bool = True
     pareto_n_samples: int = 50
     pareto_weight_discovery_enabled: bool = False  # off until outcome data flows
+    # NUM-N0: admin discover_weights read ``n_samples`` from the payload with no
+    # bound (an O(n^2) Pareto filter in the thread pool) and an uncaught error
+    # for a non-integer. On (hardening): the default is ``pareto_n_samples`` and
+    # an integer in [1, ``pareto_n_samples_max``] is required, else a
+    # ValidationError. Off restores ``int(payload.get("n_samples", 50))``.
+    pareto_n_samples_bounds_enabled: bool = True
+    pareto_n_samples_max: int = 1000
+    # NUM-DIR: discover_weights scalarised every arbitration objective as
+    # maximised, so a ``direction: minimize`` objective rewarded higher cost.
+    # On (correctness): a minimised objective's score is negated when a weight
+    # vector ranks outcomes, matching ``_dominates``. Off restores maximise-all.
+    pareto_weight_discovery_direction_enabled: bool = True
     # SI-06: handle_match cut to top_n in Cypher, then ran decision_arbitration's
     # Pareto filter on the cut list as metadata only, so a dominated candidate
     # could hold a top_n slot a non-dominated one lost. On (and the spec declares

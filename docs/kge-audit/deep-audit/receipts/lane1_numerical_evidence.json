@@ -1,0 +1,73 @@
+{
+  "schema": "ceg.kge-lane1-numerical-evidence/v1",
+  "created_at": "2026-12-18T22:08:48Z",
+  "scope": "CTO convergence directive Lane 1 only",
+  "repository": "Quantum-L9/Cognitive.Engine.Graphs",
+  "branch": "kge-remediation-28",
+  "baseline_witness": {
+    "revision": "8eaa484",
+    "preserved": true,
+    "tests": "tests/unit/test_numerical_equivalence.py"
+  },
+  "implementation": {
+    "pr_773": [
+      "bounded discover_weights n_samples with default pareto_n_samples",
+      "declared minimize/maximize objective directions",
+      "response-envelope regression witnesses"
+    ],
+    "pr_774": [
+      "shared encoded dominance kernel",
+      "rank-0 dominated mask without n-by-n allocation",
+      "batched NDCG with scalar fallback for non-finite vectors",
+      "shared binary-search KS statistic helper",
+      "Sonar-directed helper decomposition"
+    ],
+    "production_parking": {
+      "kge_enabled": false,
+      "parked_subsystems_enabled": false,
+      "pareto_weight_discovery_enabled": false,
+      "activation_changed": false
+    }
+  },
+  "equivalence_evidence": {
+    "pinned_regression_suite": "passed",
+    "focused_unit_suite": "passed",
+    "hardening_suite": "passed",
+    "calibration_and_drift_suite": "passed",
+    "property_suite": "passed",
+    "deterministic_replay_cases": 500,
+    "deterministic_replay_result": "passed",
+    "comparison": "scalar and vectorized NDCG outputs were equal element-for-element; encoded rank-0 mask matched scalar _dominates and full dominance-matrix column-any results"
+  },
+  "performance": {
+    "method": "best of 3 sequential runs",
+    "environment": {
+      "python": "3.12",
+      "numpy": "2.5.5",
+      "platform": "Linux aarch64 sandbox"
+    },
+    "benchmarks": {
+      "ranks_1000": {
+        "best_seconds": 0.071153492,
+        "bound_seconds": 0.2,
+        "within_bound": true
+      },
+      "discover_1000_samples_1000_outcomes": {
+        "best_seconds": 0.122179011,
+        "bound_seconds": 0.5,
+        "within_bound": true
+      },
+      "ks_5000_by_5000": {
+        "best_seconds": 0.020670285,
+        "bound_seconds": 0.1,
+        "within_bound": true
+      }
+    }
+  },
+  "limitations": [
+    "Full repository CI and SonarCloud status are not reproduced locally; Unknown.",
+    "The repository's ordinary pytest launcher used a system interpreter missing Hypothesis; the property suite was therefore run in an ephemeral environment with the locked Hypothesis 6.170.15 and pytest 9.2.0 versions, without manifest changes.",
+    "These are numerical implementation/performance receipts, not KGE qualification, deployment, operational, or economic evidence. Those remain Unknown under the existing qualification receipt."
+  ],
+  "verdict": "Lane 1 numerical reconciliation implemented and locally evidenced; merge, qualification, deployment, operational status, and economic demonstration remain separate and are not claimed."
+}
