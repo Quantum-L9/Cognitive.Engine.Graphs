@@ -108,29 +108,43 @@ jobs:
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           ANALYZE_WORKFLOW: Organization CI (Core)
+          # org-ci.yml `coverage_upload` names its artifact
+          # l9-core-coverage-<run_id>-<run_attempt>-<matrix_id>; Analyze's
+          # default matrix id is org-semgrep (run-sonar `coverage-artifact`).
+          MATRIX_ID: org-semgrep
           WAIT_SECONDS: "1800"
           POLL_SECONDS: "30"
+          # Newest run of ANALYZE_WORKFLOW for this head, as id, attempt,
+          # status, conclusion.
+          RUN_FILTER: >-
+            [.workflow_runs[] | select(.name == env.ANALYZE_WORKFLOW)]
+            | sort_by(.id) | last // empty
+            | [.id, .run_attempt, .status, (.conclusion // "")] | @tsv
         run: |
           set -euo pipefail
           deadline=$(( $(date +%s) + WAIT_SECONDS ))
+          runs="repos/${REPO}/actions/runs?head_sha=${HEAD_SHA}&event=pull_request&per_page=100"
           while :; do
-            run="$(gh api "repos/${REPO}/actions/runs?head_sha=${HEAD_SHA}&event=pull_request&per_page=100" \
-              --jq "[.workflow_runs[] | select(.name == env.ANALYZE_WORKFLOW)] | sort_by(.id) | last // empty | [.id, .run_attempt, .status, (.conclusion // \"\")] | @tsv")"
+            run="$(gh api "${runs}" --jq "${RUN_FILTER}")"
             if [ -n "${run}" ]; then
               IFS=$'\t' read -r run_id attempt status conclusion <<< "${run}"
               if [ "${status}" = "completed" ]; then
                 if [ "${conclusion}" != "success" ]; then
-                  echo "::error::${ANALYZE_WORKFLOW} run ${run_id} for ${HEAD_SHA} concluded '${conclusion}'; no coverage to import, so no Sonar analysis ran"
+                  echo "::error::${ANALYZE_WORKFLOW} run ${run_id} for ${HEAD_SHA}" \
+                    "concluded '${conclusion}'; no coverage to import, so no Sonar analysis ran"
                   exit 1
                 fi
-                echo "run-id=${run_id}" >> "$GITHUB_OUTPUT"
-                echo "run-attempt=${attempt}" >> "$GITHUB_OUTPUT"
+                {
+                  echo "run-id=${run_id}"
+                  echo "artifact=l9-core-coverage-${run_id}-${attempt}-${MATRIX_ID}"
+                } >> "$GITHUB_OUTPUT"
                 echo "${ANALYZE_WORKFLOW} run ${run_id} attempt ${attempt} succeeded"
                 exit 0
               fi
             fi
             if [ "$(date +%s)" -ge "${deadline}" ]; then
-              echo "::error::${ANALYZE_WORKFLOW} did not complete for ${HEAD_SHA} within ${WAIT_SECONDS}s; no Sonar analysis ran"
+              echo "::error::${ANALYZE_WORKFLOW} did not complete for ${HEAD_SHA}" \
+                "within ${WAIT_SECONDS}s; no Sonar analysis ran"
               exit 1
             fi
             sleep "${POLL_SECONDS}"
@@ -142,7 +156,7 @@ jobs:
         uses: Quantum-L9/l9-ci-core/.github/actions/run-sonar@705ce8371a7e47af6ed5fed0a583149bd161ed68
         with:
           sonar-token: ${{ secrets.SONAR_TOKEN }}
-          coverage-artifact: l9-core-coverage-${{ steps.analyze.outputs.run-id }}-${{ steps.analyze.outputs.run-attempt }}-org-semgrep
+          coverage-artifact: ${{ steps.analyze.outputs.artifact }}
           coverage-run-id: ${{ steps.analyze.outputs.run-id }}
           github-token: ${{ github.token }}
 
@@ -189,7 +203,8 @@ jobs:
         run: |
           head_sha="$(git rev-parse HEAD)"
           if [ "${head_sha}" != "${MEASURED_SHA}" ]; then
-            echo "::error::main is at ${head_sha} but the deep plan measured ${MEASURED_SHA}; re-run the deep plan on current main"
+            echo "::error::main is at ${head_sha} but the deep plan measured ${MEASURED_SHA};" \
+              "re-run the deep plan on current main"
             exit 1
           fi
 
