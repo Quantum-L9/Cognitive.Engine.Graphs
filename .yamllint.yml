@@ -28,12 +28,18 @@
 #     document kept verbatim for reference; parses as valid YAML but
 #     uses prose-style comma formatting throughout (230+ style hits).
 #     Reference documents are not consumed by runtime code.
+#   - /docs/: root docs/ is documentation, not code-quality scope
+#     (Quantum-L9/.github ADR-0021, amended 2026-12-17: CI omits root
+#     docs/** org-wide, YAML lint included). Root-anchored, so a nested docs/
+#     directory is still linted. Covers the digest-pinned audit evidence
+#     under docs/kge-audit/, which must stay byte-for-byte.
 
 extends: default
 
 ignore: |
   docs/archive/plasticos/PlasticOS Graph Cognitive Engine.yaml
   .hypothesis/
+  /docs/
 
 rules:
   line-length:
