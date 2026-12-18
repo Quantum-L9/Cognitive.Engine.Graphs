@@ -24,6 +24,7 @@ This is a MANUAL verification tool — it does NOT auto-adjust weights. The
 
 from __future__ import annotations
 
+import bisect
 import logging
 import math
 import statistics
@@ -141,6 +142,38 @@ def _finite_samples(values: list[float]) -> list[float]:
     return finite
 
 
+def _ks_statistic(baseline: list[float], current: list[float]) -> float:
+    """Two-sample Kolmogorov-Smirnov statistic ``max_p |CDF_b(p) - CDF_c(p)|``.
+
+    The one implementation behind ``score_distribution_drift`` and the legacy
+    ``ScoreCalibrator.detect_score_drift`` path. ``p`` ranges over every
+    distinct sample value and ``CDF(p)`` is the fraction of the sample ``<= p``.
+    NUM-N1: for totally ordered samples the count is a binary search over the
+    sorted sample, O((n + m) log(n + m)) instead of O((n + m)^2), with
+    identical counts and therefore an identical statistic. A sample holding
+    NaN or a non-number (reachable only on the SCR-12-off rollback path) has
+    no total order, so it keeps the original linear count.
+    """
+    n_b, n_c = len(baseline), len(current)
+    points = sorted(set(baseline) | set(current))
+    ordered = all(
+        isinstance(v, (int, float)) and not (isinstance(v, float) and math.isnan(v)) for v in (*baseline, *current)
+    )
+    ks_stat = 0.0
+    if ordered:
+        sorted_b, sorted_c = sorted(baseline), sorted(current)
+        for p in points:
+            cdf_b = bisect.bisect_right(sorted_b, p) / n_b
+            cdf_c = bisect.bisect_right(sorted_c, p) / n_c
+            ks_stat = max(ks_stat, abs(cdf_b - cdf_c))
+        return ks_stat
+    for p in points:
+        cdf_b = sum(1 for v in baseline if v <= p) / n_b
+        cdf_c = sum(1 for v in current if v <= p) / n_c
+        ks_stat = max(ks_stat, abs(cdf_b - cdf_c))
+    return ks_stat
+
+
 def score_distribution_drift(
     baseline_scores: list[float],
     current_scores: list[float],
@@ -175,11 +208,7 @@ def score_distribution_drift(
     curr_mean = statistics.mean(current_scores)
     delta_mean = curr_mean - base_mean
     n_b, n_c = len(baseline_scores), len(current_scores)
-    ks_stat = 0.0
-    for p in sorted(set(baseline_scores) | set(current_scores)):
-        cdf_b = sum(1 for v in baseline_scores if v <= p) / n_b
-        cdf_c = sum(1 for v in current_scores if v <= p) / n_c
-        ks_stat = max(ks_stat, abs(cdf_b - cdf_c))
+    ks_stat = _ks_statistic(baseline_scores, current_scores)
     return ScoreDriftSignal(
         signal=SIGNAL_SCORE_DISTRIBUTION,
         status=STATUS_COMPUTED,
@@ -394,17 +423,8 @@ class ScoreCalibrator:
         curr_mean = statistics.mean(current_scores)
         delta_mean = curr_mean - hist_mean
 
-        # Simplified KS statistic: max |CDF_h - CDF_c|
-        all_points = sorted(set(baseline_scores + current_scores))
-        n_h, n_c = len(baseline_scores), len(current_scores)
-        hist_sorted = sorted(baseline_scores)
-        curr_sorted = sorted(current_scores)
-
-        ks_stat = 0.0
-        for p in all_points:
-            cdf_h = sum(1 for v in hist_sorted if v <= p) / n_h
-            cdf_c = sum(1 for v in curr_sorted if v <= p) / n_c
-            ks_stat = max(ks_stat, abs(cdf_h - cdf_c))
+        # Simplified KS statistic: max |CDF_h - CDF_c| (NUM-N1: shared helper)
+        ks_stat = _ks_statistic(baseline_scores, current_scores)
 
         drift_threshold = 0.05
         drift_detected = abs(delta_mean) > drift_threshold or ks_stat > DRIFT_KS_THRESHOLD

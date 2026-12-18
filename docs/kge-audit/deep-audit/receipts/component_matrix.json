@@ -77,15 +77,22 @@
     }
   },
   "test_execution": {
-    "status": "focused_validation_passed",
+    "status": "focused_validation_passed; Lane 1 numerical reconciliation evidenced",
     "evidence": {
       "qualification_contracts": "7 passed",
       "focused_kge_lifecycle_icp_handlers": "5 passed",
-      "compile_json_diff_checks": "passed"
+      "compile_json_diff_checks": "passed",
+      "lane1_pinned_numerical_regression": "passed",
+      "lane1_discover_weights_hardening": "passed",
+      "lane1_calibration_and_drift": "passed",
+      "lane1_scalar_vectorized_property_suite": "passed",
+      "lane1_deterministic_equivalence_replay": "500 cases passed",
+      "lane1_performance_receipt": "all three bounds passed"
     },
     "limitations": [
       "No authorized temporal benchmark or ICP cohort data was available.",
-      "Broader legacy beam tests still expect pre-remediation skipped/empty-model behavior."
+      "Broader legacy beam tests still expect pre-remediation skipped/empty-model behavior.",
+      "Full repository CI and SonarCloud status are Unknown from this local run; see lane1_numerical_evidence.json."
     ],
     "classification": "implementation evidence available; qualification and legacy-test reconciliation remain separate items"
   }

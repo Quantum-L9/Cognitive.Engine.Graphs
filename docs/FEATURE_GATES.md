@@ -59,6 +59,8 @@ independently of the code default.
 | Confidence Checking | `CONFIDENCE_CHECK_ENABLED` | `True` | `True` | active |
 | Pareto Ensemble | `PARETO_ENABLED` | `True` | `True` | active |
 | Pareto Weight Discovery | `PARETO_WEIGHT_DISCOVERY_ENABLED` | `False` | `True` | active (opt-in) |
+| Weight Discovery Sample Bounds | `PARETO_N_SAMPLES_BOUNDS_ENABLED` (`pareto_n_samples_bounds_enabled`) | `True` | unset | active (hardening, NUM-N0); admin `discover_weights` defaults `n_samples` to `pareto_n_samples` (50) and refuses anything but an integer in `[1, pareto_n_samples_max]` (`PARETO_N_SAMPLES_MAX`, 1000) with a `ValidationError`; off restores `int(payload.get("n_samples", 50))` — see §36 |
+| Weight Discovery Objective Direction | `PARETO_WEIGHT_DISCOVERY_DIRECTION_ENABLED` (`pareto_weight_discovery_direction_enabled`) | `True` | unset | active (correctness, NUM-DIR); `discover_weights` ranks outcomes with each `decision_arbitration` objective's `direction`, negating a `minimize` objective's score as `_dominates` does; off restores maximise-all — see §36 |
 | Pareto Pre-cut Arbitration | `PARETO_PRECUT_ENABLED` (`pareto_precut_enabled`) | `False` | unset | dormant (opt-in, SI-06); with declared `decision_arbitration` objectives, match orders a bounded pool by Pareto front before the `top_n` cut; see §36 |
 | Arbitration Constraints in Cypher | `MATCH_ARBITRATION_IN_CYPHER_ENABLED` (`match_arbitration_in_cypher_enabled`) | `True` | unset | active (hardening, ND-ARB / D4); `decision_arbitration` hard constraints are a `WHERE` and soft penalties rescale `score` in the match Cypher, before `ORDER BY` / `LIMIT`; no Python post-cut pass — see §36a |
 | Match Identity Tie-break | `MATCH_CANDIDATE_TIEBREAK_ENABLED` (`match_candidate_tiebreak_enabled`) | `True` | unset | active (hardening, ND-TIE / D4); final `ORDER BY` breaks score ties on the declared candidate identity, path collapse ordered by projected dimensions — see §36a |
@@ -947,6 +949,32 @@ to "arbitration before `ORDER BY` / `LIMIT` in Cypher" (ceg-scoring-audit D4).
 
 Set `PARETO_PRECUT_ENABLED=false` (the default). The query binds `$top_n = top_n`
 and arbitration returns to metadata over the cut list.
+
+### Numerical implementation (NUM-N0..N3)
+
+All three dominance paths share one encoding (`engine/scoring/pareto.py`
+`_encode_objectives`). Full ranks (`non_dominated_ranks`, the pre-cut) build the
+`n x n` matrix (`_dominance_matrix`, row blocks of 256). The rank-0 fronts
+(`compute_pareto_front` and the weight-vector front of `discover_pareto_weights`)
+need one bit per row, so `_dominated_mask` keeps the pairwise loop's skip of
+rows already known to be dominated and allocates `O(n * d)`. The encoding (a `minimize` dimension negated, a non-finite
+or non-numeric value mapped to `-inf`) reproduces the scalar `_dominates`
+exactly; the weight-vector NDCG is batched (`_batch_ndcg`) and adds each
+outcome's terms in its own key order, so its result is bit-identical to
+`_evaluate_weight_vector`. `tests/unit/test_numerical_equivalence.py` replays
+every output of `main` at `8eaa484` exactly, and
+`tests/property/test_pareto_equivalence_property.py` ties both to the scalar
+definitions. No flag gates these: outputs are unchanged. Measured at n = 1000:
+ranks 0.625 s → 0.066 s; 1000 weight samples × 1000 outcomes 1.416 s → 0.177 s.
+Front only, n = 1000, against `main`: 2 random dimensions 8.7 ms → 3.3 ms; an
+all-trade-off front (x, 1 − x) 587 ms → 99 ms; peak memory 40 to 77 KiB, where
+the full matrix needed 2.2 to 2.8 MiB.
+
+Two flags change `discover_weights` output and are listed in the table above:
+`pareto_n_samples_bounds_enabled` (NUM-N0) and
+`pareto_weight_discovery_direction_enabled` (NUM-DIR). The KS statistic in
+`engine/scoring/calibration.py` has one implementation (`_ks_statistic`, sort
+and binary search) behind both drift paths (NUM-N1); flags unchanged.
 
 ---
 

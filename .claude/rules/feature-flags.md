@@ -16,6 +16,8 @@ All in Settings class, controllable via env vars. Contract 21: every behavioral 
 | kge_dimension_admission_gate_enabled | True | TRC-01: a pack declaring a `kge`/`variantdiscovery`/`ensembleconfidence` dimension is withheld unless `kge_enabled` and `parked_subsystems_enabled` are both on (FEATURE_GATES §1b); off restores reading the stored property |
 | pareto_enabled | True | Multi-objective Pareto-optimal scoring |
 | pareto_weight_discovery_enabled | False | Learned weight trade-offs from outcomes |
+| pareto_n_samples_bounds_enabled | True | NUM-N0: admin `discover_weights` `n_samples` defaults to `pareto_n_samples` and must be an integer in `[1, pareto_n_samples_max]` (1000), else ValidationError; off restores `int(payload.get("n_samples", 50))` |
+| pareto_weight_discovery_direction_enabled | True | NUM-DIR: `discover_weights` negates a `minimize` objective when ranking outcomes; off restores maximise-all |
 
 ## Wave 1 — Invariant Hardening
 | Flag | Default | Purpose |
