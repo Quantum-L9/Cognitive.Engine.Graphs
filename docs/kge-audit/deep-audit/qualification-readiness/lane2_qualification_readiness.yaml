@@ -1,0 +1,191 @@
+schema: ceg.kge-lane2-qualification-readiness/v1
+scope: CTO convergence directive Lane 2
+repository: Quantum-L9/Cognitive.Engine.Graphs
+branch: kge-remediation-28
+status: implementation_evidence_collected_qualification_incomplete
+production:
+  kge_enabled: false
+  parked_subsystems_enabled: false
+  production_activation: disabled
+  activation_authority: unchanged
+
+reconciled_delta:
+  duplicate_or_already_addressed:
+    - finding: D1-D3
+      evidence: "Existing remediation receipts cite seeded training, configured multi-negative sampling, and filtered/type-compatible negatives."
+      related_prs: [789]
+    - finding: D4
+      evidence: "Existing remediation and Lane 1 receipts cover explicit remainder semantics and numerical witnesses."
+      related_prs: [787]
+    - finding: D5-D8
+      evidence: "Existing calibration, dependency, lifecycle, score-context, and admin-contract receipts cover implementation defects; qualification evidence remains separate."
+      related_prs: [781, 789]
+    - finding: KGE-027
+      evidence: "Configuration-authority cleanup is the direct purpose of PR #784; no new qualification claim follows."
+      related_prs: [784]
+  genuinely_new_or_qualification_only:
+    - item: admission_and_score_grain_governance
+      source: 781
+      disposition: "Implementation seam; un-park record is not effective activation."
+      qualification_status: "Not qualified"
+    - item: explicit_operator_contracts
+      source: 787
+      disposition: "Useful mathematical contracts for remainder, normalization, singular operators, and cascade ownership."
+      qualification_status: "Branch-local implementation evidence only"
+    - item: explicit_training_contracts
+      source: 789
+      disposition: "Seed, stable indexing, filtered negatives, finite checks, and configuration enforcement."
+      qualification_status: "Branch-local implementation evidence only"
+    - item: engineering_cochange_adapter
+      source: 792
+      disposition: "New evidence-generation capability; dry run is below the declared query floor and uses unrepaired KGE."
+      qualification_status: "Not qualification evidence"
+
+open_pr_disposition:
+  - pr: 781
+    state: open_conflicting
+    decision: "Do not merge or treat its un-park record as effective."
+  - pr: 784
+    state: open_mergeable
+    decision: "Configuration cleanup only; accept only with authoritative KGE settings/template parity."
+  - pr: 787
+    state: open_mergeable_with_failure
+    decision: "Prerequisite mathematical implementation; independently rerun witnesses before qualification."
+  - pr: 789
+    state: open_mergeable_with_failure
+    decision: "Prerequisite training implementation; no temporal or predictive qualification claim."
+  - pr: 792
+    state: open_mergeable_with_failures
+    decision: "Retain as optional engineering-evidence adapter; do not treat dry run as model qualification."
+
+dependency_graph:
+  - from: parking_and_admission
+    to: configuration_authority
+    reason: "No training or experiment may weaken dormant-state refusal."
+  - from: configuration_authority
+    to: transformation_contracts
+    reason: "Supported dimensions and operator semantics must be fixed before training."
+  - from: transformation_contracts
+    to: deterministic_training
+    reason: "Training depends on validated operators and explicit remainder behavior."
+  - from: deterministic_training
+    to: temporal_split_adapter
+    reason: "A benchmark cannot interpret results from an unreproducible model."
+  - from: temporal_split_adapter
+    to: baseline_matrix_and_filtered_metrics
+    reason: "All models require identical chronological data, candidates, and filtering."
+  - from: baseline_matrix_and_filtered_metrics
+    to: calibration_and_resource_receipt
+    reason: "Calibration and cost must be measured on held-out, identity-bound outputs."
+  - from: qualification_receipt
+    to: activation_decision
+    reason: "Receipt evidence is necessary but never itself authorizes activation."
+
+mathematical_runtime_plan:
+  data_status: Unknown
+  implementation_surface: "qualification-only tooling; do not add production activation paths"
+  gates:
+    - id: M0
+      name: primitive_and_serialization_witnesses
+      required: "All supported operators, dimensions 3/4/255/256, inverse/round-trip, finite/extreme inputs, alias patterns, explicit remainder semantics."
+    - id: M1
+      name: independent_process_replay
+      required: "Same seed, sorted input hash, configuration/spec digest, parameter hash, loss curve, and ranking within declared tolerances; vary PYTHONHASHSEED."
+    - id: M2
+      name: training_policy
+      required: "Configured negatives, type compatibility, known-positive exclusion, relation restrictions, redraw/skip accounting, no unknown-as-false semantics."
+    - id: M3
+      name: temporal_filtered_evaluation
+      required: "Distinct chronological train/validation/test snapshots, leakage rejection, filtered head/tail/complete metrics, cold-start and sparse slices."
+    - id: M4
+      name: baseline_matrix
+      required: "Popularity, deterministic graph heuristic/current CEG, independent TransE, CompoundE3D modes, identical split/seed/budget."
+    - id: M5
+      name: calibration_and_stability
+      required: "Separate calibration split, optimizer status, monotonicity, Brier/log loss/reliability, norm/gradient/collapse and NaN/Inf diagnostics."
+    - id: M6
+      name: resource_receipt
+      required: "Wall time, peak memory, throughput, inference latency, artifact size, and beam-depth cost."
+  acceptance: "Unknown until authorized data, labels, thresholds, and resource envelope are supplied."
+
+temporal_benchmark_plan:
+  status: blocked_on_authorized_data
+  required_inputs:
+    - tenant_and_domain_scope
+    - stable_entity_and_relation_ids
+    - immutable_event_or_snapshot_timestamps
+    - authorized_train_validation_test_snapshot_manifest
+    - outcome_labels_and_label_provenance
+  invariants:
+    - train_cutoff < validation_cutoff < test_cutoff
+    - no future edges_or_features_in_training
+    - validation_and_test_positives_not_used_as_training_negatives
+    - tenant_and_snapshot_fingerprint_bound_to_every_receipt
+    - unknown_relationship_is_not_confirmed_false
+  metrics:
+    - filtered_mrr
+    - hits_at_1_3_10
+    - recall_at_10_50
+    - per_relation_breakdown
+    - cold_start_and_sparse_slices
+    - calibration_metrics
+    - confidence_intervals_when_sample_size_allows
+  current_gap: "No repository-owned chronological materializer, candidate-universe builder, or independent TransE runner exists."
+
+icp_qualification_plan:
+  status: blocked_on_authorized_cohort
+  baseline: "Uniform arithmetic centroid from current lifecycle semantics."
+  comparisons:
+    - uniform_centroid
+    - positive_weighted_centroid
+    - segmented_profiles
+    - trimmed_outlier_profile
+  required_cohort_manifest:
+    - tenant_scope
+    - stable_entity_ids
+    - inclusion_predicate
+    - label_provenance
+    - cutoff_timestamp
+    - owner_authorization
+    - minimum_cohort_size
+    - segment_definition
+  required_metrics:
+    - filtered_ranking_metrics
+    - precision_recall_at_k
+    - calibration
+    - leave_one_out_sensitivity
+    - dispersion_and_uncertainty
+    - subgroup_and_cold_start_slices
+    - resource_cost
+  warning: "Current lifecycle derives all distinct triple heads; this is not evidence of an authorized commercial cohort."
+
+engineering_relationship_plan:
+  status: blocked_on_authorized_temporal_history
+  adapter: "PR #792 co-change adapter"
+  current_dry_run: "796 commits, 494 used, 26,102 events; query counts 254/210/94 at thresholds 0.6/0.7/0.8, below the 300-query floor."
+  requirements:
+    - preserve_committer_time_provenance
+    - chronological_holdout_links
+    - deterministic_graph_baselines
+    - no_authoritative_dependency_writes
+    - report_investigation_cost_and_discovery_yield
+  disposition: "Evidence plumbing only; no engineering-intelligence or predictive-value claim."
+
+explicit_unknowns:
+  - authorized temporal Odoo/Quantum Match data and stable labels
+  - owner-approved metric thresholds and sample sizes
+  - independent TransE implementation outside this checkout
+  - leakage-free historical snapshot completeness
+  - CompoundE3D lift over simpler baselines
+  - calibration generalization and resource envelope
+  - full CI/Sonar status and stale legacy beam-test reconciliation
+  - economic lift, realized margin, and investigation utility
+
+exit_state:
+  implementation: "qualification contracts and reusable evaluators present"
+  tested: "focused synthetic/unit witnesses pass"
+  qualified: false
+  integrated: partial
+  operational: false
+  economically_demonstrated: false
+  next_authorized_action: "Obtain authorized chronological data and build the qualification-only split/evaluation adapter plus independent TransE baseline."
