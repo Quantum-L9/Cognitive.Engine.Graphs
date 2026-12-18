@@ -372,6 +372,7 @@ async def test_calibration_admin_reaches_the_module_and_match_does_not() -> None
     driver = _wire()
     result = await handle_admin(ORBITAL, {"subaction": "calibration_run", "domain_id": ORBITAL})
     assert result["subaction"] == "calibration_run"
+    assert result["status"] == "calibration_spec_unavailable"
     assert result["total_pairs"] == 0
     assert driver.calls == []
     assert "ScoreCalibrator" not in handle_match.__code__.co_names
