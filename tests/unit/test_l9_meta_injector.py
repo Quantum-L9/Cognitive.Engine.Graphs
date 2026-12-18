@@ -416,10 +416,10 @@ def test_registered_file_absent_from_tree_exits_1(scratch_repo: Path, monkeypatc
 
 
 def test_headerless_baseline_entry_is_exempt(scratch_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _write(scratch_repo, "docs/legacy.md", "# Legacy\n")
-    _git(scratch_repo, "add", "--", "docs/legacy.md")
+    _write(scratch_repo, "notes/legacy.md", "# Legacy\n")
+    _git(scratch_repo, "add", "--", "notes/legacy.md")
     assert _verdict(["check", "--root", str(scratch_repo)]) == 1
-    monkeypatch.setattr(inj, "HEADERLESS_BASELINE", frozenset({"docs/legacy.md"}))
+    monkeypatch.setattr(inj, "HEADERLESS_BASELINE", frozenset({"notes/legacy.md"}))
     assert _verdict(["check", "--root", str(scratch_repo)]) == 0
 
 
@@ -498,3 +498,44 @@ def test_markdown_example_in_code_fence_survives() -> None:
     once = inj.inject_meta("# Doc\n\n" + example, _meta("docs/x.md"), "graph")
     assert once.endswith(example)
     assert inj.inject_meta(once, _meta("docs/x.md"), "graph") == once
+
+
+def test_root_docs_are_excluded_except_registered_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-0021 (amended 2026-12-17): CI omits root docs/**, root-anchored; registered files stay checked."""
+    assert inj.is_excluded("docs/campaigns/lane/notes.md")
+    assert inj.is_excluded("docs/kge-audit/code-correctness-audit/findings.json")
+    assert not inj.is_excluded("agents/cursor/docs/readme.md")
+    registered = inj.FileMeta("docs/guide.md", "engine-specific", ["docs"], ["guide"], "engine-team")
+    assert inj.is_excluded("docs/guide.md")
+    monkeypatch.setattr(inj, "FILE_REGISTRY", [*inj.FILE_REGISTRY, registered])
+    assert not inj.is_excluded("docs/guide.md")
+
+
+def test_registered_root_docs_file_is_still_validated(scratch_repo: Path) -> None:
+    """Negative witness (ADR-0021): the docs/** exclusion never hides a registered docs file from `check`."""
+    _write(scratch_repo, "docs/unregistered.md", "# No header, not registered\n")
+    _git(scratch_repo, "add", "--", "docs/unregistered.md")
+    assert _verdict(["check", "--root", str(scratch_repo)]) == 0
+    _write(scratch_repo, "docs/guide.md", "# Guide, header stripped\n")
+    assert _verdict(["check", "--root", str(scratch_repo)]) == 1
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["engine/docs/readme.md", "agents/cursor/docs/readme.md", "docsx/a.md", "tools/docs.py", "doc/x.md"],
+)
+def test_docs_pattern_matches_no_non_root_docs_path(path: str) -> None:
+    """Negative witness (ADR-0021): the root-anchored docs/** pattern matches nothing outside root docs/."""
+    assert not inj.glob_match(path, "docs/**")
+
+
+def test_docs_exclusion_excludes_no_tracked_non_docs_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Negative witness (ADR-0021): removing docs/** changes the verdict of no tracked path outside root docs/."""
+    assert GIT is not None, "git is required to list tracked files"
+    listed = subprocess.run([GIT, "ls-files"], cwd=REPO, check=True, capture_output=True, text=True)  # noqa: S603
+    non_docs = [p for p in listed.stdout.splitlines() if not p.startswith("docs/")]
+    assert non_docs
+    with_rule = {p for p in non_docs if inj.is_excluded(p)}
+    monkeypatch.setattr(inj, "EXCLUDED_PATTERNS", {k: v for k, v in inj.EXCLUDED_PATTERNS.items() if k != "docs/**"})
+    without_rule = {p for p in non_docs if inj.is_excluded(p)}
+    assert with_rule == without_rule
