@@ -1,0 +1,43 @@
+schema: ceg.kge-lane4-integration-readiness/v1
+scope: CTO convergence directive Lane 4
+repository: Quantum-L9/Cognitive.Engine.Graphs
+branch: kge-remediation-28
+status: integration_contracts_complete_shadow_only
+production:
+  kge_enabled: false
+  parked_subsystems_enabled: false
+  production_activation: disabled
+  activation_authority: unchanged
+implementation:
+  module: engine/kge/shadow_integration.py
+  production_path_touched: false
+  capabilities:
+    - tenant/model/spec/snapshot-bound score context
+    - prediction and shadow evidence separation
+    - observational comparison using the existing deterministic comparator
+    - explicit prohibition on primary replacement or prediction promotion
+    - deterministic shadow rollback receipt with zero graph writes
+  tests:
+    command: uv run pytest -q tests/unit/test_kge_shadow_integration.py tests/unit/test_shadow_comparison.py tests/unit/test_kge_lifecycle.py tests/unit/test_kge_qualification.py
+    result: 28 passed
+    evidence_class: synthetic_integration_contract_witness
+invariants:
+  - observational is always true
+  - replaces_primary is always false
+  - shadow evidence carries tenant, model, spec, and snapshot identity
+  - shadow output cannot become asserted prediction
+  - rollback discards shadow evidence only
+  - rollback performs zero graph writes
+  - no feature gate or parked-state switch is changed
+qualification_boundaries:
+  authorized_temporal_data: Unknown
+  real_shadow_traffic: Unknown
+  calibration_generalization: Unknown
+  resource_envelope: Unknown
+  economic_or_investigation_utility: Unknown
+  production_qualification: false
+  production_activation: disabled
+next_action:
+  obtain_authorized_data_and_run_temporal_matrix: true
+  execute_shadow_only_with_operator_approval: true
+  require_completed_qualification_receipt_before_activation: true
