@@ -1,0 +1,31 @@
+{
+  "schema": "ceg.kge-lane4-integration-receipt/v1",
+  "lane": 4,
+  "branch": "kge-remediation-28",
+  "status": "integration_contracts_complete_shadow_only",
+  "production_activation": "disabled",
+  "kge_enabled": false,
+  "parked_subsystems_enabled": false,
+  "implementation": {
+    "module": "engine/kge/shadow_integration.py",
+    "score_context_identity": "tenant_model_spec_snapshot_bound",
+    "prediction_evidence_separation": "implemented_and_tested",
+    "primary_replacement": "forbidden",
+    "rollback": "deterministic_zero_write_receipt",
+    "production_path_touched": false
+  },
+  "validation": {
+    "command": "uv run pytest -q tests/unit/test_kge_shadow_integration.py tests/unit/test_shadow_comparison.py tests/unit/test_kge_lifecycle.py tests/unit/test_kge_qualification.py",
+    "result": "28 passed",
+    "evidence_class": "synthetic_integration_contract_witness"
+  },
+  "qualification": {
+    "verdict": "incomplete",
+    "authorized_temporal_data": "Unknown",
+    "real_shadow_traffic": "Unknown",
+    "calibration_generalization": "Unknown",
+    "resource_envelope": "Unknown",
+    "economic_or_investigation_utility": "Unknown"
+  },
+  "next_action": "Obtain authorized qualification evidence before any shadow execution or activation decision; keep KGE parked."
+}
