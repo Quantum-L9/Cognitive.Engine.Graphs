@@ -90,10 +90,12 @@
       "lane1_performance_receipt": "all three bounds passed",
       "lane2_delta_reconciliation": "completed; duplicate and genuinely new qualification items dispositioned",
       "lane2_qualification_readiness": "implementation-ready plan recorded; qualification remains incomplete",
-      "lane2_icp_and_temporal_inspection": "completed; authorized data remains Unknown"
+      "lane2_icp_and_temporal_inspection": "completed; authorized data remains Unknown",
+      "lane3_temporal_transe_contracts": "implemented; 11 synthetic contract/runtime tests passed; real qualification remains incomplete"
     },
     "limitations": [
       "No authorized temporal benchmark or ICP cohort data was available.",
+      "Lane 3 temporal and TransE evidence is synthetic contract/runtime evidence, not an authorized qualification result.",
       "Broader legacy beam tests still expect pre-remediation skipped/empty-model behavior.",
       "Full repository CI and SonarCloud status are Unknown from this local run; see lane1_numerical_evidence.json and lane2_reconnaissance_receipt.json."
     ],

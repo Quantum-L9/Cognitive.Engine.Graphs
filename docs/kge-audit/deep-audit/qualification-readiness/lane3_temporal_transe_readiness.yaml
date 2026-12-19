@@ -1,0 +1,44 @@
+schema: ceg.kge-lane3-temporal-transe-readiness/v1
+scope: CTO convergence directive Lane 3
+repository: Quantum-L9/Cognitive.Engine.Graphs
+branch: kge-remediation-28
+status: qualification_only_implementation_complete
+production:
+  kge_enabled: false
+  parked_subsystems_enabled: false
+  production_activation: disabled
+  activation_authority: unchanged
+implementation:
+  module: engine/kge/qualification_benchmark.py
+  production_path_touched: false
+  capabilities:
+    - authorized tenant-bound temporal manifest with strict cutoff ordering
+    - chronological train/validation/test materialization
+    - manifest-owned candidate universe with future-entity rejection
+    - split-bounded filtered-positive knowledge
+    - deterministic independent TransE baseline
+    - seed and parameter/loss replay evidence
+  tests:
+    command: uv run pytest -q tests/unit/test_kge_qualification_benchmark.py tests/unit/test_kge_qualification.py
+    result: 11 passed
+    evidence_class: synthetic_contract_and_runtime_witness
+qualification_boundaries:
+  authorized_temporal_dataset: Unknown
+  authorized_labels_and_provenance: Unknown
+  owner_approved_thresholds: Unknown
+  production_qualification: false
+  production_activation: disabled
+  economic_value: Unknown
+invariants:
+  - train_cutoff < validation_cutoff < test_cutoff
+  - tenant identity is checked for every event
+  - entity IDs must belong to the authorized manifest candidate universe
+  - candidate universe is never inferred from future events
+  - validation/test filtering is bounded by each split cutoff
+  - unknown relationships are not treated as confirmed negatives
+  - baseline code does not write graph, model, score, or lifecycle state
+next_action:
+  obtain_authorized_data: true
+  run_temporal_matrix: true
+  compare_popularity_graph_heuristic_transe_compound_e3d: true
+  remain_parked_until_receipt: true
