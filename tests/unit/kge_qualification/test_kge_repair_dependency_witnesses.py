@@ -13,12 +13,9 @@ KGE qualification preconditions: behaviour the qualification plan needs before
 its experiments can be trusted (docs/kge-audit/deep-audit/qualification-readiness/
 qualification_dependency_graph.yaml).
 
-Each witness is ``xfail(strict=True, raises=...)`` on today's main, for one
-named, still-open audit finding, and fails only with the exception named in
-``raises`` (any other error fails the run). Removal trigger: the pull request
-that repairs the named finding makes its witness XPASS, strict mode fails that
-pull request, and that pull request deletes the marker; the witness then stays
-as the finding's regression test. A witness is never weakened to pass.
+Remaining evidence-blocked witnesses use ``xfail(strict=True, raises=...)``.
+Repaired findings are ordinary regression tests; they are never weakened to
+pass, and the two remaining xfails stay explicit until their evidence exists.
 
 Owner: the KGE repair lane (audit one, docs/kge-audit/
 code-correctness-audit/09_REMEDIATION_PLAN.md) for KGE-* and NF-*. Each contract
@@ -88,9 +85,6 @@ class TestParkingPreserved:
 
 
 @pytest.mark.finding("KGE-004")
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="KGE-004: no seed field; init order follows PYTHONHASHSEED"
-)
 def test_seeded_training_is_hash_seed_independent() -> None:
     assert "seed" in CompoundE3DConfig.__dataclass_fields__, "CompoundE3DConfig has no seed field"
     code = textwrap.dedent(
@@ -118,7 +112,6 @@ def test_seeded_training_is_hash_seed_independent() -> None:
 
 
 @pytest.mark.finding("KGE-029")
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="KGE-029: negative_sample_size ignored (one negative)")
 def test_negative_sample_size_is_honoured(unparked: None) -> None:
     m = adapter.build_model("compound_e3d", dim=6, lr=0.05, margin=1.0, max_epochs=1)
     m.config.negative_sample_size = 4
@@ -135,7 +128,6 @@ def test_negative_sample_size_is_honoured(unparked: None) -> None:
 
 
 @pytest.mark.finding("KGE-036")
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="KGE-036: known positives can be sampled as negatives")
 def test_known_positive_never_sampled_as_negative(unparked: None) -> None:
     dense = [("h", "R", f"t{i}") for i in range(5)] + [("t0", "S", "h")]
     positives = set(dense)
@@ -154,25 +146,21 @@ def test_known_positive_never_sampled_as_negative(unparked: None) -> None:
 
 
 @pytest.mark.finding("KGE-023")
-@pytest.mark.xfail(strict=True, raises=CALIBRATION_RAISES, reason="KGE-023 (+NF-01): non-finite distances accepted")
 def test_platt_refuses_non_finite_distances(trained: CompoundE3D) -> None:
     assert _refuses(lambda: trained.calibrate_platt([0.1, float("inf"), 0.3], [1, 0, 1]))
 
 
 @pytest.mark.finding("KGE-023")
-@pytest.mark.xfail(strict=True, raises=CALIBRATION_RAISES, reason="KGE-023 (+NF-01): non-binary labels accepted")
 def test_platt_refuses_non_binary_labels(trained: CompoundE3D) -> None:
     assert _refuses(lambda: trained.calibrate_platt([0.1, 0.2, 0.3], [1, 2, 0]))
 
 
 @pytest.mark.finding("KGE-023")
-@pytest.mark.xfail(strict=True, raises=CALIBRATION_RAISES, reason="KGE-023 (+NF-01): a single class is accepted")
 def test_platt_refuses_a_single_class(trained: CompoundE3D) -> None:
     assert _refuses(lambda: trained.calibrate_platt([0.1, 0.2, 0.3], [1, 1, 1]))
 
 
 @pytest.mark.finding("NF-03")
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="NF-03: alpha=0 and an unknown candidate give NaN")
 def test_icp_score_is_finite_for_unknown_candidate_at_alpha_zero(trained: CompoundE3D) -> None:
     trained.build_icp_centroid(["h1", "h2"])
     trained._platt_alpha = 0.0
@@ -185,9 +173,6 @@ def test_icp_score_is_finite_for_unknown_candidate_at_alpha_zero(trained: Compou
 
 
 @pytest.mark.finding("KGE-022")
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="KGE-022: negative alpha lets an unknown candidate score 1.0"
-)
 def test_icp_unknown_candidate_never_scores_high(trained: CompoundE3D) -> None:
     trained.build_icp_centroid(["h1", "h2"])
     trained._platt_alpha = -1.0
@@ -199,7 +184,6 @@ def test_icp_unknown_candidate_never_scores_high(trained: CompoundE3D) -> None:
 
 
 @pytest.mark.finding("KGE-037")
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="KGE-037: ICP scoring writes the shared entity table")
 def test_icp_scoring_never_touches_entity_table(trained: CompoundE3D) -> None:
     trained.build_icp_centroid(["h1", "h2"])
     seen: list[bool] = []
@@ -215,15 +199,11 @@ def test_icp_scoring_never_touches_entity_table(trained: CompoundE3D) -> None:
 
 
 @pytest.mark.finding("NF-01")
-@pytest.mark.xfail(
-    strict=True, raises=AssertionError, reason="NF-01: calibrate_platt imports SciPy, which is undeclared"
-)
 def test_scipy_is_declared() -> None:
     assert "scipy" in (ROOT / "pyproject.toml").read_text(encoding="utf-8").lower()
 
 
 @pytest.mark.finding("KGE-009")
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="KGE-009: operators disagree on the trailing coordinate")
 def test_trailing_coordinate_rule_is_uniform() -> None:
     from engine.kge.transformations import Rotation, Translation
 
@@ -260,7 +240,6 @@ def test_calibration_records_its_dataset_identity(trained: CompoundE3D) -> None:
 
 
 @pytest.mark.finding("KGE-033")
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="KGE-033: train returns 'skipped' instead of refusing")
 def test_train_refuses_when_kge_disabled_at_call_time(unparked: None, monkeypatch: pytest.MonkeyPatch) -> None:
     m = adapter.build_model("compound_e3d", dim=6, lr=0.05, margin=1.0, max_epochs=1)
     monkeypatch.setattr(settings, "kge_enabled", False)  # park stays lifted: isolates KGEDisabledError
@@ -275,7 +254,6 @@ def test_train_refuses_when_kge_disabled_at_call_time(unparked: None, monkeypatc
 
 
 @pytest.mark.finding("KGE-030")
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="KGE-030: scoring_mode is not a declared config field")
 def test_scoring_mode_is_declared_and_validated(unparked: None) -> None:
     fields = CompoundE3DConfig.__dataclass_fields__
     assert "scoring_mode" in fields, "scoring_mode is not a declared CompoundE3DConfig field"
@@ -284,7 +262,6 @@ def test_scoring_mode_is_declared_and_validated(unparked: None) -> None:
 
 
 @pytest.mark.finding("KGE-030")
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="train accepts empty input and epochs < 1")
 def test_train_refuses_empty_input_and_non_positive_epochs(unparked: None) -> None:
     m = adapter.build_model("compound_e3d", dim=6, lr=0.05, margin=1.0, max_epochs=2)
     assert _refuses(lambda: m.train([], epochs=1)), "train([]) did not refuse"
@@ -294,7 +271,6 @@ def test_train_refuses_empty_input_and_non_positive_epochs(unparked: None) -> No
 
 
 @pytest.mark.finding("KGE-011")
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="KGE-011: degenerate axis / non-finite factor accepted")
 def test_transformations_refuse_degenerate_parameters() -> None:
     from engine.kge.transformations import Rotation, Scale
 
@@ -311,7 +287,6 @@ def test_transformations_refuse_degenerate_parameters() -> None:
 
 
 @pytest.mark.finding("NF-07")
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="NF-07: training diverges to non-finite silently")
 def test_training_refuses_non_finite_parameters(unparked: None) -> None:
     m = adapter.build_model("compound_e3d", dim=6, lr=1e300, margin=1.0, max_epochs=3)
     refusal: ValueError | None = None
