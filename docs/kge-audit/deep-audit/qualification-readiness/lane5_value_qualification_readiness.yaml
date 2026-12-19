@@ -1,0 +1,67 @@
+schema: ceg.kge-lane5-value-qualification-readiness/v1
+scope: CTO convergence directive Lane 5
+repository: Quantum-L9/Cognitive.Engine.Graphs
+branch: kge-remediation-28
+status: value_experiment_contracts_complete_real_value_unknown
+production:
+  kge_enabled: false
+  parked_subsystems_enabled: false
+  production_activation: disabled
+  activation_authority: unchanged
+experiments:
+  quantum_match:
+    contract: engine/kge/value_qualification.py
+    required_baselines:
+      - historical_popularity
+      - existing_ceg
+      - graph_heuristics
+      - transe
+      - compound_e3d
+      - ceg_plus_compound_e3d
+    metrics:
+      - precision_at_k
+      - recall_at_k
+      - mrr_or_filtered_link_prediction
+      - new_successful_relationships
+      - investigation_cost
+      - successes_per_investigation_cost
+    realized_value: Unknown
+    estimated_opportunity_separate_from_realized_margin: true
+  engineering_relationships:
+    contract: engine/kge/value_qualification.py
+    required_controls:
+      - chronological_labels
+      - semantic_leakage_prevention
+      - predictions_remain_investigation_candidates
+      - no_authoritative_dependency_writes
+    metrics:
+      - discovery_yield
+      - false_positive_investigation_cost
+      - latency
+      - calibration
+      - cto_prioritization_usefulness
+    investigation_utility: Unknown
+implementation:
+  production_path_touched: false
+  authoritative_writes: false
+  causal_claims: false
+  unknown_labels_return_unknown: true
+  identical_query_candidate_universe_required: true
+tests:
+  command: uv run pytest -q tests/unit/test_kge_value_qualification.py tests/unit/test_kge_qualification.py tests/unit/test_kge_shadow_integration.py
+  result: 15 passed
+  evidence_class: synthetic_value_contract_witness
+qualification_boundaries:
+  authorized_historical_odoo_data: Unknown
+  authorized_meta_topology_history: Unknown
+  stable_outcome_labels: Unknown
+  owner_approved_thresholds: Unknown
+  measured_incremental_value: Unknown
+  measured_investigation_utility: Unknown
+  economic_margin: Unknown
+  production_activation: disabled
+next_action:
+  obtain_authorized_outcomes: true
+  run_identical_baseline_matrix: true
+  preserve_prediction_evidence_separation: true
+  require_new_operator_decision_before_activation: true
