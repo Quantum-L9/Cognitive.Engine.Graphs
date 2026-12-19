@@ -14,22 +14,24 @@ Joint-selection provider against the real ``scipy.optimize.milp``.
 Pack-04 adversarial cases (verbatim figures), the lower-conjunction ablation,
 real fallbacks, and agreement with brute-force enumeration on seeded instances.
 
-Skip condition (rules: narrow, real, documented): SciPy is the optional
-``solver`` extra and is not part of the core install profile. This module runs
-only where the extra is installed; its no-SciPy counterpart,
-``test_joint_selection.py``, runs everywhere. Removal trigger: the CI profile
-installs the ``solver`` extra.
+SciPy is the optional ``solver`` extra. The ``full`` profile (``make setup``,
+PR CI) installs it, so under CI a missing SciPy fails this module instead of
+skipping; elsewhere it skips. ``test_joint_selection.py`` runs without SciPy.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import itertools
 import math
+import os
 import random
 from typing import Any
 
 import pytest
 
+if os.environ.get("CI") and importlib.util.find_spec("scipy") is None:
+    pytest.fail("`solver` extra missing under CI: the MILP tests must run, not skip", pytrace=False)
 pytest.importorskip("scipy.optimize", reason="optional `solver` extra not installed")
 
 from engine.scoring import joint_selection as js

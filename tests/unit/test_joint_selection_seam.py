@@ -26,6 +26,7 @@ import copy
 import hashlib
 import json
 import logging
+import os
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -119,7 +120,8 @@ async def test_flag_on_without_scipy_is_the_default_cut(
 async def test_flag_on_returns_checker_verified_selection(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    pytest.importorskip("scipy.optimize", reason="optional `solver` extra not installed")
+    if not os.environ.get("CI"):  # under CI (full profile installs the extra) this must run, not skip
+        pytest.importorskip("scipy.optimize", reason="optional `solver` extra not installed")
     from engine.scoring import joint_selection as js
 
     monkeypatch.setattr(settings, "joint_selection_enabled", True)

@@ -17,8 +17,13 @@ where the default is infeasible.
 
 from __future__ import annotations
 
+import importlib.util
+import os
+
 import pytest
 
+if os.environ.get("CI") and importlib.util.find_spec("scipy") is None:
+    pytest.fail("`solver` extra missing under CI: the bench slice must run, not skip", pytrace=False)
 pytest.importorskip("scipy.optimize", reason="optional `solver` extra not installed")
 
 from tools.bench import joint_selection_bench as bench
