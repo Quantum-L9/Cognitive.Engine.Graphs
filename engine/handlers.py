@@ -2275,6 +2275,13 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         from engine.scoring.pareto_integrator import precut_pool_limit
 
         fetch_limit = precut_pool_limit(top_n)
+    # MATH-BUILD: optional joint selection binds the same bounded pool; the SI-06
+    # pre-cut takes precedence when both are on. Off (default): unchanged.
+    joint_active = bool(_match_settings.joint_selection_enabled) and not precut_active
+    if joint_active:
+        from engine.scoring.pareto_integrator import precut_pool_limit
+
+        fetch_limit = precut_pool_limit(top_n)
     # ND-ARB (D4): arbitration constraints sit between the scoring WITH and every
     # ORDER BY / LIMIT, so the cut ranks only admissible, penalised scores.
     arbitration_in_cypher = bool(_match_settings.match_arbitration_in_cypher_enabled)
@@ -2380,6 +2387,17 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             results, precut_meta = _precut_rankable_first(list(results), top_n, _precut)
         else:
             results, precut_meta = _precut(list(results))
+
+    if joint_active and results:
+        from engine.scoring.joint_selection import select_rows
+
+        # Any failure returns the query's own cut (pool[:top_n]); the reason is logged.
+        results, _joint_record = select_rows(
+            list(results),
+            id_key=_candidate_id_property(domain_spec, candidate_labels[0]),
+            top_n=top_n,
+            time_limit=_match_settings.joint_selection_time_limit_seconds,
+        )
 
     # Build Pareto candidates from results and compute front metadata
     pareto_candidates_input: list[Any] | None = None
