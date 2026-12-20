@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from typing import Any
+from typing import Any, NamedTuple
 
 from engine.config.schema import (
     ColdStartFallback,
@@ -33,6 +33,22 @@ from engine.utils.security import cypher_number, sanitize_label
 from engine.utils.withdrawn_edges import WITHDRAWN_REL, live_edge, withdrawn_edges_excluded
 
 logger = logging.getLogger(__name__)
+
+
+class DimensionSource(NamedTuple):
+    """The stored source the compiler reads for one scoring dimension (``ScoringAssembler.dimension_source``).
+
+    ``owner`` is ``candidate``, a traversal alias, or ``None`` when the dimension has no source
+    variable. ``properties`` are the stored properties read on that owner, primary first; empty
+    when no single stored source exists. ``graph_computed`` marks a source whose value is produced
+    inside the graph (a traversal alias, a community assignment, an embedding or ensemble score,
+    a ``customcypher`` expression): nothing an outside researcher could look up.
+    """
+
+    owner: str | None
+    properties: tuple[str, ...]
+    graph_computed: bool
+
 
 # Dangerous Cypher keywords that must be blocked in CUSTOMCYPHER expressions
 _DANGEROUS_CYPHER_KEYWORDS = (
@@ -1278,6 +1294,46 @@ class ScoringAssembler:
                     return None
                 predicate = f"{predicate} OR {owner}.{sanitize_label(conf)} IS NULL"
         return predicate
+
+    # Computations whose source value is produced inside the graph, never looked up outside it.
+    _GRAPH_COMPUTED_SOURCE: frozenset[ComputationType] = _ALIAS_SOURCED | frozenset(
+        {
+            ComputationType.CUSTOMCYPHER,
+            ComputationType.COMMUNITYBRIDGE,
+            ComputationType.COMMUNITYMATCH,
+            ComputationType.PREFERENCEATTENTION,
+        }
+    )
+
+    def dimension_source(self, dim: ScoringDimensionSpec) -> DimensionSource:
+        """The owner and stored properties ``_source_missing_predicate`` tests, as data.
+
+        Same resolution, secondary properties included (geodecay's longitude,
+        weightedrate's confidence, as ``absent_sources`` reports them): the predicate
+        is exactly ``<owner>.<p> IS NULL`` OR-ed over ``properties``, and ``properties``
+        is empty exactly when the predicate is ``None``
+        (``tests/unit/test_evidence_gap_field_mapping.py`` holds the two together).
+        Compiles nothing and changes no assembler state.
+        """
+        computation: Any = dim.computation  # Any: duck-typed dimension doubles reach here too
+        if not isinstance(computation, ComputationType):
+            return DimensionSource(None, (), True)
+        graph_computed = computation in self._GRAPH_COMPUTED_SOURCE
+        owner = self._source_owner(dim)
+        prop = self._source_property(dim) if owner else None
+        if not owner or not isinstance(prop, str) or not prop:
+            return DimensionSource(owner, (), graph_computed)
+        properties = [prop]
+        secondary: Any = None
+        if computation is ComputationType.GEODECAY:
+            secondary = self._geodecay_source_longitude(dim)
+        elif computation is ComputationType.WEIGHTEDRATE:
+            secondary = self._weightedrate_confidence_property(dim)
+        if computation in (ComputationType.GEODECAY, ComputationType.WEIGHTEDRATE):
+            if not isinstance(secondary, str) or not secondary:
+                return DimensionSource(owner, (), graph_computed)
+            properties.append(secondary)
+        return DimensionSource(owner, tuple(properties), graph_computed)
 
     def _source_unknown_predicate(self, dim: ScoringDimensionSpec) -> str | None:
         """SCR-09: a stored source value the computation cannot read (lognormalized x <= -1)."""
