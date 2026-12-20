@@ -170,7 +170,7 @@ weight_governance:
     tenant_isolation: every statement is keyed by the packet tenant and runs on its database; another tenant's recalculation_id is refused exactly like an unknown one
     known_limit: the limit below (two concurrent first writes of a MISSING DimensionWeight) does not apply to admission, which creates ceg_dimension_weight_identity before it writes. A tenant database that already stores two DimensionWeight nodes for one dimension cannot take that constraint; every admission and revert there is refused with an ExecutionError, nothing written, until the duplicate is removed
     proof:
-      unit: tests/unit/test_weight_admission.py, tests/unit/test_weight_admission_handler.py
+      unit: tests/unit/test_weight_admission.py, tests/unit/test_weight_admission_revert.py, tests/unit/test_weight_admission_request.py, tests/unit/test_weight_admission_handler.py
       integration: tests/integration/test_weight_admission.py
       local_run:
         neo4j_image: neo4j:5.18-enterprise (testcontainers)

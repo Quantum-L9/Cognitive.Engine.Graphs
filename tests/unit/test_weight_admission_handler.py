@@ -17,7 +17,8 @@ Admin ``apply_weight_proposal``: three forms that never mix (WP5, FEATURE_GATES 
   answer ``disabled`` unless ``learned_weight_admission_enabled`` is on.
 * A payload mixing the forms, or a malformed one, is a ``ValidationError``.
 
-The admission rules themselves are in ``tests/unit/test_weight_admission.py``;
+The admission rules themselves are in ``tests/unit/test_weight_admission.py``
+and ``tests/unit/test_weight_admission_revert.py``;
 the existing ``tests/unit/test_wave2_handlers.py`` cases for this subaction run
 unmodified.
 """

@@ -3901,6 +3901,8 @@ created the identity constraint there. A database that never ran an admission
 is unchanged.
 
 Tests: `tests/unit/test_weight_admission.py`,
+`tests/unit/test_weight_admission_revert.py`,
+`tests/unit/test_weight_admission_request.py`,
 `tests/unit/test_weight_admission_handler.py`,
 `tests/integration/test_weight_admission.py` (real handlers on Neo4j: planted
 outcomes, a value-lift recalculation, admission, a match whose applied

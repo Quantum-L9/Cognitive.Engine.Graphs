@@ -9,20 +9,20 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-Approved admission of a recorded weight candidate, and its revert (WP5, FEATURE_GATES §34).
+Approved admission of a recorded weight candidate (WP5, FEATURE_GATES §34).
 
 ``engine/feedback/weight_admission.py`` judged against an in-memory stand-in
-for the four statements it sends (``_Graph`` below models what each statement
-reads and writes, including the rollback of a refused transaction). The
-statements themselves, the lock and two real concurrent callers are proved on
-Neo4j in ``tests/integration/test_weight_admission.py``.
+for the statements it sends (``_Graph`` below models what each statement reads
+and writes, including the rollback of a refused transaction). The revert is in
+``tests/unit/test_weight_admission_revert.py``, the request forms and the
+statement text in ``tests/unit/test_weight_admission_request.py``. The
+statements themselves, the lock and real concurrent callers are proved on Neo4j
+in ``tests/integration/test_weight_admission.py``.
 """
 
 from __future__ import annotations
 
 import copy
-import re
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -31,14 +31,10 @@ from neo4j.exceptions import ClientError, ConstraintError
 from engine.feedback import signal_weights, weight_admission
 from engine.feedback.weight_admission import (
     KIND_ADMISSION,
-    KIND_REVERT,
     WeightAdmissionRequest,
     WeightAdmissionRequestError,
     WeightAdmissionStoreError,
     admit_candidate,
-    parse_request,
-    request_form,
-    revert_admission,
 )
 from tests.unit.test_signal_weights import _spec_with_dimensions
 
@@ -306,76 +302,6 @@ def graph() -> _Graph:
 @pytest.fixture
 def spec() -> Any:
     return _spec_with_dimensions()
-
-
-# ── Request forms ────────────────────────────────────────────────────────────
-
-
-class TestRequestForm:
-    def test_the_three_forms(self) -> None:
-        assert request_form({"current_weights": {}, "proposed_weights": {}}) is None
-        assert request_form({}) is None
-        assert request_form({"recalculation_id": _RID, "approver": "a", "reason": "r"}) == KIND_ADMISSION
-        assert request_form({"revert_recalculation_id": _RID, "approver": "a", "reason": "r"}) == KIND_REVERT
-
-    @pytest.mark.parametrize(
-        "payload",
-        [
-            {"current_weights": {}, "proposed_weights": {}, "recalculation_id": _RID},
-            {"proposed_weights": {}, "revert_recalculation_id": _RID},
-            {"current_weights": {}, "revert_recalculation_id": _RID, "approver": "a", "reason": "r"},
-            {"recalculation_id": _RID, "revert_recalculation_id": _RID},
-        ],
-    )
-    def test_a_recorded_candidate_and_supplied_weights_do_not_mix(self, payload: dict[str, Any]) -> None:
-        with pytest.raises(WeightAdmissionRequestError, match="not both"):
-            request_form(payload)
-
-    @pytest.mark.parametrize(
-        "payload",
-        [
-            {"current_weights": {}, "proposed_weights": {}, "approver": "a", "reason": "r"},
-            {"current_weights": {}, "proposed_weights": {}, "dimensions": [_GEO]},
-            {"approver": "a", "reason": "r"},
-        ],
-    )
-    def test_without_a_recalculation_key_it_is_the_weights_form_as_before(self, payload: dict[str, Any]) -> None:
-        """Keys the weights form never read are still ignored there; only a recalculation key selects a persisting form."""
-        assert request_form(payload) is None
-
-    def test_a_valid_request_is_trimmed_and_sorted(self) -> None:
-        request = parse_request(
-            {"recalculation_id": f" {_RID} ", "approver": " ops ", "reason": " ok ", "dimensions": [_PRICE, _GEO]},
-            KIND_ADMISSION,
-        )
-        assert request == WeightAdmissionRequest(KIND_ADMISSION, _RID, (_GEO, _PRICE), "ops", "ok")
-        assert parse_request({"revert_recalculation_id": _RID, "approver": "a", "reason": "r"}, KIND_REVERT) == (
-            WeightAdmissionRequest(KIND_REVERT, _RID, None, "a", "r")
-        )
-
-    @pytest.mark.parametrize(
-        ("override", "message"),
-        [
-            ({"approver": None}, "'approver'"),
-            ({"approver": "   "}, "'approver'"),
-            ({"approver": 7}, "'approver'"),
-            ({"approver": "a" * 129}, "exceeds 128"),
-            ({"reason": ""}, "'reason'"),
-            ({"reason": "r" * 1025}, "exceeds 1024"),
-            ({"recalculation_id": ""}, "'recalculation_id'"),
-            ({"recalculation_id": "x" * 129}, "exceeds 128"),
-            ({"dimensions": []}, "'dimensions'"),
-            ({"dimensions": _GEO}, "'dimensions'"),
-            ({"dimensions": [1]}, "strings"),
-            ({"dimensions": ["geo score"]}, "invalid dimension name"),
-            ({"dimensions": [_GEO, _GEO]}, "twice"),
-            ({"dimensions": [f"d{i}" for i in range(257)]}, "1 to 256"),
-        ],
-    )
-    def test_a_malformed_request_is_refused(self, override: dict[str, Any], message: str) -> None:
-        payload = {"recalculation_id": _RID, "approver": "ops", "reason": "ok", **override}
-        with pytest.raises(WeightAdmissionRequestError, match=re.escape(message)):
-            parse_request(payload, KIND_ADMISSION)
 
 
 # ── Admission ────────────────────────────────────────────────────────────────
@@ -743,259 +669,3 @@ class TestAdmission:
         assert str(refusal.value) == f"No recorded recalculation {recalculation_id!r} for this tenant"
         assert graph.statements == ["records"]
         assert graph.nodes == []
-
-
-# ── Revert ───────────────────────────────────────────────────────────────────
-
-
-class TestRevert:
-    async def test_writes_the_recorded_prior_back_as_a_new_record(self, graph: _Graph, spec: Any) -> None:
-        graph.store(_GEO, 1.0, confidence=0.5, ci_width=0.5)
-        graph.candidate(_GEO, new=1.4)
-        admitted = await admit_candidate(graph, spec, _request())  # type: ignore[arg-type]
-        admission_before = dict(graph.records(KIND_ADMISSION)[0])
-
-        reply = await revert_admission(graph, spec, _request(KIND_REVERT))  # type: ignore[arg-type]
-
-        assert reply["status"] == "weights_reverted"
-        assert reply["persisted"] is True
-        assert reply["dimensions"] == [
-            {
-                "dimension": _GEO,
-                "verdict": "reverted",
-                "reverts_change_id": admitted["change_id"],
-                "prior_weight": 1.4,
-                "new_weight": 1.0,
-            }
-        ]
-        (node,) = graph.nodes
-        assert (node["weight"], node["confidence"], node["ci_width"]) == (1.0, 0.5, 0.5)
-        assert graph.records(KIND_ADMISSION) == [admission_before]
-        (revert,) = graph.records(KIND_REVERT)
-        assert revert["reverts_change_id"] == admitted["change_id"]
-        assert revert["change_id"] == reply["change_id"] != admitted["change_id"]
-        assert (revert["prior_weight"], revert["new_weight"]) == (1.4, 1.0)
-        assert revert["admission_key"] == f"{_TENANT}|{_RID}|{_GEO}|revert"
-        assert revert["method"] == "revert/v1"
-        assert revert["applied"] is True
-        assert (revert["approver"], revert["reason"]) == ("ops lead", "reviewed the lift")
-
-    async def test_reverting_a_first_write_removes_the_weight_again(self, graph: _Graph, spec: Any) -> None:
-        graph.candidate(_GEO, new=1.4, prior=None)
-        await admit_candidate(graph, spec, _request())  # type: ignore[arg-type]
-
-        reply = await revert_admission(graph, spec, _request(KIND_REVERT))  # type: ignore[arg-type]
-
-        assert _detail(reply, _GEO)["new_weight"] is None
-        assert graph.weight(_GEO) is None
-        assert "new_weight" not in graph.records(KIND_REVERT)[0]
-
-    async def test_a_weight_changed_since_the_admission_is_not_reverted(self, graph: _Graph, spec: Any) -> None:
-        graph.store(_GEO, 1.0)
-        graph.store(_PRICE, 1.0)
-        graph.candidate(_GEO, new=1.4)
-        graph.candidate(_PRICE, new=0.7)
-        await admit_candidate(graph, spec, _request())  # type: ignore[arg-type]
-        graph.nodes[0]["weight"] = 2.0  # something else moved it
-
-        reply = await revert_admission(graph, spec, _request(KIND_REVERT))  # type: ignore[arg-type]
-
-        assert reply["status"] == "weight_revert_refused"
-        assert reply["persisted"] is False
-        assert _detail(reply, _GEO) == {
-            "dimension": _GEO,
-            "verdict": "weight_changed_since_admission",
-            "stored_weight": 2.0,
-            "admitted_weight": 1.4,
-            "later_change_applied": False,
-        }
-        assert _verdicts(reply)[_PRICE] == "revertible"
-        assert (graph.weight(_GEO), graph.weight(_PRICE)) == (2.0, 0.7)
-        assert graph.records(KIND_REVERT) == []
-
-    async def test_a_later_applied_change_that_left_the_same_value_is_not_discarded(
-        self, graph: _Graph, spec: Any
-    ) -> None:
-        """The admission must be the newest change applied to the dimension, not merely equal in value."""
-        graph.store(_GEO, 1.0)
-        graph.candidate(_GEO, new=3.0)
-        await admit_candidate(graph, spec, _request())  # type: ignore[arg-type]
-        # An approved automatic recalculation lands on the same clamped value afterwards.
-        graph.changes.append(
-            {
-                "tenant": _TENANT,
-                "dimension": _GEO,
-                "recalculation_id": "later-recalculation",
-                "prior_weight": 3.0,
-                "new_weight": 3.0,
-                "applied": True,
-            }
-        )
-
-        reply = await revert_admission(graph, spec, _request(KIND_REVERT))  # type: ignore[arg-type]
-
-        assert reply["status"] == "weight_revert_refused"
-        assert _detail(reply, _GEO) == {
-            "dimension": _GEO,
-            "verdict": "weight_changed_since_admission",
-            "stored_weight": 3.0,
-            "admitted_weight": 3.0,
-            "later_change_applied": True,
-        }
-        assert graph.weight(_GEO) == 3.0
-        assert graph.records(KIND_REVERT) == []
-
-    async def test_reverting_twice_writes_once(self, graph: _Graph, spec: Any) -> None:
-        graph.store(_GEO, 1.0)
-        graph.candidate(_GEO, new=1.4)
-        await admit_candidate(graph, spec, _request())  # type: ignore[arg-type]
-        first = await revert_admission(graph, spec, _request(KIND_REVERT))  # type: ignore[arg-type]
-
-        second = await revert_admission(graph, spec, _request(KIND_REVERT))  # type: ignore[arg-type]
-
-        assert second["status"] == "weights_already_reverted"
-        assert second["persisted"] is False
-        assert _detail(second, _GEO)["change_id"] == first["change_id"]
-        assert len(graph.records(KIND_REVERT)) == 1
-        assert graph.weight(_GEO) == 1.0
-
-    async def test_a_reverted_candidate_is_closed(self, graph: _Graph, spec: Any) -> None:
-        graph.store(_GEO, 1.0)
-        graph.candidate(_GEO, new=1.4)
-        await admit_candidate(graph, spec, _request())  # type: ignore[arg-type]
-        reverted = await revert_admission(graph, spec, _request(KIND_REVERT))  # type: ignore[arg-type]
-
-        reply = await admit_candidate(graph, spec, _request())  # type: ignore[arg-type]
-
-        assert reply["status"] == "weight_admission_refused"
-        detail = _detail(reply, _GEO)
-        assert detail["verdict"] == "admission_reverted"
-        assert detail["change_id"] == reverted["change_id"]
-        assert graph.weight(_GEO) == 1.0
-        assert len(graph.records(KIND_ADMISSION)) == 1
-
-    async def test_a_subset_is_reverted_and_an_unadmitted_dimension_refuses(self, graph: _Graph, spec: Any) -> None:
-        graph.store(_GEO, 1.0)
-        graph.store(_PRICE, 1.0)
-        graph.candidate(_GEO, new=1.4)
-        graph.candidate(_PRICE, new=0.7)
-        await admit_candidate(graph, spec, _request(dimensions=(_GEO,)))  # type: ignore[arg-type]
-
-        refused = await revert_admission(graph, spec, _request(KIND_REVERT, (_GEO, _PRICE)))  # type: ignore[arg-type]
-        assert refused["status"] == "weight_revert_refused"
-        assert _verdicts(refused) == {_GEO: "revertible", _PRICE: "not_admitted"}
-        assert graph.weight(_GEO) == 1.4
-
-        reply = await revert_admission(graph, spec, _request(KIND_REVERT, (_GEO,)))  # type: ignore[arg-type]
-        assert _verdicts(reply) == {_GEO: "reverted"}
-        assert (graph.weight(_GEO), graph.weight(_PRICE)) == (1.0, 1.0)
-
-    async def test_a_prior_outside_the_bounds_is_not_written_back(self, graph: _Graph) -> None:
-        graph.store(_GEO, 4.0)  # stored under an earlier, wider spec
-        graph.candidate(_GEO, new=1.4, prior=4.0)
-        await admit_candidate(graph, _spec_with_dimensions(), _request())  # type: ignore[arg-type]
-
-        reply = await revert_admission(graph, _spec_with_dimensions(), _request(KIND_REVERT))  # type: ignore[arg-type]
-
-        assert _detail(reply, _GEO)["verdict"] == "weight_out_of_bounds"
-        assert graph.weight(_GEO) == 1.4
-
-    @pytest.mark.parametrize("recalculation_id", ["no-such-recalculation", "theirs", _RID])
-    async def test_nothing_admitted_is_nothing_to_revert(self, graph: _Graph, spec: Any, recalculation_id: str) -> None:
-        """Unknown, another tenant's, or recorded but never admitted: the same refusal, nothing read further."""
-        graph.candidate(_GEO)
-        graph.changes.append(
-            {"tenant": "another-tenant", "dimension": _GEO, "recalculation_id": "theirs", "change_kind": "admission"}
-        )
-        request = WeightAdmissionRequest(KIND_REVERT, recalculation_id, None, "ops", "ok")
-
-        with pytest.raises(WeightAdmissionRequestError) as refusal:
-            await revert_admission(graph, spec, request)  # type: ignore[arg-type]
-
-        assert str(refusal.value) == f"No admission of recalculation {recalculation_id!r} is recorded for this tenant"
-        assert graph.transactions == 0
-
-
-class TestWeightlessNode:
-    """A reverted first admission leaves a DimensionWeight node with no weight: every reader sees nothing stored."""
-
-    async def test_the_calculator_reads_no_weight_for_it(self, spec: Any) -> None:
-        from unittest.mock import AsyncMock, MagicMock
-
-        from engine.feedback.signal_weights import SignalWeightCalculator
-
-        driver = MagicMock()
-        driver.execute_query = AsyncMock(
-            return_value=[{"dimension": _GEO, "weight": None}, {"dimension": _PRICE, "weight": 0.8}]
-        )
-        calculator = SignalWeightCalculator(driver, spec)
-
-        assert await calculator.get_current_weights() == {_PRICE: 0.8}
-        assert await calculator._stored_weights() == {_PRICE: 0.8}
-
-        driver.execute_query = AsyncMock(return_value=[{"dimension": _GEO, "weight": None}])
-        assert await calculator.get_current_weights() == {_GEO: 1.0, _PRICE: 1.0}  # the baseline, as with no node
-
-    async def test_the_next_candidate_records_no_prior_and_is_admissible(self, graph: _Graph, spec: Any) -> None:
-        graph.candidate(_GEO, new=1.4, prior=None)
-        await admit_candidate(graph, spec, _request())  # type: ignore[arg-type]
-        await revert_admission(graph, spec, _request(KIND_REVERT))  # type: ignore[arg-type]
-        assert graph.weight(_GEO) is None
-        graph.candidate(_GEO, new=1.2, prior=None, recalculation_id="recalc-2")
-
-        reply = await admit_candidate(  # type: ignore[arg-type]
-            graph, spec, WeightAdmissionRequest(KIND_ADMISSION, "recalc-2", None, "ops", "second review")
-        )
-
-        assert reply["status"] == "weights_admitted"
-        assert graph.weight(_GEO) == 1.2
-        assert len(graph.nodes) == 1
-
-
-# ── Statements ───────────────────────────────────────────────────────────────
-
-
-class TestStatements:
-    def test_the_write_is_the_applied_write_with_a_compare_and_set(self) -> None:
-        change = signal_weights.ADMISSION_CHANGE_CYPHER
-        assert "MATCH (dw:DimensionWeight {dimension: row.dimension, tenant: $tenant})" in change
-        assert (
-            "WHERE (prior_weight IS NULL AND row.expected_weight IS NULL) OR prior_weight = row.expected_weight"
-            in change
-        )
-        assert "SET dw.weight = row.weight" in change
-        assert "CREATE (c:DimensionWeightChange {" in change
-        assert "applied: true, recorded_at: datetime()" in change
-        for parameter in ("$tenant", "$recalculation_id", "$change_kind", "$change_id", "$approver", "$reason"):
-            assert parameter in change
-        # The lock is the applied recalculation's own statement, sent on its own before any read.
-        assert signal_weights.ADMISSION_LOCK_CYPHER is signal_weights._APPLIED_LOCK_CYPHER
-
-    def test_no_statement_changes_a_recorded_change(self) -> None:
-        """Append-only: a candidate, an admission and a revert are each created once and never touched."""
-        for statement in (
-            signal_weights.ADMISSION_CHANGE_CYPHER,
-            signal_weights.ADMISSION_STATE_CYPHER,
-            signal_weights.RECALCULATION_RECORDS_CYPHER,
-        ):
-            assert not re.search(r"\b(SET|REMOVE|DELETE)\s+(c|rec|prev)\b", statement)
-            assert "MERGE (c" not in statement
-            assert "DETACH" not in statement
-        constraints = signal_weights.ADMISSION_CONSTRAINTS
-        assert "REQUIRE c.admission_key IS UNIQUE" in constraints["ceg_weight_admission_key"]
-        assert "REQUIRE (dw.tenant, dw.dimension) IS UNIQUE" in constraints["ceg_dimension_weight_identity"]
-        for name, statement in constraints.items():
-            assert statement.startswith(f"CREATE CONSTRAINT {name} IF NOT EXISTS ")
-        assert "$names" in signal_weights.ADMISSION_CONSTRAINTS_PRESENT_CYPHER
-
-    def test_every_read_is_scoped_to_the_tenant(self) -> None:
-        assert "{tenant: $tenant, recalculation_id: $recalculation_id}" in signal_weights.RECALCULATION_RECORDS_CYPHER
-        state = signal_weights.ADMISSION_STATE_CYPHER
-        assert "(dw:DimensionWeight {dimension: dimension, tenant: $tenant})" in state
-        assert "tenant: $tenant, recalculation_id: $recalculation_id, dimension: dimension" in state
-
-    def test_the_module_sends_no_statement_of_its_own(self) -> None:
-        """Every statement lives beside the other DimensionWeightChange writers, in signal_weights."""
-        source = Path(weight_admission.__file__).read_text(encoding="utf-8")
-        assert "DimensionWeightChange {" not in source
-        assert not re.search(r"\b(MATCH|MERGE|CREATE|UNWIND)\s*\(", source)
