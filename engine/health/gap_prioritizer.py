@@ -25,6 +25,32 @@ from engine.health.field_health import EnrichmentTarget, FieldHealth
 logger = logging.getLogger(__name__)
 
 
+def gap_priority_score(
+    *,
+    is_gate_critical: bool,
+    unlock_score: float,
+    scoring_weight: float,
+    staleness_days: float | None,
+) -> float:
+    """The one enrichment priority of a missing field.
+
+    ``prioritize_gaps_v2`` (health) and the match response's ``evidence_gaps``
+    (``engine/health/evidence_gaps.py``) both call it, so a field ranks by the
+    same arithmetic on both surfaces:
+
+      +1000  if gate-critical
+      +unlock_score * 100  for inference rules unlocked
+      +scoring_weight * 50  for scoring dimension contribution
+      +(365 - staleness_days) / 365 * 10  for temporal relevance (no staleness = 0 days)
+    """
+    return (
+        (1000 if is_gate_critical else 0)
+        + (unlock_score * 100)
+        + (scoring_weight * 50)
+        + ((365 - (staleness_days or 0)) / 365 * 10)
+    )
+
+
 def prioritize_gaps_v2(
     field_health: list[FieldHealth],
     domain_spec: DomainSpec,
@@ -58,11 +84,11 @@ def prioritize_gaps_v2(
                 get_field_importance(rule.get("output_field", ""), domain_spec) for rule in unlocked_rules
             )
 
-        priority = (
-            (1000 if gap.is_gate_critical else 0)
-            + (unlock_score * 100)
-            + (gap.scoring_weight * 50)
-            + ((365 - (gap.staleness_days or 0)) / 365 * 10)
+        priority = gap_priority_score(
+            is_gate_critical=gap.is_gate_critical,
+            unlock_score=unlock_score,
+            scoring_weight=gap.scoring_weight,
+            staleness_days=gap.staleness_days,
         )
 
         targets.append(
