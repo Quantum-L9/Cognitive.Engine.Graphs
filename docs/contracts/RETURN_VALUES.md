@@ -55,10 +55,13 @@ A refused admission or revert is a return, not an exception: the request was
 well formed and the answer is the verdict of each dimension (`stale`,
 `evidence_not_value_lift`, ...; the vocabulary is in FEATURE_GATES §34
 "Approved admission"), with nothing written. A request that cannot be judged
-is raised as `ValidationError`: keys of two forms in one payload, a missing or
-oversized `approver` / `reason`, a malformed `dimensions`, and a
-`recalculation_id` that names no recorded recalculation of the caller's tenant
-(another tenant's id is refused with the same words).
+is raised as `ValidationError`: a recalculation key together with
+caller-supplied weights, a missing or oversized `approver` / `reason`, a
+malformed `dimensions`, and a `recalculation_id` that names no recorded
+recalculation of the caller's tenant (another tenant's id is refused with the
+same words). A store that cannot serialize admissions (a dimension already
+holding two `DimensionWeight` nodes, or a constraint it will not create) is
+raised as `ExecutionError`, nothing written.
 
 ## Flag-gated actions
 

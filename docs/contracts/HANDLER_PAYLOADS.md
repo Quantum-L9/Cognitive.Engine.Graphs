@@ -428,9 +428,11 @@ is registered and hashed.
 
 `admin` is an operator surface, not a Gate route. The subaction needs
 `FEEDBACK_ENABLED` and the pack's `feedbackloop.enabled` (otherwise `status:
-disabled`, as before) and takes one of three forms. Keys of two forms in one
-payload raise `ValidationError`. See `docs/FEATURE_GATES.md` §34 "Approved
-admission".
+disabled`, as before) and takes one of three forms. A recalculation key
+(`recalculation_id` or `revert_recalculation_id`) together with
+`current_weights` or `proposed_weights`, or both recalculation keys, raises
+`ValidationError`; without a recalculation key the payload is the computed
+form, as before. See `docs/FEATURE_GATES.md` §34 "Approved admission".
 
 | Form | Key | Type | Required | Meaning |
 |---|---|---|---|---|

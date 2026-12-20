@@ -3784,8 +3784,12 @@ caller-supplied `current_weights` and `proposed_weights`, returned
 `OutcomeFeedback.apply_weights(...)` and persisted nothing. Its result is also
 on another scale (absolute weights clamped to `[0, 1]`) than
 `DimensionWeight.weight` (a multiplier, baseline 1.0), so it must never be
-stored as one. On, the subaction takes two more forms. The three do not mix: a
-payload carrying keys of two forms is a `ValidationError`, flag on or off.
+stored as one. On, the subaction takes two more forms. A recorded candidate and
+caller-supplied weights do not mix: a payload carrying a recalculation key
+(`recalculation_id` or `revert_recalculation_id`) together with
+`current_weights` or `proposed_weights`, or both recalculation keys, is a
+`ValidationError`, flag on or off. Without a recalculation key a payload is the
+computed form, exactly as before (it still ignores keys it never read).
 
 | Form | Payload | Effect |
 |---|---|---|
@@ -3835,8 +3839,8 @@ recorded held ones, name them in `dimensions`.
 | `stale` | The stored weight, read after the lock, is not the `prior_weight` the candidate was computed against (nothing stored equals only an absent prior). Never re-based: recalculate. |
 | `admission_reverted` | This candidate was admitted and reverted. It is closed; recalculate. |
 | `not_admitted` | Revert: no admission of that recalculation for the dimension. |
-| `weight_changed_since_admission` | Revert: the stored weight is no longer the admitted one, so something else changed it since. |
-| `stored_weight_ambiguous` | More than one `DimensionWeight` node for the dimension (the known limit below). |
+| `weight_changed_since_admission` | Revert: the stored weight is no longer the admitted one, or (`later_change_applied: true`) a later change was applied to the dimension and left the same value. Either way something else changed it since. |
+| `stored_weight_ambiguous` | More than one `DimensionWeight` node for the dimension. Reported only for a request already refused for another reason; a request that would write is stopped earlier (below). |
 
 Reply status: `weights_admitted`, `weights_already_admitted` or
 `weight_admission_refused`; `weights_reverted`, `weights_already_reverted` or
@@ -3847,15 +3851,27 @@ statement is keyed by the packet tenant and runs on its database.
 
 **Idempotent under concurrency.** When a `DimensionWeight` exists the lock
 serializes callers and the later ones read the first one's record. When none
-exists there is no node to lock, so a uniqueness constraint on
-`DimensionWeightChange.admission_key` (`ceg_weight_admission_key`, created on
-first use in its own transaction, as the outcome writer does for `outcome_id`)
-refuses the second writer of the same candidate and dimension; its transaction
-rolls back whole and the call then reports `already_admitted`. The key also
-allows one revert per admission.
+exists there is no node to lock, so two constraints carry the guarantee:
+
+| Constraint | On | Effect |
+|---|---|---|
+| `ceg_dimension_weight_identity` | `DimensionWeight (tenant, dimension)` unique | A second concurrent `MERGE` of a missing node waits for the first and matches its node, so every caller locks the same node. Two different candidates admitted at the same instant: one is admitted, the other is `stale`. |
+| `ceg_weight_admission_key` | `DimensionWeightChange.admission_key` unique | One admission and one revert per candidate and dimension. A writer that still loses the key rolls back whole and is judged again from the winner's record (at most three attempts, then an `ExecutionError`). |
+
+Both are created on first use, each in its own managed schema transaction
+(retried by the driver when first callers deadlock on the schema lock), and
+only when a read (`SHOW CONSTRAINTS`) finds them absent, so an established
+database runs no schema statement per request. The identity constraint cannot
+exist over duplicates: if any dimension in the tenant's database already
+stores two `DimensionWeight` nodes, the request is refused with an
+`ExecutionError` before any write, until the duplicate is removed. Once the
+identity constraint exists it also serializes first writes of an approved
+automatic recalculation in that database.
 
 **Revert.** Restores the weight, confidence and interval the admission
-replaced, as a new record naming the admission (`reverts_change_id`). A revert
+replaced, as a new record naming the admission (`reverts_change_id`). It is
+accepted only while the admission is the newest change applied to the
+dimension and the stored weight is the admitted one. A revert
 of a first write removes the weight again (nothing was stored before), which
 the scorer reads as no learned multiplier. A reverted candidate cannot be
 admitted a second time.
@@ -3878,18 +3894,21 @@ counts new outcomes. Off: the two persisting forms answer `{"status":
 "disabled", "message": ..., "persisted": false}` naming the flag, before any
 read; the computed form differs from before only by `persisted: false`.
 
-Known limit, unchanged: two concurrent first writes of a missing
-`DimensionWeight` can each create a node. For admission this needs two
-*different* candidates admitted at the same instant for a dimension with
-nothing stored; such a dimension is afterwards refused as
-`stored_weight_ambiguous` by admission and revert alike.
+The limit recorded above (two concurrent first writes of a missing
+`DimensionWeight` can each create a node) does not apply to admission, and
+stops applying to automatic recalculation in a database once an admission has
+created the identity constraint there. A database that never ran an admission
+is unchanged.
 
 Tests: `tests/unit/test_weight_admission.py`,
 `tests/unit/test_weight_admission_handler.py`,
 `tests/integration/test_weight_admission.py` (real handlers on Neo4j: planted
 outcomes, a value-lift recalculation, admission, a match whose applied
 coefficients and order change, revert, the pre-admission match again; stale,
-repeated, inadmissible, another tenant's, and four concurrent callers).
+repeated, inadmissible, another tenant's, a later change of equal value,
+duplicate weight nodes, and concurrent callers of one candidate and of two
+candidates, with and without a stored weight and with and without the
+constraints).
 
 Tests: `tests/unit/test_feedback_weight_governance.py`,
 `tests/integration/test_feedback_weight_governance.py`.
