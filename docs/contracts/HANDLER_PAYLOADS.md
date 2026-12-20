@@ -424,6 +424,45 @@ negative expiry is refused. Payload fields cannot create a root capability.
 The target tenant is recorded while the child capability is derived, before it
 is registered and hashed.
 
+### admin / apply_weight_proposal (WP5, 2026-12-20)
+
+`admin` is an operator surface, not a Gate route. The subaction needs
+`FEEDBACK_ENABLED` and the pack's `feedbackloop.enabled` (otherwise `status:
+disabled`, as before) and takes one of three forms. Keys of two forms in one
+payload raise `ValidationError`. See `docs/FEATURE_GATES.md` §34 "Approved
+admission".
+
+| Form | Key | Type | Required | Meaning |
+|---|---|---|---|---|
+| Computed | `current_weights` | dict[str, number] | yes | Absolute dimension weights, as before |
+| Computed | `proposed_weights` | dict[str, number] | yes | Deltas, as before. Returns `new_weights` clamped to `[0, 1]` and `persisted: false`; nothing is stored |
+| Admit | `recalculation_id` | str (1-128) | yes | One recorded recalculation of the packet tenant (`DimensionWeightChange.recalculation_id`) |
+| Revert | `revert_recalculation_id` | str (1-128) | yes | A recalculation whose admission is to be reverted |
+| Admit, Revert | `dimensions` | list[str] (1-256, unique) | no | Subset to act on. Absent: every dimension of the recalculation (revert: every dimension admitted from it) |
+| Admit, Revert | `approver` | str (1-128) | yes | Who approved, recorded with the change. A statement, not an authenticated identity |
+| Admit, Revert | `reason` | str (1-1024) | yes | Why, recorded with the change |
+
+The admit and revert forms act only with `LEARNED_WEIGHT_ADMISSION_ENABLED`
+(default off); off they return `status: disabled` naming the flag. A request is
+all or nothing: one refused dimension refuses it, and the response lists every
+selected dimension with its verdict. Response: `status`, `persisted`,
+`recalculation_id`, `dimensions`, and `change_id` when this call wrote
+(`docs/contracts/RETURN_VALUES.md` "Flag-gated forms of an action").
+
+WRONG — weights supplied by the caller are never admitted; mixing the forms is a `ValidationError`:
+
+```json
+{"subaction": "apply_weight_proposal", "recalculation_id": "0c5f...", "proposed_weights": {"geo_proximity": 1.4},
+ "current_weights": {"geo_proximity": 1.0}, "approver": "ops lead", "reason": "reviewed"}
+```
+
+RIGHT — the weight comes from the recorded, evidence-backed candidate:
+
+```json
+{"subaction": "apply_weight_proposal", "recalculation_id": "0c5f...", "dimensions": ["geo_proximity"],
+ "approver": "ops lead", "reason": "reviewed the value lift of 2026-12-20"}
+```
+
 ### admin / emit_inference_feedback (A3, 2026-11-22)
 
 `admin` is an operator surface, not a Gate route, so this is not the locked

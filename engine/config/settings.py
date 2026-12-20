@@ -954,9 +954,10 @@ class Settings(BaseSettings):
     # DimensionWeightChange per dimension, in one transaction. Off: no history.
     # This flag never decides whether a weight moves.
     learned_weight_change_record_enabled: bool = True
-    # CEG-462 (§34): the only switch that writes DimensionWeight.weight (read by
-    # scoring). Off (default): an unapplied candidate. On: approved automatic
-    # recalculation. The operator owns this decision (issue #462, Decision 1).
+    # CEG-462 (§34): the only switch under which a recalculation writes
+    # DimensionWeight.weight (read by scoring). Off (default): an unapplied
+    # candidate. On: approved automatic recalculation. The operator owns this
+    # decision (issue #462, Decision 1).
     learned_weight_auto_apply_enabled: bool = False
     # WP5 (§34): admin apply_weight_proposal {recalculation_id, approver, reason}
     # admits one recorded, evidence-backed candidate into DimensionWeight.weight

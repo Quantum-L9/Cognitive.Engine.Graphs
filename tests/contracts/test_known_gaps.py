@@ -321,13 +321,36 @@ def test_feedback_closure_rests_on_the_recorded_candidate_only_decision() -> Non
     Reverting the decision, or changing it away from candidate_only, must reopen the
     gap rather than leave a verified receipt standing on a decision that no longer holds.
     """
-    from engine.config.settings import settings
+    from engine.config.settings import Settings, settings
 
-    decision = _contract("feedback/convergence-loop.yaml")["weight_governance"]["owner_decision"]
+    contract = _contract("feedback/convergence-loop.yaml")
+    decision = contract["weight_governance"]["owner_decision"]
     assert decision["status"] == "decided"
     assert decision["decision"] == "candidate_only"
-    assert "apply_weight_proposal persists nothing" in decision["caveat"]
     assert settings.learned_weight_auto_apply_enabled is False, "candidate_only requires the default to stay off"
+    assert Settings.model_fields["learned_weight_auto_apply_enabled"].default is False
+
+    # WP5: a candidate can now be admitted, but only by an approval, behind a flag that
+    # ships off, and only when it is evidence-backed. As shipped nothing is persisted.
+    caveat = decision["caveat"]
+    assert "admission exists behind learned_weight_admission_enabled (default false)" in caveat
+    assert "only for evidence-backed candidates" in caveat
+    assert "apply_weight_proposal persists nothing" in caveat
+    assert "never an automatic step" in caveat
+    assert settings.learned_weight_admission_enabled is False, "admission must ship off"
+    assert Settings.model_fields["learned_weight_admission_enabled"].default is False
+    flags = contract["activation"]["governance_flags"]
+    assert flags["learned_weight_auto_apply_enabled"] is False
+    assert flags["learned_weight_admission_enabled"] is False
+    assert contract["observed"]["automatic_weight_admission_proven"] is False
+
+    admission = contract["weight_governance"]["admission"]
+    assert admission["status"] == "verified_local"
+    assert "evidence_status value_lift" in admission["admissible"]
+    assert "all or nothing" in admission["atomicity"]
+    assert "not an authenticated identity" in admission["approver"]
+    for path in (*admission["proof"]["unit"].split(", "), admission["proof"]["integration"]):
+        assert (REPO_ROOT / path).is_file(), path
 
 
 def test_security_gap_is_explicit_not_relabelled_ready() -> None:
