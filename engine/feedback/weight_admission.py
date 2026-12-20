@@ -22,8 +22,9 @@ subaction ``apply_weight_proposal`` can admit such a candidate into
 * only ``evidence_status == "value_lift"`` is admissible;
 * the stored weight is read after the lock and must equal the weight the
   candidate was computed against; the writing statement checks it again;
-* one admission and one revert per candidate and dimension, enforced by a
-  uniqueness constraint, so a replay or a concurrent caller writes nothing;
+* one stored weight per dimension and one admission and one revert per
+  candidate and dimension, each enforced by a uniqueness constraint, so a
+  replay or a concurrent caller writes nothing, with or without a stored weight;
 * every weight written is finite and inside the spec's
   ``[min_weight, max_weight]``;
 * a request is all or nothing: one refused dimension refuses the request, and
@@ -42,14 +43,17 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
-from neo4j.exceptions import ConstraintError
+from neo4j.exceptions import ClientError, ConstraintError, DatabaseError
 
 from engine.config.schema import DomainSpec
 from engine.feedback.signal_weights import (
     ADMISSION_CHANGE_CYPHER,
-    ADMISSION_KEY_CONSTRAINT_CYPHER,
+    ADMISSION_CONSTRAINTS,
+    ADMISSION_CONSTRAINTS_PRESENT_CYPHER,
     ADMISSION_LOCK_CYPHER,
     ADMISSION_STATE_CYPHER,
+    DIMENSION_WEIGHT_IDENTITY_CONSTRAINT,
+    DUPLICATE_DIMENSION_WEIGHTS_CYPHER,
     RECALCULATION_RECORDS_CYPHER,
 )
 from engine.graph.driver import ExpectedWriteOutcome, GraphDriver
@@ -70,7 +74,10 @@ MAX_DIMENSIONS = 256
 LEGACY_KEYS = ("current_weights", "proposed_weights")
 ADMISSION_KEY = "recalculation_id"
 REVERT_KEY = "revert_recalculation_id"
-SHARED_KEYS = ("dimensions", "approver", "reason")
+
+# A write that loses a key race rolls back and is judged again from what the
+# winner committed. Under the constraints it cannot lose twice; the bound is a backstop.
+WRITE_ATTEMPTS = 3
 
 WEIGHT_ADMISSION_DISABLED_MESSAGE = (
     "Learned weight admission is disabled. apply_weight_proposal admits or reverts a recorded "
@@ -119,6 +126,10 @@ class WeightAdmissionRequestError(ValueError):
     """A request that cannot be judged: malformed, or naming no record of the tenant."""
 
 
+class WeightAdmissionStoreError(RuntimeError):
+    """The store cannot give the guarantees an admission needs; nothing was written."""
+
+
 class _ChangeNotWritten(ExpectedWriteOutcome):
     """Raised inside the write transaction to roll it back; carries every dimension's verdict."""
 
@@ -158,29 +169,26 @@ class _Plan:
 def request_form(payload: dict[str, Any]) -> str | None:
     """Which form ``payload`` is: ``admission``, ``revert``, or None for the non-persisting weights form.
 
-    The forms do not mix: the computed form never persists and a persisting
-    form never takes caller-supplied weights.
+    A recorded candidate and caller-supplied weights never mix: the computed
+    form never persists, and a persisting form takes its weight from the record.
+    Without a recalculation key the payload is the weights form, as before
+    (other keys are ignored there, as they always were).
     """
     legacy = [key for key in LEGACY_KEYS if key in payload]
-    persisting = [key for key in (ADMISSION_KEY, REVERT_KEY, *SHARED_KEYS) if key in payload]
-    if legacy and persisting:
+    recorded = [key for key in (ADMISSION_KEY, REVERT_KEY) if key in payload]
+    if legacy and recorded:
         msg = (
             f"apply_weight_proposal takes either {list(LEGACY_KEYS)} (computed, never persisted) or a recorded "
             f"candidate ({ADMISSION_KEY!r} or {REVERT_KEY!r} with 'approver' and 'reason'), not both: "
-            f"got {legacy + persisting}"
+            f"got {legacy + recorded}"
         )
         raise WeightAdmissionRequestError(msg)
-    if ADMISSION_KEY in payload and REVERT_KEY in payload:
+    if len(recorded) > 1:
         msg = f"apply_weight_proposal takes {ADMISSION_KEY!r} or {REVERT_KEY!r}, not both"
         raise WeightAdmissionRequestError(msg)
-    if ADMISSION_KEY in payload:
-        return KIND_ADMISSION
-    if REVERT_KEY in payload:
-        return KIND_REVERT
-    if persisting:
-        msg = f"apply_weight_proposal got {persisting} without {ADMISSION_KEY!r} or {REVERT_KEY!r}"
-        raise WeightAdmissionRequestError(msg)
-    return None
+    if not recorded:
+        return None
+    return KIND_ADMISSION if recorded[0] == ADMISSION_KEY else KIND_REVERT
 
 
 def _bounded_text(payload: dict[str, Any], key: str, limit: int) -> str:
@@ -284,6 +292,12 @@ def _stored_weight(state: DimensionState) -> tuple[bool, Any]:
     """(ambiguous, weight): more than one stored node is ambiguous; no node or no weight is None."""
     weights = state.get("stored_weights") or []
     return int(state.get("stored_nodes") or 0) > 1, (weights[0] if weights else None)
+
+
+def _superseded(state: DimensionState, admitted: dict[str, Any]) -> bool:
+    """Whether a change was applied to the dimension after this admission (equal value or not)."""
+    latest = state.get("latest_applied")
+    return latest is not None and latest.get("change_id") != admitted.get("change_id")
 
 
 def _prior_change(change: dict[str, Any], *, when: str) -> Verdict:
@@ -413,12 +427,14 @@ def _revert_decision(
                 verdict = {"verdict": "not_admitted"}
             elif ambiguous:
                 verdict = {"verdict": "stored_weight_ambiguous", "stored_nodes": current.get("stored_nodes")}
-            elif not _same_weight(stored, admitted.get("new_weight")):
-                # Something else moved the weight since: reverting would discard that change.
+            elif not _same_weight(stored, admitted.get("new_weight")) or _superseded(current, admitted):
+                # Something else changed the weight since, or applied a later change that left
+                # the same value: reverting would discard it.
                 verdict = {
                     "verdict": "weight_changed_since_admission",
                     "stored_weight": _reportable(stored),
                     "admitted_weight": _reportable(admitted.get("new_weight")),
+                    "later_change_applied": _superseded(current, admitted),
                 }
             else:
                 restored = admitted.get("prior_weight")
@@ -512,14 +528,52 @@ async def _execute(graph_driver: GraphDriver, plan: _Plan, *, lock: bool) -> tup
             database=plan.tenant,
         )
         return plan.decide({row["dimension"]: dict(row) for row in state_rows})[0], False
-    await graph_driver.execute_query(ADMISSION_KEY_CONSTRAINT_CYPHER, parameters={}, database=plan.tenant)
-    try:
-        return await _write(graph_driver, plan)
-    except ConstraintError:
-        # A concurrent caller committed the same admission key first and this
-        # transaction rolled back whole. The second read sees that caller's
-        # record, so the second attempt reports it; it cannot collide again.
-        return await _write(graph_driver, plan)
+    await _ensure_constraints(graph_driver, plan.tenant)
+    collision: ConstraintError | None = None
+    for _ in range(WRITE_ATTEMPTS):
+        try:
+            return await _write(graph_driver, plan)
+        except ConstraintError as exc:
+            # A concurrent caller committed the same admission key first and this
+            # transaction rolled back whole. The next read sees that caller's record.
+            collision = exc
+    msg = f"Weight {plan.kind} kept colliding with concurrent writers; nothing was written by this request"
+    raise WeightAdmissionStoreError(msg) from collision
+
+
+async def _ensure_constraints(graph_driver: GraphDriver, tenant: str) -> None:
+    """Create the constraints an admission relies on, where the tenant's database lacks them.
+
+    Read first, so an established database runs no schema statement per request.
+    A missing one is created in a managed transaction, which the driver retries
+    when concurrent first callers deadlock on the schema lock. Where a dimension
+    already stores two DimensionWeight nodes the identity constraint cannot
+    exist, so the store cannot serialize admissions: nothing is written until
+    it is repaired.
+    """
+    present = {
+        row["name"]
+        for row in await graph_driver.execute_query(
+            ADMISSION_CONSTRAINTS_PRESENT_CYPHER, parameters={"names": sorted(ADMISSION_CONSTRAINTS)}, database=tenant
+        )
+    }
+    for name, statement in ADMISSION_CONSTRAINTS.items():
+        if name in present:
+            continue
+        if name == DIMENSION_WEIGHT_IDENTITY_CONSTRAINT:
+            rows = await graph_driver.execute_query(DUPLICATE_DIMENSION_WEIGHTS_CYPHER, parameters={}, database=tenant)
+            duplicated = int(rows[0]["duplicated"]) if rows else 0
+            if duplicated:
+                msg = (
+                    f"{duplicated} dimension(s) store more than one DimensionWeight node; weight admission needs "
+                    f"exactly one per dimension (constraint {name}); nothing was written"
+                )
+                raise WeightAdmissionStoreError(msg)
+        try:
+            await graph_driver.execute_write(cypher=statement, parameters={}, database=tenant)
+        except (ClientError, DatabaseError) as exc:
+            msg = f"Weight admission could not create the constraint {name}; nothing was written"
+            raise WeightAdmissionStoreError(msg) from exc
 
 
 async def _write(graph_driver: GraphDriver, plan: _Plan) -> tuple[list[Verdict], bool]:

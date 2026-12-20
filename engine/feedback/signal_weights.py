@@ -179,13 +179,34 @@ _APPLIED_CHANGE_EVIDENCE_CYPHER = (
 # candidate's recalculation_id, a ``change_kind`` and who approved it.
 ADMISSION_LOCK_CYPHER = _APPLIED_LOCK_CYPHER
 
-# One admission and one revert per candidate and dimension, whatever the
-# interleaving: the second writer of a key is refused by the database. A schema
-# statement, so it runs in its own transaction, never with the write.
-ADMISSION_KEY_CONSTRAINT_CYPHER = (
-    "CREATE CONSTRAINT ceg_weight_admission_key IF NOT EXISTS "
-    "FOR (c:DimensionWeightChange) REQUIRE c.admission_key IS UNIQUE"
-)
+# What the lock cannot give by itself, the database enforces. Schema statements,
+# so each runs in its own transaction, never with the write, and only when the
+# constraint is absent (ADMISSION_CONSTRAINTS_PRESENT_CYPHER).
+# * One DimensionWeight per (tenant, dimension): with nothing stored there is no
+#   node to lock, and without this two concurrent MERGEs each create one. Under
+#   the constraint the second MERGE waits for the first and matches its node.
+# * One admission and one revert per candidate and dimension: the second writer
+#   of an admission key is refused.
+DIMENSION_WEIGHT_IDENTITY_CONSTRAINT = "ceg_dimension_weight_identity"
+ADMISSION_CONSTRAINTS: dict[str, str] = {
+    DIMENSION_WEIGHT_IDENTITY_CONSTRAINT: (
+        "CREATE CONSTRAINT ceg_dimension_weight_identity IF NOT EXISTS "
+        "FOR (dw:DimensionWeight) REQUIRE (dw.tenant, dw.dimension) IS UNIQUE"
+    ),
+    "ceg_weight_admission_key": (
+        "CREATE CONSTRAINT ceg_weight_admission_key IF NOT EXISTS "
+        "FOR (c:DimensionWeightChange) REQUIRE c.admission_key IS UNIQUE"
+    ),
+}
+ADMISSION_CONSTRAINTS_PRESENT_CYPHER = "SHOW CONSTRAINTS YIELD name WHERE name IN $names RETURN name"
+# Asked before the identity constraint is created: the server refuses to create
+# it over duplicates, and that refusal would count against the shared breaker.
+DUPLICATE_DIMENSION_WEIGHTS_CYPHER = """
+        MATCH (dw:DimensionWeight)
+        WITH dw.tenant AS tenant, dw.dimension AS dimension, count(*) AS nodes
+        WHERE nodes > 1
+        RETURN count(*) AS duplicated
+        """
 
 # Every record of one recalculation of the tenant: its candidates
 # (``change_kind`` absent) and the admissions and reverts made from them.
@@ -194,17 +215,25 @@ RECALCULATION_RECORDS_CYPHER = """
         RETURN properties(rec) AS record
         """
 
-# The stored weight and the admission history of each dimension. Inside the
-# admission transaction it runs after the lock, so it reads committed state.
+# The stored weight of each dimension, the newest change applied to it (by any
+# recalculation, admission or revert) and the admission history of this
+# recalculation. Inside the admission transaction it runs after the lock, so it
+# reads committed state.
 ADMISSION_STATE_CYPHER = """
         UNWIND $dimensions AS dimension
         OPTIONAL MATCH (dw:DimensionWeight {dimension: dimension, tenant: $tenant})
         WITH dimension, count(dw) AS stored_nodes, collect(dw.weight) AS stored_weights
+        OPTIONAL MATCH (applied:DimensionWeightChange {tenant: $tenant, dimension: dimension})
+        WHERE applied.applied = true
+        WITH dimension, stored_nodes, stored_weights, applied
+        ORDER BY applied.recorded_at DESC
+        WITH dimension, stored_nodes, stored_weights,
+             head(collect(applied {.change_id, .change_kind, .recalculation_id})) AS latest_applied
         OPTIONAL MATCH (prev:DimensionWeightChange {
             tenant: $tenant, recalculation_id: $recalculation_id, dimension: dimension
         })
         WHERE prev.change_kind IS NOT NULL
-        RETURN dimension, stored_nodes, stored_weights,
+        RETURN dimension, stored_nodes, stored_weights, latest_applied,
                collect(prev {
                    .change_kind, .change_id, .approver, .prior_weight, .new_weight,
                    .prior_confidence, .prior_ci_width, recorded_at: toString(prev.recorded_at)

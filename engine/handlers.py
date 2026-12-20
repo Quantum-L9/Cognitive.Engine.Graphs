@@ -3618,6 +3618,11 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             )
         except weight_admission.WeightAdmissionRequestError as exc:
             raise ValidationError(str(exc), action="admin", tenant=tenant) from exc
+        except weight_admission.WeightAdmissionStoreError as exc:
+            cause = exc.__cause__
+            raise ExecutionError(
+                str(exc), action="admin", tenant=tenant, detail=None if cause is None else str(cause)
+            ) from exc
 
     # ── W3-04: Capability Delegation ────────────────────────────
     if subaction == "delegate_capability":
