@@ -140,6 +140,38 @@ def projection_evidence_predicates(rel: str) -> list[str]:
     return [f"({rel}.expires_at IS NULL OR datetime({rel}.expires_at) > datetime($as_of))"]
 
 
+# LANE-D: the evidence a community may be built from, bound as ``$parameters`` (C-009).
+QUALIFIED_EVIDENCE_PARAMS: dict[str, str] = {
+    "qualified_polarity": "positive",
+    "qualified_assertion_status": "observed",
+}
+
+
+def qualified_evidence_only() -> bool:
+    """Whether a Louvain projection keeps only positive, observed evidence (LANE-D flag)."""
+    from engine.config.settings import settings
+
+    return bool(settings.gds_projection_qualified_evidence_enabled)
+
+
+def qualified_evidence_predicates(rel: str) -> list[str]:
+    """Conditions a relationship's evidence must meet to shape a community (LANE-D, P-11 option B).
+
+    Relationship evidence sync writes ``polarity`` and ``assertion_status`` on
+    every edge it creates (``engine/sync/generator.py`` ``validate_relationship_batch``).
+    Scoring already admits only positive evidence
+    (``engine/scoring/evidence_priority.py`` ``_contribution``); this is the same
+    rule for the projection. An edge that carries neither property was not
+    written by relationship evidence sync and keeps today's handling. The two
+    values are ``QUALIFIED_EVIDENCE_PARAMS``, which the caller binds.
+    """
+    variable = sanitize_label(rel)
+    return [
+        f"({variable}.polarity IS NULL OR {variable}.polarity = $qualified_polarity)",
+        f"({variable}.assertion_status IS NULL OR {variable}.assertion_status = $qualified_assertion_status)",
+    ]
+
+
 def louvain_tenant_cypher(job_spec: GDSJobSpec) -> str:
     """Every ``_tenant`` value among the job's projected nodes, with its node count (null included)."""
     return (
@@ -167,6 +199,8 @@ def louvain_projection_cypher(job_spec: GDSJobSpec, *, tenant_scoped: bool, evid
         rel_where += projection_evidence_predicates("r")
     if withdrawn_edges_excluded():
         rel_where.append(live_edge("r"))  # WITHDRAWN-READERS: a withdrawn edge shapes no community
+    if qualified_evidence_only():
+        rel_where += qualified_evidence_predicates("r")  # LANE-D: nor does negative or unobserved evidence
     data_config = (
         f"{{sourceNodeLabels: {_projected_labels('source', labels)}, "
         f"targetNodeLabels: {_projected_labels('target', labels)}, relationshipType: type(r)}}"
@@ -866,6 +900,7 @@ class GDSScheduler:
             settings.gds_tenant_scoped_projection_enabled
             or settings.gds_projection_evidence_filter_enabled
             or withdrawn_edges_excluded()
+            or qualified_evidence_only()  # LANE-D: a native projection cannot test polarity either
         ):
             return await self._run_projected_louvain(
                 job_spec,
@@ -1032,9 +1067,15 @@ class GDSScheduler:
         }
         if evidence_filter:
             params["as_of"] = datetime.now(tz=UTC).isoformat()
+        qualified = qualified_evidence_only()
+        if qualified:
+            params.update(QUALIFIED_EVIDENCE_PARAMS)
 
         if not tenant_scoped:
-            return await self._run_database_louvain(job_spec, project_cypher, params, db)
+            outcome = await self._run_database_louvain(job_spec, project_cypher, params, db)
+            if qualified:
+                outcome["qualified_evidence"] = True  # LANE-D: the run's own witness of the filter
+            return outcome
 
         tenants, excluded = await self._louvain_tenants(job_spec, db)
         if not tenants:
@@ -1064,6 +1105,8 @@ class GDSScheduler:
             "tenant_results": per_tenant,
             "evidence_filter": evidence_filter,
         }
+        if qualified:
+            result["qualified_evidence"] = True  # LANE-D
         if errors:
             result["status"] = "partial" if per_tenant else "failed"
             result["error"] = f"{len(errors)} tenant run(s) failed"
