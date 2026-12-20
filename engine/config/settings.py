@@ -638,6 +638,15 @@ class Settings(BaseSettings):
     # property the gate tests is null. Off: no such key; which candidates pass,
     # their scores and order never depend on it. FEATURE_GATES "Null-pass gate marker".
     match_null_pass_gate_marker_enabled: bool = False
+    # WP2.1: each match row lists, in `evidence_gaps`, the stored fields whose value is missing
+    # behind its `missing_evidence` dimensions and its gates: {field, owner (candidate | query),
+    # node_label, source (dimension | gate), source_ids, gate_critical, priority_score,
+    # researchable}. The fields come from the scoring and gate compilers' own resolution and the
+    # priority from health's formula; a present value is never listed, and a source that is not a
+    # plain stored property (traversal alias, community, customcypher) is `researchable: false`.
+    # Rows the gate-exclusion diagnostics append carry it too. Needs the match consumer contract.
+    # Off: no such key, response byte-identical. FEATURE_GATES "Match evidence gap fields".
+    match_evidence_gap_fields_enabled: bool = False
     # GR-KNOWN (F-S4-2): each match row reports `known_weight_fraction`, the share of the effective
     # score weight whose dimensions are known for that row (sum of |weight| over known dimensions /
     # sum over all weighted dimensions, in [0, 1]), computed in the match Cypher from the projected

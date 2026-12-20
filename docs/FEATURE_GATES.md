@@ -4326,3 +4326,84 @@ Recovery:
 
 Witness: `tests/unit/test_ratchet_broad_excepts.py`. Each site is tested with an operational failure and with an
 unexpected one. The tests also cover tenant isolation for every operational type and the ERROR log on a stop.
+
+## Match evidence gap fields (WP2.1, `MATCH_EVIDENCE_GAP_FIELDS_ENABLED`, default off)
+
+| Feature | Flag | Default | Local `.env` | State |
+|---|---|---|---|---|
+| Match Evidence Gap Fields (WP2.1) | `MATCH_EVIDENCE_GAP_FIELDS_ENABLED` (`match_evidence_gap_fields_enabled`) | `False` | unset | inactive; on, each match row lists in `evidence_gaps` the stored fields whose value is missing behind its `missing_evidence` dimensions and its gates. Off: no such key, response byte-identical |
+
+A match row's `missing_evidence` names scoring dimensions. A consumer that wants to research the
+missing facts needs the stored fields behind them, and must not rebuild the scoring model to find
+them. With the flag on, every row carries `evidence_gaps`, highest `priority_score` first. Each entry:
+
+| Key | Value |
+|---|---|
+| `field` | The property as the DomainSpec declares it. Null when a missing dimension has no stored candidate property at all. |
+| `owner` | `candidate`, or `query` for a declared request field that resolved to null. |
+| `node_label` | The label of that node: the direction's candidate label, or its query entity label. |
+| `source` | `gate` when a gate reads the field, else `dimension`. |
+| `source_ids` | The gate ids, then the scoring dimension names, that read the field. |
+| `gate_critical` | `true` when a gate reads the field. |
+| `priority_score` | `gap_priority_score` (`engine/health/gap_prioritizer.py`), the arithmetic health ranks its enrichment targets with. |
+| `researchable` | `false` when the source is not a plain stored property an outside researcher could find. |
+
+What is listed:
+- **A missing dimension.** For each dimension in the row's `missing_evidence`, each stored candidate
+  property its score reads that is null on the returned candidate. The properties come from
+  `ScoringAssembler.dimension_source`, the resolution `absent_sources` is compiled from, with
+  geodecay's longitude and weightedrate's confidence. A missing dimension whose stored properties are
+  all present (an unusable value, or a missing required evidence reference) lists nothing.
+- **A gate that passed on a null.** Each candidate property a PASS gate let through as null
+  (`GateCompiler.last_null_pass_candidate_props`, the record `null_passed_gates` reads).
+- **A gate that failed on a null.** On a row the gate-exclusion diagnostics append
+  (`MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`), each null candidate property of a failed top-level
+  gate whose null behaviour is FAIL (`GateCompiler.last_null_fail_candidate_props`). A null operand
+  is by itself enough for such a gate to fail. A gate that failed on a known value lists nothing.
+- **A null request field.** Each declared `queryschema` field that a gate of the direction
+  null-checks (`GateCompiler.last_null_checked_params`) and that resolved to null, with owner
+  `query`. It is the same on every row of the match.
+
+One entry per (owner, field): the gates and dimensions reading one field are merged in `source_ids`.
+A present value is never listed. An entry carries field names only, never a value. A row that
+carries no readable candidate node judges no candidate property (an unread property is not a
+missing one) and lists the request-side entries only.
+
+`researchable` is `false` when:
+- the dimension's computation produces its source inside the graph: `traversalalias`, `kge`,
+  `variantdiscovery`, `ensembleconfidence`, `communitymatch`, `preference_attention`, `customcypher`,
+  `community_bridge`. A gate reading the same property as a plain value makes it researchable again;
+- the property is not declared on that node in the ontology, is declared `managedby` `gds`,
+  `computed` or `customaggregation`, or is the `writeproperty` of a GDS job;
+- `field` is null.
+
+A missing relationship or community score is therefore never a research request.
+
+Priority. `priority_score` is `1000` if gate-critical, plus `50` times the summed `defaultweight` of the
+dimensions reading the field, plus the freshness term `10` (a missing value has no age). The inference
+unlock term is 0: health has no inference-rule descriptors either. Health's own numbers are unchanged
+(`tests/unit/test_health_api.py`, `tests/unit/test_health_engine.py`).
+
+Not listed, because the data cannot tell a missing value from a present one that fails:
+- a FAIL subgate inside a composite gate, on an excluded row;
+- a traversal or exclusion gate, whose failure is a missing or blocking path, not a field;
+- on an excluded row, a dimension with no stored candidate property (the row was never scored);
+- a request parameter read only by a scoring dimension, and a derived parameter.
+
+Rows and dependencies. Ranked rows need `MATCH_CONSUMER_CONTRACT_ENABLED` (ships `True`), which
+writes `missing_evidence`. Rows the gate-exclusion diagnostics append carry the key too: they were
+never scored, so every active dimension's stored properties are judged on the node the diagnostic
+read. The flag adds no query and changes no Cypher. Which candidates pass, their scores, order and
+every other field are unchanged.
+
+Health's field mapping. Health credits a dimension's weight to its declared `candidateprop`
+(`engine/health/domain_field_mapper.py` `dimension_scoring_field`); the scoring compiler resolves
+the property it reads. The two differ for a compiler-default property, a `customcypher` dimension
+that also declares `candidateprop`, and geodecay's longitude. `health-assess` output is unchanged;
+the differences across the fixture packs are pinned in `tests/unit/test_evidence_gap_field_mapping.py`.
+
+Rollback: set the flag to `False`. Nothing is stored.
+
+Witness: `tests/unit/test_match_evidence_gap_fields.py` (flag off is byte-identical to main
+`a10544c`; the entries on ranked and excluded rows) and
+`tests/unit/test_evidence_gap_field_mapping.py`.

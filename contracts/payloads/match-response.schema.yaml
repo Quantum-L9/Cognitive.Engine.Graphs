@@ -376,6 +376,62 @@ properties:
                 - ineligible
               message:
                 type: string
+        evidence_gaps:
+          description: >-
+            WP2.1 (match_evidence_gap_fields_enabled) - the stored fields whose value is missing
+            for this row, behind its missing_evidence dimensions and its gates, highest
+            priority_score first. One entry per (owner, field). A field whose value is present
+            is never listed, and a gate that failed on a known value lists nothing.
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - field
+            - owner
+            - node_label
+            - source
+            - source_ids
+            - gate_critical
+            - priority_score
+            - researchable
+            properties:
+              field:
+                description: The property as the DomainSpec declares it. Null when a missing
+                  dimension has no stored candidate property (a traversal alias, customcypher,
+                  community_bridge); such an entry is never researchable.
+                type: [string, 'null']
+              owner:
+                description: The side whose node holds the property - the candidate node, or the
+                  query entity (a declared request field that resolved to null).
+                type: string
+                enum:
+                - candidate
+                - query
+              node_label:
+                type: string
+              source:
+                description: gate when a gate reads the field, else dimension.
+                type: string
+                enum:
+                - dimension
+                - gate
+              source_ids:
+                description: The gate ids, then the scoring dimension names, that read the field.
+                type: array
+                minItems: 1
+                items:
+                  type: string
+              gate_critical:
+                type: boolean
+              priority_score:
+                description: The priority health gives an enrichment target
+                  (engine/health/gap_prioritizer.py gap_priority_score).
+                type: number
+              researchable:
+                description: False when the source is not a plain stored property an outside
+                  researcher could find (graph-computed, alias-sourced, undeclared).
+                type: boolean
   total_candidates:
     type: integer
     minimum: 0
