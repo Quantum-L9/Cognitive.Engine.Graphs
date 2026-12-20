@@ -18,8 +18,9 @@ under the presence count. With ``signal_weight_value_lift_enabled`` on, the
 recalculation reads the stored scores, records a candidate above the baseline
 for the dimension whose high scores go with success and below it for the one
 whose high scores go with failure, stores the evidence on each
-``DimensionWeightChange``, and applies nothing. The last tests prove the hold
-of a conflicting dimension inside the statement, with and without auto-apply.
+``DimensionWeightChange``, and applies nothing. The later tests prove the hold
+inside the statement, with and without auto-apply: of a conflicting dimension,
+and of a learned weight when a later recalculation has no usable evidence.
 """
 
 from __future__ import annotations
@@ -28,8 +29,10 @@ from typing import Any
 
 import pytest
 
+from engine.config.outcome_vocabulary import outcome_node_label
 from engine.config.settings import settings
 from engine.feedback.signal_weights import EVIDENCE_PROPERTIES, SignalWeightCalculator
+from engine.utils.security import sanitize_label
 
 pytestmark = pytest.mark.integration
 
@@ -63,7 +66,22 @@ def _conflicting(i: int) -> tuple[str, dict[str, float]]:
     return "failure", {_HELPFUL: 1.0}
 
 
-async def _write_outcomes(count: int, planted: Any) -> None:
+def _too_few(i: int) -> tuple[str, dict[str, float]]:
+    """Four outcomes: fewer than ``OutcomeFeedback`` needs (``minimums_not_met``)."""
+    return ("success", {_HELPFUL: 0.9}) if i % 2 else ("failure", {_HELPFUL: 0.1})
+
+
+def _uniform(i: int) -> tuple[str, dict[str, float]]:
+    """20 outcomes, 10 wins, every geo_proximity score equal (``uniform_scores``)."""
+    return "success" if i % 2 else "failure", {_HELPFUL: 0.5}
+
+
+def _unrecorded(i: int) -> tuple[str, dict[str, float]]:
+    """20 outcomes, 10 wins, none records geo_proximity (``no_recorded_scores``)."""
+    return "success" if i % 2 else "failure", {_HARMFUL: 0.9 if i % 2 else 0.1}
+
+
+async def _write_outcomes(count: int, planted: Any, *, prefix: str = "wp4") -> None:
     from engine.handlers import handle_outcomes
 
     for i in range(1, count + 1):
@@ -71,8 +89,8 @@ async def _write_outcomes(count: int, planted: Any) -> None:
         result = await handle_outcomes(
             _TENANT,
             {
-                "match_id": f"wp4-m{i}",
-                "candidate_id": f"wp4-c{i}",
+                "match_id": f"{prefix}-m{i}",
+                "candidate_id": f"{prefix}-c{i}",
                 "outcome": outcome,
                 "fingerprint": {
                     "active_dimensions": [_HELPFUL, _HARMFUL],
@@ -107,6 +125,34 @@ async def _change_records(graph_driver: Any) -> dict[str, dict[str, Any]]:
         database=_TENANT,
     )
     return {row["record"]["dimension"]: dict(row["record"]) for row in rows}
+
+
+async def _latest_change_records(graph_driver: Any) -> dict[str, dict[str, Any]]:
+    """The change records of the most recent recalculation, by dimension."""
+    rows = await graph_driver.execute_query(
+        """
+        MATCH (c:DimensionWeightChange {tenant: $tenant})
+        WITH c ORDER BY c.recorded_at DESC
+        WITH collect(c) AS changes
+        WITH changes, head(changes).recalculation_id AS latest
+        UNWIND changes AS c
+        WITH c, latest WHERE c.recalculation_id = latest
+        RETURN properties(c) AS record
+        """,
+        parameters={"tenant": _TENANT},
+        database=_TENANT,
+    )
+    return {row["record"]["dimension"]: dict(row["record"]) for row in rows}
+
+
+async def _delete_outcomes(graph_driver: Any, domain_spec: Any) -> None:
+    """Remove the tenant's outcome nodes (retention or erasure), leaving the learned weights."""
+    label = sanitize_label(outcome_node_label(domain_spec, "value-lift integration test"))
+    await graph_driver.execute_query(
+        f"MATCH (o:{label}) WHERE o.tenant = $tenant DETACH DELETE o",
+        parameters={"tenant": _TENANT},
+        database=_TENANT,
+    )
 
 
 async def _stored_weights(graph_driver: Any) -> dict[str, Any]:
@@ -162,12 +208,14 @@ async def test_value_lift_records_evidence_backed_candidates_and_applies_nothing
     assert harmful["evidence_group_success_count"] == 1
     assert helpful["evidence_discriminability"] > 0 > harmful["evidence_discriminability"]
 
-    # A dimension no outcome recorded is a no-signal candidate; its absent evidence values are absent properties.
+    # A dimension no outcome recorded is a held, no-signal candidate. Nothing is stored for it, so
+    # the weight it holds is the baseline; its absent evidence values are absent properties.
     unrecorded = [d.name for d in domain_spec.scoring.dimensions if d.name not in (_HELPFUL, _HARMFUL)]
     assert unrecorded
     for name in unrecorded:
         record = records[name]
         assert record["evidence_status"] == "no_recorded_scores"
+        assert "prior_weight" not in record
         assert record["new_weight"] == pytest.approx(baseline)
         assert record["confidence"] == 0.0
         assert record["evidence_sample_size"] == 0
@@ -233,7 +281,7 @@ async def test_auto_apply_does_not_move_a_held_weight(graph, domain_spec, monkey
     assert records[_HELPFUL]["evidence_conflict"] is True
     stored = await _stored_weights(graph)
     assert stored[_HELPFUL] == pytest.approx(_STORED_WEIGHT)
-    # The other dimensions had no stored weight: the applied path writes their (no-signal) baseline, as before.
+    # The other dimensions are held too (no recorded score) and had no stored weight: the baseline is written.
     baseline = domain_spec.feedbackloop.signal_weights.baseline_weight
     assert all(weight == pytest.approx(baseline) for name, weight in stored.items() if name != _HELPFUL)
 
@@ -261,3 +309,47 @@ async def test_a_held_row_takes_the_weight_read_inside_the_statement(graph, doma
     assert record["new_weight"] == pytest.approx(_STORED_WEIGHT)
     assert record["applied"] is apply
     assert await _stored_weights(graph) == {_HELPFUL: pytest.approx(_STORED_WEIGHT)}
+
+
+# evidence_status -> (outcomes written after the evidence is gone, their generator)
+_LATER_OUTCOMES: dict[str, tuple[int, Any]] = {
+    "minimums_not_met": (4, _too_few),
+    "uniform_scores": (20, _uniform),
+    "no_recorded_scores": (20, _unrecorded),
+}
+
+
+@pytest.mark.parametrize("apply", [False, True], ids=["candidate", "applied"])
+@pytest.mark.parametrize("status", sorted(_LATER_OUTCOMES))
+async def test_a_learned_weight_survives_a_recalculation_with_too_little_data(
+    graph, domain_spec, monkeypatch, status: str, apply: bool
+):
+    """Too little data is not evidence for the baseline: a learned weight is neither proposed nor written away."""
+    monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", True)
+    baseline = domain_spec.feedbackloop.signal_weights.baseline_weight
+
+    # A weight is learned from planted outcomes and applied.
+    monkeypatch.setattr(settings, "learned_weight_auto_apply_enabled", True)
+    await _write_outcomes(24, _planted)
+    await SignalWeightCalculator(graph, domain_spec).recalculate_weights()
+    learned = (await _stored_weights(graph))[_HELPFUL]
+    assert learned > baseline
+    assert learned != pytest.approx(baseline)
+
+    # Later the evidence is gone and what replaces it says nothing about the dimension.
+    await _delete_outcomes(graph, domain_spec)
+    count, later = _LATER_OUTCOMES[status]
+    await _write_outcomes(count, later, prefix="wp4-later")
+    monkeypatch.setattr(settings, "learned_weight_auto_apply_enabled", apply)
+    weights = await SignalWeightCalculator(graph, domain_spec).recalculate_weights()
+
+    record = (await _latest_change_records(graph))[_HELPFUL]
+    assert record["evidence_status"] == status
+    assert weights[_HELPFUL] == pytest.approx(learned)
+    assert record["prior_weight"] == pytest.approx(learned)
+    assert record["new_weight"] == pytest.approx(learned)
+    assert record["confidence"] == 0.0
+    assert record["applied"] is apply
+    assert record["evidence_conflict"] is False
+    assert "evidence_unqualified_weight" not in record
+    assert (await _stored_weights(graph))[_HELPFUL] == pytest.approx(learned)

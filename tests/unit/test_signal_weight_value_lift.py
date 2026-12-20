@@ -18,7 +18,9 @@ the outcomes whose recorded score is at or above the median recorded score,
 compared with the outcomes that recorded one, and ``OutcomeFeedback`` qualifies
 each candidate. The planted-signal tests state the relationship they plant and
 assert the direction the learner reports; the flag-off twins pin today's
-result and today's statements byte for byte. The Neo4j proof is
+result and today's statements byte for byte. A dimension without usable
+evidence holds its stored weight, and admin ``score_feedback`` reads its
+outcomes through the same bounded read. The Neo4j proof is
 ``tests/integration/test_feedback_value_lift.py``.
 """
 
@@ -26,7 +28,7 @@ from __future__ import annotations
 
 import hashlib
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -40,7 +42,7 @@ from engine.feedback.signal_weights import (
     read_recent_outcomes,
 )
 from engine.models.outcomes import encode_outcome_map
-from engine.scoring.feedback import MIN_OUTCOMES
+from engine.scoring.feedback import MIN_OUTCOMES, OutcomeFeedback
 from tests.unit.test_signal_weights import _spec_with_dimensions
 
 pytestmark = pytest.mark.unit
@@ -89,6 +91,15 @@ _LEGACY_DIGESTS = {
     "_APPLIED_CHANGE_CYPHER": "1b13669ea1c966e684ab7f537ea478ef1d8235ba38b223e3c74d57251159cfbe",
 }
 _LEGACY_ROW_KEYS = {"dimension", "weight", "confidence", "ci_width", "lift", "sample_size", "dimension_property"}
+# The outcome read admin score_feedback sent before it called read_recent_outcomes.
+_LEGACY_SCORE_FEEDBACK_CYPHER = """
+        MATCH (o:TransactionOutcome)
+        WHERE o.tenant = $tenant
+        RETURN o.outcome AS outcome, o.candidate_id AS candidate_id,
+               o.match_id AS match_id, o.value AS value, o.dimension_scores AS dimension_scores
+        ORDER BY o.created_at DESC
+        LIMIT 500
+        """
 
 
 def _dimension(name: str) -> ScoringDimensionSpec:
@@ -341,14 +352,17 @@ async def test_weights_stay_inside_the_configured_bounds(value_lift: None) -> No
 # ── degenerate data yields no signal ────────────────────────────────────────
 
 
-def _assert_no_signal(row: dict[str, Any], status: str) -> None:
-    assert row["weight"] == 1.0
+def _assert_no_signal(row: dict[str, Any], status: str, *, weight: float = 1.0) -> None:
+    """A no-signal row is held: confidence 0 and the stored weight (the baseline when none is stored)."""
+    assert row["weight"] == weight
     assert row["confidence"] == 0.0
     assert row["ci_width"] == 1.0
     assert row["lift"] == 1.0
-    assert row["hold"] is False
+    assert row["hold"] is True
+    assert row["dimension_property"] == {}
     assert row["evidence"]["evidence_status"] == status
     assert row["evidence"]["evidence_conflict"] is False
+    assert "evidence_unqualified_weight" not in row["evidence"]
 
 
 async def test_fewer_outcomes_than_the_minimum_is_no_signal(value_lift: None) -> None:
@@ -443,6 +457,78 @@ async def test_no_outcomes_writes_nothing(value_lift: None) -> None:
     graph = _Graph([])
     assert await _recalculate(graph, _spec()) == {_HELPFUL: 1.0, _HARMFUL: 1.0, _NOISE: 1.0}
     assert len(graph.calls) == 1  # the totals read only
+
+
+# ── no usable evidence holds a learned weight ───────────────────────────────
+
+_LEARNED_WEIGHT = 1.6
+
+
+def _too_little_data(status: str) -> list[dict[str, Any]]:
+    """Outcomes that give ``helpful`` the named no-signal status."""
+    if status == "minimums_not_met":
+        return _planted_outcomes()[: MIN_OUTCOMES - 2]
+    if status == "uniform_scores":
+        return [_outcome("success" if i % 2 else "failure", {_HELPFUL: 0.5}) for i in range(40)]
+    assert status == "no_recorded_scores"
+    return [_outcome("success" if i % 2 else "failure", {_NOISE: i / 40}) for i in range(40)]
+
+
+@pytest.mark.parametrize("apply", [False, True], ids=["candidate", "applied"])
+@pytest.mark.parametrize("status", ["no_recorded_scores", "minimums_not_met", "uniform_scores"])
+async def test_a_learned_weight_survives_a_recalculation_with_too_little_data(
+    value_lift: None, monkeypatch: pytest.MonkeyPatch, status: str, apply: bool
+) -> None:
+    """Too little data is not evidence for the baseline: the stored weight is what the row records."""
+    monkeypatch.setattr(settings, "learned_weight_auto_apply_enabled", apply)
+    graph = _Graph(_too_little_data(status), stored_weights={_HELPFUL: _LEARNED_WEIGHT})
+    weights = await _recalculate(graph, _spec(_HELPFUL))
+
+    assert weights == {_HELPFUL: _LEARNED_WEIGHT}
+    _assert_no_signal(graph.rows()[_HELPFUL], status, weight=_LEARNED_WEIGHT)
+    cypher, _ = graph.write()
+    # The stored weight is read again inside the writing statement, as for a conflict.
+    assert "CASE WHEN row.hold AND prior_weight IS NOT NULL THEN prior_weight ELSE row.weight END" in cypher
+    if apply:
+        assert graph.transactions == [
+            [signal_weights._APPLIED_LOCK_CYPHER, signal_weights._APPLIED_CHANGE_EVIDENCE_CYPHER]
+        ]
+    else:
+        assert cypher == signal_weights._CANDIDATE_CHANGE_EVIDENCE_CYPHER
+        assert graph.transactions == []
+
+
+async def test_no_signal_statuses_and_a_conflict_are_held_the_same_way(value_lift: None) -> None:
+    """All four no-signal statuses record confidence 0 and the stored weight; only a conflict sets its flag."""
+    rows: dict[str, dict[str, Any]] = {}
+    for status in ("no_recorded_scores", "minimums_not_met", "uniform_scores"):
+        graph = _Graph(_too_little_data(status), stored_weights={_HELPFUL: _LEARNED_WEIGHT})
+        await _recalculate(graph, _spec(_HELPFUL))
+        rows[status] = graph.rows()[_HELPFUL]
+    graph = _Graph(_conflicting_outcomes(), stored_weights={_HELPFUL: _LEARNED_WEIGHT})
+    await _recalculate(graph, _spec(_HELPFUL))
+    rows["evidence_conflict"] = graph.rows()[_HELPFUL]
+
+    for status, row in rows.items():
+        assert row["evidence"]["evidence_status"] == status
+        assert (row["hold"], row["weight"], row["confidence"], row["dimension_property"]) == (
+            True,
+            _LEARNED_WEIGHT,
+            0.0,
+            {},
+        ), status
+        assert row["evidence"]["evidence_conflict"] is (status == "evidence_conflict")
+
+
+async def test_a_dimension_with_evidence_still_moves_beside_a_held_one(value_lift: None) -> None:
+    """Holding is per dimension: the one with usable evidence is recalculated, the other keeps its weight."""
+    graph = _Graph(_planted_outcomes(), stored_weights={_HELPFUL: 2.5, "never_recorded": _LEARNED_WEIGHT})
+    weights = await _recalculate(graph, _spec(_HELPFUL, "never_recorded"))
+
+    assert weights["never_recorded"] == _LEARNED_WEIGHT
+    assert graph.rows()["never_recorded"]["hold"] is True
+    assert weights[_HELPFUL] not in (2.5, 1.0)
+    assert graph.rows()[_HELPFUL]["hold"] is False
 
 
 # ── qualification by OutcomeFeedback ────────────────────────────────────────
@@ -642,6 +728,92 @@ async def test_the_window_read_refuses_an_unsanitized_label() -> None:
     with pytest.raises(ValueError, match="Invalid label"):
         await read_recent_outcomes(graph, "Outcome) DETACH DELETE (n", "test")  # type: ignore[arg-type]
     assert graph.calls == []
+
+
+async def test_the_window_read_uses_the_tenant_database_unless_one_is_named() -> None:
+    graph = _Graph([])
+    await read_recent_outcomes(graph, "TransactionOutcome", "test")  # type: ignore[arg-type]
+    await read_recent_outcomes(graph, "TransactionOutcome", "test", database="other")  # type: ignore[arg-type]
+    assert [call.kwargs["database"] for call in graph.execute_query.await_args_list] == ["test", "other"]
+
+
+# ── admin score_feedback reads through the same function ────────────────────
+
+
+def _wire_score_feedback(graph: _Graph, monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.handlers import init_dependencies
+
+    monkeypatch.setattr(settings, "feedback_enabled", True)
+    spec = _spec()
+    loader = MagicMock()
+    loader.load_domain.return_value = spec
+    init_dependencies(graph, loader)  # type: ignore[arg-type]
+
+
+async def test_score_feedback_sends_the_one_bounded_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One statement, the handler's own before the de-duplication but for the bound travelling as ``$limit``."""
+    from engine.handlers import handle_admin
+
+    graph = _Graph(_planted_outcomes())
+    _wire_score_feedback(graph, monkeypatch)
+    result = await handle_admin("test", {"subaction": "score_feedback", "domain_id": "test"})
+
+    assert result["status"] == "feedback_computed"
+    ((cypher, parameters),) = graph.calls
+    assert parameters == {"tenant": "test", "limit": 500}
+    assert cypher.replace("LIMIT $limit", "LIMIT 500") == _LEGACY_SCORE_FEEDBACK_CYPHER
+    assert graph.execute_query.await_args.kwargs["database"] == "test"
+
+
+async def test_score_feedback_reply_is_outcome_feedback_over_the_shared_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Same records, order, bound and decoding: the reply is ``OutcomeFeedback`` over ``read_recent_outcomes``."""
+    from engine.handlers import handle_admin
+
+    older = [_outcome("failure", {_HELPFUL: 0.95}) for _ in range(300)]
+    graph = _Graph(older + _planted_outcomes(pairs=250))
+    graph.nodes[-1]["dimension_scores"] = "{'helpful': 0.7}"  # a legacy repr decodes to no scores
+    _wire_score_feedback(graph, monkeypatch)
+    result = await handle_admin("test", {"subaction": "score_feedback", "domain_id": "test"})
+
+    records = await read_recent_outcomes(graph, "TransactionOutcome", "test")  # type: ignore[arg-type]
+    assert len(records) == OUTCOME_WINDOW_LIMIT
+    assert records[0]["dimension_scores"] == {}
+    assert records[0]["match_id"] == "m-799"  # newest first
+    assert result == {
+        "status": "feedback_computed",
+        "subaction": "score_feedback",
+        **OutcomeFeedback(records).compute_feedback(),
+    }
+    assert result["sample_count"] == OUTCOME_WINDOW_LIMIT
+    # The 300 older failures are outside the window: 250 of each class remain, the newest failure undecodable.
+    analysis = result["dimension_analysis"][_HELPFUL]
+    assert (analysis["positive_count"], analysis["negative_count"]) == (250, 249)
+
+
+async def test_score_feedback_without_the_unified_schema_projects_and_decodes_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from engine.handlers import handle_admin
+
+    monkeypatch.setattr(settings, "outcome_schema_unified", False)
+    graph = _Graph(_planted_outcomes(pairs=10))
+    _wire_score_feedback(graph, monkeypatch)
+    result = await handle_admin("test", {"subaction": "score_feedback", "domain_id": "test"})
+
+    ((cypher, _),) = graph.calls
+    assert "dimension_scores" not in cypher
+    assert result["status"] == "feedback_computed"
+    assert result["sample_count"] == 20
+
+
+async def test_score_feedback_read_failure_is_still_an_execution_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.handlers import ExecutionError, handle_admin
+
+    graph = _Graph([])
+    graph.execute_query = AsyncMock(side_effect=RuntimeError("neo4j is down"))
+    _wire_score_feedback(graph, monkeypatch)
+    with pytest.raises(ExecutionError, match="Failed to read outcomes for feedback"):
+        await handle_admin("test", {"subaction": "score_feedback", "domain_id": "test"})
 
 
 def test_an_unsanitized_dimension_name_is_refused(value_lift: None) -> None:

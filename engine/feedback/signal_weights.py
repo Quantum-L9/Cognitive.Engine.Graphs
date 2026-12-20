@@ -59,11 +59,14 @@ _CHANGE_RETURN = """
         RETURN count(c) AS written
         """
 
-# Value lift only (``signal_weight_value_lift_enabled``). A held row (the lift
-# and OutcomeFeedback's discriminability disagree) keeps the weight read in
-# this statement, so the record and, when applied, the weight cannot move. The
-# evidence the candidate rests on is created with the record (it stays
-# append-only: nothing is SET on it); an absent value is an absent property.
+# Value lift only (``signal_weight_value_lift_enabled``). A held row (no usable
+# evidence: no recorded score, minimums unmet, uniform scores, or the lift and
+# OutcomeFeedback's discriminability disagree) keeps the weight read in this
+# statement, so the record and, when applied, the weight cannot move; a learned
+# weight is never reset to the baseline for want of data. Only a dimension with
+# nothing stored takes ``row.weight``, the baseline. The evidence the candidate
+# rests on is created with the record (it stays append-only: nothing is SET on
+# it); an absent value is an absent property.
 _HELD_WEIGHT = "row {.*, weight: CASE WHEN row.hold AND prior_weight IS NOT NULL THEN prior_weight ELSE row.weight END}"
 EVIDENCE_PROPERTIES = (
     "evidence_status",
@@ -258,15 +261,16 @@ async def read_recent_outcomes(
     tenant: str,
     *,
     limit: int = OUTCOME_WINDOW_LIMIT,
+    database: str | None = None,
 ) -> list[dict[str, Any]]:
-    """The bounded outcome window admin ``score_feedback`` reads, ``dimension_scores`` decoded.
+    """The tenant's bounded outcome window, ``dimension_scores`` decoded.
 
-    Same statement as the inline read in ``engine/handlers.py`` (``score_feedback``):
-    tenant-scoped, newest first, at most ``limit`` records, ``dimension_scores``
-    projected under ``outcome_schema_unified`` and decoded with
-    ``decode_outcome_map``. The only difference is that the bound travels as
-    ``$limit``. The handler still carries its own copy; it should call this
-    function once that file can be edited (de-duplication, WP4 note).
+    The one read behind admin ``score_feedback`` (``engine/handlers.py``) and
+    the value-lift recalculation: tenant-scoped, newest first, at most
+    ``limit`` records, ``dimension_scores`` projected under
+    ``outcome_schema_unified`` and decoded with ``decode_outcome_map``.
+    ``database`` is the tenant's own unless the caller names another (the
+    handler passes the bound domain's). The bound travels as ``$limit``.
     """
     label = sanitize_label(outcome_label)
     unified_schema = bool(settings.outcome_schema_unified)
@@ -282,7 +286,7 @@ async def read_recent_outcomes(
     records = await graph_driver.execute_query(
         outcome_cypher,
         parameters={"tenant": tenant, "limit": int(limit)},
-        database=tenant,
+        database=tenant if database is None else database,
     )
     if not unified_schema:
         return [dict(rec) for rec in records]
@@ -425,7 +429,11 @@ class SignalWeightCalculator:
         )
 
     def _no_signal(self, sample_size: int) -> dict[str, float]:
-        """No evidence for a dimension: the baseline weight with confidence 0."""
+        """No evidence for a dimension: the baseline weight with confidence 0.
+
+        Under value lift the row is held, so the stored weight, when there is
+        one, replaces this baseline (``_recalculate_value_lift``, ``_HELD_WEIGHT``).
+        """
         return {
             "weight": self._weight_spec.baseline_weight,
             "confidence": 0.0,
@@ -506,7 +514,9 @@ class SignalWeightCalculator:
 
         held = [name for name, detail in weight_details.items() if detail["hold"]]
         if held:
-            # A held dimension keeps its stored weight; one that has none stays at the baseline.
+            # A held dimension (no usable evidence, or a conflict) keeps its stored
+            # weight; one that has none stays at the baseline. The writing statement
+            # reads the stored weight again, so this value only feeds the return.
             stored = await self._stored_weights()
             for name in held:
                 weight_details[name]["weight"] = stored.get(name, self._weight_spec.baseline_weight)
@@ -540,14 +550,18 @@ class SignalWeightCalculator:
         The lift compares the group's success rate with the scored population's,
         so outcomes that recorded no score for the dimension are on neither side.
 
-        No signal (baseline weight, confidence 0): no recorded score,
-        ``OutcomeFeedback``'s minimums unmet (fewer than ``MIN_OUTCOMES``
-        outcomes, or a class below its per-class minimum), or every recorded
-        score equal. Held (stored weight kept, ``evidence_conflict``): the lift's
-        direction and the sign of ``OutcomeFeedback``'s discriminability disagree.
+        No signal (``no_recorded_scores``, ``minimums_not_met``,
+        ``uniform_scores``): no recorded score, ``OutcomeFeedback``'s minimums
+        unmet (fewer than ``MIN_OUTCOMES`` outcomes, or a class below its
+        per-class minimum), or every recorded score equal. Conflict
+        (``evidence_conflict``): the lift's direction and the sign of
+        ``OutcomeFeedback``'s discriminability disagree. All four are held:
+        confidence 0 and the stored weight kept (the baseline only when nothing
+        is stored), so too little data never resets a learned weight.
 
         Returns the legacy keys plus ``hold`` and ``evidence`` (the properties
-        recorded on the ``DimensionWeightChange``).
+        recorded on the ``DimensionWeightChange``). A held row's ``weight`` is
+        filled in by the caller and read again by the writing statement.
         """
         safe_dim = sanitize_label(dimension_name)
         positive_class, negative_class = outcome_classes()
@@ -591,13 +605,14 @@ class SignalWeightCalculator:
             evidence["evidence_status"] = status
             return {**detail, "hold": hold, "evidence": evidence}
 
+        # No usable evidence is not evidence for the baseline: the row is held.
         if not scored:
-            return _result(self._no_signal(0), "no_recorded_scores")
+            return _result(self._no_signal(0), "no_recorded_scores", hold=True)
         if discriminability is None:
-            return _result(self._no_signal(len(group)), "minimums_not_met")
+            return _result(self._no_signal(len(group)), "minimums_not_met", hold=True)
         if len(group) == len(scored):
             # Still everyone after the tie rule: every recorded score is equal.
-            return _result(self._no_signal(len(group)), "uniform_scores")
+            return _result(self._no_signal(len(group)), "uniform_scores", hold=True)
 
         detail = self._lift_weight(
             dim_wins=group_wins,
