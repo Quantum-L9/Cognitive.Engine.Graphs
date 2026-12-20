@@ -2758,8 +2758,9 @@ the total for each of them, every lift is 1.0 and no weight is learned. On, the
 learner reads the recorded **value**, not the presence.
 
 For each dimension, over the bounded outcome window (the 500 newest outcomes
-of the tenant, the read admin `score_feedback` uses, `dimension_scores` decoded
-with `decode_outcome_map`):
+of the tenant, `dimension_scores` decoded with `decode_outcome_map`; admin
+`score_feedback` reads its outcomes through the same function,
+`read_recent_outcomes`):
 
 | Term | Definition |
 |---|---|
@@ -2777,20 +2778,27 @@ Only `dimension_scores` is read: the legacy `<dim>_score` property is not a
 recorded value here.
 
 `OutcomeFeedback` (the computation behind `score_feedback`) qualifies each
-candidate from the same records:
+candidate from the same records. A dimension without usable evidence is
+**held**, whichever of the four reasons applies:
 
-- **Minimums.** Fewer than `MIN_OUTCOMES` outcomes in the window, or an outcome
-  class below the per-class minimum (`feedback_min_samples_per_class` under
-  `feedback_per_class_minimum_enabled`), gives no signal: baseline weight,
-  confidence 0. One outcome class only is this case.
-- **No split.** No recorded score, or every recorded score equal, gives no
-  signal.
-- **Conflict.** When the lift is above 1.0 and `discriminability` (success mean
-  minus failure mean) is not positive, or below 1.0 and it is not negative, the
-  dimension is held: the candidate's `new_weight` is the stored weight (read in
-  the writing statement; the baseline when none is stored), its confidence is 0
-  and `evidence_conflict` is `true`. Under auto-apply a held weight does not
-  move.
+- **Minimums** (`minimums_not_met`). Fewer than `MIN_OUTCOMES` outcomes in the
+  window, or an outcome class below the per-class minimum
+  (`feedback_min_samples_per_class` under `feedback_per_class_minimum_enabled`).
+  One outcome class only is this case.
+- **No split** (`no_recorded_scores`, `uniform_scores`). No recorded score, or
+  every recorded score equal.
+- **Conflict** (`evidence_conflict`). The lift is above 1.0 and
+  `discriminability` (success mean minus failure mean) is not positive, or below
+  1.0 and it is not negative. `evidence_conflict` is `true` and
+  `evidence_unqualified_weight` keeps what the lift alone would have given.
+
+A held candidate has confidence 0 and its `new_weight` is the stored
+`DimensionWeight.weight`, read in the statement that writes the record (under
+auto-apply, after the lock); the baseline is recorded only when nothing is
+stored for the dimension. Too little data is therefore never a proposal to
+reset a learned weight to the baseline, and under auto-apply a held weight does
+not move. The three no-signal statuses recorded the baseline before
+2026-12-20; `evidence_status` tells a held row from a `value_lift` one.
 
 Each `DimensionWeightChange` of a value-lift recalculation has `method`
 `value_lift/<ci>/v1` and these properties, created with the record (an absent
@@ -2819,10 +2827,13 @@ property is written. The flag is independent of
 predicate.
 
 Limits: the evidence is the 500 newest outcomes, not the tenant's history
-(`outcome_count` / `win_count` on the record stay tenant totals). The window
-read in `engine/feedback/signal_weights.py` (`read_recent_outcomes`) duplicates
-the inline read of `score_feedback` in `engine/handlers.py`; the handler should
-call it.
+(`outcome_count` / `win_count` on the record stay tenant totals). There is one
+window read, `read_recent_outcomes` in `engine/feedback/signal_weights.py`:
+admin `score_feedback` (`engine/handlers.py`) calls it with the bound domain's
+database, so its reply is unchanged (same records, order, bound and decoding;
+the bound travels as `$limit`). Under auto-apply a held row still sets the
+stored `DimensionWeight`'s `confidence` to 0 and moves `updated_at`; only its
+`weight` (and the legacy per-dimension copy) is kept.
 
 Rollback: `SIGNAL_WEIGHT_VALUE_LIFT_ENABLED=false`. Recorded candidates stay;
 none was applied by this flag.
