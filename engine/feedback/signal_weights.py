@@ -172,6 +172,76 @@ _APPLIED_CHANGE_EVIDENCE_CYPHER = (
     + _CHANGE_RETURN
 )
 
+# WP5 admission and revert (``learned_weight_admission_enabled``, FEATURE_GATES
+# §34; logic in engine/feedback/weight_admission.py). The statements live here
+# so this module stays the only writer of DimensionWeightChange. A candidate
+# row is only read: an admission or a revert is a NEW applied row carrying the
+# candidate's recalculation_id, a ``change_kind`` and who approved it.
+ADMISSION_LOCK_CYPHER = _APPLIED_LOCK_CYPHER
+
+# One admission and one revert per candidate and dimension, whatever the
+# interleaving: the second writer of a key is refused by the database. A schema
+# statement, so it runs in its own transaction, never with the write.
+ADMISSION_KEY_CONSTRAINT_CYPHER = (
+    "CREATE CONSTRAINT ceg_weight_admission_key IF NOT EXISTS "
+    "FOR (c:DimensionWeightChange) REQUIRE c.admission_key IS UNIQUE"
+)
+
+# Every record of one recalculation of the tenant: its candidates
+# (``change_kind`` absent) and the admissions and reverts made from them.
+RECALCULATION_RECORDS_CYPHER = """
+        MATCH (rec:DimensionWeightChange {tenant: $tenant, recalculation_id: $recalculation_id})
+        RETURN properties(rec) AS record
+        """
+
+# The stored weight and the admission history of each dimension. Inside the
+# admission transaction it runs after the lock, so it reads committed state.
+ADMISSION_STATE_CYPHER = """
+        UNWIND $dimensions AS dimension
+        OPTIONAL MATCH (dw:DimensionWeight {dimension: dimension, tenant: $tenant})
+        WITH dimension, count(dw) AS stored_nodes, collect(dw.weight) AS stored_weights
+        OPTIONAL MATCH (prev:DimensionWeightChange {
+            tenant: $tenant, recalculation_id: $recalculation_id, dimension: dimension
+        })
+        WHERE prev.change_kind IS NOT NULL
+        RETURN dimension, stored_nodes, stored_weights,
+               collect(prev {
+                   .change_kind, .change_id, .approver, .prior_weight, .new_weight,
+                   .prior_confidence, .prior_ci_width, recorded_at: toString(prev.recorded_at)
+               }) AS changes
+        """
+
+# The applied write (_APPLIED_CHANGE_CYPHER) with a compare-and-set: a row is
+# written only while the stored weight still equals the one the decision was
+# made on (``row.expected_weight``; null means nothing stored). The prior
+# confidence and interval are recorded so a revert restores what was replaced.
+_ADMISSION_CHANGE_PRIOR = """
+        UNWIND $rows AS row
+        MATCH (dw:DimensionWeight {dimension: row.dimension, tenant: $tenant})
+        WITH row, dw, dw.weight AS prior_weight, dw.confidence AS prior_confidence, dw.ci_width AS prior_ci_width
+        WHERE (prior_weight IS NULL AND row.expected_weight IS NULL) OR prior_weight = row.expected_weight"""
+
+_ADMISSION_RECORD_FIELDS = """
+            tenant: $tenant, dimension: row.dimension, recalculation_id: $recalculation_id,
+            prior_weight: prior_weight, new_weight: row.weight,
+            confidence: row.confidence, ci_width: row.ci_width, lift: row.lift, sample_size: row.sample_size,
+            outcome_count: row.outcome_count, win_count: row.win_count, method: row.method,
+            prior_confidence: prior_confidence, prior_ci_width: prior_ci_width,
+            change_kind: $change_kind, change_id: $change_id, admission_key: row.admission_key,
+            reverts_change_id: row.reverts_change_id, approver: $approver, reason: $reason"""
+
+ADMISSION_CHANGE_CYPHER = (
+    _ADMISSION_CHANGE_PRIOR
+    + _APPLIED_CHANGE_SET
+    + _CHANGE_CREATE
+    + _ADMISSION_RECORD_FIELDS
+    + _APPLIED_CHANGE_STAMP
+    + _CHANGE_CREATE_END
+    + """
+        RETURN c.dimension AS dimension, prior_weight, c.new_weight AS new_weight
+        """
+)
+
 # Latest recalculation: the newer of the last applied weight and the last change record.
 _LAST_RECALC_WITH_RECORDS = """OPTIONAL MATCH (dw:DimensionWeight {tenant: $tenant})
         WITH max(dw.updated_at) AS last_applied

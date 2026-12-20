@@ -958,6 +958,13 @@ class Settings(BaseSettings):
     # scoring). Off (default): an unapplied candidate. On: approved automatic
     # recalculation. The operator owns this decision (issue #462, Decision 1).
     learned_weight_auto_apply_enabled: bool = False
+    # WP5 (§34): admin apply_weight_proposal {recalculation_id, approver, reason}
+    # admits one recorded, evidence-backed candidate into DimensionWeight.weight
+    # under the same lock, as a new applied DimensionWeightChange, and
+    # {revert_recalculation_id, ...} writes the recorded prior back. Off
+    # (default, C-21): both forms answer "disabled" and nothing is written; the
+    # {current_weights, proposed_weights} form computes and never persists.
+    learned_weight_admission_enabled: bool = False
     # RU-029 / CEG-COR-118: DriftDetector treated only a both-empty window pair
     # as insufficient data, so an empty baseline (the first drift_window_days)
     # scored divergence 1.0 and raised alert=True. On: either window empty is
