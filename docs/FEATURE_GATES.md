@@ -3860,6 +3860,13 @@ of a first write removes the weight again (nothing was stored before), which
 the scorer reads as no learned multiplier. A reverted candidate cannot be
 admitted a second time.
 
+An admission needs a pack that learns weights: with
+`feedbackloop.signal_weights.enabled: false` the scorer loads no learned
+weight, so the admit form answers `disabled` naming that setting and writes
+nothing (a revert is still accepted). An admission and a revert are always
+recorded, whatever `learned_weight_change_record_enabled` says: the record is
+the approval.
+
 Unchanged: `learned_weight_auto_apply_enabled` and
 `feedback_boost_propagation_enabled` stay off and are not read here; a
 recalculation still records unapplied candidates; the scorer

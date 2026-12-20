@@ -3605,6 +3605,14 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                     "message": weight_admission.WEIGHT_ADMISSION_DISABLED_MESSAGE,
                     "persisted": False,
                 }
+            if form == weight_admission.KIND_ADMISSION and not weight_spec.feedbackloop.signal_weights.enabled:
+                # The scorer loads learned weights only for a pack that learns them
+                # (handle_match): a weight admitted here could never take effect.
+                return {
+                    "status": "disabled",
+                    "message": weight_admission.SIGNAL_WEIGHTS_DISABLED_MESSAGE,
+                    "persisted": False,
+                }
             return await weight_admission.apply_recorded_change(
                 graph_driver, weight_spec, weight_admission.parse_request(payload, form)
             )

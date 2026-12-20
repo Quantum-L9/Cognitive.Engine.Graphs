@@ -77,6 +77,11 @@ WEIGHT_ADMISSION_DISABLED_MESSAGE = (
     "candidate only with LEARNED_WEIGHT_ADMISSION_ENABLED=True; nothing was written."
 )
 
+SIGNAL_WEIGHTS_DISABLED_MESSAGE = (
+    "Signal weight learning is disabled for this domain pack (feedbackloop.signal_weights.enabled: false): "
+    "the scorer loads no learned weight, so none is admitted; nothing was written."
+)
+
 # Verdicts that write, or need no write, and so never refuse a request.
 VERDICT_ADMITTED = "admitted"
 VERDICT_ALREADY_ADMITTED = "already_admitted"

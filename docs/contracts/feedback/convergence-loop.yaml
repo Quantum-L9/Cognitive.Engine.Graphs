@@ -154,6 +154,7 @@ weight_governance:
     status: verified_local
     flag: learned_weight_admission_enabled (default false); independent of learned_weight_auto_apply_enabled, which stays false
     surface: admin subaction apply_weight_proposal (admin:write; never Gate-advertised). Three forms that do not mix; a mixed payload is a ValidationError
+    requires: the feedback predicate (feedback_enabled and the pack's feedbackloop.enabled; otherwise the existing disabled return). The admit form also needs feedbackloop.signal_weights.enabled, because the scorer loads learned weights only then; a revert does not
     forms:
       computed: '{current_weights, proposed_weights} -> {status: weights_applied, new_weights, persisted: false}; absolute weights clamped to [0, 1], a different scale from the DimensionWeight multiplier, never persisted'
       admit: '{recalculation_id, dimensions?, approver, reason} -> weights_admitted | weights_already_admitted | weight_admission_refused'

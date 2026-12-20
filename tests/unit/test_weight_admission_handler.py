@@ -116,6 +116,32 @@ class TestFlagOff:
         assert graph.statements == []
         assert graph.weight(_GEO) == 1.0
 
+    async def test_a_pack_that_learns_no_weights_admits_none_but_can_still_revert(self, graph: _Graph) -> None:
+        """The scorer reads learned weights only when the pack's signal_weights is on."""
+        graph.store(_GEO, 1.0)
+        graph.candidate(_GEO, new=1.4)
+        graph.candidate(_PRICE, status="no_recorded_scores")
+        admitted = await handle_admin(_TENANT, {**_ADMIT, "dimensions": [_GEO]})
+        assert admitted["status"] == "weights_admitted"
+        learning = get_state().domain_loader.load_domain.return_value
+        loop = learning.feedbackloop
+        switched_off = loop.model_copy(
+            update={"signal_weights": loop.signal_weights.model_copy(update={"enabled": False})}
+        )
+        get_state().domain_loader.load_domain.return_value = learning.model_copy(update={"feedbackloop": switched_off})
+        statements = list(graph.statements)
+
+        refused = await handle_admin(_TENANT, {**_ADMIT, "dimensions": [_PRICE]})
+
+        assert refused["status"] == "disabled"
+        assert refused["persisted"] is False
+        assert "feedbackloop.signal_weights.enabled" in refused["message"]
+        assert graph.statements == statements
+        # A weight admitted while the pack was learning can still be taken back.
+        reverted = await handle_admin(_TENANT, dict(_REVERT))
+        assert reverted["status"] == "weights_reverted"
+        assert graph.weight(_GEO) == 1.0
+
     @pytest.mark.parametrize("payload", [_LEGACY, _ADMIT, _REVERT], ids=["computed", "admit", "revert"])
     async def test_the_feedback_predicate_still_comes_first(
         self, graph: _Graph, monkeypatch: pytest.MonkeyPatch, payload: dict[str, Any]

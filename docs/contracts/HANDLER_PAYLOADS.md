@@ -443,7 +443,9 @@ admission".
 | Admit, Revert | `reason` | str (1-1024) | yes | Why, recorded with the change |
 
 The admit and revert forms act only with `LEARNED_WEIGHT_ADMISSION_ENABLED`
-(default off); off they return `status: disabled` naming the flag. A request is
+(default off); off they return `status: disabled` naming the flag, and the admit
+form returns the same for a pack with `feedbackloop.signal_weights.enabled:
+false`, whose learned weights the scorer never loads. A request is
 all or nothing: one refused dimension refuses it, and the response lists every
 selected dimension with its verdict. Response: `status`, `persisted`,
 `recalculation_id`, `dimensions`, and `change_id` when this call wrote
