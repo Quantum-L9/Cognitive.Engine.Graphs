@@ -314,4 +314,67 @@ Docker available.
 
 ## PRs, merge order and operator actions
 
-To be completed at publication.
+**Reproduction.** The results table above was run a second time, independently of the run it was
+copied from, on a tree identical to `a53854f3` (a fresh Neo4j 5.18 Enterprise container and a fresh
+PostgreSQL role, both removed afterwards): `20 passed`, and every figure in the table and in the
+per-seed table matched to four decimals.
+
+Every pull request below stops at merge-ready. None was merged by the campaign. Every flag and
+parameter it adds ships off.
+
+### Pull requests
+
+| Repository | Pull requests, bottom-up | What |
+|---|---|---|
+| EIE | #603 | WP1 (pre-existing connect-intel work) |
+| EIE | #605 | Sweep contract revision 1: optional `focus_fields` per candidate |
+| CEG | #804, #805 | WP1 (pre-existing connect-intel work) |
+| CEG | #808 | Test isolation in `tests/unit/test_wave2_handlers.py` (on `main`) |
+| CEG | #810 → #811 → #809 | WP2.1 `evidence_gaps` and `query_evidence_gaps` on the match response |
+| CEG | #820 (leaf off #809, optional) | Health names the fields the scoring compiler reads |
+| CEG | #812 → #813 → #814 → #815 | WP3 outcome lineage: CEG resolves its own recorded match |
+| CEG | #817 → #818 | WP4 value-based weight learning |
+| CEG | #823 → #824 → #825 → #826 | WP5 weight admission and revert |
+| CEG | `claude/closed-loop-wp6a-ceg` → `claude/closed-loop-wp6b-ceg` → `claude/closed-loop-wp6-ceg` | WP6: fixture, benchmark and witness, this report |
+| Odoo | #822 → #824 → #823 → #825 → #826 | WP1 (pre-existing connect-intel work), into `Staging` |
+| Odoo | #828 | WP2.3 rematch after acknowledged evidence |
+| Odoo | #829 | Graph-sync drain re-check (existing defect, reproduce-then-fix) |
+| Odoo | #830 | WP2.2 a match-driven enrichment run asks only for the fields CEG named |
+| Odoo | #831 | WP2.4 the sweep sends CEG's fields as `focus_fields` |
+
+The CEG stack runs from #810 to the WP6 branches, each PR based on the one before it, and
+`Analyze (central Core)` runs on each only once its base is `main`. The Odoo PRs each target
+`Staging` and contain the ones before them. Merge each stack bottom-up. Within a repository the
+order above is the order; across repositories nothing in the code depends on another repository's
+merge, because every consumer path is behind a flag that ships off.
+
+### Operator actions (yours)
+
+1. **Run the Odoo runtime tests and install-smoke where Odoo Enterprise exists**, before merging the
+   Odoo PRs: `make runtime-test m=plasticos_gate,plasticos_matching,plasticos_enrichment,plasticos_crm_bridge`.
+   For #829, check that its Odoo test fails at `058db64` (test only) and passes at the PR head.
+2. **PacketStore**, before `outcome_fingerprint_from_recorded_match_enabled`: turn the PacketStore
+   on where CEG learning will run, re-apply `engine/packet/packet_store.sql` (it adds the
+   `match_query_id` column, its trigger and index), and backfill older matches as documented in
+   `docs/FEATURE_GATES.md`.
+3. **Gate**: grant `outcomes` to the Odoo key.
+4. **Neo4j Enterprise**: the weight-admission constraints need it, as relationship evidence sync
+   already does. Before the first admission in a tenant database, check that no dimension has two
+   `DimensionWeight` nodes; if one does, every admission there is refused until it is repaired.
+5. **Activation order**:
+   - CEG `match_evidence_gap_fields_enabled` (with `match_consumer_contract_enabled`) before any Odoo
+     run relies on named fields; Odoo's narrowing follows CEG's flag and has no switch of its own.
+   - EIE `L9_ENRICHMENT_SWEEP_FOCUS_FIELDS_ENABLED` before Odoo
+     `plasticos.gate.sweep_focus_fields_enabled`, or EIE rejects every focused candidate.
+   - Odoo `plasticos.gate.match_rematch_auto_enabled` only after the rematch has been watched by hand.
+6. **Approving a real weight candidate** (`learned_weight_admission_enabled`, then
+   `apply_weight_proposal` with a `recalculation_id`) is yours. `learned_weight_auto_apply_enabled`
+   and `feedback_boost_propagation_enabled` stay off.
+7. **If EIE #605 is squash-merged**, re-point `CONTRACT_REVISION_REF` in Odoo
+   `plasticos_gate/services/gate_sweep.py` and its test, which name EIE branch commit `0d2e692`.
+
+### Open decision
+
+A match-driven Odoo enrichment run asks under the `facility` subject only, so a field CEG names that
+the cartridge places under `material` (for example `contamination_tolerance`) is listed as not
+mapped and is never requested. Closing that needs a second, `material`-subject request per run.
