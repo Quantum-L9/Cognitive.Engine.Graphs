@@ -71,6 +71,42 @@
         "type": "number"
       }
     },
+    "recalculation_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "apply_weight_proposal admit form: one recorded recalculation of the packet tenant (DimensionWeightChange.recalculation_id). Needs LEARNED_WEIGHT_ADMISSION_ENABLED."
+    },
+    "revert_recalculation_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "apply_weight_proposal revert form: the recalculation whose admission is written back. Needs LEARNED_WEIGHT_ADMISSION_ENABLED."
+    },
+    "dimensions": {
+      "type": "array",
+      "description": "apply_weight_proposal admit and revert forms: the scoring dimensions to act on. Absent: every dimension of the recalculation (revert: every dimension admitted from it).",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+        "maxLength": 64
+      },
+      "minItems": 1,
+      "maxItems": 256,
+      "uniqueItems": true
+    },
+    "approver": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "apply_weight_proposal admit and revert forms: who approved, recorded with the change. A statement of the caller, not an authenticated identity."
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "description": "apply_weight_proposal admit and revert forms: why, recorded with the change."
+    },
     "source_tenant": {
       "type": "string",
       "minLength": 1,
@@ -254,6 +290,28 @@
       "node_label": "Supplier",
       "entity_data": {},
       "tier": "seed"
+    },
+    {
+      "subaction": "apply_weight_proposal",
+      "current_weights": {
+        "geo_proximity": 0.25
+      },
+      "proposed_weights": {
+        "geo_proximity": 0.02
+      }
+    },
+    {
+      "subaction": "apply_weight_proposal",
+      "recalculation_id": "recalculation-1",
+      "dimensions": ["geo_proximity"],
+      "approver": "ops lead",
+      "reason": "reviewed the value lift"
+    },
+    {
+      "subaction": "apply_weight_proposal",
+      "revert_recalculation_id": "recalculation-1",
+      "approver": "ops lead",
+      "reason": "rollback"
     }
   ],
   "x-negative-examples": [
@@ -280,6 +338,49 @@
       "entity_id": "e-1",
       "node_label": "Supplier",
       "tier": "enterprise"
+    },
+    {
+      "subaction": "apply_weight_proposal"
+    },
+    {
+      "subaction": "apply_weight_proposal",
+      "recalculation_id": "recalculation-1"
+    },
+    {
+      "subaction": "apply_weight_proposal",
+      "recalculation_id": "recalculation-1",
+      "approver": "ops lead",
+      "reason": "reviewed",
+      "current_weights": {
+        "geo_proximity": 1.0
+      },
+      "proposed_weights": {
+        "geo_proximity": 0.4
+      }
+    },
+    {
+      "subaction": "apply_weight_proposal",
+      "recalculation_id": "recalculation-1",
+      "revert_recalculation_id": "recalculation-1",
+      "approver": "ops lead",
+      "reason": "reviewed"
+    },
+    {
+      "subaction": "apply_weight_proposal",
+      "current_weights": {
+        "geo_proximity": 1.0
+      },
+      "proposed_weights": {
+        "geo_proximity": 0.4
+      },
+      "approver": "ops lead"
+    },
+    {
+      "subaction": "apply_weight_proposal",
+      "recalculation_id": "recalculation-1",
+      "dimensions": [],
+      "approver": "ops lead",
+      "reason": "reviewed"
     }
   ],
   "x-source-file": "engine/handlers.py:handle_admin",
@@ -299,7 +400,43 @@
         "required": ["subaction"]
       },
       "then": {
-        "required": ["current_weights", "proposed_weights"]
+        "oneOf": [
+          {
+            "title": "computed: returned with persisted false, never stored",
+            "required": ["current_weights", "proposed_weights"],
+            "not": {
+              "anyOf": [
+                { "required": ["recalculation_id"] },
+                { "required": ["revert_recalculation_id"] },
+                { "required": ["dimensions"] },
+                { "required": ["approver"] },
+                { "required": ["reason"] }
+              ]
+            }
+          },
+          {
+            "title": "admit a recorded candidate",
+            "required": ["recalculation_id", "approver", "reason"],
+            "not": {
+              "anyOf": [
+                { "required": ["revert_recalculation_id"] },
+                { "required": ["current_weights"] },
+                { "required": ["proposed_weights"] }
+              ]
+            }
+          },
+          {
+            "title": "revert an admission",
+            "required": ["revert_recalculation_id", "approver", "reason"],
+            "not": {
+              "anyOf": [
+                { "required": ["recalculation_id"] },
+                { "required": ["current_weights"] },
+                { "required": ["proposed_weights"] }
+              ]
+            }
+          }
+        ]
       }
     },
     {
