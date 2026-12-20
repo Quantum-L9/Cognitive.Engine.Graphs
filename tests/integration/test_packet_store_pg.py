@@ -40,10 +40,18 @@ Scenarios:
      database exits cleanly and keeps every row, foreign key and policy.
   G. (RU-078) A packet stored under the legacy payload_hash key, re-delivered
      with the flag on: skipped, and the new response is stored.
+  H. get_match_response() returns CEG's own stored response to a persisted
+     match by the query_id in its body, as the owner and as an l9_product
+     member; never another tenant's row, even one RLS lets that tenant see;
+     None for two responses carrying one query_id. The insert trigger derives
+     match_query_id from the envelope alone, and under RLS the lookup is an
+     index condition on idx_ps_match_query. A database that predates the
+     column answers None until the DDL is re-applied, then finds new matches.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -570,3 +578,226 @@ async def _count_text(dsn: str, sql: str, *args: Any) -> str:
         return str(await conn.fetchval(sql, *args))
     finally:
         await conn.close()
+
+
+def _match_body(query_id: str) -> dict[str, Any]:
+    return {
+        "status": "success",
+        "query_id": query_id,
+        "match_direction": "window_to_depot",
+        "total_candidates": 2,
+        "candidates": [
+            {"candidate": {"depot_id": "depot-1"}, "score": 0.9, "dimension_scores": {"geo": 0.8, "capacity": 1.0}},
+            {"candidate": {"depot_id": "depot-2"}, "score": 0.4, "dimension_scores": {"geo": 0.1, "capacity": 0.7}},
+        ],
+        "scoring_meta": {"weights_used": {"geo": 0.6, "capacity": 0.4}, "normalization_applied": False},
+    }
+
+
+def _query_id() -> str:
+    return f"q_{uuid.uuid4().hex[:12]}"  # the expression handle_match mints
+
+
+def _match_pair(tenant: str, query_id: str, trace_id: str) -> tuple[Any, Any]:
+    request = inflate_ingress(action="match", payload={"query": {"x": trace_id}}, tenant=tenant, trace_id=trace_id)
+    response = deflate_egress(
+        request=request,
+        engine_data=_match_body(query_id),
+        status="success",
+        processing_ms=1.0,
+        engine_version="1.1.0",
+        responding_node="graph-engine",
+    )
+    return request, response
+
+
+@pytest.mark.parametrize("role", ["owner", "l9_product"])
+async def test_get_match_response_round_trip(
+    role: str, packet_db: str, product_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario H: the stored response is found by the query_id in its own body."""
+    from engine.feedback.match_scoring_context import scoring_context_for_candidate
+
+    tenant = f"tenant-{uuid.uuid4().hex[:8]}"
+    query_id = _query_id()
+    request, response = _match_pair(tenant, query_id, "tr-h1")
+    async for store in _store_for(monkeypatch, packet_db if role == "owner" else product_dsn):
+        await store.persist(request, response)
+
+        recorded = await store.get_match_response(tenant, query_id)
+        absent = await store.get_match_response(tenant, _query_id())
+
+    assert recorded is not None
+    # The row is the response CEG stored, not the request and not a wire packet id.
+    assert recorded.packet_id == str(response.header.packet_id)
+    assert recorded.created_at == response.header.created_at
+    assert recorded.data == _match_body(query_id)
+    assert absent is None
+    context = scoring_context_for_candidate(recorded, "depot-2", id_properties=["depot_id"])
+    assert context is not None
+    assert context.dimension_scores == {"geo": 0.1, "capacity": 0.7}
+    assert (context.candidate_rank, context.candidate_count) == (2, 2)
+    assert context.match_packet_id == str(response.header.packet_id)
+
+
+async def test_get_match_response_never_returns_another_tenants_row(
+    product_store: ps_mod.PacketStore, packet_db: str
+) -> None:
+    """Scenario H as the RLS-enforced role: tenant B cannot read tenant A's match."""
+    tenant_a, tenant_b = f"tenant-a-{uuid.uuid4().hex[:8]}", f"tenant-b-{uuid.uuid4().hex[:8]}"
+    query_id = _query_id()
+    request, response = _match_pair(tenant_a, query_id, "tr-h2")
+    await product_store.persist(request, response)
+
+    assert await product_store.get_match_response(tenant_b, query_id) is None
+    assert await product_store.get_match_response(tenant_a, query_id) is not None
+
+    # A row RLS shows tenant B (it is the originator) is still tenant A's match:
+    # the lookup is scoped to actor_tenant, not to what the session may see.
+    shared_query_id = _query_id()
+    conn = await asyncpg.connect(packet_db)
+    try:
+        await conn.execute(
+            "INSERT INTO packet_store (packet_type, action, source_node, actor_tenant,"
+            " originator_tenant, on_behalf_of, envelope, content_hash, trace_id)"
+            " VALUES ('response', 'match', 'n', $1, $2, $2, $3::jsonb, $4, 't-h2')",
+            tenant_a,
+            tenant_b,
+            json.dumps({"payload": {"data": _match_body(shared_query_id)}}),
+            f"h-{shared_query_id}",
+        )
+    finally:
+        await conn.close()
+    assert await product_store.get_match_response(tenant_b, shared_query_id) is None
+    assert await product_store.get_match_response(tenant_a, shared_query_id) is not None
+
+
+@pytest.mark.parametrize("role", ["owner", "l9_product"])
+async def test_get_match_response_refuses_duplicates(
+    role: str, packet_db: str, product_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario H: two stored responses carry one query_id; neither is chosen."""
+    tenant = f"tenant-{uuid.uuid4().hex[:8]}"
+    query_id = _query_id()
+    async for store in _store_for(monkeypatch, packet_db if role == "owner" else product_dsn):
+        await store.persist(*_match_pair(tenant, query_id, "tr-h3a"))
+        assert await store.get_match_response(tenant, query_id) is not None
+        await store.persist(*_match_pair(tenant, query_id, "tr-h3b"))
+
+        assert await store.get_match_response(tenant, query_id) is None
+
+    assert (
+        await _count(
+            packet_db,
+            "SELECT count(*) FROM packet_store WHERE actor_tenant = $1 AND match_query_id = $2",
+            tenant,
+            query_id,
+        )
+        == 2
+    )
+
+
+async def test_match_query_id_is_derived_from_the_envelope_only(packet_db: str) -> None:
+    """Scenario H: the trigger sets the column; an INSERT cannot choose its value."""
+    tenant = f"tenant-{uuid.uuid4().hex[:8]}"
+    query_id = _query_id()
+    cases = [
+        # (packet_type, action, envelope data, expected match_query_id)
+        ("response", "match", {"query_id": query_id}, query_id),
+        ("request", "match", {"query_id": query_id}, None),
+        ("response", "sync", {"query_id": query_id}, None),
+        ("response", "match", {"error": "handler_failed"}, None),
+        ("response", "match", {"query_id": "q_0123456789AB"}, None),
+        ("response", "match", {"query_id": "x" * 5000}, None),
+        ("response", "match", {"query_id": 12}, None),
+        ("response", "match", [query_id], None),
+    ]
+    conn = await asyncpg.connect(packet_db)
+    try:
+        for index, (packet_type, action, data, expected) in enumerate(cases):
+            content_hash = f"h-{tenant}-{index}"
+            await conn.execute(
+                "INSERT INTO packet_store (packet_type, action, source_node, actor_tenant, originator_tenant,"
+                " envelope, content_hash, trace_id, match_query_id)"
+                " VALUES ($1, $2, 'n', $3, $3, $4::jsonb, $5, 't-h4', 'q_ffffffffffff')",
+                packet_type,
+                action,
+                tenant,
+                json.dumps({"payload": {"data": data}}),
+                content_hash,
+            )
+            stored = await conn.fetchval(
+                "SELECT match_query_id FROM packet_store WHERE content_hash = $1", content_hash
+            )
+            assert stored == expected, (packet_type, action, data)
+    finally:
+        await conn.close()
+
+
+async def test_match_lookup_is_an_index_condition_under_rls(
+    product_store: ps_mod.PacketStore, product_dsn: str
+) -> None:
+    """Scenario H: as l9_product both lookup columns are index conditions on idx_ps_match_query.
+
+    Under RLS a clause is an index condition only when its operator is leakproof;
+    that is why the lookup is a column equality and not a predicate on the
+    envelope. Sequential scans are disabled so the plan shows what the role may
+    use, not what a near-empty table makes cheapest.
+    """
+    tenant = f"tenant-{uuid.uuid4().hex[:8]}"
+    query_id = _query_id()
+    await product_store.persist(*_match_pair(tenant, query_id, "tr-h5"))
+    conn = await asyncpg.connect(product_dsn)
+    try:
+        async with conn.transaction():
+            await conn.fetchval(ps_mod._SET_TENANT_SQL, tenant)
+            await conn.execute("SET LOCAL enable_seqscan = off")
+            await conn.execute("SET LOCAL enable_bitmapscan = off")
+            plan_rows = await conn.fetch("EXPLAIN (COSTS OFF) " + ps_mod._SELECT_MATCH_RESPONSE_SQL, tenant, query_id)
+    finally:
+        await conn.close()
+    plan = "\n".join(row[0] for row in plan_rows)
+
+    assert "Index Scan using idx_ps_match_query" in plan, plan
+    index_cond = next(line for line in plan.splitlines() if "Index Cond:" in line)
+    assert "actor_tenant = " in index_cond
+    assert "match_query_id = " in index_cond
+
+
+async def test_database_without_the_column_answers_none_until_ddl_is_reapplied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Scenario H on a database that predates match_query_id.
+
+    Before the re-apply the SELECT fails (undefined column) and the read answers
+    None instead of raising. After it, the legacy row stays unindexed (NULL, not
+    found) and a newly persisted match is found.
+    """
+    tenant = f"tenant-{uuid.uuid4().hex[:8]}"
+    legacy_query_id, new_query_id = _query_id(), _query_id()
+    name, dsn = await _fresh_database()
+    try:
+        conn = await asyncpg.connect(dsn)
+        try:
+            await conn.execute(_DDL)
+            await conn.execute("DROP TRIGGER packet_store_match_query_id ON packet_store")
+            await conn.execute("DROP INDEX idx_ps_match_query")
+            await conn.execute("ALTER TABLE packet_store DROP COLUMN match_query_id")
+        finally:
+            await conn.close()
+        async for store in _store_for(monkeypatch, dsn):
+            await store.persist(*_match_pair(tenant, legacy_query_id, "tr-h6a"))
+            assert await store.get_match_response(tenant, legacy_query_id) is None
+
+        conn = await asyncpg.connect(dsn)
+        try:
+            await conn.execute(_DDL)
+        finally:
+            await conn.close()
+        async for store in _store_for(monkeypatch, dsn):
+            await store.persist(*_match_pair(tenant, new_query_id, "tr-h6b"))
+            assert await store.get_match_response(tenant, legacy_query_id) is None
+            assert await store.get_match_response(tenant, new_query_id) is not None
+        assert await _count(dsn, "SELECT count(*) FROM packet_store WHERE actor_tenant = $1", tenant) == 4
+    finally:
+        await _drop_database(name)
