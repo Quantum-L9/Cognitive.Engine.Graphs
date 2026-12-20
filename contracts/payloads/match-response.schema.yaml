@@ -378,10 +378,11 @@ properties:
                 type: string
         evidence_gaps:
           description: >-
-            WP2.1 (match_evidence_gap_fields_enabled) - the stored fields whose value is missing
-            for this row, behind its missing_evidence dimensions and its gates, highest
-            priority_score first. One entry per (owner, field). A field whose value is present
-            is never listed, and a gate that failed on a known value lists nothing.
+            WP2.1 (match_evidence_gap_fields_enabled) - the stored candidate fields whose value is
+            missing for this row, behind its missing_evidence dimensions and its gates, highest
+            priority_score first. One entry per field. A field whose value is present is never
+            listed, and a gate that failed on a known value lists nothing. Request fields that
+            resolved to null are not repeated here: see the response-level query_evidence_gaps.
           type: array
           items:
             type: object
@@ -402,12 +403,10 @@ properties:
                   community_bridge); such an entry is never researchable.
                 type: [string, 'null']
               owner:
-                description: The side whose node holds the property - the candidate node, or the
-                  query entity (a declared request field that resolved to null).
+                description: The side whose node holds the property. Always the candidate node on
+                  a row.
                 type: string
-                enum:
-                - candidate
-                - query
+                const: candidate
               node_label:
                 type: string
               source:
@@ -426,8 +425,10 @@ properties:
                 type: boolean
               priority_score:
                 description: The priority health gives an enrichment target
-                  (engine/health/gap_prioritizer.py gap_priority_score).
+                  (engine/health/gap_prioritizer.py gap_priority_score), over the weights this
+                  match applied to the dimensions reading the field. Never negative.
                 type: number
+                minimum: 0
               researchable:
                 description: False when the source is not a plain stored property an outside
                   researcher could find (graph-computed, alias-sourced, undeclared).
@@ -447,5 +448,57 @@ properties:
   projection_version:
     type: string
     minLength: 1
+  query_evidence_gaps:
+    description: >-
+      WP2.1 (match_evidence_gap_fields_enabled) - the declared request fields that a gate of the
+      direction null-checks and that resolved to null, once for the match, highest priority_score
+      first. Same entry shape as a row's evidence_gaps, with owner query. Present (possibly empty)
+      only when the flag is on.
+    type: array
+    items:
+      type: object
+      additionalProperties: false
+      required:
+      - field
+      - owner
+      - node_label
+      - source
+      - source_ids
+      - gate_critical
+      - priority_score
+      - researchable
+      properties:
+        field:
+          description: The request field as the DomainSpec queryschema declares it.
+          type: [string, 'null']
+        owner:
+          description: Always the query entity at this level.
+          type: string
+          const: query
+        node_label:
+          description: The label of the direction's query entity.
+          type: string
+        source:
+          description: gate when a gate reads the field, else dimension.
+          type: string
+          enum:
+          - dimension
+          - gate
+        source_ids:
+          description: The gate ids, then the scoring dimension names, that read the field.
+          type: array
+          minItems: 1
+          items:
+            type: string
+        gate_critical:
+          type: boolean
+        priority_score:
+          description: As on a row entry (engine/health/gap_prioritizer.py gap_priority_score).
+          type: number
+          minimum: 0
+        researchable:
+          description: False when the field is not a plain stored property of the query entity
+            (undeclared on that node, or computed).
+          type: boolean
 x-ceg-cross-field-rules:
 - eligible=false candidates must not receive an eligible rank

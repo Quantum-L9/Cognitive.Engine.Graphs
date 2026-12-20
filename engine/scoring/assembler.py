@@ -49,6 +49,11 @@ class DimensionSource(NamedTuple):
     properties: tuple[str, ...]
     graph_computed: bool
 
+    @property
+    def candidate_properties(self) -> tuple[str, ...]:
+        """The stored properties read on the candidate node; none when the source is not on the candidate."""
+        return self.properties if self.owner == "candidate" else ()
+
 
 # Dangerous Cypher keywords that must be blocked in CUSTOMCYPHER expressions
 _DANGEROUS_CYPHER_KEYWORDS = (

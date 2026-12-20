@@ -66,9 +66,11 @@ writes: it refuses a batch whose taxonomy target is missing. Turn it on separate
 once every caller syncs targets first (FEATURE_GATES §39d).
 
 Out of the profile: `MATCH_EVIDENCE_GAP_FIELDS_ENABLED` (default `False`). It adds `evidence_gaps` to each
-match row: the stored fields whose value is missing behind the row's `missing_evidence` dimensions and its
-gates. It needs `MATCH_CONSUMER_CONTRACT_ENABLED` (ships `True`), adds no query, and is not part of this
-profile's real-Neo4j witness (FEATURE_GATES "Match evidence gap fields").
+match row: the stored candidate fields whose value is missing behind the row's `missing_evidence` dimensions
+and its gates. It adds `query_evidence_gaps` to the response: the request fields that resolved to null, once
+for the match. Each entry's `priority_score` uses the weights the match applied. It needs
+`MATCH_CONSUMER_CONTRACT_ENABLED` (ships `True`), adds no query, and is not part of this profile's real-Neo4j
+witness (FEATURE_GATES "Match evidence gap fields").
 
 A flag whose pack declaration is absent is inert for that pack, and its output for that pack is byte-identical
 to the flag being off. For example, #8 on a pack without `explanations`, or #5 with no dimension declaring

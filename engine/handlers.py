@@ -49,7 +49,12 @@ from engine.config.schema import DomainSpec, SyncEndpointSpec, SyncStrategy
 from engine.gates.compiler import GateCompiler
 from engine.gds.scheduler import GDSScheduler
 from engine.graph.driver import ExpectedWriteOutcome, GraphDriver
-from engine.health.evidence_gaps import EvidenceGapPlan, build_evidence_gap_plan, row_evidence_gaps
+from engine.health.evidence_gaps import (
+    EvidenceGapPlan,
+    build_evidence_gap_plan,
+    query_evidence_gaps,
+    row_evidence_gaps,
+)
 from engine.scoring.assembler import ScoringAssembler
 from engine.scoring.evidence_priority import (
     EvidenceBinding,
@@ -1340,8 +1345,9 @@ def _gate_exclusion_row(
 ) -> dict[str, Any]:
     """One excluded candidate as an ineligible MatchCandidate-shaped row.
 
-    WP2.1: with an ``evidence_gap_plan`` the row also lists its ``evidence_gaps``, judged on the
-    full node the diagnostic read (field names only; the row still carries the identity alone).
+    WP2.1: with an ``evidence_gap_plan`` the row also lists its candidate-side ``evidence_gaps``,
+    judged on the full node the diagnostic read (field names only; the row still carries the
+    identity alone).
     """
     full = dict(record["candidate"]) if record["candidate"] is not None else {}
     # A row the match filtered out carries its identity only, never its other properties.
@@ -1530,11 +1536,12 @@ def _apply_explanation_catalog(candidates: list[Any], domain_spec: DomainSpec) -
 
 
 def _attach_evidence_gaps(candidates: list[Any], plan: EvidenceGapPlan) -> None:
-    """WP2.1 (``match_evidence_gap_fields_enabled``): list, on each ranked row, the stored fields whose value is missing.
+    """WP2.1 (``match_evidence_gap_fields_enabled``): list, on each ranked row, the candidate fields whose value is missing.
 
     Reads the row's ``missing_evidence`` (the dimension names the consumer contract already reports) and
     its candidate node; ``engine.health.evidence_gaps.row_evidence_gaps`` decides the entries. Only adds
-    the key: which rows pass, their scores, order and every other field are untouched.
+    the key: which rows pass, their scores, order and every other field are untouched. The request side
+    is not a row's: ``handle_match`` reports it once, as ``query_evidence_gaps``.
     """
     for row in candidates:
         if not isinstance(row, dict):
@@ -2642,6 +2649,8 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     evidence_gap_plan: EvidenceGapPlan | None = None
     if _w2_settings.match_consumer_contract_enabled and _w2_settings.match_evidence_gap_fields_enabled:
         # WP2.1: resolved once from the compilers that built this match; the excluded rows below reuse it.
+        # The priority weighs each dimension by the coefficient this match's score expression applied
+        # (request override, learned adjustment), whether or not evaluation coordinates report it.
         evidence_gap_plan = build_evidence_gap_plan(
             domain_spec,
             scoring_assembler,
@@ -2650,6 +2659,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             match_direction=match_direction,
             active_dimensions=scoring_assembler.last_active_dimension_names,
             resolved_query=resolved_query,
+            effective_weights=applied_weights,
         )
         _attach_evidence_gaps(candidates_out, evidence_gap_plan)
     if (
@@ -2724,6 +2734,9 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         "execution_time_ms": round(execution_time_ms, 2),
         "scoring_meta": scoring_meta,
     }
+    if evidence_gap_plan is not None:
+        # WP2.1: the request fields that resolved to null, once for the match (rows carry the candidate side).
+        response["query_evidence_gaps"] = query_evidence_gaps(evidence_gap_plan)
     if settings.outcome_evaluation_binding_enabled:
         # OUTCOME-BIND (PREREG F4): the id a caller passes back to `outcomes` as `match_id`.
         response["match_id"] = response["query_id"]
