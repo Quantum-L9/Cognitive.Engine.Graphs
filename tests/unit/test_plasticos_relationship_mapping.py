@@ -24,7 +24,8 @@ staging qualification rests on:
 * a facility node id outside the namespace is refused on the Facility endpoint;
 * the pack's own ``louvain_community`` job reads exactly that edge, and with the
   LANE-D flag its projection keeps only positive, observed evidence;
-* the shipped pack, without the mapping, has no relationship endpoint.
+* the mapping is declared exactly once, whether or not the shipped pack file
+  already carries it (the follow-up stacked on #804 puts it in the file).
 """
 
 from __future__ import annotations
@@ -54,6 +55,7 @@ from tests.fixtures.plasticos_relationship_mapping import (
     mapped_plasticos_spec,
     observed_row,
     shipped_plasticos_spec,
+    with_relationship_mapping,
 )
 
 pytestmark = pytest.mark.unit
@@ -89,11 +91,14 @@ def test_the_mapped_pack_loads_and_resolves_one_directed_facility_pair_relations
     )
 
 
-def test_the_shipped_pack_declares_no_relationship_endpoint() -> None:
-    spec = DomainSpec.model_validate(shipped_plasticos_spec())
+def test_the_mapping_is_declared_exactly_once_whatever_the_shipped_pack_carries() -> None:
+    once = mapped_plasticos_spec()
+    assert with_relationship_mapping(once) == once  # applying it again adds nothing
+    spec = DomainSpec.model_validate(once)
     assert spec.sync is not None
-    assert [endpoint.path for endpoint in spec.sync.endpoints if endpoint.targetedge] == []
-    assert declared_ref_namespace(spec, FACILITY) is None
+    assert [endpoint.path for endpoint in spec.sync.endpoints if endpoint.targetedge == EDGE] == [RELATIONSHIP_PATH]
+    # The shipped pack is valid on its own, with or without the mapping in its file.
+    DomainSpec.model_validate(shipped_plasticos_spec())
 
 
 @pytest.mark.parametrize("require", [False, True])

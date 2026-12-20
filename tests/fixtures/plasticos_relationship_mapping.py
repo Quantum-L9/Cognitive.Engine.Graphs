@@ -24,9 +24,11 @@ closed ``plasticos.load`` rows (pickup site -> delivery site) through EIE's
 
 The design pack file is not edited here: its bytes are hash-pinned and an open
 pull request (#804) owns them. Tests build the mapped pack from the shipped pack
-plus this declaration, so the proof runs on the real PlasticOS pack and this
-module is the single place the mapping values live until the pack file carries
-them.
+plus this declaration, so the proof runs on the real PlasticOS pack.
+
+``with_relationship_mapping`` declares only what is missing. Once the pack file
+itself carries the mapping (the follow-up stacked on #804), it returns the pack
+unchanged, so these tests hold before and after that edit, in either merge order.
 """
 
 from __future__ import annotations
@@ -58,8 +60,16 @@ OBSERVED_KEY: dict[str, Any] = {
 }
 
 
+def declares_relationship_endpoint(raw: dict[str, Any]) -> bool:
+    """Whether the spec mapping already declares a sync endpoint for the ``TRANSACTED_WITH`` edge."""
+    return any(endpoint.get("targetedge") == EDGE for endpoint in raw["sync"]["endpoints"])
+
+
 def with_relationship_mapping(raw: dict[str, Any]) -> dict[str, Any]:
-    """A copy of a PlasticOS spec mapping that also declares the LANE-D relationship mapping."""
+    """A copy of a PlasticOS spec mapping that declares the LANE-D relationship mapping, once.
+
+    Idempotent: a namespace or an endpoint the mapping already declares is left as it is.
+    """
     mapped = copy.deepcopy(raw)
     endpoints: list[dict[str, Any]] = mapped["sync"]["endpoints"]
     facility_endpoints = [endpoint for endpoint in endpoints if endpoint.get("targetnode") == FACILITY]
@@ -67,18 +77,19 @@ def with_relationship_mapping(raw: dict[str, Any]) -> dict[str, Any]:
         msg = "the pack declares no Facility node sync endpoint"
         raise ValueError(msg)
     for endpoint in facility_endpoints:
-        endpoint["refnamespace"] = REF_NAMESPACE
-    endpoints.append(
-        {
-            "path": RELATIONSHIP_PATH,
-            "method": "POST",
-            "targetedge": EDGE,
-            "fromnode": FACILITY,
-            "tonode": FACILITY,
-            "batchstrategy": "UNWINDMERGE",
-            "observedfrom": [dict(OBSERVED_KEY)],
-        }
-    )
+        endpoint.setdefault("refnamespace", REF_NAMESPACE)
+    if not declares_relationship_endpoint(mapped):
+        endpoints.append(
+            {
+                "path": RELATIONSHIP_PATH,
+                "method": "POST",
+                "targetedge": EDGE,
+                "fromnode": FACILITY,
+                "tonode": FACILITY,
+                "batchstrategy": "UNWINDMERGE",
+                "observedfrom": [dict(OBSERVED_KEY)],
+            }
+        )
     return mapped
 
 
