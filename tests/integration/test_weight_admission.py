@@ -468,6 +468,27 @@ async def test_a_revert_refuses_a_weight_moved_since_and_writes_once(spec, graph
     assert (await _stored(graph_driver))[_RELIABILITY] == [pytest.approx(1.0)]
 
 
+async def test_a_first_write_reverted_to_nothing_stored_takes_a_later_candidate(spec, graph_driver, candidate):
+    """The revert leaves the weight node without a weight; the next candidate reads no prior and is admitted onto it."""
+    from engine.scoring.assembler import ScoringAssembler
+
+    await _admit(candidate)
+    await _revert(candidate)
+    assert await _stored(graph_driver) == {_RELIABILITY: [None], _PORTS: [None]}
+    # The scorer loads no multiplier for a node without a weight.
+    assert await ScoringAssembler(spec, graph_driver=graph_driver).load_learned_weights() == {}
+
+    later = await _recalculate(graph_driver, spec)
+    candidates = [c for c in await _records(graph_driver, None) if c["recalculation_id"] == later]
+    assert all("prior_weight" not in c for c in candidates)
+    admitted = await _admit(later)
+
+    assert admitted["status"] == "weights_admitted"
+    stored = await _stored(graph_driver)
+    assert {name: len(weights) for name, weights in stored.items()} == {_RELIABILITY: 1, _PORTS: 1}
+    assert stored == {c["dimension"]: [pytest.approx(c["new_weight"])] for c in candidates}
+
+
 async def _clear_changes_and_seed(graph_driver: Any, *, weight: float | None) -> None:
     """Drop the tenant's weights and change records; optionally store ``weight`` for both dimensions."""
     await graph_driver.execute_query(

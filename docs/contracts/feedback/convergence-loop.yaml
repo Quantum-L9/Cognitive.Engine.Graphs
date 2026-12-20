@@ -174,7 +174,7 @@ weight_governance:
       local_run:
         neo4j_image: neo4j:5.18-enterprise (testcontainers)
         command: CEG_REQUIRE_INTEGRATION=1 pytest tests/integration/test_weight_admission.py
-        result: 7 passed
+        result: 8 passed
         date: '2026-12-20'
       CI_run_id: none yet (not observed in CI; the receipt under operational_proof predates admission)
   lost_update_guard: CI run 43130108743 on e56f973 recorded a stale prior (planner cached dw.weight before the lock; 16/20 local concurrent runs); fixed by locking in its own statement (0/20); the regression test fails on the old statement

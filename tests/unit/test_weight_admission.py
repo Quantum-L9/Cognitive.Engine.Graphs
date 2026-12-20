@@ -793,6 +793,42 @@ class TestRevert:
         assert graph.transactions == 0
 
 
+class TestWeightlessNode:
+    """A reverted first admission leaves a DimensionWeight node with no weight: every reader sees nothing stored."""
+
+    async def test_the_calculator_reads_no_weight_for_it(self, spec: Any) -> None:
+        from unittest.mock import AsyncMock, MagicMock
+
+        from engine.feedback.signal_weights import SignalWeightCalculator
+
+        driver = MagicMock()
+        driver.execute_query = AsyncMock(
+            return_value=[{"dimension": _GEO, "weight": None}, {"dimension": _PRICE, "weight": 0.8}]
+        )
+        calculator = SignalWeightCalculator(driver, spec)
+
+        assert await calculator.get_current_weights() == {_PRICE: 0.8}
+        assert await calculator._stored_weights() == {_PRICE: 0.8}
+
+        driver.execute_query = AsyncMock(return_value=[{"dimension": _GEO, "weight": None}])
+        assert await calculator.get_current_weights() == {_GEO: 1.0, _PRICE: 1.0}  # the baseline, as with no node
+
+    async def test_the_next_candidate_records_no_prior_and_is_admissible(self, graph: _Graph, spec: Any) -> None:
+        graph.candidate(_GEO, new=1.4, prior=None)
+        await admit_candidate(graph, spec, _request())  # type: ignore[arg-type]
+        await revert_admission(graph, spec, _request(KIND_REVERT))  # type: ignore[arg-type]
+        assert graph.weight(_GEO) is None
+        graph.candidate(_GEO, new=1.2, prior=None, recalculation_id="recalc-2")
+
+        reply = await admit_candidate(  # type: ignore[arg-type]
+            graph, spec, WeightAdmissionRequest(KIND_ADMISSION, "recalc-2", None, "ops", "second review")
+        )
+
+        assert reply["status"] == "weights_admitted"
+        assert graph.weight(_GEO) == 1.2
+        assert len(graph.nodes) == 1
+
+
 # ── Statements ───────────────────────────────────────────────────────────────
 
 

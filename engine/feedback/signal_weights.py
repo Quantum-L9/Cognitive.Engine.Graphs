@@ -863,7 +863,9 @@ class SignalWeightCalculator:
 
         weights: dict[str, float] = {}
         for record in results:
-            weights[record["dimension"]] = record["weight"]
+            # WP5: a reverted first admission leaves the node without a weight; that is nothing stored.
+            if record["weight"] is not None:
+                weights[record["dimension"]] = record["weight"]
 
         if not weights:
             return self._baseline_weights()
