@@ -113,6 +113,7 @@ class SeedResult:
     metrics: dict[str, dict[str, float]]
     spent: dict[str, float]  # mean fields filled per evaluation query, per enriching arm
     spent_on_scored: dict[str, float]  # of those, the mean number a scoring dimension reads
+    budget_bound: dict[str, int]  # evaluation queries on which the arm spent the whole budget
     evidence: dict[str, str]  # dimension -> evidence_status of its recorded candidate
     learned: dict[str, float]  # dimension -> candidate multiplier
     admitted: list[str]
@@ -355,6 +356,7 @@ async def _run_seed(seed: int, graph_driver: Any) -> SeedResult:
         metrics={arm: {name: fmean(m[name] for m in tally.per_query[arm]) for name in METRICS} for arm in ARMS},
         spent={arm: fmean(values) for arm, values in tally.spent.items()},
         spent_on_scored={arm: fmean(values) for arm, values in tally.spent_on_scored.items()},
+        budget_bound={arm: sum(1 for value in values if value == BUDGET) for arm, values in tally.spent.items()},
         evidence={name: str(record.get("evidence_status")) for name, record in candidates.items()},
         learned={name: float(record["new_weight"]) for name, record in candidates.items()},
         admitted=admissible,
@@ -373,6 +375,7 @@ def _log_seed(result: SeedResult) -> None:
     logger.info("WP6 seed=%d learned=%s admitted=%s", result.seed, result.learned, result.admitted)
     logger.info("WP6 seed=%d weights_admitted=%s", result.seed, result.weights_admitted)
     logger.info("WP6 seed=%d spent=%s spent_on_scored=%s", result.seed, result.spent, result.spent_on_scored)
+    logger.info("WP6 seed=%d queries_spending_the_whole_budget=%s", result.seed, result.budget_bound)
     for arm in ARMS:
         logger.info(
             "WP6 seed=%d arm=%-8s ndcg@%d=%.4f precision@%d=%.4f known_weight_fraction@%d=%.4f",
@@ -423,12 +426,14 @@ async def test_the_arms_across_seeds(world, graph_driver) -> None:
             K,
             *stat(arm, "known_weight_fraction"),
         )
-    for arm in ("targeted", "control", "both"):
+    for arm in ENRICHING_ARMS:
         logger.info(
-            "WP6 table arm=%-8s fields_filled_per_query=%.2f of_which_scored=%.2f",
+            "WP6 table arm=%-8s fields_filled_per_query=%.2f of_which_scored=%.2f whole_budget_spent_on=%d/%d queries",
             arm,
             fmean(result.spent[arm] for result in results),
             fmean(result.spent_on_scored[arm] for result in results),
+            sum(result.budget_bound[arm] for result in results),
+            len(results) * EVALUATION_QUERIES,
         )
 
     def mean(arm: str, name: str = "ndcg") -> float:
