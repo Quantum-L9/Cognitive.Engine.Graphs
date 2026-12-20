@@ -3760,8 +3760,10 @@ Louvain statements are byte-identical to before.
 - **Composition.** The flag routes to the same Cypher projection as
   `gds_tenant_scoped_projection_enabled`, `gds_projection_evidence_filter_enabled`
   and withdrawn-edge exclusion, and adds its predicates to theirs. Any subset works.
-- **Scope.** Louvain only. `nodeSimilarity` keeps its own projection
-  (`engine/gds/node_similarity.py`) and is not changed. No edge is weighted.
+- **Scope.** Louvain, and a `nodeSimilarity` job when
+  `gds_node_similarity_tenant_scoped_enabled` is on (next section). A database-wide
+  `nodeSimilarity` run keeps its own projection (`engine/gds/node_similarity.py`).
+  No edge is weighted.
 - **Effect on stored values.** Turning it on changes which nodes share a
   `community_id` at the next run wherever negative, reported or inferred edges exist.
 
@@ -3770,6 +3772,42 @@ Tests: `tests/unit/test_louvain_scope_characterization.py`,
 `tests/unit/test_plasticos_relationship_mapping.py`,
 `tests/integration/test_plasticos_relationship_intelligence.py`.
 Evidence: `docs/evidence/lane-d-relationship-intelligence.md`.
+
+## GDS tenant-scoped node similarity (LANE-D, 2026-12-20)
+
+Lane D (facility similarity). Default `False`. With the flag off a `nodeSimilarity`
+job runs the same six statements, in the same order, as before.
+
+| Flag (env var) | Default | Behaviour when on | Behaviour when off |
+|---|---|---|---|
+| `gds_node_similarity_tenant_scoped_enabled` (`GDS_NODE_SIMILARITY_TENANT_SCOPED_ENABLED`) | `false` | A `nodeSimilarity` job runs once per tenant. Only nodes carrying that tenant's `_tenant` are compared; the swap deletes and writes that tenant's relationships only and stamps `_tenant` on each. This job's earlier relationships between two tenants, or to a node with no tenant, are deleted first. Needs `gds_node_similarity_enabled`. | One database-wide projection and swap: two nodes of different tenants that share neighbours are written as similar. |
+
+- **Tenants.** The distinct string `_tenant` of the job's projected nodes, narrowed
+  to the tenant allowlist when one is configured (`GDSScheduler._similarity_tenants`).
+  A projected node with no string `_tenant` is counted in `unattributed_nodes` and is
+  never a compared node.
+- **Projection.** The Cypher projection Louvain uses
+  (`louvain_projection_cypher(..., shared_targets=True)`): the source carries
+  `_tenant = $tenant` and a relationship's own `_tenant`, when present, is that
+  tenant. The target is not constrained. Child sync stamps a shared reference node
+  with its last writer's tenant, and the target only identifies a neighbour:
+  similarity between two of a tenant's nodes depends on their own relationships.
+- **Evidence.** `gds_projection_evidence_filter_enabled`,
+  `gds_projection_qualified_evidence_enabled` and withdrawn-edge exclusion add
+  their predicates, as they do for Louvain. With the tenant flag off none of the
+  three reaches a `nodeSimilarity` job, except withdrawn-edge exclusion, which
+  keeps its existing database-wide projection.
+- **Failure.** One tenant's failure leaves the others written: the job is
+  `partial`, and `failed` when every tenant fails. A tenant's previous result
+  survives a failure before its swap. Every projection is dropped.
+- **Result.** `tenant_scoped`, `tenants`, `tenants_excluded`, `unattributed_nodes`,
+  `unscoped_relationships_deleted`, `tenant_results`, `evidence_filter`, and
+  `qualified_evidence` when that switch is on.
+- **Consumers.** None. No gate or scoring dimension reads a similarity
+  relationship; the output is offered as discovery targets.
+
+Tests: `tests/unit/test_gds_node_similarity_tenant_scope.py`,
+`tests/integration/test_gds_node_similarity_tenant_scope.py` (Neo4j + GDS, two tenants).
 
 ## Scoring compiler defaults (CEG scoring audit L7)
 

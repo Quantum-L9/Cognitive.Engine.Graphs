@@ -49,7 +49,10 @@ from engine.gds.node_similarity import (
     NODE_SIMILARITY_ALGORITHM,
     NODE_SIMILARITY_ALGORITHMS,
     OWNER_PROPERTY,
+    NodeSimilarityPlan,
     build_node_similarity_plan,
+    build_tenant_node_similarity_plan,
+    unscoped_output_cleanup_cypher,
 )
 from engine.gds.staleness import next_fire_after
 from engine.graph.driver import GraphDriver
@@ -180,11 +183,16 @@ def louvain_tenant_cypher(job_spec: GDSJobSpec) -> str:
     )
 
 
-def louvain_projection_cypher(job_spec: GDSJobSpec, *, tenant_scoped: bool, evidence_filter: bool) -> str:
+def louvain_projection_cypher(
+    job_spec: GDSJobSpec, *, tenant_scoped: bool, evidence_filter: bool, shared_targets: bool = False
+) -> str:
     """Cypher aggregation projection of the job's labels and types, optionally per tenant and evidence state.
 
     Tenant-scoped: the source and target carry ``_tenant = $tenant`` and a
     relationship's own ``_tenant``, when present, is the same tenant.
+    ``shared_targets`` (LANE-D, nodeSimilarity) drops the condition on the
+    target: the node a tenant's relationship points at may be reference data
+    child sync stamped for another tenant, and it only identifies a neighbour.
     """
     labels = job_spec.projection.nodelabels
     types = job_spec.projection.edgetypes
@@ -194,7 +202,9 @@ def louvain_projection_cypher(job_spec: GDSJobSpec, *, tenant_scoped: bool, evid
         rel_where.insert(0, "type(r) IN $edge_types")
     if tenant_scoped:
         source_where.append("source._tenant = $tenant")
-        rel_where += ["target._tenant = $tenant", "(r._tenant IS NULL OR r._tenant = $tenant)"]
+        if not shared_targets:
+            rel_where.append("target._tenant = $tenant")
+        rel_where.append("(r._tenant IS NULL OR r._tenant = $tenant)")
     if evidence_filter:
         rel_where += projection_evidence_predicates("r")
     if withdrawn_edges_excluded():
@@ -1192,8 +1202,36 @@ class GDSScheduler:
                 "reason": "gds_node_similarity_enabled is off; nodeSimilarity job not run",
             }
 
+        if settings.gds_node_similarity_tenant_scoped_enabled:
+            return await self._run_tenant_scoped_node_similarity(job_spec)
+
         plan = build_node_similarity_plan(job_spec)
         db = self.domain_spec.domain.id
+        data, swap = await self._run_similarity_plan(plan, db)
+        deleted = swap.get("relationships_deleted", 0)
+        logger.info(
+            "nodeSimilarity %s: %s nodes compared, %s relationships written, %s replaced",
+            job_spec.name,
+            data.get("nodesCompared"),
+            data.get("relationshipsWritten"),
+            deleted,
+        )
+        return {
+            "algorithm": NODE_SIMILARITY_ALGORITHM,
+            "nodes_compared": data.get("nodesCompared"),
+            "relationships_written": swap.get("relationships_written", 0),
+            "relationships_deleted": deleted,
+            "write_edge": plan.write_edge,
+            "write_property": plan.write_property,
+            "top_k": plan.config["topK"],
+        }
+
+    async def _run_similarity_plan(self, plan: NodeSimilarityPlan, db: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Run one plan's statements in order; returns the write row and the swap row.
+
+        The previous result survives any failure before the swap, and the
+        projection is always dropped.
+        """
         try:
             await self.graph_driver.execute_query(plan.pre_drop_cypher, parameters=plan.params, database=db)
         # broad-except retained (#642): pre-drop via execute_query (open set); only absent-graph is ignored
@@ -1218,24 +1256,121 @@ class GDSScheduler:
             # broad-except retained (#642): cleanup drop after the run; any driver failure is logged only
             except Exception:
                 logger.exception("Failed to drop projected graph '%s'", plan.graph_name)
+        return data, swap
 
-        deleted = swap.get("relationships_deleted", 0)
-        logger.info(
-            "nodeSimilarity %s: %s nodes compared, %s relationships written, %s replaced",
-            job_spec.name,
-            data.get("nodesCompared"),
-            data.get("relationshipsWritten"),
-            deleted,
+    async def _similarity_tenants(self, job_spec: GDSJobSpec, db: str) -> tuple[list[str], int, int]:
+        """LANE-D: the tenants to compare, how many the allowlist excludes, and the unattributed node count.
+
+        Tenants are the distinct string ``_tenant`` of the job's projected
+        nodes, narrowed to ``EngineState``'s tenant allowlist when one is
+        configured. A projected node with no string ``_tenant`` is in no
+        tenant's projection as a compared node; it is counted, never compared.
+        """
+        from engine.state import get_state
+
+        found = await self.graph_driver.execute_query(louvain_tenant_cypher(job_spec), parameters={}, database=db)
+        unattributed = sum(int(row["nodes"]) for row in found if not isinstance(row.get("tenant"), str))
+        tenants = sorted({row["tenant"] for row in found if isinstance(row.get("tenant"), str)})
+        allowlist = get_state().tenant_allowlist
+        if allowlist is None:
+            return tenants, 0, unattributed
+        allowed = [tenant for tenant in tenants if tenant in allowlist]
+        return allowed, len(tenants) - len(allowed), unattributed
+
+    async def _run_tenant_scoped_node_similarity(self, job_spec: GDSJobSpec) -> dict[str, Any]:
+        """LANE-D: ``gds.nodeSimilarity.write`` once per tenant, over that tenant's qualified evidence.
+
+        Each tenant gets its own projection (its nodes as compared nodes; the
+        evidence switches Louvain honours), its own staging clear and its own
+        swap, so no relationship joins two tenants and one tenant's failure
+        leaves the others written: the job is ``partial``; all failing is
+        ``failed``. This job's earlier relationships that cross tenants are
+        deleted first.
+        """
+        from engine.config.settings import settings
+
+        db = self.domain_spec.domain.id
+        base = build_node_similarity_plan(job_spec)  # a job missing a field fails before any read
+        evidence_filter = bool(settings.gds_projection_evidence_filter_enabled)
+        project_cypher = louvain_projection_cypher(
+            job_spec, tenant_scoped=True, evidence_filter=evidence_filter, shared_targets=True
         )
-        return {
+        projection_params: dict[str, Any] = {}
+        if evidence_filter:
+            projection_params["as_of"] = datetime.now(tz=UTC).isoformat()
+        qualified = qualified_evidence_only()
+        if qualified:
+            projection_params.update(QUALIFIED_EVIDENCE_PARAMS)
+
+        tenants, excluded, unattributed = await self._similarity_tenants(job_spec, db)
+        if not tenants:
+            reason = f"no allowlisted tenant among the projected nodes ({excluded} excluded)"
+            logger.info("nodeSimilarity %s: %s", job_spec.name, reason)
+            return {
+                "status": "skipped",
+                "reason": reason,
+                "tenants": 0,
+                "tenants_excluded": excluded,
+                "unattributed_nodes": unattributed,
+            }
+
+        cleaned = await self.graph_driver.execute_query(
+            unscoped_output_cleanup_cypher(base.write_edge), parameters={"job_id": job_spec.name}, database=db
+        )
+        per_tenant: list[dict[str, Any]] = []
+        errors: dict[str, str] = {}
+        for tenant in tenants:
+            plan = build_tenant_node_similarity_plan(
+                job_spec,
+                tenant=tenant,
+                graph_name=tenant_projection_name(job_spec.name, tenant),
+                project_cypher=project_cypher,
+                projection_params=projection_params,
+            )
+            try:
+                data, swap = await self._run_similarity_plan(plan, db)
+            # broad-except retained (#642): one tenant's nodeSimilarity failure is recorded; other tenants still run
+            except Exception as exc:
+                logger.exception("nodeSimilarity %s: tenant run failed", job_spec.name)
+                errors[tenant] = str(exc)
+                continue
+            per_tenant.append(
+                {
+                    "tenant": tenant,
+                    "nodes_compared": data.get("nodesCompared"),
+                    "relationships_written": swap.get("relationships_written", 0),
+                    "relationships_deleted": swap.get("relationships_deleted", 0),
+                }
+            )
+
+        result: dict[str, Any] = {
             "algorithm": NODE_SIMILARITY_ALGORITHM,
-            "nodes_compared": data.get("nodesCompared"),
-            "relationships_written": swap.get("relationships_written", 0),
-            "relationships_deleted": deleted,
-            "write_edge": plan.write_edge,
-            "write_property": plan.write_property,
-            "top_k": plan.config["topK"],
+            "nodes_compared": sum(int(t["nodes_compared"] or 0) for t in per_tenant),
+            "relationships_written": sum(int(t["relationships_written"]) for t in per_tenant),
+            "relationships_deleted": sum(int(t["relationships_deleted"]) for t in per_tenant),
+            "unscoped_relationships_deleted": (cleaned[0] if cleaned else {}).get("relationships_deleted", 0),
+            "write_edge": base.write_edge,
+            "write_property": base.write_property,
+            "top_k": base.config["topK"],
+            "tenant_scoped": True,
+            "tenants": len(per_tenant),
+            "tenants_excluded": excluded,
+            "unattributed_nodes": unattributed,
+            "tenant_results": per_tenant,
+            "evidence_filter": evidence_filter,
         }
+        if qualified:
+            result["qualified_evidence"] = True
+        if errors:
+            result["status"] = "partial" if per_tenant else "failed"
+            result["error"] = f"{len(errors)} tenant run(s) failed"
+            result["tenant_errors"] = errors
+        logger.info(
+            "nodeSimilarity %s (tenant-scoped): %s",
+            job_spec.name,
+            {k: result[k] for k in ("relationships_written", "tenants")},
+        )
+        return result
 
     async def _run_cooccurrence(self, job_spec: GDSJobSpec) -> dict[str, Any]:
         """Build co-occurrence edges from bipartite projection.

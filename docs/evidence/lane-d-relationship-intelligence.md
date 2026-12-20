@@ -92,6 +92,30 @@ Match rows for a PET request carrying the trading community (rank, score, `commu
 - Whether `TRANSACTED_WITH` should influence live matching, and at what weight (OD-25
   question 4). That is decided at the combined qualification.
 - Real-world lift. The graph above is synthetic.
-- `facility_similarity`: the pack's job declares no `writeproperty`, `SIMILAR_TO` is
-  not in the ontology, and the `nodeSimilarity` projection is not tenant-scoped. It is
-  not qualified by this lane's first change.
+- `facility_similarity` on PlasticOS data: not run. The mechanism is qualified on a
+  synthetic two-tenant graph (next section); the pack's job gains its `writeproperty`
+  and `SIMILAR_TO` joins the ontology in the pack change stacked on #804 (#821).
+  Nothing reads `SIMILAR_TO`.
+
+## Facility similarity: tenant scope (2026-12-20, second change)
+
+`gds_node_similarity_tenant_scoped_enabled` (default off) runs a `nodeSimilarity`
+job once per tenant. Measured by
+`tests/integration/test_gds_node_similarity_tenant_scope.py` on Neo4j enterprise
+with GDS: two tenants in one database, three shared reference nodes (two stamped
+by the other tenant, one never stamped).
+
+| Observation | Flag off | Flag on |
+|---|---|---|
+| Two sites of different tenants using the same resources | written as similar, score 1.0 | no relationship |
+| Relationships joining two tenants after the run | present | 0; the earlier ones are deleted and counted |
+| Same-tenant pair with identical neighbours | 1.0 | 1.0 |
+| Same-tenant pair `{r1, r2}` against `{r1}` | 0.5 | 0.5 |
+| `_tenant` on each written relationship | absent | the tenant of both ends |
+| A site with no `_tenant` | compared | counted, never compared |
+| Another producer's relationship of the same type | untouched | untouched |
+
+With `gds_projection_evidence_filter_enabled` and
+`gds_projection_qualified_evidence_enabled` also on, an expired relationship and a
+negative one stop counting: the site that had them is similar to no other site.
+Without them it scores 2/3 against its two same-tenant neighbours.

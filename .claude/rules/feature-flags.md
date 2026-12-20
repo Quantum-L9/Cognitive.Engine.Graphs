@@ -228,3 +228,4 @@ settings and the boot assertion over them were retired (Stage 2).
 | Flag | Default | Effect |
 |---|---|---|
 | gds_projection_qualified_evidence_enabled | False | A `louvain` job projects only positive, observed relationship evidence (Cypher projection; an edge with neither property is projected as before). Off: negative, reported and inferred evidence shape communities |
+| gds_node_similarity_tenant_scoped_enabled | False | A `nodeSimilarity` job runs once per tenant: only that tenant's nodes are compared, the swap touches that tenant's relationships only and stamps `_tenant`, and the Louvain evidence switches apply. This job's earlier cross-tenant relationships are deleted. Off: one database-wide run. Needs `gds_node_similarity_enabled`. FEATURE_GATES "GDS tenant-scoped node similarity (LANE-D)" |
