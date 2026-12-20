@@ -28,10 +28,37 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 
-def _triggers(name: str) -> dict:
-    document = yaml.safe_load((WORKFLOWS / name).read_text())
+def _document_triggers(document: object) -> object:
+    if not isinstance(document, dict):
+        return None
     # YAML 1.1 reads the bare key `on` as boolean True.
     return document.get("on", document.get(True))
+
+
+def _triggers(name: str) -> dict:
+    document = yaml.safe_load((WORKFLOWS / name).read_text())
+    triggers = _document_triggers(document)
+    return triggers if isinstance(triggers, dict) else {}
+
+
+# workflow_call-only acceptance producers re-run CEG checks when another
+# repository calls them. They never run on pull_request or push, so they
+# are not a second owner of a local check.
+WORKFLOW_CALL_EVENT = "workflow_call"
+
+
+def _is_local_check_workflow(document: object) -> bool:
+    """True when the workflow can run as a local pull-request or push check."""
+    triggers = _document_triggers(document)
+    if isinstance(triggers, str):
+        return triggers != WORKFLOW_CALL_EVENT
+    if isinstance(triggers, list):
+        events = {str(item) for item in triggers}
+        return bool(events - {WORKFLOW_CALL_EVENT})
+    if not isinstance(triggers, dict):
+        return True
+    events = {str(event) for event in triggers}
+    return bool(events - {WORKFLOW_CALL_EVENT})
 
 
 def test_contracts_push_runs_only_on_main() -> None:
@@ -176,6 +203,22 @@ def test_owner_detection_reads_run_commands_only() -> None:
     assert not _runs(workflow({"run": "ruff checkout"}), "ruff check"), "tokens match whole"
 
 
+def test_workflow_call_only_is_not_a_local_check_owner() -> None:
+    called = {
+        "on": {"workflow_call": {"inputs": {"ceg_revision": {"required": True}}}},
+        "jobs": {"accept": {"steps": [{"run": "python tools/contract_scanner.py"}]}},
+    }
+    local = {
+        True: {"pull_request": None, "push": {"branches": ["main"]}},
+        "jobs": {"scan": {"steps": [{"run": "python tools/contract_scanner.py"}]}},
+    }
+    mixed = {"on": {"workflow_call": {}, "pull_request": None}, "jobs": {}}
+    assert not _is_local_check_workflow(called)
+    assert _is_local_check_workflow(local)
+    assert _is_local_check_workflow(mixed)
+    assert _runs(called, "tools/contract_scanner.py")
+
+
 def test_each_local_check_has_one_workflow_owner() -> None:
     """ruff and mypy once ran in seven places per PR; each local check now has one owner."""
     workflows = [
@@ -185,5 +228,9 @@ def test_each_local_check_has_one_workflow_owner() -> None:
     ]
     documents = {path.name: yaml.safe_load(path.read_text()) for path in workflows}
     for command, owner in LOCAL_OWNERS.items():
-        runners = [name for name, document in documents.items() if _runs(document, command)]
+        runners = [
+            name
+            for name, document in documents.items()
+            if _is_local_check_workflow(document) and _runs(document, command)
+        ]
         assert runners == [owner], f"{command}: {runners}"
