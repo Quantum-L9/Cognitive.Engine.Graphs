@@ -49,6 +49,7 @@ OBJ_ABS_TOL = 1e-6  # HiGHS default absolute MIP gap; milp exposes only mip_rel_
 TIE_REL_TOL = 1e-9
 _HIGHS_INFEASIBLE = "HiGHS Status 8"  # true infeasibility (SciPy 1.18.1 also maps "Model error" to status 2)
 _HIGHS_SOLUTION_LIMIT = "HiGHS Status 16"  # node limit (SciPy 1.18.1 reports status 4, not 1)
+_INTEGRAL_TOL = 1e-6
 
 
 class FallbackReason(StrEnum):
@@ -108,29 +109,31 @@ def _finite(value: float | None, where: str) -> None:
         raise JointSelectionInputError("NON_FINITE", where)
 
 
-def validate(p: Problem) -> list[str]:
-    """Reject bad input before any solve. Returns the canonical (sorted) id order."""
-    ids = [c.id for c in p.candidates]
-    if len(set(ids)) != len(ids):
-        raise JointSelectionInputError("DUPLICATE_ID", "candidate ids repeat")
-    known = set(ids)
+def _validate_budgets(p: Problem) -> None:
     for name, limit in p.budgets.items():
         _finite(limit, f"budget {name}")
         if limit < 0:
             raise JointSelectionInputError("NEGATIVE_BUDGET", name)
-    for c in p.candidates:
-        _finite(c.utility, f"{c.id}.utility")
-        if c.utility_interval is not None:
-            _finite(c.utility_interval.lo, f"{c.id}.interval")
-            _finite(c.utility_interval.hi, f"{c.id}.interval")
-        if set(c.cost) - set(p.budgets):
-            raise JointSelectionInputError("DANGLING_REFERENCE", f"{c.id}.cost names no budget")
-        for name in p.budgets:
-            if name not in c.cost:
-                raise JointSelectionInputError("MISSING_COST", f"{c.id} has no {name} cost")
-            _finite(c.cost[name], f"{c.id}.cost.{name}")
-            if c.cost[name] < 0:
-                raise JointSelectionInputError("NEGATIVE_COST", f"{c.id}.{name}")
+
+
+def _validate_candidate(c: Candidate, budgets: dict[str, float], forced: set[str]) -> None:
+    _finite(c.utility, f"{c.id}.utility")
+    if c.utility_interval is not None:
+        _finite(c.utility_interval.lo, f"{c.id}.interval")
+        _finite(c.utility_interval.hi, f"{c.id}.interval")
+    if c.id in forced and (c.utility is None or c.eligible is None):
+        raise JointSelectionInputError("MISSING_FORCED_EVIDENCE", c.id)
+    if set(c.cost) - set(budgets):
+        raise JointSelectionInputError("DANGLING_REFERENCE", f"{c.id}.cost names no budget")
+    for name in budgets:
+        if name not in c.cost:
+            raise JointSelectionInputError("MISSING_COST", f"{c.id} has no {name} cost")
+        _finite(c.cost[name], f"{c.id}.cost.{name}")
+        if c.cost[name] < 0:
+            raise JointSelectionInputError("NEGATIVE_COST", f"{c.id}.{name}")
+
+
+def _validate_interactions(p: Problem, known: set[str]) -> None:
     pairs: dict[frozenset[str], float | None] = {}
     for q in p.interactions:
         _finite(q.value, f"J({q.a},{q.b})")
@@ -143,11 +146,28 @@ def validate(p: Problem) -> list[str]:
             code = "DUPLICATE_PAIR" if pairs[key] == q.value else "DUPLICATE_PAIR_CONTRADICTORY"
             raise JointSelectionInputError(code, f"J({q.a},{q.b})")
         pairs[key] = q.value
+
+
+def _validate_refs(p: Problem, known: set[str]) -> None:
     refs = [x for g in p.exclusions for x in g] + [x for t in p.prerequisites for x in t] + p.forced
     if dangling := [x for x in refs if x not in known]:
         raise JointSelectionInputError("DANGLING_REFERENCE", f"{sorted(set(dangling))}")
     if any(len(set(g)) != len(g) or len(g) < 2 for g in p.exclusions) or len(set(p.forced)) != len(p.forced):
         raise JointSelectionInputError("DUPLICATE_REFERENCE", "exclusion group or forced list")
+
+
+def validate(p: Problem) -> list[str]:
+    """Reject bad input before any solve. Returns the canonical (sorted) id order."""
+    ids = [c.id for c in p.candidates]
+    if len(set(ids)) != len(ids):
+        raise JointSelectionInputError("DUPLICATE_ID", "candidate ids repeat")
+    known = set(ids)
+    forced = set(p.forced)
+    _validate_budgets(p)
+    for c in p.candidates:
+        _validate_candidate(c, p.budgets, forced)
+    _validate_interactions(p, known)
+    _validate_refs(p, known)
     if p.max_selected is not None and p.min_selected > p.max_selected:
         raise JointSelectionInputError("BAD_CARDINALITY", "min_selected > max_selected")
     return sorted(ids)
@@ -178,6 +198,30 @@ def _load_milp() -> tuple[Any, Any, Any]:
     return opt.milp, opt.Bounds, opt.LinearConstraint
 
 
+def _constraint_matrix(rows: list[tuple[dict[int, float], float, float]], nv: int) -> np.ndarray:
+    matrix = np.zeros((len(rows), nv))
+    for r, (coef, _, _) in enumerate(rows):
+        for col, value in coef.items():
+            matrix[r, col] = value
+    return matrix
+
+
+def _map_milp_status(status_code: int, message: str) -> str:
+    if status_code == 0:
+        return "optimal"
+    if status_code == 1 or (status_code == 4 and _HIGHS_SOLUTION_LIMIT in message):
+        return "limit"
+    if status_code == 2 and _HIGHS_INFEASIBLE in message:
+        return "infeasible"
+    return "error"
+
+
+def _integral_solution(x: np.ndarray | None) -> bool:
+    if x is None or not np.all(np.isfinite(x)):
+        return False
+    return not bool(np.any(np.abs(x - np.rint(x)) > _INTEGRAL_TOL))
+
+
 class _Model:
     """Known-only model: unknown utility/eligibility fixed out unless forced; unknown-J pair not co-selected."""
 
@@ -189,7 +233,11 @@ class _Model:
         out = {c.id for c in p.candidates if c.eligible is False}
         out |= {c.id for c in p.candidates if (c.eligible is None or c.utility is None) and c.id not in forced}
         n = len(order)
-        self.u = np.array([by_id[cid].utility or 0.0 for cid in order])
+        utilities: list[float] = []
+        for cid in order:
+            utility = by_id[cid].utility
+            utilities.append(0.0 if utility is None else utility)
+        self.u = np.array(utilities)
         self.ys = sorted(
             (idx[q.a], idx[q.b], q.value) if idx[q.a] < idx[q.b] else (idx[q.b], idx[q.a], q.value)
             for q in p.interactions
@@ -219,42 +267,34 @@ class _Model:
     def run(self, extra: list[tuple[dict[int, float], float, float]], time_limit: float) -> dict[str, Any]:
         milp, bounds, linear = _load_milp()
         rows = self.rows + extra
-        a = np.zeros((len(rows), self.nv))
-        for r, (coef, _, _) in enumerate(rows):
-            for col, v in coef.items():
-                a[r, col] = v
-        t0 = time.perf_counter()
+        started = time.perf_counter()
         res = milp(
             c=self.c,
             integrality=np.ones(self.nv),
             bounds=bounds(np.zeros(self.nv), np.ones(self.nv)),
-            constraints=linear(a, [lo for _, lo, _ in rows], [hi for _, _, hi in rows]),
+            constraints=linear(
+                _constraint_matrix(rows, self.nv),
+                [lo for _, lo, _ in rows],
+                [hi for _, _, hi in rows],
+            ),
             options={"presolve": True, "mip_rel_gap": 0.0, "time_limit": time_limit},
         )
-        msg = str(res.message)
+        message = str(res.message)
         x = None if res.x is None else np.asarray(res.x, dtype=float)
-        if res.status == 0:
-            status = "optimal"
-        elif res.status == 1 or (res.status == 4 and _HIGHS_SOLUTION_LIMIT in msg):
-            status = "limit"
-        elif res.status == 2 and _HIGHS_INFEASIBLE in msg:
-            status = "infeasible"
-        else:
+        status = _map_milp_status(int(res.status), message)
+        if status == "optimal" and not _integral_solution(x):
             status = "error"
-        if status == "optimal" and (x is None or not np.all(np.isfinite(x)) or np.any(np.abs(x - np.rint(x)) > 1e-6)):
-            status = "error"
-        sel = [self.order[k] for k in range(len(self.order)) if x is not None and x[k] > 0.5]
+        selected = [self.order[k] for k in range(len(self.order)) if x is not None and x[k] > 0.5]
+        dual = getattr(res, "mip_dual_bound", None)
         return {
             "status": status,
-            "selection": sel if status == "optimal" else None,
-            "message": msg,
-            "elapsed_s": time.perf_counter() - t0,
+            "selection": selected if status == "optimal" else None,
+            "message": message,
+            "elapsed_s": time.perf_counter() - started,
             "nodes": getattr(res, "mip_node_count", None),
             "gap": getattr(res, "mip_gap", None),
             "objective_incumbent": None if res.fun is None else -float(res.fun),
-            "objective_upper_bound": None
-            if getattr(res, "mip_dual_bound", None) is None
-            else -float(res.mip_dual_bound),
+            "objective_upper_bound": None if dual is None else -float(dual),
         }
 
 
@@ -271,31 +311,38 @@ def solve(p: Problem, *, time_limit: float = 1.0, max_optima: int = 16, ablate_l
         _load_milp()
     except ImportError:
         return {"status": "scipy_absent", "selection": None}
-    m = _Model(p, order, ablate_lower=ablate_lower)
-    first = m.run([], time_limit)
+    model = _Model(p, order, ablate_lower=ablate_lower)
+    first = model.run([], time_limit)
     out: dict[str, Any] = {"solver": {k: v for k, v in first.items() if k != "selection"}}
     if first["status"] != "optimal":
         return {**out, "status": first["status"], "selection": None}
-    chk = check(p, first["selection"])
-    inc = first["objective_incumbent"]
-    if not chk["feasible"] or inc is None or abs(chk["objective"] - inc) > OBJ_ABS_TOL * max(1.0, abs(inc)):
-        return {**out, "status": "checker_rejected", "selection": None, "check": chk}
-    optima, best = {tuple(first["selection"]): chk["objective"]}, chk["objective"]
+    checked = check(p, first["selection"])
+    incumbent = first["objective_incumbent"]
+    mismatch = incumbent is None or abs(checked["objective"] - incumbent) > OBJ_ABS_TOL * max(
+        1.0, abs(incumbent or 0.0)
+    )
+    if not checked["feasible"] or mismatch:
+        return {**out, "status": "checker_rejected", "selection": None, "check": checked}
+    optima, best = {tuple(first["selection"]): checked["objective"]}, checked["objective"]
     idx = {cid: k for k, cid in enumerate(order)}
     cuts: list[tuple[dict[int, float], float, float]] = []
     last = set(first["selection"])
     while len(optima) < max_optima:
         # no-good cut on the last optimum found, plus an objective floor at the tie tolerance
         cuts.append(({k: (1 if order[k] in last else -1) for k in range(len(order))}, -np.inf, len(last) - 1))
-        floor = ({k: -m.c[k] for k in range(m.nv) if m.c[k]}, best - TIE_REL_TOL * max(1.0, abs(best)), np.inf)
-        nxt = m.run([floor, *cuts], time_limit)
+        floor = (
+            {k: -model.c[k] for k in range(model.nv) if model.c[k]},
+            best - TIE_REL_TOL * max(1.0, abs(best)),
+            np.inf,
+        )
+        nxt = model.run([floor, *cuts], time_limit)
         if nxt["status"] != "optimal":
             break
-        v = check(p, nxt["selection"])
-        if not v["feasible"]:
-            return {**out, "status": "checker_rejected", "selection": None, "check": v}
-        optima[tuple(nxt["selection"])] = v["objective"]
-        best = max(best, v["objective"])
+        verified = check(p, nxt["selection"])
+        if not verified["feasible"]:
+            return {**out, "status": "checker_rejected", "selection": None, "check": verified}
+        optima[tuple(nxt["selection"])] = verified["objective"]
+        best = max(best, verified["objective"])
         last = set(nxt["selection"])
     tol = TIE_REL_TOL * max(1.0, abs(best))
     ranked = sorted((list(s) for s, v in optima.items() if v >= best - tol), key=lambda s: [idx[x] for x in s])
@@ -310,32 +357,45 @@ def solve(p: Problem, *, time_limit: float = 1.0, max_optima: int = 16, ablate_l
     }
 
 
+def _classify_unknown(threshold: float | None, interval: Interval, status: str) -> str:
+    if threshold is None:
+        return "never_selectable" if status == "infeasible" else "not_evaluated"
+    if interval.lo is None and interval.hi is None:
+        return "threshold_only"
+    if interval.hi is not None and interval.hi < threshold:
+        return "known_only_robust"
+    if interval.hi is not None and interval.hi == threshold:
+        return "known_only_robust_tie_at_upper"
+    if interval.lo is not None and interval.lo > threshold:
+        return "flip_robust"
+    return "conditional"
+
+
 def _frontier(p: Problem, order: list[str], v0: float, time_limit: float) -> list[dict[str, Any]]:
     """Per unknown utility: flip threshold V - B (B = best with it forced in at utility 0)."""
     rows = []
-    for c in p.candidates:
-        if c.utility is not None or c.eligible is False or c.id in p.forced:
+    for candidate in p.candidates:
+        if candidate.utility is not None or candidate.eligible is False or candidate.id in p.forced:
             continue
         zero = p.model_copy(
-            update={"candidates": [x.model_copy(update={"utility": 0.0}) if x.id == c.id else x for x in p.candidates]}
+            update={
+                "candidates": [
+                    item.model_copy(update={"utility": 0.0}) if item.id == candidate.id else item
+                    for item in p.candidates
+                ]
+            }
         )
-        r = _Model(zero, order, force=c.id).run([], time_limit)
-        b = check(zero, r["selection"])["objective"] if r["status"] == "optimal" else None
-        t = None if b is None else v0 - b
-        iv = c.utility_interval or Interval()
-        if t is None:
-            cls = "never_selectable" if r["status"] == "infeasible" else "not_evaluated"
-        elif iv.lo is None and iv.hi is None:
-            cls = "threshold_only"
-        elif iv.hi is not None and iv.hi < t:
-            cls = "known_only_robust"
-        elif iv.hi is not None and iv.hi == t:
-            cls = "known_only_robust_tie_at_upper"
-        elif iv.lo is not None and iv.lo > t:
-            cls = "flip_robust"
-        else:
-            cls = "conditional"
-        rows.append({"id": c.id, "flip_threshold": t, "classification": cls})
+        result = _Model(zero, order, force=candidate.id).run([], time_limit)
+        best = check(zero, result["selection"])["objective"] if result["status"] == "optimal" else None
+        threshold = None if best is None else v0 - best
+        interval = candidate.utility_interval or Interval()
+        rows.append(
+            {
+                "id": candidate.id,
+                "flip_threshold": threshold,
+                "classification": _classify_unknown(threshold, interval, result["status"]),
+            }
+        )
     return rows
 
 
@@ -363,6 +423,35 @@ def select_or_fallback(
     return list(default_selection), {"method": "default", "fallback_reason": str(_REASON[res["status"]]), **res}
 
 
+def _utility_from_score(score: Any) -> float | None:
+    if score is None:
+        return None
+    if isinstance(score, bool) or not isinstance(score, int | float):
+        raise JointSelectionInputError("NON_NUMERIC_SCORE", type(score).__name__)
+    value = float(score)
+    _finite(value, "score")
+    return value
+
+
+def _rows_fallback(
+    rows: list[dict[str, Any]], ids: list[str], top_n: int, reason: str
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    kept = list(rows[:top_n])
+    record = {
+        "method": "default",
+        "fallback_reason": reason,
+        "status": reason,
+        "pool_size": len(rows),
+        "top_n": top_n,
+        "selected_ids": ids[:top_n],
+        "default_ids": ids[:top_n],
+        "objective": None,
+        "solver": {"elapsed_s": None, "nodes": None, "gap": None, "message": None},
+    }
+    logger.info("joint_selection %s", record)
+    return kept, record
+
+
 def select_rows(
     rows: list[dict[str, Any]], *, id_key: str, top_n: int, time_limit: float
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -374,13 +463,15 @@ def select_rows(
     schema is unchanged: the record goes to the log only.
     """
     ids = [str((r.get("candidate") or {}).get(id_key, k)) for k, r in enumerate(rows)]
-    problem = Problem(
-        candidates=[
-            Candidate(id=i, utility=None if r.get("score") is None else float(r["score"]))
-            for i, r in zip(ids, rows, strict=True)
-        ],
-        max_selected=top_n,
-    )
+    try:
+        problem = Problem(
+            candidates=[
+                Candidate(id=i, utility=_utility_from_score(r.get("score"))) for i, r in zip(ids, rows, strict=True)
+            ],
+            max_selected=top_n,
+        )
+    except (JointSelectionInputError, TypeError, ValueError):
+        return _rows_fallback(rows, ids, top_n, str(FallbackReason.INVALID_INPUT))
     chosen, rec = select_or_fallback(problem, ids[:top_n], time_limit=time_limit)
     keep = set(chosen)
     kept = [r for i, r in zip(ids, rows, strict=True) if i in keep][:top_n]
