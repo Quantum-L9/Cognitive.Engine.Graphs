@@ -1,0 +1,42 @@
+/tmp/claude-0/s/446461956240/scratchpad/pack/regression_witnesses/math/scripts/w1_transforms.py:91: RuntimeWarning: invalid value encountered in scalar divide
+  ratio = np.linalg.norm(r.apply(x)) / np.linalg.norm(x)
+ROUNDTRIP max|T^-1(T(x))-x| per dim:
+ dim 3 {'rot': '2.22e-16', 'rot_zero_axis': '0.00e+00', 'scale': '1.11e-16', 'trans': '0.00e+00', 'flip0': '0.00e+00', 'flip2': '0.00e+00', 'hyp_d0': '2.22e-16', 'hyp_d': '2.22e-16', 'shear': '3.33e-16', 'cascade_all': '1.33e-15'}
+ dim 9 {'rot': '3.33e-16', 'rot_zero_axis': '0.00e+00', 'scale': '1.11e-16', 'trans': '1.11e-16', 'flip0': '0.00e+00', 'flip2': '0.00e+00', 'hyp_d0': '4.44e-16', 'hyp_d': '1.11e-16', 'shear': '6.66e-16', 'cascade_all': '1.78e-15'}
+ dim 256 {'rot': '4.44e-16', 'rot_zero_axis': '0.00e+00', 'scale': '4.44e-16', 'trans': '2.22e-16', 'flip0': '0.00e+00', 'flip2': '0.00e+00', 'hyp_d0': '1.78e-15', 'hyp_d': '6.11e-16', 'shear': '8.88e-16', 'cascade_all': '2.11e-15'}
+ dim 10 {'rot': '2.22e-16', 'rot_zero_axis': '0.00e+00', 'scale': '2.22e-16', 'trans': '2.22e-16', 'flip0': '0.00e+00', 'flip2': '0.00e+00', 'hyp_d0': '4.44e-16', 'hyp_d': '2.22e-16', 'shear': '4.44e-16', 'cascade_all': '2.22e-15'}
+COMPOSE cascade==b(a(x)): True  order matters (a∘b != b∘a): True
+ROT angle=0: det=+1.000000000000 ||M^TM-I||=0.00e+00
+ROT angle=37: det=+1.000000000000 ||M^TM-I||=1.11e-16
+ROT angle=90: det=+1.000000000000 ||M^TM-I||=2.39e-17
+ROT angle=180: det=+1.000000000000 ||M^TM-I||=2.22e-16
+ROT angle=359.9: det=+1.000000000000 ||M^TM-I||=1.11e-16
+ROT angle=1000000.0: det=+1.000000000000 ||M^TM-I||=2.22e-16
+FLIP axis=0: det=-1.000
+FLIP axis=1: det=-1.000
+FLIP axis=2: det=-1.000
+HYPERPLANE d=0: det=-1.000000 orthogonal=True
+FLIP axis=3: accepted, flipped indices=[np.int64(3), np.int64(6)]
+FLIP axis=-1: accepted, flipped indices=[np.int64(8)]
+FLIP axis=5: accepted, flipped indices=[np.int64(5), np.int64(8)]
+HYPERPLANE normal=(0,0,2),d=2: point on documented plane 2z=2 [ 5. -3.  1.] -> maps to [ 5. -3.  3.] (a reflection must fix it)
+   fixed plane actually z = [0. 0. 2.]
+SCALE 0.0: rejected ValueError
+SCALE -1.0: rejected ValueError
+SCALE nan: accepted; inverse factor=nan; roundtrip=[nan nan nan]
+SCALE inf: accepted, inverse() raised ValueError: Scale factor must be > 0, got 0.0
+SCALE 1e-320: accepted; inverse factor=inf; roundtrip=[inf inf inf]
+SCALE 1e+308: accepted; inverse factor=1e-308; roundtrip=[ 1. inf inf]
+SHEAR det: 0.0
+SHEAR singular inverse: raised LinAlgError Singular matrix
+STABILITY mag=1e-300: rot roundtrip rel err=3.32e-16, norm ratio=nan
+STABILITY mag=1e-12: rot roundtrip rel err=1.01e-16, norm ratio=1.000000000000000
+STABILITY mag=1e+12: rot roundtrip rel err=4.88e-16, norm ratio=1.000000000000000
+STABILITY mag=1e+150: rot roundtrip rel err=1.82e-16, norm ratio=1.000000000000000
+DIM10 rot: trailing coord x[9] 1.0 -> 1.0
+DIM10 scale: trailing coord x[9] 1.0 -> 2.0
+DIM10 trans: trailing coord x[9] 1.0 -> 2.0
+DIM10 flip0: trailing coord x[9] 1.0 -> -1.0
+DIM10 hyp: trailing coord x[9] 1.0 -> 1.0
+DIM10 shear: trailing coord x[9] 1.0 -> 1.0
+DIM2 rotation: [1. 2.]

@@ -1,0 +1,10 @@
+--- parking history ---
+0dfde3ad778af64d9e22f213752d2ea0bb053a9d 2026-11-19T19:36:05-05:00 fix(match): require a stored In capability line (#511)
+--- KGE history ---
+d91a894ac696e93881948968cf792b64a4f2f4af 2026-12-05T11:58:03+00:00 docs(engine): retain and ledger the last 23 engine broad catches (#642 slice D, EXCEPTS-REST)
+0dfde3ad778af64d9e22f213752d2ea0bb053a9d 2026-11-19T19:36:05-05:00 fix(match): require a stored In capability line (#511)
+--- branches/tags ---
+* main
+  remotes/origin/HEAD -> origin/main
+  remotes/origin/main
+v2.5.0

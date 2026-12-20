@@ -1,0 +1,1570 @@
+--- top-level ---
+./.biomeignore
+./.claude/settings.json
+./.coderabbit.yaml
+./.cursorrules
+./.devcontainer/devcontainer.json
+./.dockerignore
+./.editorconfig
+./.env.template
+./.git/HEAD
+./.git/config
+./.git/description
+./.git/index
+./.git/packed-refs
+./.git/shallow
+./.github/.gitignore
+./.github/CODEOWNERS
+./.github/copilot-instructions.md
+./.github/dependabot.yml
+./.github/env.template
+./.github/pr_review_config.yaml
+./.github/pull_request_template.md
+./.gitignore
+./.gitleaks.toml
+./.gitleaksignore
+./.l9/bindings.yaml
+./.l9/ci.json
+./.l9/deployment.yaml
+./.l9/external-checkout.json
+./.l9/release.json
+./.l9/repo-workflow.json
+./.l9/semgrep-consumer-rules.yaml
+./.pre-commit-config.yaml
+./.semgrep/ceg-consumer-rules.yaml
+./.semgrep/semgrep-rules.yaml
+./.semgrepignore
+./.vscode/extensions.json
+./.yamllint.yml
+./AGENTS.md
+./ARCHITECTURE.md
+./CHANGELOG.md
+./CLAUDE.md
+./CODE_OF_CONDUCT.md
+./CONTRIBUTING.md
+./DEFERRED.md
+./Dockerfile
+./Dockerfile.prod
+./GUARDRAILS.md
+./INTELLIGENCE_ARCHITECTURE.md
+./INTELLIGENCE_BRIEF.md
+./LICENSE
+./MANIFEST.in
+./Makefile
+./README.md
+./ROADMAP.md
+./Readme-Requirements.md
+./Repo.mk
+./SECURITY.md
+./TESTING.md
+./TODO.md
+./artifacts/audit_report.md
+./artifacts/coverage_matrix.json
+./artifacts/coverage_report.md
+./artifacts/harness_report.md
+./artifacts/spec_checklist.json
+./biome.json
+./chassis/Dockerfile.chassis
+./chassis/__init__.py
+./chassis/actions.py
+./chassis/audit.py
+./chassis/chassis_app.py
+./chassis/config.py
+./chassis/entrypoint.py
+./chassis/errors.py
+./chassis/handler_registration.py
+./chassis/health.py
+./chassis/middleware.py
+./chassis/node_app.py
+./chassis/pii.py
+./config/perplexity_audit.yaml
+./contracts/CEG_HARNESS_CONTRACTS.yaml
+./contracts/CEG_HARNESS_SURFACE.yaml
+./contracts/README.md
+./contracts/contract_01.yaml
+./contracts/contract_02.yaml
+./contracts/contract_03.yaml
+./contracts/contract_04.yaml
+./contracts/contract_05.yaml
+./contracts/contract_06.yaml
+./contracts/contract_07.yaml
+./contracts/contract_08.yaml
+./contracts/contract_09.yaml
+./contracts/contract_10.yaml
+./contracts/contract_11.yaml
+./contracts/contract_12.yaml
+./contracts/contract_13.yaml
+./contracts/contract_14.yaml
+./contracts/contract_15.yaml
+./contracts/contract_16.yaml
+./contracts/contract_17.yaml
+./contracts/contract_18.yaml
+./contracts/contract_19.yaml
+./contracts/contract_20.yaml
+./contracts/contract_21.yaml
+./contracts/contract_22.yaml
+./contracts/contract_23.yaml
+./contracts/contract_24.yaml
+./contracts/match_request.json
+./contracts/match_response.json
+./docker-compose.prod.yml
+./docker-compose.yml
+./docs/ACTION ITEMS.md
+./docs/AI_AGENT_REVIEW_CHECKLIST.md
+./docs/ARCHITECTURE.md
+./docs/AUDIT_HARNESS.md
+./docs/Audit Harness-Explained.md
+./docs/CI_CONSTELLATION_BOUNDARY.md
+./docs/CI_PIPELINE.md
+./docs/Commands.md
+./docs/DEPLOYMENT.md
+./docs/FEATURE_FLAGS.md
+./docs/FEATURE_GATES.md
+./docs/GRAPH-architecture.md
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md
+./docs/L9_Contract_Enforcement_System.md
+./docs/PARKED_SUBSYSTEMS.md
+./docs/SEL4_UPGRADES.md
+./docs/SEL4_UPGRADES_EXECUTIVE.md
+./docs/TROUBLESHOOTING.md
+./docs/What the Audit Harness Does.md
+./docs/github-ruleset-diagnostics.md
+./engine/__init__.py
+./engine/boot.py
+./engine/gate_client.py
+./engine/gate_egress.py
+./engine/gate_registration.py
+./engine/handlers.py
+./engine/inference_rule_registry.py
+./engine/packet_bridge.py
+./engine/spec.yaml
+./engine/state.py
+./graph-cognitive-engine-spec-v1.1.0.yaml
+./invariants.yaml
+./llms-full.txt
+./memory-bank/activeContext.md
+./memory-bank/progress.md
+./memory-bank/tasks.md
+./memory-bank/tech-debt.md
+./pyproject.toml
+./pytest.ini
+./reports/GAP-ANALYSIS-Audit-Harness-and-Spec-Coverage.md
+./reports/GMP-134-lane-h5-one-effective-feedback-predicate.md
+./reports/GMP-134-lane-id-cid-tenant-identity-grammar-on-p.md
+./reports/GMP-Report-130-Contract-Enforcement-System.md
+./reports/GMP-Report-132-Fix-Residual-PreExisting-Issues.md
+./reports/GMP-Report-133-Gate-SDK-Integration.md
+./reports/hoprag_ceg_enhancement_program.md
+./repository-spec.yaml
+./scripts/README.md
+./scripts/audit.sh
+./scripts/check_core_toolchain.py
+./scripts/entrypoint.sh
+./scripts/scripts-build.sh
+./scripts/scripts-dev.sh
+./scripts/scripts-gds-trigger.sh
+./scripts/scripts-health.sh
+./scripts/scripts-migrate.sh
+./scripts/scripts-seed.sh
+./scripts/scripts-setup.sh
+./scripts/scripts-test.sh
+./scripts/validate_sdk_pin.py
+./sonar-project.properties
+./templates/.env.recommended.template
+./templates/.env.required.template
+./templates/.env.vps.template
+./templates/dev.conf.template
+./templates/styleguide.template.md
+./tests/README.md
+./tests/__init__.py
+./tests/conftest.py
+./tests/test_algorithmic_upgrades.py
+./tests/test_boot_and_registry.py
+./tests/test_compliance_engine.py
+./tests/test_config_loader.py
+./tests/test_enrich.py
+./tests/test_handlers.py
+./tests/test_health_check.py
+./tests/test_pareto_wiring.py
+./tests/test_scoring_extended.py
+./tools/audit_baseline.json
+./tools/audit_dispatch.py
+./tools/audit_engine.py
+./tools/audit_harness.py
+./tools/audit_rules.yaml
+./tools/audit_temporal_storage.py
+./tools/check_action_refs.py
+./tools/check_compliance_layout.py
+./tools/check_deprecated_imports.py
+./tools/contract_report.py
+./tools/contract_scanner.py
+./tools/cypher_lint.py
+--- KGE keyword files ---
+./.env.template
+./AGENTS.md
+./ARCHITECTURE.md
+./CHANGELOG.md
+./CLAUDE.md
+./GUARDRAILS.md
+./INTELLIGENCE_BRIEF.md
+./ROADMAP.md
+./SECURITY.md
+./agents/cursor/cursor_system_prompt.md
+./agents/cursor/cursor_workflow_kernel.yaml
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/PHASE-0-TODO-STAGE-4-BELIEF-REVISION.md
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage4_belief_revision_system.md
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md
+./agents/cursor/perplexity_research_results/README.md
+./artifacts/coverage_report.md
+./chassis/auth/settings.py
+./contracts/contract_20.yaml
+./contracts/payloads/outcome-feedback.schema.yaml
+./docker-compose.prod.yml
+./docs/FEATURE_FLAGS.md
+./docs/FEATURE_GATES.md
+./docs/GRAPH-architecture.md
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md
+./docs/PARKED_SUBSYSTEMS.md
+./docs/SEL4_UPGRADES.md
+./docs/SEL4_UPGRADES_EXECUTIVE.md
+./docs/adr/ADR-107-harvest-ceg-gates-features-outcomes.md
+./docs/adr/ADR-108-ceg-projection-outcome-schemas.md
+./docs/archive/plasticos/PlasticOS Graph Cognitive Engine.yaml
+./docs/archive/plasticos/plasticos_domain_spec.yaml
+./docs/archive/plasticos/plasticos_domain_spec_changes.md
+./docs/archive/plasticos/plasticos_domain_spec_v0.3.0.yaml
+./docs/archive/plasticos/plasticos_domain_spec_v0.4.yaml
+./docs/audits/2026-08-23-gap-fix-artifact-convergence/GAP_FIX_REACHABILITY_CLASSIFICATION.yaml
+./docs/audits/2026-10-11-ceg-domain-neutrality-stage2/STAGE2_FINDING_CLOSURE.yaml
+./docs/benchmarks/match-intelligence-2026-12-05.md
+./docs/campaigns/EIE-CEG-CONV/CTO-HANDOVER.md
+./docs/campaigns/EIE-CEG-CONV/lanes/CEG-CONV-HANDOVER.md
+./docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/HANDOFF.md
+./docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S2/arm-ii/claims-ceg-conflicted.summary.jsonl
+./docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S2/arm-ii/claims-ceg-repository.jsonl
+./docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S2/arm-ii/impact-both.summary.jsonl
+./docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S2/arm-ii/impact-resolution-aware.jsonl
+./docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/S2/extract/edge-records.jsonl
+./docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/SCE-W1/DECISION-RECORD.md
+./docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/VERIFY/S4/replay.jsonl
+./docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/CENSUS.md
+./docs/campaigns/last-mile-11-30-26/DECISIONS.md
+./docs/campaigns/last-mile-11-30-26/contracts/two-writer-contract-v1-A2.md
+./docs/campaigns/last-mile-11-30-26/handoff/CEG_CTO_END_SESSION_2026-12-01.md
+./docs/contracts/BROAD_EXCEPT_BOUNDARIES.md
+./docs/contracts/HANDLER_PAYLOADS.md
+./docs/contracts/KGE_EMBEDDINGS.md
+./docs/contracts/SHARED_MODELS.md
+./docs/contracts/agents/tool-schemas/_index.yaml
+./docs/contracts/config/env-contract.yaml
+./docs/contracts/eval/benchmarks.yaml
+./docs/contracts/eval/eval-pipeline.yaml
+./docs/evolution/M1-GRAPH-FOUNDATION.md
+./docs/evolution/M2-ADAPTIVE-GRAPH-INTELLIGENCE.md
+./docs/evolution/M3-CONTEXTUAL-ACTION-INTELLIGENCE.md
+./docs/evolution/M4-REVOPS-ENABLEMENT.md
+./docs/evolution/M6-COLLABORATIVE-REVOPS-PLATFORM.md
+./docs/evolution/README.md
+./docs/evolution/SOURCE-INDEX.md
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md
+./docs/remediation/VERIFICATION.md
+./docs/roadmap/Client_Knowledge_and_Distributed_Intelligence_Concept_v1.1.md
+./docs/roadmap/ROADMAP.md
+./docs/roadmap/blue_sky_strategy__client_knowledge_eie_ceg__2026-12-03.md
+./docs/roadmap/end-session-briefs/session_01X2K62JGqniNwgt2jUDjiYs/EIE-CEG-CONV-HANDOFF.md
+./engine/auth/capabilities.py
+./engine/config/schema.py
+./engine/config/settings.py
+./engine/feedback/drift_detector.py
+./engine/handlers.py
+./engine/hoprag/__init__.py
+./engine/hoprag/config.py
+./engine/hoprag/indexer.py
+./engine/inference_rule_registry.py
+./engine/kge/__init__.py
+./engine/kge/beam_search.py
+./engine/kge/compound_e3d.py
+./engine/kge/cross_dimensional_ensemble.py
+./engine/kge/ensemble.py
+./engine/kge/pareto_ensemble.py
+./engine/kge/parked.py
+./engine/kge/transformations.py
+./engine/scoring/assembler.py
+./engine/scoring/calibration.py
+./engine/scoring/confidence.py
+./engine/scoring/evidence_priority.py
+./engine/scoring/feedback.py
+./engine/scoring/helpfulness.py
+./engine/scoring/hgkr_utils.py
+./engine/scoring/importance.py
+./engine/scoring/pareto.py
+./engine/shadow/compare.py
+./engine/traversal/edge_merger.py
+./engine/traversal/multihop.py
+./engine/traversal/pseudo_query.py
+./graph-cognitive-engine-spec-v1.1.0.yaml
+./invariants.yaml
+./llms-full.txt
+./pyproject.toml
+./reports/hoprag_ceg_enhancement_program.md
+./repository-spec.yaml
+./tests/architecture/test_parked_subsystems_guard.py
+./tests/architecture/test_seam_gate_only.py
+./tests/contracts/test_contracts.py
+./tests/e2e/constellation_odoo/README.md
+./tests/e2e/constellation_odoo/scripts/odoo_driver.py
+./tests/fixtures/design_packs/README.md
+./tests/fixtures/design_packs/_template.yaml
+./tests/fixtures/design_packs/plasticos/spec.yaml
+./tests/fixtures/domains/cheese-aging/spec.yaml
+./tests/fixtures/domains/orbital-logistics/spec.yaml
+./tests/fixtures/hgkr_benchmark_domain.yaml
+./tests/fixtures/numerical_golden.py
+./tests/fixtures/test_only_packs/plasticos/spec.yaml
+./tests/gap_fixes/test_gap3_inference_registry.py
+./tests/integration/test_hoprag_pipeline.py
+./tests/invariants/test_compliance.py
+./tests/invariants/test_configuration.py
+./tests/test_scoring_extended.py
+./tests/unit/test_admin_tenant_binding.py
+./tests/unit/test_api_error_handling.py
+./tests/unit/test_broad_except_retained_engine.py
+./tests/unit/test_config_schema.py
+./tests/unit/test_cross_dimensional_ensemble.py
+./tests/unit/test_domain_admission_rules.py
+./tests/unit/test_drift_canonical_signals.py
+./tests/unit/test_drift_insufficient_data_status.py
+./tests/unit/test_edge_merger.py
+./tests/unit/test_handlers_extended.py
+./tests/unit/test_helpfulness.py
+./tests/unit/test_hgkr_pass2.py
+./tests/unit/test_hoprag_config.py
+./tests/unit/test_importance.py
+./tests/unit/test_kge_beam_search.py
+./tests/unit/test_kge_compound_e3d.py
+./tests/unit/test_kge_ensemble.py
+./tests/unit/test_kge_parked.py
+./tests/unit/test_kge_transformations.py
+./tests/unit/test_multihop_traversal.py
+./tests/unit/test_numerical_equivalence.py
+./tests/unit/test_outcome_vocabulary_required.py
+./tests/unit/test_outcomes.py
+./tests/unit/test_pareto_ensemble.py
+./tests/unit/test_pseudo_query.py
+./tests/unit/test_score_numeric_lifecycle.py
+./tests/unit/test_scoring.py
+./tests/unit/test_scoring_compiler_defaults.py
+./tests/unit/test_settings.py
+./tests/unit/test_spec_extract_scope.py
+./tests/unit/test_tool_path_policy.py
+./tests/unit/test_tool_safe_child_output.py
+./tests/unit/test_wave2_calibration.py
+./tests/unit/test_wave2_handlers.py
+./tests/unit/test_wave3_capabilities.py
+./tests/unit/test_wave6_dormant_features.py
+./tools/contract_scanner.py
+./tools/hoprag_benchmark.py
+./tools/l9_meta_injector.py
+./tools/research/cognitive-engine-revenue-patterns.md
+./tools/verify_contracts.py
+--- KGE keyword references ---
+./tools/verify_contracts.py:58:    "docs/contracts/KGE_EMBEDDINGS.md",
+./engine/traversal/pseudo_query.py:7:tags: [hoprag, pseudo-query, indexing, enrichment]
+./engine/traversal/pseudo_query.py:12:Pseudo-query generation for HopRAG edge enrichment.
+./engine/traversal/pseudo_query.py:14:Implements Query Simulation from HopRAG (ACL 2025, §3.1):
+./engine/traversal/pseudo_query.py:22:Prompt templates follow HopRAG paper Fig 4 (in-coming) and Fig 5 (out-coming).
+./engine/traversal/pseudo_query.py:33:- engine.hoprag.indexer.GraphIndexBuilder (called during indexing phase)
+./engine/traversal/pseudo_query.py:46:# ── Prompt Templates (per HopRAG Fig 4, Fig 5) ──────────────────────
+./tools/l9_meta_injector.py:420:    FileMeta("tests/unit/test_kge_beam_search.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"),
+./tools/l9_meta_injector.py:422:        "tests/unit/test_kge_compound_e3d.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"
+./tools/l9_meta_injector.py:424:    FileMeta("tests/unit/test_kge_ensemble.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"),
+./tools/l9_meta_injector.py:426:        "tests/unit/test_kge_transformations.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"
+./tools/l9_meta_injector.py:562:    # --- Engine KGE (Knowledge Graph Embeddings) ---
+./tools/l9_meta_injector.py:563:    FileMeta("engine/kge/__init__.py", "engine-specific", ["kge"], ["kge", "embeddings"], "engine-team"),
+./tools/l9_meta_injector.py:565:        "engine/kge/beam_search.py",
+./tools/l9_meta_injector.py:567:        ["kge"],
+./tools/l9_meta_injector.py:568:        ["kge", "beam-search", "link-prediction"],
+./tools/l9_meta_injector.py:571:    FileMeta("engine/kge/compound_e3d.py", "engine-specific", ["kge"], ["kge", "compound-e3d", "model"], "engine-team"),
+./tools/l9_meta_injector.py:572:    FileMeta("engine/kge/ensemble.py", "engine-specific", ["kge"], ["kge", "ensemble", "aggregation"], "engine-team"),
+./tools/l9_meta_injector.py:573:    FileMeta("engine/kge/transformations.py", "engine-specific", ["kge"], ["kge", "transformations"], "engine-team"),
+./tools/l9_meta_injector.py:1157:        ["test", "fixtures", "pareto", "calibration", "predecessor-parity"],
+./tools/l9_meta_injector.py:1164:        ["test", "fixtures", "pareto", "calibration", "predecessor-parity"],
+./tools/l9_meta_injector.py:1171:        ["test", "unit", "pareto", "calibration", "predecessor-parity"],
+./tools/l9_meta_injector.py:1988:        "reports/hoprag_ceg_enhancement_program.md",
+./engine/traversal/multihop.py:7:tags: [hoprag, multihop, bfs, traversal]
+./engine/traversal/multihop.py:12:Multi-hop BFS traversal engine for HopRAG-style graph reasoning.
+./engine/traversal/multihop.py:14:Implements the REASON stage from HopRAG (ACL 2025, §3.3.2):
+./engine/traversal/multihop.py:25:- HopRAGConfig for traversal parameters (n_hop, top_k, reasoning_mode)
+./engine/traversal/multihop.py:178:            max_hops: Maximum BFS depth. Default 4 per HopRAG paper.
+./tools/research/cognitive-engine-revenue-patterns.md:717:| **3. Graph Embeddings** | ✅ GDS Phase 4 planned (CompoundE3D) | Need KNN similarity search endpoint | **MEDIUM** | Add `/v1/similarity/{entity_id}` endpoint post-embedding training |
+./engine/traversal/edge_merger.py:7:tags: [hoprag, edge-merger, hybrid-similarity, indexing]
+./engine/traversal/edge_merger.py:12:Edge merging with hybrid similarity for HopRAG graph construction.
+./engine/traversal/edge_merger.py:14:Implements Edge Merging from HopRAG (ACL 2025, §3.2):
+./engine/traversal/edge_merger.py:27:- Edge density parameters from HopRAGConfig
+./engine/traversal/edge_merger.py:31:- Consumed by engine.hoprag.indexer.GraphIndexBuilder
+./engine/traversal/edge_merger.py:35:- engine.hoprag.config.HopRAGConfig (provides density parameters)
+./INTELLIGENCE_BRIEF.md:38:Continuous drift detection using statistical divergence measures alerts when matching behavior shifts — catching data quality issues, weight recalibration overshoots, or market changes before they impact results.
+./docker-compose.prod.yml:94:      KGE_ENABLED: "true"
+./docker-compose.prod.yml:95:      KGE_CONFIDENCE_THRESHOLD: "0.3"
+./docker-compose.prod.yml:96:      KGE_EMBEDDING_DIM: "300"
+./GUARDRAILS.md:82:- KGE embeddings MUST NOT be shared across tenants (`kge_enabled=False` globally until isolation is verified)
+./CLAUDE.md:121:| `engine/kge/` | `docs/contracts/KGE_EMBEDDINGS.md` |
+./CHANGELOG.md:58:## [1.2.0] - 2026-03-10 — KGE Mathematical Core Hardening
+./CHANGELOG.md:61:- `transformations.py`: Added `Shear` class (5th CompoundE3D primitive)
+./CHANGELOG.md:65:- `compound_e3d.py`: Added `_head_ops`, `_tail_ops`, `_platt_alpha`, `_platt_beta` fields to `__init__`
+./CHANGELOG.md:66:- `compound_e3d.py`: Replaced TransE `_distance()` with CompoundE3D block-diagonal operator scoring (with TransE fallback)
+./CHANGELOG.md:67:- `compound_e3d.py`: Added `calibrate_platt()` for Platt scaling
+./CHANGELOG.md:68:- `compound_e3d.py`: Added `build_icp_centroid()` and `score_against_icp()`
+./ARCHITECTURE.md:33:  scoring/             Scoring → WITH clause (13 computation types), calibration, confidence
+./ARCHITECTURE.md:45:  kge/                 CompoundE3D embeddings — DORMANT (kge_enabled=False)
+./ARCHITECTURE.md:137:| `kge_enabled` | CompoundE3D embeddings (dormant) |
+./docs/roadmap/end-session-briefs/session_01X2K62JGqniNwgt2jUDjiYs/EIE-CEG-CONV-HANDOFF.md:86:| #703 | PARKED; to close under D19 = A. **Update 2026-12-09:** closed unmerged 2026-12-08T22:15:54Z with a D19 = A comment | Not admitted. Findings: `l9-org-s5` has no `match:read` grant; `_untenanted` has an `assert` side effect. |
+./docs/roadmap/end-session-briefs/session_01X2K62JGqniNwgt2jUDjiYs/EIE-CEG-CONV-HANDOFF.md:97:`29ef8d8a71` (parked; **Update 2026-12-09:** closed unmerged), and #736 `c527c24c9b`, #737 `24da70fa88`, #738 `45534807ae` (dependabot, each red on Analyze
+./contracts/payloads/outcome-feedback.schema.yaml:4:description: Idempotent observed business outcomes used by CEG calibration and reinforcement.
+./AGENTS.md:57:  scoring/               # Scoring → WITH clause (13 computation types), calibration, confidence
+./AGENTS.md:69:  kge/                   # CompoundE3D embeddings (dormant — kge_enabled=False)
+./AGENTS.md:118:- Share KGE embeddings cross-tenant
+./AGENTS.md:211:> `calibration` noted beside it is a spec echo: the `calibration_run` admin
+./.env.template:55:# ── KGE ─────────────────────────────────────────────────────
+./.env.template:56:KGE_ENABLED=true
+./.env.template:57:KGE_CONFIDENCE_THRESHOLD=0.3
+./.env.template:58:KGE_EMBEDDING_DIM=300
+./tools/hoprag_benchmark.py:7:tags: [hoprag, benchmark, quality, testing]
+./tools/hoprag_benchmark.py:12:Benchmark tool for measuring HopRAG traversal quality.
+./tools/hoprag_benchmark.py:18:- Helpfulness metric calibration
+./tools/hoprag_benchmark.py:23:    python -m tools.hoprag_benchmark \\
+./tools/hoprag_benchmark.py:254:    parser = argparse.ArgumentParser(description="HopRAG Benchmark Tool")
+./contracts/contract_20.yaml:2:name: KGE Embeddings
+./contracts/contract_20.yaml:7:  - engine/kge/**/*.py
+./contracts/contract_20.yaml:9:- KGE scoring dimension used
+./contracts/contract_20.yaml:11:- CompoundE3D 256-dim
+./contracts/contract_20.yaml:14:- docs/contracts/KGE_EMBEDDINGS.md
+./contracts/contract_20.yaml:17:  test: tests/contracts/test_contracts.py::TestContract20KGEEmbeddings
+./docs/roadmap/blue_sky_strategy__client_knowledge_eie_ceg__2026-12-03.md:96:**[INFERRED]** Present strategic readiness is foundation/reusable components with ecosystem-primitive potential. No claim of production readiness, live availability, benchmarked seconds-level behavior, active full KB, actual autonomous negotiation or current revenue follows. The M2 registry shows D3/D4/D5 answered JOINT/A/JOINT, six lanes merged and L3 published. This is not a fresh M2 acceptance audit. The staged n-ary, hierarchical and parked graph research features are not counted as active value.
+./docs/roadmap/blue_sky_strategy__client_knowledge_eie_ceg__2026-12-03.md:142:CRM outcomes can connect the difference between a plausible match, a verified prospect, outreach, negotiation, confirmed supply and fulfilled business. EIE/CEG already have evidence and outcome seams, but the collection, linkage, lawful reuse, completeness, calibration and usefulness of actual commercial outcomes remain [UNKNOWN]. **[RECOMMENDED]** Use attributed decisions and outcomes to test which information improves ranking and commercial decisions. Treat observed effects, learning proposals and applied policy changes separately. Do not reuse inferred echoes as evidence or assume the same causal effect transfers across clients.
+./docs/roadmap/blue_sky_strategy__client_knowledge_eie_ceg__2026-12-03.md:157:**Explicit parking:** [C9] records operator decision `CEG-KGE-PARK`; HopRAG, CompoundE3D and dependent beam/ensemble systems are not latent runtime capability waiting for a flag. Do not reopen them to implement the first knowledge-retrieval or compatibility proof. This is the strongest simpler alternative to a premature neural graph-RAG architecture.
+./docs/roadmap/blue_sky_strategy__client_knowledge_eie_ceg__2026-12-03.md:252:Do not build a second graph or ranking engine, a universal KG/ontology compiler product, a separate autonomous controller for each engine, an always-on discovery loop without useful stopping criteria, cross-tenant knowledge pooling, a domain-specific MACK, a generic public arbitrary-Cypher endpoint, a global prompt-fragment store, or reactivated parked subsystems for this first proof. Do not force all consumers to use one engine's schema. Do not make every client use Odoo or change the user decision that polymer is sufficient to begin a match.
+./docs/roadmap/blue_sky_strategy__client_knowledge_eie_ceg__2026-12-03.md:330:- [C9: parked subsystem decision](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/blob/8d9a6b5625442e8f251cb7f263ee221a5fce22b2/docs/PARKED_SUBSYSTEMS.md).
+./docs/roadmap/blue_sky_strategy__client_knowledge_eie_ceg__2026-12-03.md:349:The kernel's eight review concerns were addressed in order within this single analyst review: inventory and scope (1); essence (2); current strengths and constraints (3); architecture/adapter boundaries (4); latent leverage and six paths (5); ordinal scoring and selection (6); counterexample challenge (7); final strategic consolidation (8). These are not eight independent agent runs or eight external validator executions. The last challenge materially tightened four points: (a) identity resolution is a write/link operation rather than fact retrieval; (b) qualifier-distinct n-ary facts can collapse as well as antecedents being matched disjunctively; (c) graph-only prospecting cannot discover an entity absent from the candidate universe; (d) present M2 status includes merged restart recovery and published, unmerged retraction, not completed joint withdrawal. The final recommendation remains P2, with P1 as its smallest fallback/proof and P3 conditional. No justified numerical estimate of remaining improvement or independent confidence calibration is available. The requested <5% convergence threshold cannot be verified; use partial convergence rather than asserting a certified pass. The validation gates for artifact access, owner mapping, alternatives, scoring, non-goals, evidence separation and single Markdown report were addressed; full authority projection/transport/deployment, runtime proofs, external review and quantitative convergence remain blocked/unknown.
+./docs/roadmap/ROADMAP.md:127:Do not build a third intelligence engine, universal knowledge runtime/compiler, duplicate matching or action-ranking platform, fixed EIE-CEG orchestrator, cross-tenant knowledge pool, unrestricted graph-query endpoint or domain-specific MACK simply to realize this vision. Keep parked subsystems parked absent a separate owner decision. No new canonical semantic owner is selected. See concept section 14 and audit sections 7, 12-16 for the full rationale, conflicts and unknowns.
+./docs/SEL4_UPGRADES_EXECUTIVE.md:29:CEG now includes a calibration framework that lets operators define expected score ranges for known entity pairs and verify the engine delivers correct results. A feedback loop accepts real-world outcome data (positive/negative match results) and proposes weight adjustments — with mandatory human approval before any change is applied. Confidence flags alert consumers when a single scoring dimension dominates the result.
+./docs/SEL4_UPGRADES_EXECUTIVE.md:37:A full capability-based access control model now governs every CEG action. Tenant isolation is enforced at the JWT level — no tenant can access another tenant's data. Fine-grained permissions map every action (match, sync, admin, KGE) to a required capability. Capability delegation between tenants is audited with full provenance tracking.
+./docs/SEL4_UPGRADES_EXECUTIVE.md:61:CEG ships with ~2,000 lines of previously-dormant intelligence: a CompoundE3D knowledge graph embedding model for learned similarity scoring, GDPR Article 17 erasure compliance, GDS algorithm monitoring and manual triggering, and structured feature gate documentation. Each capability now has a safe, documented activation pathway with validation gates and rollback procedures.
+./docs/SEL4_UPGRADES_EXECUTIVE.md:63:**Business impact**: Unlocked capabilities that were built but never reachable. KGE adds a fifth scoring dimension using learned embeddings. GDPR compliance enables EU market deployment. Operations gains visibility into graph intelligence algorithm health.
+./docs/SEL4_UPGRADES_EXECUTIVE.md:79:| Dormant Code Activated | ~2,000 lines (KGE, GDPR, GDS monitoring) |
+./docs/SEL4_UPGRADES_EXECUTIVE.md:91:| **Scoring Quality Assurance** | No way to verify scoring accuracy | Calibration framework, benchmark suite, property-based testing |
+./docs/SEL4_UPGRADES_EXECUTIVE.md:93:| **KGE Embeddings** | 1,500 lines of code, permanently disabled | Operator-activated via admin subaction with smoke test and rollback |
+./docs/SEL4_UPGRADES_EXECUTIVE.md:120:2. **Calibration-verified matching** — Operators can define expected outcomes and verify the engine delivers them — a concept borrowed directly from formal verification.
+./docs/SEL4_UPGRADES_EXECUTIVE.md:126:5. **Five-dimensional scoring** — Structural, geographic, reinforcement, freshness, and now learned embeddings (KGE) — each independently weighted, bounded, and auditable.
+./docs/SEL4_UPGRADES_EXECUTIVE.md:151:- **CompoundE3D** knowledge graph embedding model
+./docs/SEL4_UPGRADES.md:63:| 3 | **Three-Layer Refinement** — Abstract → Executable → Implementation with formal proofs between layers | Score calibration framework (abstract spec), compiled domain packs (executable layer), Cypher generation (implementation) | W2 |
+./docs/SEL4_UPGRADES.md:64:| 4 | **Forward Simulation** — every concrete transition corresponds to an abstract transition | Calibration verification: actual scores checked against expected ranges defined in calibration spec | W2 |
+./docs/SEL4_UPGRADES.md:120:| W2-01 | Score Calibration Framework | `engine/scoring/calibration.py`: `ScoreCalibration` class loads labeled pairs `{node_a, node_b, expected_score_range: [low, high]}` from domain YAML `calibration` section. `calibration_run` admin subaction executes real match queries, compares actual vs. expected ranges, emits structured report. Manual verification tool — not automated weight adjustment. |
+./docs/SEL4_UPGRADES.md:122:| W2-03 | Ensemble Confidence Bounds | `engine/scoring/confidence.py`: `ConfidenceChecker` detects monoculture (any single dimension > 70% of total score) and flags divergent candidates with `"confidence_flag": "divergent"` in response. Prepares for future KGE ensemble disagreement detection when `KGE_ENABLED=True`. |
+./docs/SEL4_UPGRADES.md:125:**How it works**: seL4's three-layer refinement proves the implementation matches the abstract spec. Wave 2 introduces an analogous structure for CEG's scoring: the calibration spec defines WHAT scores should be (abstract), the scoring assembler computes HOW (executable), and the Cypher output is the implementation. The calibration framework verifies the concrete scores match the abstract target. The feedback loop enables controlled weight convergence constrained by calibration bounds.
+./docs/SEL4_UPGRADES.md:136:| W3-02 | Domain-Spec Capability Model | `engine/auth/capabilities.py`: `CapabilitySet` compiled from domain spec YAML `capabilities` section. Named tokens (`match:read`, `sync:write`, `admin:kge`). Derivation tree stored as Neo4j sub-graph: `(Tenant)-[:HOLDS]->(Capability)-[:DERIVED_FROM]->(Capability)`. |
+./docs/SEL4_UPGRADES.md:137:| W3-03 | Action-Level Permissions | `ACTION_PERMISSION_MAP`: `match→match:read`, `sync→sync:write`, `admin→admin:write`, `kge→admin:kge`. Enforcement at each handler entry point (~3 lines per handler). |
+./docs/SEL4_UPGRADES.md:181:| W6-01 | KGE Activation Pathway | `trigger_kge`, `kge_status`, `deactivate_kge` admin subactions. Validates `KGE_ENABLED=True`, domain spec `kge` section, embedding dimension consistency. Smoke-tests on activation. Adds KGE as fifth scoring dimension in ensemble. Activates ~1,500 lines of dormant CompoundE3D + BeamSearch code. |
+./docs/SEL4_UPGRADES.md:184:| W6-04 | Feature Gates Documentation | `docs/FEATURE_GATES.md`: Structured activation runbook for each gated feature (KGE, GDPR, delegation, PostgreSQL, LLM security, constellation). `feature_status` admin subaction returns all gate states. Replaces `NotImplementedError` with `FeatureNotEnabled` in `ValidatedLLMClient._call()`. |
+./docs/SEL4_UPGRADES.md:186:**How it works**: seL4 separates mechanism from policy — the kernel proves the mechanism is correct, and the operator decides when to activate it. CEG had ~2,000 lines of well-designed but dormant code (KGE embeddings, GDPR erasure, GDS monitoring). Wave 6 provides safe activation pathways backed by Wave 5's test infrastructure: each dormant feature gets an admin subaction with validation gates, smoke tests, rollback procedures, and explicit feature flag documentation.
+./docs/SEL4_UPGRADES.md:197:| `engine/scoring/calibration.py` | W2 | Score calibration framework |
+./docs/SEL4_UPGRADES.md:215:| `engine/config/schema.py` | W1, W2, W3, W6 | Pydantic validators, CalibrationSpec, CapabilitySpec, GdprSpec |
+./docs/SEL4_UPGRADES.md:226:| `engine/kge/compound_e3d.py` | W6 | Domain-spec embedding dim, activation pathway |
+./docs/SEL4_UPGRADES.md:256:| `KGE_ENABLED` | `False` | W6 | Enable KGE embedding scoring dimension |
+./docs/SEL4_UPGRADES.md:267:| W2 | 71 | Unit/Integration | Calibration detects out-of-range scores, feedback gradient ±0.02, normalization preserves ranking, monoculture flagged |
+./docs/SEL4_UPGRADES.md:271:| W6 | 30 | Unit/Integration | KGE activation smoke-test, erasure idempotency, GDS history returns entries, feature_status reports all gates |
+./docs/SEL4_UPGRADES.md:281:  W1-02 Score clamping ─────────────────► W2-01 (calibration needs bounded scores)
+./docs/SEL4_UPGRADES.md:286:  W2-01 Calibration framework ◄── W1-02
+./docs/SEL4_UPGRADES.md:311:  W6-01 KGE pathway ◄── W1-01, W5-01, W4-01
+./tools/contract_scanner.py:156:    ("engine/inference_rule_registry.py", "infer_icp_fit_score", "(TypeError, ValueError)"): (
+./docs/PARKED_SUBSYSTEMS.md:6:tags: [parked, kge, hoprag, compound-e3d, operator-decision]
+./docs/PARKED_SUBSYSTEMS.md:11:# Parked Subsystems
+./docs/PARKED_SUBSYSTEMS.md:13:A **parked** subsystem is code that stays in the repository but that no
+./docs/PARKED_SUBSYSTEMS.md:14:runtime path may construct, train or run. Parking is not deletion and not a
+./docs/PARKED_SUBSYSTEMS.md:22:| Decision id | `CEG-KGE-PARK` |
+./docs/PARKED_SUBSYSTEMS.md:24:| Scope | HopRAG and CompoundE3D, with the KGE beam search and ensemble pieces that exist only to serve them |
+./docs/PARKED_SUBSYSTEMS.md:25:| Not in scope | KGE as a generic embedding-score consumer: the KGE scoring dimensions in `engine/scoring/assembler.py` and `KGE_ENABLED` are unchanged |
+./docs/PARKED_SUBSYSTEMS.md:28:the code shipped but unused or unsound — HopRAG had no caller and no flag
+./docs/PARKED_SUBSYSTEMS.md:29:(SI-01); CompoundE3D trains with a simplified loop (SI-02); beam search needs a
+./docs/PARKED_SUBSYSTEMS.md:30:CompoundE3D model and the Pareto and cross-dimensional ensembles have no live
+./docs/PARKED_SUBSYSTEMS.md:31:consumer (SI-03, SI-21); and admin `trigger_kge` reported `kge_activated`
+./docs/PARKED_SUBSYSTEMS.md:34:## What is parked
+./docs/PARKED_SUBSYSTEMS.md:38:| HopRAG | `engine/hoprag/` (`config.py`, `indexer.py`) | `GraphIndexBuilder.__init__` |
+./docs/PARKED_SUBSYSTEMS.md:39:| CompoundE3D | `engine/kge/compound_e3d.py` | `CompoundE3D.__init__`, `engine.kge.parked.construct_compound_e3d` |
+./docs/PARKED_SUBSYSTEMS.md:40:| KGE beam search | `engine/kge/beam_search.py` | `BeamSearchEngine.__init__` |
+./docs/PARKED_SUBSYSTEMS.md:41:| KGE Pareto ensemble | `engine/kge/pareto_ensemble.py` | `ParetoEnsembleController.__init__` |
+./docs/PARKED_SUBSYSTEMS.md:42:| KGE cross-dimensional ensemble | `engine/kge/cross_dimensional_ensemble.py` | `CrossDimensionalEnsemble.__init__` |
+./docs/PARKED_SUBSYSTEMS.md:44:Not parked: `engine/kge/ensemble.py` (`EnsembleController`) and
+./docs/PARKED_SUBSYSTEMS.md:45:`engine/kge/transformations.py` — generic, harmless primitives with no
+./docs/PARKED_SUBSYSTEMS.md:46:dependency on a parked model. `HopRAGConfig` can still be built; it runs
+./docs/PARKED_SUBSYSTEMS.md:47:nothing. The HopRAG-tagged helpers under `engine/traversal/` and
+./docs/PARKED_SUBSYSTEMS.md:50:## How the parking works
+./docs/PARKED_SUBSYSTEMS.md:52:- `engine/kge/parked.py` holds the decision: `ParkedSubsystemError` (carries
+./docs/PARKED_SUBSYSTEMS.md:53:  the subsystem, decision id, date and this document), `require_unparked()`,
+./docs/PARKED_SUBSYSTEMS.md:54:  `is_parked_model()` and `construct_compound_e3d()`, the one gateway a runtime
+./docs/PARKED_SUBSYSTEMS.md:55:  caller may use. It imports no parked module at load time.
+./docs/PARKED_SUBSYSTEMS.md:56:- Every entry point above calls `require_unparked()` first. A parked call is an
+./docs/PARKED_SUBSYSTEMS.md:58:- Importing any parked module is harmless; `engine/kge/__init__.py` resolves its
+./docs/PARKED_SUBSYSTEMS.md:59:  exports lazily, so `import engine.kge` loads nothing parked.
+./docs/PARKED_SUBSYSTEMS.md:60:- Admin `trigger_kge` refuses a parked model with `FeatureNotEnabled`
+./docs/PARKED_SUBSYSTEMS.md:61:  (`detail="parked"`, 422, decision in `context`), refuses an unimplemented
+./docs/PARKED_SUBSYSTEMS.md:62:  model with `ValidationError` instead of silently running CompoundE3D, and,
+./docs/PARKED_SUBSYSTEMS.md:63:  when un-parked, reports `kge_activated` only after `SHOW INDEXES` returns the
+./docs/PARKED_SUBSYSTEMS.md:64:  vector index. `kge_status` reports a `parked` block and per-domain
+./docs/PARKED_SUBSYSTEMS.md:65:  `model_parked`.
+./docs/PARKED_SUBSYSTEMS.md:66:- `KGESpec.model` keeps its `"CompoundE3D"` default so every existing pack
+./docs/PARKED_SUBSYSTEMS.md:67:  validates unchanged; the parked model is refused at use, not at admission.
+./docs/PARKED_SUBSYSTEMS.md:68:- `tests/architecture/test_parked_subsystems_guard.py` fails if
+./docs/PARKED_SUBSYSTEMS.md:70:  `engine/gds/` imports parked code other than through `engine.kge.parked`.
+./docs/PARKED_SUBSYSTEMS.md:71:- `tests/unit/test_kge_parked.py` asserts each refusal. The existing
+./docs/PARKED_SUBSYSTEMS.md:72:  mechanism tests for the parked code still run, under an explicit un-park
+./docs/PARKED_SUBSYSTEMS.md:77:`PARKED_SUBSYSTEMS_ENABLED` (`parked_subsystems_enabled`, default `False`) in
+./docs/PARKED_SUBSYSTEMS.md:79:engine can prove the parked mechanisms in tests and so a recorded decision can
+./docs/PARKED_SUBSYSTEMS.md:85:   supersedes `CEG-KGE-PARK` for the named subsystems.
+./docs/PARKED_SUBSYSTEMS.md:86:2. Close the findings that caused the parking for those subsystems (for
+./docs/PARKED_SUBSYSTEMS.md:87:   CompoundE3D, at least SI-02 training soundness; for HopRAG, a wired,
+./docs/PARKED_SUBSYSTEMS.md:89:3. Set `PARKED_SUBSYSTEMS_ENABLED=True` in the target environment, or remove
+./docs/PARKED_SUBSYSTEMS.md:90:   the `require_unparked()` call from the subsystem's entry point together with
+./docs/PARKED_SUBSYSTEMS.md:91:   its row in `engine/kge/parked.py`, the architecture guard and this table.
+./docs/roadmap/Client_Knowledge_and_Distributed_Intelligence_Concept_v1.1.md:309:Prefer realization through these native capabilities. Do not unpark HopRAG, CompoundE3D or other explicitly parked research subsystems merely to satisfy a new vocabulary for knowledge discovery. A genuine unmet capability, soundness evidence and the applicable decision would be required [S12].
+./docs/roadmap/Client_Knowledge_and_Distributed_Intelligence_Concept_v1.1.md:389:- Activation or retirement of staged/parked subsystems, deployment settings, release sequence and commercial effect permissions.
+./docs/roadmap/Client_Knowledge_and_Distributed_Intelligence_Concept_v1.1.md:413:| S12 | [CEG parked subsystems](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/blob/8d9a6b5625442e8f251cb7f263ee221a5fce22b2/docs/PARKED_SUBSYSTEMS.md) | Existing exclusion boundary. |
+./artifacts/coverage_report.md:224:- Implementation: engine/config/schema.py:1002, engine/config/settings.py:116, engine/kge/__init__.py:14, engine/kge/__init__.py:21, engine/kge/__init__.py:43
+./artifacts/coverage_report.md:229:- Implementation: engine/scoring/assembler.py:326, engine/scoring/assembler.py:493, engine/scoring/calibration.py:7, engine/scoring/calibration.py:12, engine/scoring/calibration.py:15
+./artifacts/coverage_report.md:234:- Implementation: engine/hoprag/__init__.py:30, engine/traversal/multihop.py:136, engine/traversal/multihop.py:149, engine/traversal/multihop.py:173, engine/traversal/multihop.py:282
+./artifacts/coverage_report.md:235:- Tests: `tests/integration/test_hoprag_pipeline.py`, `tests/unit/test_multihop_traversal.py`
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:6:tags: [roadmap, inference, kge, research]
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:13:**Stack context:** CompoundE3D Phase 4 (integrated) · Neo4j 5.x Enterprise · PyTorch Geometric 2.4 · FastAPI 0.104 · ~15K entities, 50K edges, 31 relation types, ~150 triples/day growth · Multi-tenant Kubernetes
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:14:**Research papers:** NBFNet (2106.06935) · CompGCN (1911.03082) · CompoundE3D (2309.12501) · R-GCN (1703.06103) · AGEA (2601.14662)
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:21:The current engine is **embedding-based transductive** (CompoundE3D + static RotatE/TransE lookup). The five papers provide a clear upgrade path to **path-aware inductive with ensemble fusion and adversarial hardening**:
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:25:3. **CompoundE3D** (already integrated): Upgrade to NBFNet MESSAGE function for +2-4% MRR on heterogeneous graphs.
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:35:  Graph Input → static RotatE/TransE lookup → CompoundE3D ensemble → 14 Cypher gates + 4 dims
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:51:| CompoundE3D | ❌ | ✅ SOTA | ❌ | ✅ block-diag | ❌ | Already integrated |
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:86:### CompoundE3D — 3D Geometric Relation Operators
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:88:**Core:** Block-diagonal affine operators T·R·S·F·H in 3D, discovered via beam search.
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:95:**Integration status:** ✅ Fully integrated (beamsearch.py, ensemble.py, compounde3d.py)
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:135:  final = 0.25·kge + 0.15·community + 0.10·geo + 0.20·temporal + 0.30·path
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:143:Adds CompoundE3D as NBFNet MESSAGE function (PathCompound), ensemble calibration, and AGEA defenses. Research-grade; PathCompound is unproven hypothesis.
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:171:### M4 — CompoundE3D MESSAGE Function (Weeks 11-14, optional)
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:174:- Beam search over {RotatE, DistMult, CompoundE3D} → select best by validation MRR
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:179:### M5 — Ensemble Fusion & Calibration (Weeks 15-17, optional)
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:180:- WDS + Borda/RRF + MoE gating with temperature calibration
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:182:- Monthly re-calibration to prevent drift
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:241:### CompoundE3D Operator (Milestone 4)
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:243:class CompoundE3DOperator(nn.Module):
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:311:| CompoundE3D NaN gradients (zero scaling) | MEDIUM | MEDIUM | `S = F.softplus(S_log)`; quaternion for rotation |
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:351:| 4 | CompoundE3D MESSAGE function | +2-4% MRR heterogeneous | 4 weeks |
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:352:| 5 | Ensemble fusion + calibration | +1-3% MRR, better confidence | 2 weeks |
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:357:| PathCompound (CompoundE3D × NBFNet) | Unproven; 50% confidence. Internal RFC → validate on FB15k-237 first |
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:387:> **Conjecture:** CompoundE3D's 3D affine operators (T·R·S·F·H) as NBFNet MESSAGE function enables non-commutative path composition — different relation semantics preserved geometrically across hops.
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:441:| Current encoder | CompoundE3D Phase 4 (beamsearch.py, ensemble.py, compounde3d.py) + static embeddings |
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:442:| Current scoring | CompoundE3D ensemble (WDS/Borda/MoE) + 14 Cypher gates + 4 scoring dims |
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:459:# CompoundE3D scoring
+./docs/INFERENCE_ENGINE_KG_ROADMAP.md:475:3. Ge et al. (2023). **CompoundE3D.** *AAAI 2023.* arXiv:2304.00378
+./docs/remediation/VERIFICATION.md:47:| Plan-designated unflagged change | 16 | `test_first_match_direction`, `test_second_match_direction`, `test_traversal_assembler::test_assembler_produces_list`, `test_plasticos_harvest` (RU-040/033 spec data, C-12 rollback = spec revert); `test_health_api` ×3 (RU-014 additive keys); `test_kge_beam_search` ×2 (RU-123 C-20 width); `test_erase_subject_real_execution` (RU-066, RG-087 required the rewrite); `test_cache_invalidation_on_mtime` (RU-051 Settings-sourced bounds); `test_wave2_feedback` ×3 (RU-025, no flag per unit); `test_legacy_pack_serving_boundary` ×2 (RU-037/038 spec data) | the unit records `feature_flag.required: false` with its rationale |
+./docs/remediation/VERIFICATION.md:49:| Mocked-settings artifact | 5 | `TestTriggerKGE` ×4, `TestScoreFeedbackSubaction::test_feedback_enabled` | the base tests replace `engine.config.settings.settings` with a `MagicMock`, so any new flag reads as a truthy mock attribute; with `mock_settings.admin_tenant_bound_domain = False` set, all pass (flag OFF restores the legacy path) |
+./docs/remediation/VERIFICATION.md:158:| 17 | #369 | `49faee9` | beam search validates and diversity-prunes complete cascades |
+./chassis/auth/settings.py:85:    # --- KGE (Phase 4) ---
+./chassis/auth/settings.py:86:    kge_enabled: bool = False
+./chassis/auth/settings.py:87:    kge_embedding_dim: int = 300
+./chassis/auth/settings.py:88:    kge_confidence_threshold: float = 0.3
+./docs/GRAPH-architecture.md:22:- **KGE embeddings** (CompoundE3D, Phase 4)
+./docs/GRAPH-architecture.md:49:│  • KGE Embeddings (CompoundE3D)          │
+./docs/GRAPH-architecture.md:400:## Knowledge Graph Embeddings (KGE) - Phase 4
+./docs/GRAPH-architecture.md:404:### CompoundE3D Model
+./docs/GRAPH-architecture.md:429:# Train CompoundE3D
+./docs/GRAPH-architecture.md:430:model = CompoundE3D(dim=256)
+./docs/GRAPH-architecture.md:600:- **Vector Index:** Embedding similarity search (KGE Phase 4)
+./docs/GRAPH-architecture.md:645:| **KGE Embeddings** | ❌ None | ✅ CompoundE3D for similarity/prediction |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:52:| RU-026 | R1b | LOW | READY | 084 | DONE | — | 940d914f68 fix(scoring): calibration pairs skip out-of-range scores per record (RU-026; CEG-COR-084) |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:138:| RU-112 | R6 | LOW | GATED (DEC-44) | 048 | DONE | — | f0de2f362d fix(kge): rank-aggregation fused score depends on component scores (RU-112; CEG-COR-048) |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:139:| RU-113 | R6 | LOW | READY | 049 | DONE | — | 4d476e2519 fix(kge): CompoundE3D training descends the margin loss (RU-113; CEG-COR-049); 49f1116bdb fix(kge): take NumPy scalars via .item()/.tolist() instead of float() (RU-113/RU-120 follow-up) |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:145:| RU-119 | R6 | LOW | GATED (DEC-45) | 106 | DONE | — | 9de5525155 fix(kge): build and train CompoundE3D operator cascades (RU-119; CEG-COR-106) |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:146:| RU-120 | R6 | LOW | READY | 107 | DONE | — | 9829322c2d fix(kge): Shear.inverse returns the true inverse (RU-120; CEG-COR-107); 49f1116bdb fix(kge): take NumPy scalars via .item()/.tolist() instead of float() (RU-113/RU-120 follow-up) |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:147:| RU-121 | R6 | LOW | READY | 108 | DONE | — | 0cd3203d64 fix(kge): beam search scores composed cascades (RU-121; CEG-COR-108); 7a7ecd3551 fix(kge): validate and diversity-prune complete cascades (RU-121/RU-122 follow-up); 49faee9948 fix(kge): validate and diversity-prune complete cascades (RU-121/RU-122 follow-up) |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:148:| RU-122 | R6 | LOW | READY | 109 | DONE | — | 3428418e84 fix(kge): diversity pruning only compares same-type transformations (RU-122; CEG-COR-109); 7a7ecd3551 fix(kge): validate and diversity-prune complete cascades (RU-121/RU-122 follow-up); 49faee9948 fix(kge): validate and diversity-prune complete cascades (RU-121/RU-122 follow-up) |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:149:| RU-123 | R6 | LOW | READY | 110 | DONE | — | 7124414040 fix(kge): BeamSearchConfig default width follows C-20 (RU-123; CEG-COR-110) |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:150:| RU-124 | R6 | LOW | GATED (DEC-46) | 111 | DONE | — | a4a73ea025 fix(kge): ensemble strategy resolution fails loudly; contract spelling aligned (RU-124; CEG-COR-111) |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:151:| RU-125 | R6 | LOW | READY | 112 | DONE | — | 98a2691504 fix(kge): score_against_icp does not mutate the entity table (RU-125; CEG-COR-112) |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:152:| RU-126 | R6 | LOW | READY | 113 | DONE | — | 21be05d47b fix(kge): train() does not reorder the caller's triples (RU-126; CEG-COR-113) |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:155:| RU-129 | R6 | LOW | READY | 176 | DONE | — | 0b00acca01 fix(hoprag): HopRAGConfig rejects index_batch_size < 1 (RU-129; CEG-COR-176); 59687c8c5d chore(stack): move RU-129 from part 17 to part 18 (review-size limit); 98b20ea2c9 chore(stack): re-apply RU-129 in part 18 (moved from part 17) |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:195:| DEC-02 (blocking) | RU-006 | First alternative; handle_outcomes remains the canonical writer (established, majority of readers). | handle_outcomes is the established writer with the majority of readers (rule 91: established code wins). | RU-006: sync outcome now writes the same :TransactionOutcome/success\|failure\|partial record via one shared writer; score_feedback/discover_weights read it (tests/unit/test_outcomes.py, test_wave2_feedback.py). |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:238:| DEC-45 (blocking) | RU-119 | Human decision. Default recommendation: implement (C-20 is the governing MUST and amending it is the larger governance change); sequence after R6-RU-06. | Owner-approved: implement (C-20 is the governing MUST). | RU-119: per-relation head cascades [Rotation, Scale] built from identity, trained jointly by backprop through the cascade (gradients checked against finite differences); reuses the RU-121 _CascadeTransformation; KGE stays dormant (kge_enabled=False). |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:239:| DEC-46 (blocking) | RU-124 | Option 1. | Code spellings (FusionStrategy values) are authoritative; unknown/unimplemented strategies fail loudly. | RU-124: default_strategy/predict raise naming accepted values; KGE_EMBEDDINGS.md uses code spellings; supersedes RU-136's log-and-default in the same function (8063a77). |
+./docs/remediation/CEG_CORRECTNESS_0d84ec8_LEDGER.md:438:| CEG-COR-175 | LOW | INVALID | — | INVALID | Mechanism reproduces but matches the module's stated design; module is unreachable (CrossDimensionalEnsemble has no production caller; engine/scoring/confidence |
+./engine/scoring/importance.py:7:tags: [hoprag, importance, visit-count, scoring]
+./engine/scoring/importance.py:14:Implements the IMP metric from HopRAG (ACL 2025, §3.3.3):
+./engine/scoring/importance.py:24:it), and no domain pack can declare it; HopRAG is parked (CEG-KGE-PARK,
+./engine/scoring/importance.py:25:``docs/PARKED_SUBSYSTEMS.md``). ``engine.traversal.multihop.MultiHopTraverser``
+./engine/scoring/hgkr_utils.py:7:tags: [scoring, hgkr, calibration, density, auto-tune]
+./engine/scoring/hgkr_utils.py:19:- S2-08: Auto-generation of calibration pairs from outcome history
+./engine/scoring/hgkr_utils.py:36:    CalibrationPair,
+./engine/scoring/hgkr_utils.py:46:# S2-08: Auto-generate calibration pairs from outcome history
+./engine/scoring/hgkr_utils.py:51:class GeneratedCalibrationPair:
+./engine/scoring/hgkr_utils.py:52:    """A calibration pair auto-generated from outcome history."""
+./engine/scoring/hgkr_utils.py:62:def generate_calibration_pairs(
+./engine/scoring/hgkr_utils.py:67:) -> list[CalibrationPair]:
+./engine/scoring/hgkr_utils.py:68:    """Auto-generate CalibrationPairs from historical outcome records.
+./engine/scoring/hgkr_utils.py:72:    no automated calibration generation — until now.
+./engine/scoring/hgkr_utils.py:84:        List of CalibrationPair objects suitable for domain spec injection.
+./engine/scoring/hgkr_utils.py:87:    [0, 1] cannot form a valid CalibrationPair; it is skipped and counted
+./engine/scoring/hgkr_utils.py:91:    pairs: list[CalibrationPair] = []
+./engine/scoring/hgkr_utils.py:111:                CalibrationPair(
+./engine/scoring/hgkr_utils.py:121:                CalibrationPair(
+./engine/scoring/hgkr_utils.py:131:        "Generated %d calibration pairs from %d outcomes (%d skipped: score not finite or outside [0, 1])",
+./engine/scoring/hgkr_utils.py:187:    (:func:`engine.scoring.calibration.score_distribution_drift`, mean shift
+./engine/scoring/hgkr_utils.py:198:    from engine.scoring.calibration import STATUS_COMPUTED, STATUS_INSUFFICIENT_DATA
+./engine/scoring/hgkr_utils.py:203:        from engine.scoring.calibration import score_distribution_drift
+./engine/scoring/hgkr_utils.py:446:                "Consider bilinear scoring aggregation for cross-dimensional interactions.",
+./engine/scoring/hgkr_utils.py:554:    to bipartite graph. Uses calibration set AUC as the primary metric.
+./docs/FEATURE_FLAGS.md:87:| `KGE_ENABLED` | `False` | Controls whether KGE embeddings subsystem activates. Phase 4 feature |
+./docs/FEATURE_FLAGS.md:88:| `KGE_EMBEDDING_DIM` | `256` | KGE vector dimension. Must match `KGESpec.embeddingdim` in domain spec |
+./engine/scoring/helpfulness.py:7:tags: [hoprag, helpfulness, scoring]
+./engine/scoring/helpfulness.py:12:HopRAG Helpfulness scoring dimension.
+./engine/scoring/helpfulness.py:14:Implements the Helpfulness metric H from HopRAG (ACL 2025, §3.3.3 Eq. 3):
+./engine/scoring/helpfulness.py:23:it), and no domain pack can declare it; HopRAG is parked (CEG-KGE-PARK,
+./engine/scoring/helpfulness.py:24:``docs/PARKED_SUBSYSTEMS.md``). ``compile_helpfulness_cypher`` reads
+./engine/scoring/helpfulness.py:60:    """Computes HopRAG Helpfulness scores.
+./engine/scoring/helpfulness.py:82:                   Must be in [0.0, 1.0]. Default 0.5 per HopRAG paper.
+./docs/evolution/SOURCE-INDEX.md:35:**EIE adaptive evidence — current code.** [Convergence controller](https://github.com/Quantum-L9/Enrichment.Inference.Engine/blob/9804a499dc0c9278a6979819d313a8974e965978/app/engines/convergence_controller.py), [field evidence](https://github.com/Quantum-L9/Enrichment.Inference.Engine/blob/9804a499dc0c9278a6979819d313a8974e965978/app/engines/convergence/field_evidence.py), [consensus confidence](https://github.com/Quantum-L9/Enrichment.Inference.Engine/blob/9804a499dc0c9278a6979819d313a8974e965978/app/services/consensus_engine.py#L209-L232), [enrichment sweep](https://github.com/Quantum-L9/Enrichment.Inference.Engine/blob/9804a499dc0c9278a6979819d313a8974e965978/app/engines/enrichment_sweep.py). These establish adaptive core-loop implementation, explicit evidence states, uncalibrated confidence and bounded acquisition. They do not establish deployed activation or global withdrawal of every prior inference.
+./docs/evolution/SOURCE-INDEX.md:47:**Belief, learning and calibration — current bounded mechanisms.** [Belief utilities](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/blob/1e2df8830a0d557f3dcf914e1103acbfefdf1a52/engine/scoring/belief_propagation.py), [DEFERRED-005](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/blob/1e2df8830a0d557f3dcf914e1103acbfefdf1a52/DEFERRED.md#L95-L124), [calibration](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/blob/1e2df8830a0d557f3dcf914e1103acbfefdf1a52/engine/scoring/calibration.py), [feedback convergence](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/blob/1e2df8830a0d557f3dcf914e1103acbfefdf1a52/engine/feedback/convergence.py). Symmetric Bayesian helper assumptions are not universal belief semantics. Real calibration utilities differ from the report echo. Recalculated and applied weights are different states; no automatic uplift claim follows.
+./docs/evolution/SOURCE-INDEX.md:59:**Parked and historical material.** Current [AGENTS](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/blob/1e2df8830a0d557f3dcf914e1103acbfefdf1a52/AGENTS.md) prohibits cross-tenant KGE embedding sharing; [PARKED_SUBSYSTEMS](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/blob/1e2df8830a0d557f3dcf914e1103acbfefdf1a52/docs/PARKED_SUBSYSTEMS.md) controls parked runtime entrypoints. Historical [ROADMAP](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/blob/1e2df8830a0d557f3dcf914e1103acbfefdf1a52/ROADMAP.md), [INTELLIGENCE_ARCHITECTURE](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/blob/1e2df8830a0d557f3dcf914e1103acbfefdf1a52/INTELLIGENCE_ARCHITECTURE.md) and [INFERENCE_ENGINE_KG_ROADMAP](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/blob/1e2df8830a0d557f3dcf914e1103acbfefdf1a52/docs/INFERENCE_ENGINE_KG_ROADMAP.md) must not override current parking, actual callers or activation evidence. Research appeal does not create a milestone prerequisite.
+./docs/evolution/README.md:23:The root [ROADMAP.md](../../ROADMAP.md) routes here and retains its earlier MVP roadmap as historical context. Older intelligence briefs and research roadmaps describe ambitions and previous implementations; use the [source index](SOURCE-INDEX.md) to distinguish them from current source and the explicit parking/retirement decisions.
+./docs/evolution/README.md:80:| Customers share private evidence, embeddings or learned state with each other | Not implied by this request. Optional future collaboration needs an explicit purpose and separate owning decision. The current ban on cross-tenant KGE embedding sharing remains. |
+./docs/evolution/README.md:93:6. Actual outcomes demonstrate the declared benefit and operational reliability. Claims of calibrated probability, causal uplift or financial ROI require their own appropriate evidence.
+./docs/evolution/README.md:102:- Parked HopRAG/KGE research remains parked. A flag, a roadmap bullet or a copied donor schema does not authorize activation.
+./engine/scoring/feedback.py:19:abstract target (calibration spec) constrains where the concrete weights
+./docs/evolution/M6-COLLABORATIVE-REVOPS-PLATFORM.md:41:Cross-tenant KGE embedding sharing is currently prohibited by root AGENTS. This milestone does not repeal that rule or require pooled training, a shared customer graph, or reactivation of parked research systems. [Repository boundary](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/blob/1e2df8830a0d557f3dcf914e1103acbfefdf1a52/AGENTS.md#L110-L125) · [Parked systems](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/blob/1e2df8830a0d557f3dcf914e1103acbfefdf1a52/docs/PARKED_SUBSYSTEMS.md)
+./engine/scoring/evidence_priority.py:21:an ICP fit, or a prediction of sales uplift.
+./agents/cursor/perplexity_research_results/README.md:18:| `stage6_multi_agent_consensus.md` | Stage 6 | BeliefCalibrator, ConsensusSeeker, LeaderSelector | Ready for adaptation |
+./agents/cursor/perplexity_research_results/README.md:28:| 3 | Stage 6 | Multi-agent consensus, depends on calibration from Stage 4 |
+./agents/cursor/perplexity_research_results/README.md:52:├── belief_calibrator.py       # Stage 6
+./docs/evolution/M4-REVOPS-ENABLEMENT.md:73:| M4-P08 | Actual ranking/decision quality meets owner-approved criteria against a named baseline. Probability calibration, causal uplift or economic benefit is claimed only when its specific evidence supports it. |
+./docs/evolution/M4-REVOPS-ENABLEMENT.md:80:Test unsupported inferred evidence persisting after withdrawal, an outcome linked to the wrong action/window, and apparent improvement caused by selection bias or incompatible populations. A rank correlation or successful synthetic fixture does not establish commercial uplift. EIE's [confidence score](https://github.com/Quantum-L9/Enrichment.Inference.Engine/blob/9804a499dc0c9278a6979819d313a8974e965978/app/services/consensus_engine.py#L209-L232) is uncalibrated, while CEG's [calibration report](https://github.com/Quantum-L9/Cognitive.Engine.Graphs/blob/1e2df8830a0d557f3dcf914e1103acbfefdf1a52/engine/scoring/calibration.py#L421-L455) does not compute actual scores.
+./engine/scoring/confidence.py:16:- Ensemble divergence: GDS vs KGE scores differ > threshold (Wave 6 stub)
+./engine/scoring/confidence.py:52:    a single scoring dimension dominates the total score. When KGE is
+./engine/scoring/confidence.py:108:        kge_scores: list[float],
+./engine/scoring/confidence.py:110:        """Detect pairwise disagreement between GDS and KGE scores.
+./engine/scoring/confidence.py:112:        Stub for Wave 6 — KGE is not yet active. When enabled, flags
+./engine/scoring/confidence.py:113:        candidates where |gds_score - kge_score| > ensemble_max_divergence.
+./engine/scoring/confidence.py:117:            kge_scores: KGE-derived scores per candidate.
+./engine/scoring/confidence.py:123:        for idx, (gds, kge) in enumerate(zip(gds_scores, kge_scores, strict=False)):
+./engine/scoring/confidence.py:125:            kge_score = _finite_contribution(kge)
+./engine/scoring/confidence.py:126:            if gds_score is None or kge_score is None:
+./engine/scoring/confidence.py:128:            divergence = abs(gds_score - kge_score)
+./engine/scoring/confidence.py:134:                        "kge_score": round(kge_score, 6),
+./engine/scoring/confidence.py:147:        """S2-07: Flag candidates with low cross-dimensional agreement.
+./engine/scoring/confidence.py:149:        Wires CrossDimensionalEnsemble confidence (1 - 2*std_dev) into the
+./engine/scoring/confidence.py:159:                        'cross_dimensional_confidence' key.
+./engine/scoring/confidence.py:167:            # Check for pre-computed cross-dimensional confidence
+./engine/scoring/confidence.py:168:            cd_conf = _finite_contribution(candidate.get("cross_dimensional_confidence"))
+./tests/unit/test_wave6_dormant_features.py:13:Tests admin subactions: trigger_kge, kge_status, erase_subject,
+./tests/unit/test_wave6_dormant_features.py:49:    spec.kge = None
+./tests/unit/test_wave6_dormant_features.py:52:    spec.calibration = None
+./tests/unit/test_wave6_dormant_features.py:198:def _make_kge_spec() -> MagicMock:
+./tests/unit/test_wave6_dormant_features.py:200:    kge = MagicMock()
+./tests/unit/test_wave6_dormant_features.py:201:    kge.model = "CompoundE3D"
+./tests/unit/test_wave6_dormant_features.py:202:    kge.embeddingdim = 256
+./tests/unit/test_wave6_dormant_features.py:203:    kge.trainingrelations = ["SUPPLIES", "CONSUMES"]
+./tests/unit/test_wave6_dormant_features.py:204:    kge.vectorindex = MagicMock()
+./tests/unit/test_wave6_dormant_features.py:205:    kge.vectorindex.name = "test_kge_index"
+./tests/unit/test_wave6_dormant_features.py:206:    spec.kge = kge
+./tests/unit/test_wave6_dormant_features.py:247:        assert "kge_enabled" in gates
+./tests/unit/test_wave6_dormant_features.py:269:        assert gates["kge_enabled"] is False
+./tests/unit/test_wave6_dormant_features.py:279:# W6-01: KGE Activation Pathway
+./tests/unit/test_wave6_dormant_features.py:284:class TestTriggerKGE:
+./tests/unit/test_wave6_dormant_features.py:285:    """Test the trigger_kge admin subaction."""
+./tests/unit/test_wave6_dormant_features.py:288:    async def test_trigger_kge_disabled(self):
+./tests/unit/test_wave6_dormant_features.py:289:        """When KGE_ENABLED=False, trigger_kge raises FeatureNotEnabled."""
+./tests/unit/test_wave6_dormant_features.py:293:        loader = _make_domain_loader(_make_kge_spec())
+./tests/unit/test_wave6_dormant_features.py:296:        with pytest.raises(FeatureNotEnabled, match="KGE"):
+./tests/unit/test_wave6_dormant_features.py:299:                {"subaction": "trigger_kge", "domain_id": "test_domain"},
+./tests/unit/test_wave6_dormant_features.py:303:    async def test_trigger_kge_no_spec(self):
+./tests/unit/test_wave6_dormant_features.py:304:        """When domain spec has no kge section, raise ValidationError."""
+./tests/unit/test_wave6_dormant_features.py:309:        spec.kge = None
+./tests/unit/test_wave6_dormant_features.py:315:            mock_settings.kge_enabled = True
+./tests/unit/test_wave6_dormant_features.py:316:            mock_settings.kge_embedding_dim = 256
+./tests/unit/test_wave6_dormant_features.py:317:            with pytest.raises(ValidationError, match="no 'kge' section"):
+./tests/unit/test_wave6_dormant_features.py:320:                    {"subaction": "trigger_kge", "domain_id": "test_domain"},
+./tests/unit/test_wave6_dormant_features.py:324:    async def test_trigger_kge_dim_mismatch(self):
+./tests/unit/test_wave6_dormant_features.py:329:        spec = _make_kge_spec()
+./tests/unit/test_wave6_dormant_features.py:330:        spec.kge.embeddingdim = 128  # Mismatch with default 256
+./tests/unit/test_wave6_dormant_features.py:336:            mock_settings.kge_enabled = True
+./tests/unit/test_wave6_dormant_features.py:337:            mock_settings.kge_embedding_dim = 256
+./tests/unit/test_wave6_dormant_features.py:341:                    {"subaction": "trigger_kge", "domain_id": "test_domain"},
+./tests/unit/test_wave6_dormant_features.py:345:    def _kge_settings(mock_settings: MagicMock, *, unparked: bool) -> None:
+./tests/unit/test_wave6_dormant_features.py:347:        mock_settings.kge_enabled = True
+./tests/unit/test_wave6_dormant_features.py:348:        mock_settings.kge_embedding_dim = 256
+./tests/unit/test_wave6_dormant_features.py:349:        mock_settings.kge_confidence_threshold = 0.3
+./tests/unit/test_wave6_dormant_features.py:350:        mock_settings.parked_subsystems_enabled = unparked
+./tests/unit/test_wave6_dormant_features.py:353:    async def test_trigger_kge_refuses_parked_model(self):
+./tests/unit/test_wave6_dormant_features.py:354:        """CEG-KGE-PARK: CompoundE3D is parked, so trigger_kge refuses explicitly
+./tests/unit/test_wave6_dormant_features.py:359:        init_dependencies(driver, _make_domain_loader(_make_kge_spec()))
+./tests/unit/test_wave6_dormant_features.py:362:            self._kge_settings(mock_settings, unparked=False)
+./tests/unit/test_wave6_dormant_features.py:363:            with pytest.raises(FeatureNotEnabled, match="parked by operator decision CEG-KGE-PARK") as err:
+./tests/unit/test_wave6_dormant_features.py:366:                    {"subaction": "trigger_kge", "domain_id": "test_domain"},
+./tests/unit/test_wave6_dormant_features.py:369:        assert err.value.detail == "parked"
+./tests/unit/test_wave6_dormant_features.py:370:        assert err.value.flag == "PARKED_SUBSYSTEMS_ENABLED"
+./tests/unit/test_wave6_dormant_features.py:371:        assert err.value.context["decision"] == "CEG-KGE-PARK"
+./tests/unit/test_wave6_dormant_features.py:372:        assert err.value.context["doc"] == "docs/PARKED_SUBSYSTEMS.md"
+./tests/unit/test_wave6_dormant_features.py:376:    async def test_trigger_kge_refuses_unimplemented_model(self):
+./tests/unit/test_wave6_dormant_features.py:377:        """A model with no implementation is refused, never run as CompoundE3D."""
+./tests/unit/test_wave6_dormant_features.py:380:        spec = _make_kge_spec()
+./tests/unit/test_wave6_dormant_features.py:381:        spec.kge.model = "TransE"
+./tests/unit/test_wave6_dormant_features.py:386:            self._kge_settings(mock_settings, unparked=True)
+./tests/unit/test_wave6_dormant_features.py:390:                    {"subaction": "trigger_kge", "domain_id": "test_domain"},
+./tests/unit/test_wave6_dormant_features.py:395:    async def test_trigger_kge_success_when_unparked_and_index_verified(self):
+./tests/unit/test_wave6_dormant_features.py:399:        driver.execute_query = AsyncMock(return_value=[{"name": "test_kge_index"}])
+./tests/unit/test_wave6_dormant_features.py:400:        init_dependencies(driver, _make_domain_loader(_make_kge_spec()))
+./tests/unit/test_wave6_dormant_features.py:403:            self._kge_settings(mock_settings, unparked=True)
+./tests/unit/test_wave6_dormant_features.py:406:                {"subaction": "trigger_kge", "domain_id": "test_domain"},
+./tests/unit/test_wave6_dormant_features.py:409:        assert result["status"] == "kge_activated"
+./tests/unit/test_wave6_dormant_features.py:411:        assert result["model"] == "CompoundE3D"
+./tests/unit/test_wave6_dormant_features.py:416:    async def test_trigger_kge_refuses_when_index_missing(self):
+./tests/unit/test_wave6_dormant_features.py:421:        init_dependencies(driver, _make_domain_loader(_make_kge_spec()))
+./tests/unit/test_wave6_dormant_features.py:424:            self._kge_settings(mock_settings, unparked=True)
+./tests/unit/test_wave6_dormant_features.py:425:            with pytest.raises(ExecutionError, match="KGE not activated: vector index 'test_kge_index' does not exist"):
+./tests/unit/test_wave6_dormant_features.py:428:                    {"subaction": "trigger_kge", "domain_id": "test_domain"},
+./tests/unit/test_wave6_dormant_features.py:432:    async def test_trigger_kge_refuses_when_index_check_fails(self):
+./tests/unit/test_wave6_dormant_features.py:439:        init_dependencies(driver, _make_domain_loader(_make_kge_spec()))
+./tests/unit/test_wave6_dormant_features.py:442:            self._kge_settings(mock_settings, unparked=True)
+./tests/unit/test_wave6_dormant_features.py:443:            with pytest.raises(ExecutionError, match="vector index check for 'test_kge_index' failed"):
+./tests/unit/test_wave6_dormant_features.py:446:                    {"subaction": "trigger_kge", "domain_id": "test_domain"},
+./tests/unit/test_wave6_dormant_features.py:451:class TestKGEStatus:
+./tests/unit/test_wave6_dormant_features.py:452:    """Test the kge_status admin subaction."""
+./tests/unit/test_wave6_dormant_features.py:455:    async def test_kge_status_without_domain(self):
+./tests/unit/test_wave6_dormant_features.py:460:        result = await handle_admin("test_tenant", {"subaction": "kge_status"})
+./tests/unit/test_wave6_dormant_features.py:463:        assert result["kge_enabled"] is False
+./tests/unit/test_wave6_dormant_features.py:467:    async def test_kge_status_with_domain(self):
+./tests/unit/test_wave6_dormant_features.py:469:        spec = _make_kge_spec()
+./tests/unit/test_wave6_dormant_features.py:475:            {"subaction": "kge_status", "domain_id": "test_domain"},
+./tests/unit/test_wave6_dormant_features.py:479:        assert result["domain_config"]["model"] == "CompoundE3D"
+./tests/unit/test_wave6_dormant_features.py:480:        assert result["domain_config"]["model_parked"] is True
+./tests/unit/test_wave6_dormant_features.py:482:        assert result["parked"] == {"decision": "CEG-KGE-PARK", "models": ["CompoundE3D"], "active": True}
+./tests/unit/test_wave6_dormant_features.py:911:        err = FeatureNotEnabled("KGE", flag="KGE_ENABLED")
+./tests/unit/test_wave6_dormant_features.py:912:        assert "KGE" in str(err)
+./tests/unit/test_wave6_dormant_features.py:913:        assert "KGE_ENABLED" in str(err)
+./tests/unit/test_wave6_dormant_features.py:915:        assert err.feature == "KGE"
+./tests/unit/test_wave6_dormant_features.py:916:        assert err.flag == "KGE_ENABLED"
+./tests/unit/test_wave6_dormant_features.py:927:        err = FeatureNotEnabled("KGE", flag="KGE_ENABLED", action="admin", tenant="t1")
+./docs/evolution/M3-CONTEXTUAL-ACTION-INTELLIGENCE.md:73:- **No production activation.** No flag was turned on outside tests and nothing was deployed. The fixture is synthetic; no commercial, causal or calibrated claim follows from it.
+./engine/scoring/calibration.py:7:tags: [scoring, calibration, forward-simulation, wave2]
+./engine/scoring/calibration.py:12:Score calibration framework — seL4-inspired forward simulation.
+./engine/scoring/calibration.py:15:calibration spec defined by the domain author: pass/fail per calibration pair
+./engine/scoring/calibration.py:16:(``run_calibration``, given the caller's actual scores), NDCG ranking quality
+./engine/scoring/calibration.py:21:``calibration_run`` admin subaction does not call these checks: it returns
+./engine/scoring/calibration.py:22:``generate_calibration_report``, an echo of the declared spec (D6).
+./engine/scoring/calibration.py:33:from engine.config.schema import CalibrationPair, DomainSpec
+./engine/scoring/calibration.py:39:    """D6 flag ``calibration_ndcg_abstract_basis_enabled``: zero pairs fail and NDCG uses the abstract ideal."""
+./engine/scoring/calibration.py:42:    return settings.calibration_ndcg_abstract_basis_enabled
+./engine/scoring/calibration.py:51:class CalibrationResult:
+./engine/scoring/calibration.py:52:    """Result for a single calibration pair check."""
+./engine/scoring/calibration.py:89:class CalibrationReport:
+./engine/scoring/calibration.py:90:    """Full calibration report for a domain."""
+./engine/scoring/calibration.py:96:    results: list[CalibrationResult]
+./engine/scoring/calibration.py:198:class ScoreCalibrator:
+./engine/scoring/calibration.py:199:    """Calibrates scoring against domain-spec calibration pairs.
+./engine/scoring/calibration.py:208:    def run_calibration(
+./engine/scoring/calibration.py:210:        calibration_pairs: list[CalibrationPair],
+./engine/scoring/calibration.py:212:    ) -> CalibrationReport:
+./engine/scoring/calibration.py:213:        """Run calibration against actual scores.
+./engine/scoring/calibration.py:216:            calibration_pairs: Expected score ranges from domain spec.
+./engine/scoring/calibration.py:220:            CalibrationReport with pass/fail per pair and overall status.
+./engine/scoring/calibration.py:223:            (flag ``calibration_ndcg_abstract_basis_enabled``; off: a pass).
+./engine/scoring/calibration.py:225:        results: list[CalibrationResult] = []
+./engine/scoring/calibration.py:226:        for pair in calibration_pairs:
+./engine/scoring/calibration.py:241:                CalibrationResult(
+./engine/scoring/calibration.py:256:        return CalibrationReport(
+./engine/scoring/calibration.py:279:        reported diverged. Flag ``calibration_ndcg_abstract_basis_enabled``;
+./engine/scoring/calibration.py:421:    def generate_calibration_report(self, domain_id: str) -> dict[str, Any]:
+./engine/scoring/calibration.py:422:        """Echo the domain spec's calibration declaration for the admin API.
+./engine/scoring/calibration.py:426:        says so. The status key ``calibration_spec_loaded`` and the payload
+./engine/scoring/calibration.py:429:        cal_spec = self.domain_spec.calibration
+./engine/scoring/calibration.py:433:                "status": "no_calibration_spec",
+./engine/scoring/calibration.py:435:                "message": "No calibration pairs defined in domain spec",
+./engine/scoring/calibration.py:440:            "status": "calibration_spec_loaded",
+./engine/scoring/calibration.py:453:                "Calibration spec loaded: declared pairs and expected ranges only. No scores were computed or verified."
+./docs/evolution/M2-ADAPTIVE-GRAPH-INTELLIGENCE.md:27:EIE's active [convergence controller](https://github.com/Quantum-L9/Enrichment.Inference.Engine/blob/9804a499dc0c9278a6979819d313a8974e965978/app/engines/convergence_controller.py) consumes graph seeds before planning, prioritizes acquisition under budgets, reruns rules, and retracts its own invalidated derivations. [Field evidence](https://github.com/Quantum-L9/Enrichment.Inference.Engine/blob/9804a499dc0c9278a6979819d313a8974e965978/app/engines/convergence/field_evidence.py) distinguishes observations, external claims, inference, conflict and unknown. [Consensus confidence](https://github.com/Quantum-L9/Enrichment.Inference.Engine/blob/9804a499dc0c9278a6979819d313a8974e965978/app/services/consensus_engine.py#L209-L232) is explicitly uncalibrated.
+./docs/evolution/M2-ADAPTIVE-GRAPH-INTELLIGENCE.md:36:- Distinguish computational knownness from reliability and calibrated probability.
+./docs/evolution/M2-ADAPTIVE-GRAPH-INTELLIGENCE.md:62:| M2-P08 | Exact inputs and versions reproduce the result; tenant-negative cases refuse contamination; any claimed calibrated or learned improvement has appropriate baseline/outcome evidence. |
+./docs/evolution/M2-ADAPTIVE-GRAPH-INTELLIGENCE.md:72:Withdrawal semantics, the required idle-recovery guarantee, actual consumer diagnostics and decision-specific acquisition value need explicit proof or owner decisions. Preserve existing no-clear protections until the owning contract resolves intentional invalidation. Calibration, ontology evolution and model changes retain their own review and validation boundaries. “Partially integrated” is not permission to turn on parked or unwired components.
+./docs/evolution/M1-GRAPH-FOUNDATION.md:65:Tenant isolation is permanent across every milestone. This form does not admit cross-tenant sharing, new schema fields, arbitrary domain code, parked subsystems or universal readiness for every industry. Exact workload/SLO thresholds and deployment evidence remain to be supplied by their owners. New native schema or identity semantics require their actual approval process.
+./tests/unit/test_wave3_capabilities.py:108:            {"name": "admin_all", "actions": ["admin:write", "admin:kge"], "allowed_subjects": ["acme"]},
+./tests/unit/test_wave3_capabilities.py:299:        assert not validator.validate_action(root_capability, "admin:kge", "acme")
+./tests/unit/test_wave3_capabilities.py:336:                scope_restriction={"allowed_actions": ["match:read", "admin:kge"]},
+./engine/scoring/assembler.py:582:            ComputationType.KGE: self._compile_kge,
+./engine/scoring/assembler.py:935:    def _compile_kge(self, dim: ScoringDimensionSpec) -> str:
+./engine/scoring/assembler.py:936:        """KGE embedding similarity score (CompoundE3D)."""
+./engine/scoring/assembler.py:940:            prop = sanitize_label(dim.candidateprop or "kge_score")
+./engine/scoring/assembler.py:945:        raise ValueError(f"Dimension '{dim.name}': kge requires 'alias' or 'candidateprop'")
+./engine/scoring/assembler.py:952:        through beam search over CompoundE3D geometric space.
+./engine/scoring/assembler.py:957:        Ref: engine/kge/beam_search.py, Deep Research Directive §8
+./engine/scoring/assembler.py:973:        Higher confidence = more agreement across KGE variants.
+./engine/scoring/assembler.py:976:        The score is written to Neo4j by EnsembleController.predict() and
+./engine/scoring/assembler.py:979:        Ref: engine/kge/ensemble.py, Deep Research Directive §9
+./engine/scoring/assembler.py:1206:            ComputationType.KGE,
+./engine/scoring/assembler.py:1229:        if computation is ComputationType.KGE:
+./engine/scoring/assembler.py:1230:            return dim.candidateprop or ("kge_score" if dim.alias else None)
+./engine/scoring/assembler.py:1249:        community_bridge, an aliasless kge without candidateprop): the legacy
+./tests/unit/test_wave2_handlers.py:13:Tests admin subactions (calibration_run, score_feedback, apply_weight_proposal)
+./tests/unit/test_wave2_handlers.py:40:        spec.calibration = None
+./tests/unit/test_wave2_handlers.py:49:class TestCalibrationRunSubaction:
+./tests/unit/test_wave2_handlers.py:50:    """Test the calibration_run admin subaction."""
+./tests/unit/test_wave2_handlers.py:53:    async def test_calibration_run_no_spec(self):
+./tests/unit/test_wave2_handlers.py:61:                "subaction": "calibration_run",
+./tests/unit/test_wave2_handlers.py:66:        assert result["status"] == "no_calibration_spec"
+./tests/unit/test_wave2_handlers.py:70:    async def test_calibration_run_with_spec(self):
+./tests/unit/test_wave2_handlers.py:71:        from engine.config.schema import CalibrationPair, CalibrationSpec
+./tests/unit/test_wave2_handlers.py:75:        spec.calibration = CalibrationSpec(
+./tests/unit/test_wave2_handlers.py:77:                CalibrationPair(node_a="A", node_b="B", expected_score_min=0.3, expected_score_max=0.7),
+./tests/unit/test_wave2_handlers.py:89:                "subaction": "calibration_run",
+./tests/unit/test_wave2_handlers.py:94:        assert result["status"] == "calibration_spec_loaded"
+./tests/unit/test_wave2_handlers.py:96:        # D6: calibration_run is a spec echo; its response must not claim verification.
+./docs/FEATURE_GATES.md:51:| KGE (CompoundE3D) | `KGE_ENABLED` | `False` | `True` (dim=300) | active (opt-in) |
+./docs/FEATURE_GATES.md:59:| Pareto Ensemble | `PARETO_ENABLED` | `True` | `True` | active |
+./docs/FEATURE_GATES.md:164:| Drift Canonical Signals | `DRIFT_CANONICAL_SIGNALS_ENABLED` (`drift_canonical_signals_enabled`) | `False` | unset | dormant (correctness, SI-29); score-distribution drift has one canonical signal (`calibration.score_distribution_drift`) that `ScoreCalibrator.detect_score_drift` and `hgkr_utils.check_score_drift` delegate to, and `DriftDetector` results are labelled `outcome_dimension_mix` — see §4 |
+./docs/FEATURE_GATES.md:166:| Calibration NDCG Abstract Basis | `CALIBRATION_NDCG_ABSTRACT_BASIS_ENABLED` (`calibration_ndcg_abstract_basis_enabled`) | `True` | unset | active (hardening, D6); `run_calibration` with zero pairs is not a pass and `forward_simulate` NDCG uses the abstract ranking's top-k ideal; `false` restores both legacy behaviours exactly — see §4 |
+./docs/FEATURE_GATES.md:628:## 1. KGE — CompoundE3D Embeddings
+./docs/FEATURE_GATES.md:630:**State**: Dormant; the CompoundE3D model is **parked** (§1a) — `trigger_kge`
+./docs/FEATURE_GATES.md:631:refuses while it is parked, whatever `KGE_ENABLED` says.
+./docs/FEATURE_GATES.md:632:**Flag**: `KGE_ENABLED=True`
+./docs/FEATURE_GATES.md:633:**Settings**: `kge_embedding_dim` (default 256), `kge_confidence_threshold` (default 0.3)
+./docs/FEATURE_GATES.md:636:- Domain spec must include a `kge:` section with valid `embeddingdim` and `trainingrelations`.
+./docs/FEATURE_GATES.md:638:- Embedding dimension in domain spec must match `kge_embedding_dim` setting.
+./docs/FEATURE_GATES.md:641:1. Set `KGE_ENABLED=True` in environment.
+./docs/FEATURE_GATES.md:642:2. Ensure domain spec has `kge:` section.
+./docs/FEATURE_GATES.md:643:3. Call admin subaction `trigger_kge` with `domain_id` to activate.
+./docs/FEATURE_GATES.md:644:4. Verify with `kge_status` subaction.
+./docs/FEATURE_GATES.md:647:- `kge_status` returns `enabled: true` with config details, and a `parked` block.
+./docs/FEATURE_GATES.md:648:- `trigger_kge` reports `kge_activated` only after `SHOW INDEXES` returns the
+./docs/FEATURE_GATES.md:650:  (SI-04). There is no `kge_activated_with_warnings` any more.
+./docs/FEATURE_GATES.md:653:- Set `KGE_ENABLED=False`. KGE scoring dimensions return 0.0.
+./docs/FEATURE_GATES.md:658:## 1a. Parked Subsystems — HopRAG and CompoundE3D (CEG-KGE-PARK)
+./docs/FEATURE_GATES.md:660:**State**: Parked (operator decision 2026-11-14) — code kept, not deleted
+./docs/FEATURE_GATES.md:661:**Flag**: `PARKED_SUBSYSTEMS_ENABLED` (`parked_subsystems_enabled`), default `False`
+./docs/FEATURE_GATES.md:662:**Record**: `docs/PARKED_SUBSYSTEMS.md`
+./docs/FEATURE_GATES.md:664:HopRAG (`engine/hoprag/`) and CompoundE3D with the KGE beam search, the KGE
+./docs/FEATURE_GATES.md:665:Pareto ensemble and the cross-dimensional ensemble (`engine/kge/`) are parked.
+./docs/FEATURE_GATES.md:666:Every entry point (`GraphIndexBuilder`, `CompoundE3D`, `BeamSearchEngine`,
+./docs/FEATURE_GATES.md:667:`ParetoEnsembleController`, `CrossDimensionalEnsemble`,
+./docs/FEATURE_GATES.md:668:`engine.kge.parked.construct_compound_e3d`) raises
+./docs/FEATURE_GATES.md:669:`engine.kge.parked.ParkedSubsystemError`; admin `trigger_kge` turns it into
+./docs/FEATURE_GATES.md:670:`FeatureNotEnabled` (`detail="parked"`, 422) naming the decision. Importing the
+./docs/FEATURE_GATES.md:671:modules stays harmless. `kge_status` reports `parked` and per-domain
+./docs/FEATURE_GATES.md:672:`model_parked`.
+./docs/FEATURE_GATES.md:675:parked mechanisms in tests, and so a recorded un-park decision can take effect
+./docs/FEATURE_GATES.md:678:`KGESpec.model` still defaults to `"CompoundE3D"` and every pack validates as
+./docs/FEATURE_GATES.md:679:before; the parked model is refused at use, not at admission.
+./docs/FEATURE_GATES.md:681:Guard: `tests/architecture/test_parked_subsystems_guard.py` fails if
+./docs/FEATURE_GATES.md:683:`engine/gds/` imports parked code other than through `engine.kge.parked`.
+./docs/FEATURE_GATES.md:745:## 4. Score Calibration (W2-01)
+./docs/FEATURE_GATES.md:748:**Admin Subaction**: `calibration_run`
+./docs/FEATURE_GATES.md:750:`calibration_run` is a **spec echo** (D6, 2026-11-26): it returns the domain
+./docs/FEATURE_GATES.md:751:spec's `calibration.pairs` — each pair's label, nodes and expected range — and
+./docs/FEATURE_GATES.md:752:the `weight_set`, with status `calibration_spec_loaded` (or
+./docs/FEATURE_GATES.md:753:`no_calibration_spec` when none is declared). It computes no score and
+./docs/FEATURE_GATES.md:757:The checks themselves are library functions in `engine/scoring/calibration.py`
+./docs/FEATURE_GATES.md:760:- `ScoreCalibrator.run_calibration(pairs, actual_scores)` — pass/fail per pair
+./docs/FEATURE_GATES.md:763:- `ScoreCalibrator.forward_simulate(abstract, concrete)` — NDCG@k
+./docs/FEATURE_GATES.md:770:`calibration_ndcg_abstract_basis_enabled` (`CALIBRATION_NDCG_ABSTRACT_BASIS_ENABLED`),
+./docs/FEATURE_GATES.md:774:`calibration_run`, whose honest echo message carries no score either way.
+./docs/FEATURE_GATES.md:776:Tests: `tests/unit/test_wave2_calibration.py`, `tests/unit/test_wave2_handlers.py`.
+./docs/FEATURE_GATES.md:781:named canonical: `ScoreCalibrator.detect_score_drift` (mean shift and a KS
+./docs/FEATURE_GATES.md:789:| Did the score **values** shift between two samples? (`score_distribution`) | `engine.scoring.calibration.score_distribution_drift` → `ScoreDriftSignal` (`status` `computed` / `insufficient_data`, `delta_mean`, two-sample KS statistic, both sample sizes and thresholds). Drift when `|Δmean| > mean_threshold` (0.05) or KS `> ks_threshold` (0.2) | `ScoreCalibrator.detect_score_drift` and `check_score_drift` delegate to it (`check_score_drift`'s `threshold` is the mean threshold), so a shape change with an unchanged mean is drift in both; an empty sample is `insufficient_data` and never reported as drift |
+./docs/FEATURE_GATES.md:799:drift in both SI-29 states, so the legacy `ScoreCalibrator` verdict for an empty
+./docs/FEATURE_GATES.md:970:    in scope — a traversal alias (`traversalalias`, an alias-sourced `kge`)
+./docs/FEATURE_GATES.md:2524:| `outcome_vocabulary_required_enabled` (`OUTCOME_VOCABULARY_REQUIRED_ENABLED`) | `true` | `FeedbackLoopSpec.outcome_node_label` defaults to `None`. `handle_outcomes`, sync `entity_type=outcome`, admin `score_feedback` / `generate_calibration_pairs` / `discover_weights`, the feedback loop (signal weights, propagation, pattern matching, drift), causal attribution and a `preference_attention` dimension without `metadata.outcome_node` read the domain's declared label; on a pack that declares none they raise before any Cypher — `OutcomeVocabularyUndeclaredError` (a `ValidationError`) from handlers, `OutcomeNodeLabelUndeclaredError` (a `ValueError`) from the engine modules — naming the domain and the operation. freight-matching and mortgage-brokerage declare `outcome_node_label: TransactionOutcome` (the label their graphs already hold), plasticos already declared it, so no graph migrates | An undeclared label resolves to the former default `TransactionOutcome` |
+./docs/FEATURE_GATES.md:2639:by `discover_weights` and the score-feedback reader), so the reader moves to
+./docs/FEATURE_GATES.md:3411:| `outcome_schema_unified` (`OUTCOME_SCHEMA_UNIFIED`) | `true` | RU-006 / CEG-COR-015 (R1a-DEC-02 first alternative) | `_build_outcome_write` is the one outcome writer: `handle_outcomes` and sync `entity_type=outcome` both create the domain's `feedbackloop.outcome_node_label` node with the canonical `success`/`failure`/`partial` (sync maps `positive`→`success`, `negative`→`failure`, `neutral`→`partial`; canonical values pass through; anything else is skipped), link it by RESULTED_IN from the candidate's declared id, and apply the R3 causal check per item (sync reports `rejected_count` when edges were suppressed). The node carries `dimension_scores` (sorted-key JSON of the optional `fingerprint.dimension_scores` map; null when absent) and `was_selected` (optional bool); a malformed value is a `ValidationError` on `outcomes` and a skipped item on sync. `score_feedback` RETURNs `o.dimension_scores`, decoded with `decode_outcome_map`, and `OutcomeFeedback` treats `success` as positive and `failure` as negative (`partial` is neither). `discover_weights` already reads `dimension_scores` / `was_selected`. Existing `:Outcome` nodes are not migrated | Sync writes `:Outcome` with `positive`/`negative`/`neutral` and HAS_OUTCOME; `handle_outcomes` writes no `dimension_scores` / `was_selected`; `score_feedback` and `discover_weights` therefore never produce output |
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:1:# Stage 6: Multi-Agent Belief-Calibrated Consensus System
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:11:Production-Grade Multi-Agent Belief-Calibrated Consensus System (BCCS) for LLM Coordination featuring:
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:12:- Confidence calibration using ECE (Expected Calibration Error)
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:23:| `BeliefCalibrator` | Compute calibration scores from historical accuracy | `memory/belief_calibrator.py` |
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:29:### Calibration Models
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:33:class CalibrationScore:
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:34:    """Quantifies an agent's calibration quality and reliability."""
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:41:    ece_metric: float  # 0.0-1.0, Expected Calibration Error (lower = better)
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:64:    calibration_score: Optional[CalibrationScore] = None
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:87:## BeliefCalibrator Implementation
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:89:Computes calibration scores reflecting agent reliability:
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:91:### Calibration Metrics
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:93:1. **Expected Calibration Error (ECE)**
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:95:   - Lower ECE = better calibrated
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:101:    Compute Expected Calibration Error.
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:112:   - Higher correlation = better calibrated
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:146:2. Compute calibration scores for all agents
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:167:        weight = proposal.calibration_score.combined_weight if proposal.calibration_score else 0.5
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:194:def select_leader(agents: List[str], calibration_scores: Dict[str, CalibrationScore]) -> str:
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:206:        if agent_id in calibration_scores
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:238:    calibration_score_json JSONB,
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:242:CREATE TABLE agent_calibration_history (
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:278:- Wire calibration history to existing agent metrics
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:287:| Calibration | Agent performance metrics |
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage6_multi_agent_consensus.md:294:- **RLHF Calibration**: Confidence miscalibration post-RLHF
+./tests/unit/test_wave2_calibration.py:7:tags: [test, unit, scoring, calibration, wave2]
+./tests/unit/test_wave2_calibration.py:12:Unit tests for W2-01: Score Calibration Framework.
+./tests/unit/test_wave2_calibration.py:13:Tests calibration report, forward simulation NDCG, Kendall-tau, drift detection.
+./tests/unit/test_wave2_calibration.py:23:from engine.config.schema import CalibrationPair, CalibrationSpec
+./tests/unit/test_wave2_calibration.py:24:from engine.scoring.calibration import (
+./tests/unit/test_wave2_calibration.py:25:    CalibrationReport,
+./tests/unit/test_wave2_calibration.py:28:    ScoreCalibrator,
+./tests/unit/test_wave2_calibration.py:32:def _make_domain_spec(calibration: CalibrationSpec | None = None) -> MagicMock:
+./tests/unit/test_wave2_calibration.py:35:    spec.calibration = calibration
+./tests/unit/test_wave2_calibration.py:40:class TestCalibrationPairModel:
+./tests/unit/test_wave2_calibration.py:41:    """Test CalibrationPair Pydantic validation."""
+./tests/unit/test_wave2_calibration.py:44:        pair = CalibrationPair(node_a="A", node_b="B", expected_score_min=0.3, expected_score_max=0.7)
+./tests/unit/test_wave2_calibration.py:50:            CalibrationPair(node_a="A", node_b="B", expected_score_min=0.8, expected_score_max=0.3)
+./tests/unit/test_wave2_calibration.py:53:        pair = CalibrationPair(
+./tests/unit/test_wave2_calibration.py:61:    """Pin the D6 flag on, so a CALIBRATION_NDCG_ABSTRACT_BASIS_ENABLED in the
+./tests/unit/test_wave2_calibration.py:65:    monkeypatch.setattr(settings, "calibration_ndcg_abstract_basis_enabled", True)
+./tests/unit/test_wave2_calibration.py:69:class TestRunCalibration:
+./tests/unit/test_wave2_calibration.py:70:    """Test ScoreCalibrator.run_calibration()."""
+./tests/unit/test_wave2_calibration.py:74:            CalibrationPair(node_a="A", node_b="B", expected_score_min=0.5, expected_score_max=0.9),
+./tests/unit/test_wave2_calibration.py:75:            CalibrationPair(node_a="C", node_b="D", expected_score_min=0.2, expected_score_max=0.6),
+./tests/unit/test_wave2_calibration.py:79:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:80:        report = calibrator.run_calibration(pairs, actual_scores)
+./tests/unit/test_wave2_calibration.py:82:        assert isinstance(report, CalibrationReport)
+./tests/unit/test_wave2_calibration.py:89:            CalibrationPair(node_a="A", node_b="B", expected_score_min=0.5, expected_score_max=0.7),
+./tests/unit/test_wave2_calibration.py:93:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:94:        report = calibrator.run_calibration(pairs, actual_scores)
+./tests/unit/test_wave2_calibration.py:102:            CalibrationPair(node_a="A", node_b="B", expected_score_min=0.3, expected_score_max=0.7),
+./tests/unit/test_wave2_calibration.py:106:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:107:        report = calibrator.run_calibration(pairs, actual_scores)
+./tests/unit/test_wave2_calibration.py:116:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:117:        report = calibrator.run_calibration([], {})
+./tests/unit/test_wave2_calibration.py:125:        report = ScoreCalibrator(_make_domain_spec()).run_calibration([], {("A", "B"): 0.5})
+./tests/unit/test_wave2_calibration.py:130:            CalibrationPair(node_a="A", node_b="B", expected_score_min=0.3, expected_score_max=0.5),
+./tests/unit/test_wave2_calibration.py:134:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:135:        report = calibrator.run_calibration(pairs, actual_scores)
+./tests/unit/test_wave2_calibration.py:143:    """Test ScoreCalibrator.forward_simulate()."""
+./tests/unit/test_wave2_calibration.py:147:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:150:        report = calibrator.forward_simulate(abstract, concrete)
+./tests/unit/test_wave2_calibration.py:160:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:163:        report = calibrator.forward_simulate(abstract, concrete)
+./tests/unit/test_wave2_calibration.py:171:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:174:        report = calibrator.forward_simulate(abstract, concrete)
+./tests/unit/test_wave2_calibration.py:181:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:182:        report = calibrator.forward_simulate([], ["A", "B"])
+./tests/unit/test_wave2_calibration.py:189:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:190:        report = calibrator.forward_simulate(["A", "B"], [])
+./tests/unit/test_wave2_calibration.py:197:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:198:        report = calibrator.forward_simulate(["A"], ["A"])
+./tests/unit/test_wave2_calibration.py:224:        report = ScoreCalibrator(_make_domain_spec()).forward_simulate(["a", "b", "c", "d"], ["d"])
+./tests/unit/test_wave2_calibration.py:234:        report = ScoreCalibrator(_make_domain_spec()).forward_simulate(abstract, concrete)
+./tests/unit/test_wave2_calibration.py:246:        report = ScoreCalibrator(_make_domain_spec()).forward_simulate(["a", "b", "c", "d"], ["a", "b"])
+./tests/unit/test_wave2_calibration.py:253:        report = ScoreCalibrator(_make_domain_spec()).forward_simulate(abstract, concrete)
+./tests/unit/test_wave2_calibration.py:261:        report = ScoreCalibrator(_make_domain_spec()).forward_simulate(abstract, concrete)
+./tests/unit/test_wave2_calibration.py:266:        report = ScoreCalibrator(_make_domain_spec()).forward_simulate(["a", "b"], ["x", "y"])
+./tests/unit/test_wave2_calibration.py:273:    """Test ScoreCalibrator.detect_score_drift()."""
+./tests/unit/test_wave2_calibration.py:277:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:280:        report = calibrator.detect_score_drift(baseline, current)
+./tests/unit/test_wave2_calibration.py:287:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:290:        report = calibrator.detect_score_drift(baseline, current)
+./tests/unit/test_wave2_calibration.py:302:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:303:        report = calibrator.detect_score_drift([], [0.5, 0.6])
+./tests/unit/test_wave2_calibration.py:315:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:316:        report = calibrator.detect_score_drift([0.5, 0.6], [])
+./tests/unit/test_wave2_calibration.py:322:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:324:        report = calibrator.detect_score_drift(scores, list(scores))
+./tests/unit/test_wave2_calibration.py:332:class TestCalibrationReport:
+./tests/unit/test_wave2_calibration.py:333:    """Test ScoreCalibrator.generate_calibration_report()."""
+./tests/unit/test_wave2_calibration.py:335:    def test_no_calibration_spec(self):
+./tests/unit/test_wave2_calibration.py:336:        spec = _make_domain_spec(calibration=None)
+./tests/unit/test_wave2_calibration.py:337:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:338:        report = calibrator.generate_calibration_report("test_domain")
+./tests/unit/test_wave2_calibration.py:340:        assert report["status"] == "no_calibration_spec"
+./tests/unit/test_wave2_calibration.py:343:    def test_with_calibration_spec(self):
+./tests/unit/test_wave2_calibration.py:344:        cal = CalibrationSpec(
+./tests/unit/test_wave2_calibration.py:346:                CalibrationPair(node_a="A", node_b="B", expected_score_min=0.3, expected_score_max=0.7),
+./tests/unit/test_wave2_calibration.py:350:        spec = _make_domain_spec(calibration=cal)
+./tests/unit/test_wave2_calibration.py:351:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:352:        report = calibrator.generate_calibration_report("test_domain")
+./tests/unit/test_wave2_calibration.py:354:        assert report["status"] == "calibration_spec_loaded"
+./tests/unit/test_wave2_calibration.py:360:        cal = CalibrationSpec(
+./tests/unit/test_wave2_calibration.py:361:            pairs=[CalibrationPair(node_a="A", node_b="B", expected_score_min=0.3, expected_score_max=0.7, label="ab")],
+./tests/unit/test_wave2_calibration.py:364:        report = ScoreCalibrator(_make_domain_spec(calibration=cal)).generate_calibration_report("test_domain")
+./tests/unit/test_wave2_calibration.py:370:        assert "Run calibration_run to verify" not in message
+./tests/unit/test_wave2_calibration.py:373:        cal = CalibrationSpec(pairs=[])
+./tests/unit/test_wave2_calibration.py:374:        spec = _make_domain_spec(calibration=cal)
+./tests/unit/test_wave2_calibration.py:375:        calibrator = ScoreCalibrator(spec)
+./tests/unit/test_wave2_calibration.py:376:        report = calibrator.generate_calibration_report("test_domain")
+./tests/unit/test_wave2_calibration.py:378:        assert report["status"] == "no_calibration_spec"
+./tests/unit/test_wave2_calibration.py:382:class TestCalibrationAbstractBasisFlag:
+./tests/unit/test_wave2_calibration.py:383:    """D6 behind ``calibration_ndcg_abstract_basis_enabled`` (CONTRACT-21): on by default, off reproduces main."""
+./tests/unit/test_wave2_calibration.py:389:        monkeypatch.setattr(settings, "calibration_ndcg_abstract_basis_enabled", False)
+./tests/unit/test_wave2_calibration.py:394:        monkeypatch.delenv("CALIBRATION_NDCG_ABSTRACT_BASIS_ENABLED", raising=False)
+./tests/unit/test_wave2_calibration.py:395:        assert Settings.model_fields["calibration_ndcg_abstract_basis_enabled"].default is True
+./tests/unit/test_wave2_calibration.py:396:        assert Settings(l9_env="dev").calibration_ndcg_abstract_basis_enabled is True
+./tests/unit/test_wave2_calibration.py:400:        report = ScoreCalibrator(_make_domain_spec()).run_calibration([], {})
+./tests/unit/test_wave2_calibration.py:406:        pairs = [CalibrationPair(node_a="A", node_b="B", expected_score_min=0.5, expected_score_max=0.7)]
+./tests/unit/test_wave2_calibration.py:407:        report = ScoreCalibrator(_make_domain_spec()).run_calibration(pairs, {("A", "B"): 0.1})
+./tests/unit/test_wave2_calibration.py:412:        calibrator = ScoreCalibrator(_make_domain_spec())
+./tests/unit/test_wave2_calibration.py:413:        single = calibrator.forward_simulate(["a", "b", "c", "d"], ["d"])
+./tests/unit/test_wave2_calibration.py:417:        displaced = calibrator.forward_simulate(["a", "b", "c", "d"], ["x", "y", "a"])
+./tests/unit/test_wave2_calibration.py:422:        calibrator = ScoreCalibrator(_make_domain_spec())
+./tests/unit/test_wave2_calibration.py:423:        assert calibrator.forward_simulate(["A", "B", "C"], ["A", "B", "C"]).ndcg == pytest.approx(1.0, abs=1e-6)
+./tests/unit/test_wave2_calibration.py:424:        assert calibrator.forward_simulate(["A", "B", "C"], ["C", "B", "A"]).kendall_tau == pytest.approx(-1.0)
+./tests/unit/test_wave2_calibration.py:429:        calibrator = ScoreCalibrator(_make_domain_spec())
+./tests/unit/test_wave2_calibration.py:430:        on = calibrator.forward_simulate(["a", "b", "c", "d"], ["d"]).ndcg
+./tests/unit/test_wave2_calibration.py:431:        monkeypatch.setattr(settings, "calibration_ndcg_abstract_basis_enabled", False)
+./tests/unit/test_wave2_calibration.py:432:        off = calibrator.forward_simulate(["a", "b", "c", "d"], ["d"]).ndcg
+./docs/contracts/KGE_EMBEDDINGS.md:6:tags: [contracts, kge, embeddings]
+./docs/contracts/KGE_EMBEDDINGS.md:11:# KGE Embeddings Contract
+./docs/contracts/KGE_EMBEDDINGS.md:18:`kge_enabled` defaults to `False` in `engine/config/settings.py`. The subsystem exists and
+./docs/contracts/KGE_EMBEDDINGS.md:25:KGE scores feed the same `WITH` clause as every other dimension and are subject to the
+./docs/contracts/KGE_EMBEDDINGS.md:32:| Model | CompoundE3D |
+./docs/contracts/KGE_EMBEDDINGS.md:33:| Default dimension | 256 (`kge_embedding_dim`, must match `KGESpec.embeddingdim`) |
+./docs/contracts/KGE_EMBEDDINGS.md:34:| Confidence threshold | 0.3 (`kge_confidence_threshold`) |
+./docs/contracts/KGE_EMBEDDINGS.md:36:| Link prediction | Beam search, width 10, depth 3 |
+./docs/contracts/KGE_EMBEDDINGS.md:37:| Triple scoring | `d = ‖H_r(h) + r − T_r(t)‖`: per-relation operator cascades built by `CompoundE3D._build_relation_operators` at train time (head `[Rotation, Scale]`, learned jointly with the embeddings; tail identity); TransE `‖h + r − t‖` for a relation without operators |
+./docs/contracts/KGE_EMBEDDINGS.md:40:Ensemble strategies (`KGEEnsembleSpec.strategy`, spelled as `FusionStrategy` values): `weightedaverage`, `rankaggregation`, `mixtureofexperts`. Any other value — including the unimplemented `median` and `max` — is rejected with a `ValueError`, never replaced by the weighted mean.
+./docs/contracts/KGE_EMBEDDINGS.md:54:    - name: kge_similarity
+./docs/contracts/KGE_EMBEDDINGS.md:63:kge_ranked = await kge_service.rank(query)
+./docs/contracts/KGE_EMBEDDINGS.md:65:return merge(kge_ranked, gate_ranked)
+./docs/contracts/KGE_EMBEDDINGS.md:68:Post-hoc merging in Python violates `CONTRACT-13` (gate-then-score in Cypher). KGE scores
+./docs/contracts/KGE_EMBEDDINGS.md:78:- `tests/contracts/test_contracts.py::TestContract20KGEEmbeddings`
+./docs/contracts/KGE_EMBEDDINGS.md:79:- `tests/unit/` (KGE scoring dimension)
+./docs/contracts/eval/eval-pipeline.yaml:20:- path: tools/hoprag_benchmark.py
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/stage4_belief_revision_system.md:131:- `_calibrate_confidence()` - Multi-signal confidence calibration
+./docs/contracts/eval/benchmarks.yaml:26:- path: tools/hoprag_benchmark.py
+./docs/contracts/HANDLER_PAYLOADS.md:322:`admin score_feedback` and `admin discover_weights`. A `dimension_scores` that
+./docs/contracts/HANDLER_PAYLOADS.md:382:subaction (`get_domain`, `init_schema`, `trigger_gds`, `calibration_run`,
+./docs/contracts/HANDLER_PAYLOADS.md:383:`score_feedback`, `generate_calibration_pairs`, `domain_density_report`,
+./docs/contracts/HANDLER_PAYLOADS.md:384:`auto_tune`, `discover_weights`, `trigger_kge`, `kge_status`, `erase_subject`,
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/PHASE-0-TODO-STAGE-4-BELIEF-REVISION.md:131:│   │   └── Calibrate confidence
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/PHASE-0-TODO-STAGE-4-BELIEF-REVISION.md:135:│   └── _calibrate_confidence(similarity, overlap, authority_a, authority_b) -> float
+./agents/cursor/perplexity_research_results/01-15-2026 - memory-substrate-stages/PHASE-0-TODO-STAGE-4-BELIEF-REVISION.md:420:│   ├── test_confidence_calibration
+./docs/campaigns/last-mile-11-30-26/handoff/CEG_CTO_END_SESSION_2026-12-01.md:140:| KGE / HopRAG | `docs/PARKED_SUBSYSTEMS.md` | PARKED (CEG-KGE-PARK, 2026-11-14) | A new operator decision recorded there, then `PARKED_SUBSYSTEMS_ENABLED=True` |
+./docs/contracts/config/env-contract.yaml:233:      W2-02: Enable outcome feedback loop for score calibration.
+./docs/contracts/config/env-contract.yaml:365:  # ── KGE ───────────────────────────────────────────────────
+./docs/contracts/config/env-contract.yaml:366:  - name: KGE_ENABLED
+./docs/contracts/config/env-contract.yaml:370:    description: Enable Knowledge Graph Embedding (CompoundE3D) scoring dimension.
+./docs/contracts/config/env-contract.yaml:374:  - name: KGE_EMBEDDING_DIM
+./docs/contracts/config/env-contract.yaml:378:    description: KGE embedding dimension. Must match KGESpec.embeddingdim in domain spec.
+./docs/contracts/config/env-contract.yaml:382:  - name: KGE_CONFIDENCE_THRESHOLD
+./docs/contracts/config/env-contract.yaml:386:    description: Minimum KGE link prediction confidence to include in scoring.
+./docs/campaigns/last-mile-11-30-26/contracts/two-writer-contract-v1-A2.md:18:Semantics of the value: producer-defined, uncalibrated; see EIE M-XCONF.
+./docs/contracts/BROAD_EXCEPT_BOUNDARIES.md:133:errors). `engine/boot.py` (Ask-First lifecycle) and the parked modules
+./docs/contracts/BROAD_EXCEPT_BOUNDARIES.md:134:`engine/hoprag/`, `engine/kge/` carry markers only, with no logic change.
+./docs/contracts/BROAD_EXCEPT_BOUNDARIES.md:158:| D20 | `engine/hoprag/indexer.py:287` | `GraphIndexBuilder.build` | An index build (parked module) | The injected vertex store | log, record the error on the result |
+./docs/contracts/BROAD_EXCEPT_BOUNDARIES.md:159:| D21 | `engine/kge/beam_search.py:284` | `BeamSearchEngine._score_candidate` | A caller-supplied constraint validator (parked module) | Validators are caller code | lower the score |
+./docs/contracts/BROAD_EXCEPT_BOUNDARIES.md:160:| D22 | `engine/kge/ensemble.py:494` | `EnsembleController.predict` | A fusion strategy implementation (parked module) | Strategy plug-ins | log, fall back to the mean |
+./docs/contracts/BROAD_EXCEPT_BOUNDARIES.md:161:| D23 | `engine/kge/pareto_ensemble.py:143` | `ParetoEnsembleController.predict_pareto` | One ensemble strategy (parked module) | `predict` with that strategy's plug-in | log, skip that strategy |
+./docs/contracts/BROAD_EXCEPT_BOUNDARIES.md:195:| H11 | `engine/handlers.py:3737` | `handle_admin` (`trigger_kge`) | any vector-index check failure becomes ExecutionError naming the index | convert to `ExecutionError`, reraise |
+./docs/contracts/BROAD_EXCEPT_BOUNDARIES.md:196:| H12 | `engine/handlers.py:3769` | `handle_admin` (`kge_status`) | any kge_status spec load failure is reported in kge_config, not raised | continue with a fallback |
+./docs/contracts/BROAD_EXCEPT_BOUNDARIES.md:200:| H16 | `engine/handlers.py:4053` | `handle_admin` (`generate_calibration_pairs`) | any calibration-pair read failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+./docs/contracts/BROAD_EXCEPT_BOUNDARIES.md:202:| H18 | `engine/handlers.py:4197` | `handle_admin` (`discover_weights`) | any discover_weights read failure becomes ExecutionError (failure contract) | convert to `ExecutionError`, reraise |
+./tests/unit/test_tool_safe_child_output.py:27:from tools import hoprag_benchmark, path_policy, spec_extract
+./tests/unit/test_tool_safe_child_output.py:39:    return hoprag_benchmark.main(
+./docs/campaigns/last-mile-11-30-26/DECISIONS.md:82:- M-XCONF (master 2026-12-01T17:03Z, CTO NOTICE interface-change, clarification of frozen A2 (b), no wire change): the X_confidence companion EIE sends on converge v1 (EIE #459) is EIE's consensus field score — agreement on the winning value weighted by each provider reply's normalised overall confidence, bounded 0-1, UNCALIBRATED; not a provider-stated per-field probability. CEG check 2026-12-01: no gate, scoring dimension or traversal in CEG or the PlasticOS design pack reads X_confidence for a declared field (see OPEN_QUESTIONS/none).
+./tests/unit/test_tool_path_policy.py:25:    hoprag_benchmark,
+./tests/unit/test_tool_path_policy.py:133:            hoprag_benchmark.main,
+./tests/unit/test_tool_path_policy.py:174:    ids=["hoprag", "hydrate", "outcome-replay", "shadow-comparison", "spec-extract", "validate-domain"],
+./tests/unit/test_tool_path_policy.py:193:            hoprag_benchmark.main,
+./tests/unit/test_tool_path_policy.py:231:    ids=["hoprag-output", "outcome-output", "shadow-output"],
+./tests/unit/test_tool_path_policy.py:264:            hoprag_benchmark.main,
+./tests/unit/test_tool_path_policy.py:280:    ids=["hoprag", "hydrate", "shadow-comparison", "spec-extract"],
+./tests/unit/test_tool_path_policy.py:313:def test_hoprag_rejects_summary_symlink_inside_allowed_directory(tmp_path: Path) -> None:
+./tests/unit/test_tool_path_policy.py:324:        hoprag_benchmark.main(
+./docs/contracts/agents/tool-schemas/_index.yaml:28:      Subactions: list_domains, get_domain, init_schema, trigger_gds, calibration_run.
+./docs/contracts/agents/tool-schemas/_index.yaml:34:      - calibration_run
+./docs/contracts/SHARED_MODELS.md:110:not in matching, not in sync, not in the KGE vector index
+./docs/contracts/SHARED_MODELS.md:111:(see [KGE_EMBEDDINGS.md](KGE_EMBEDDINGS.md)).
+./engine/kge/transformations.py:6:layer: [kge]
+./engine/kge/transformations.py:7:tags: [kge, transformations]
+./engine/kge/transformations.py:12:3D Transformation Primitives for CompoundE3D.
+./engine/kge/transformations.py:14:Defines the geometric operations used in knowledge graph embedding space:
+./engine/kge/transformations.py:199:    Shear is the 5th CompoundE3D primitive (H) and captures
+./engine/kge/parked.py:6:layer: [kge, hoprag]
+./engine/kge/parked.py:7:tags: [parked, kge, hoprag, compound-e3d, feature-flags]
+./engine/kge/parked.py:12:Parking guard for HopRAG and CompoundE3D (CEG-KGE-PARK).
+./engine/kge/parked.py:14:Operator decision 2026-11-14: HopRAG and CompoundE3D are PARKED. Their code
+./engine/kge/parked.py:15:stays in the repository (``engine/hoprag/``, ``engine/kge/``) but no runtime
+./engine/kge/parked.py:17::func:`require_unparked`, which raises :class:`ParkedSubsystemError` — an
+./engine/kge/parked.py:21:This module imports nothing from the parked modules, so a runtime caller
+./engine/kge/parked.py:22:(``engine/handlers.py``) can consult it without loading parked code. The one
+./engine/kge/parked.py:23:override is ``settings.parked_subsystems_enabled`` (default ``False``); it
+./engine/kge/parked.py:24:exists so the engine can prove the parked mechanisms in tests and so a future
+./engine/kge/parked.py:26:``docs/PARKED_SUBSYSTEMS.md``.
+./engine/kge/parked.py:34:    from engine.config.schema import KGESpec
+./engine/kge/parked.py:35:    from engine.kge.compound_e3d import CompoundE3D
+./engine/kge/parked.py:37:PARKED_DECISION: Final = "CEG-KGE-PARK"
+./engine/kge/parked.py:38:PARKED_DECIDED: Final = "2026-11-14"
+./engine/kge/parked.py:39:PARKED_DOC: Final = "docs/PARKED_SUBSYSTEMS.md"
+./engine/kge/parked.py:40:PARKED_FLAG: Final = "PARKED_SUBSYSTEMS_ENABLED"
+./engine/kge/parked.py:42:HOPRAG: Final = "HopRAG"
+./engine/kge/parked.py:43:COMPOUND_E3D: Final = "CompoundE3D"
+./engine/kge/parked.py:46:PARKED_SUBSYSTEMS: Final = frozenset(
+./engine/kge/parked.py:48:        HOPRAG,
+./engine/kge/parked.py:49:        COMPOUND_E3D,
+./engine/kge/parked.py:50:        "KGE beam search",
+./engine/kge/parked.py:51:        "KGE Pareto ensemble",
+./engine/kge/parked.py:52:        "KGE cross-dimensional ensemble",
+./engine/kge/parked.py:56:# ``KGESpec.model`` values whose implementation is parked.
+./engine/kge/parked.py:57:PARKED_KGE_MODELS: Final = frozenset({COMPOUND_E3D})
+./engine/kge/parked.py:60:class ParkedSubsystemError(RuntimeError):
+./engine/kge/parked.py:61:    """A parked subsystem was asked to construct, train or run.
+./engine/kge/parked.py:69:        self.decision = PARKED_DECISION
+./engine/kge/parked.py:70:        self.decided = PARKED_DECIDED
+./engine/kge/parked.py:71:        self.doc = PARKED_DOC
+./engine/kge/parked.py:72:        self.flag = PARKED_FLAG
+./engine/kge/parked.py:74:            f"{subsystem} is parked by operator decision {PARKED_DECISION} "
+./engine/kge/parked.py:75:            f"({PARKED_DECIDED}); it cannot be constructed, trained or run. "
+./engine/kge/parked.py:76:            f"See {PARKED_DOC}."
+./engine/kge/parked.py:84:            "parked": True,
+./engine/kge/parked.py:92:def parked_subsystems_enabled() -> bool:
+./engine/kge/parked.py:93:    """Whether the operator override un-parks the parked subsystems.
+./engine/kge/parked.py:97:    a missing, unset or non-boolean value keeps the subsystems parked.
+./engine/kge/parked.py:101:    return getattr(settings_module.settings, "parked_subsystems_enabled", False) is True
+./engine/kge/parked.py:104:def is_parked_model(model: str) -> bool:
+./engine/kge/parked.py:105:    """Whether ``KGESpec.model`` names a parked model under current settings."""
+./engine/kge/parked.py:106:    return model in PARKED_KGE_MODELS and not parked_subsystems_enabled()
+./engine/kge/parked.py:109:def require_unparked(subsystem: str) -> None:
+./engine/kge/parked.py:110:    """Refuse with :class:`ParkedSubsystemError` while ``subsystem`` is parked."""
+./engine/kge/parked.py:111:    if subsystem not in PARKED_SUBSYSTEMS:
+./engine/kge/parked.py:112:        msg = f"{subsystem!r} is not a parked subsystem"
+./engine/kge/parked.py:114:    if not parked_subsystems_enabled():
+./engine/kge/parked.py:115:        raise ParkedSubsystemError(subsystem)
+./engine/kge/parked.py:118:def construct_compound_e3d(spec: KGESpec) -> CompoundE3D:
+./engine/kge/parked.py:119:    """The one gateway a runtime caller may use to build a CompoundE3D model.
+./engine/kge/parked.py:121:    Refuses before the parked module is even imported, so a caller that only
+./engine/kge/parked.py:122:    imports ``engine.kge.parked`` never loads CompoundE3D while it is parked.
+./engine/kge/parked.py:124:    require_unparked(COMPOUND_E3D)
+./engine/kge/parked.py:125:    from engine.kge.compound_e3d import CompoundE3D, CompoundE3DConfig
+./engine/kge/parked.py:127:    return CompoundE3D(CompoundE3DConfig.from_kge_spec(spec))
+./engine/kge/pareto_ensemble.py:6:layer: [kge]
+./engine/kge/pareto_ensemble.py:7:tags: [pareto, multi-objective, kge, ensemble]
+./engine/kge/pareto_ensemble.py:12:PARKED (CEG-KGE-PARK, operator decision 2026-11-14): the KGE Pareto ensemble, which only
+./engine/kge/pareto_ensemble.py:13:serves CompoundE3D beam-search variants, is parked. No runtime path
+./engine/kge/pareto_ensemble.py:15:engine.kge.parked.ParkedSubsystemError. Code kept, not deleted — see
+./engine/kge/pareto_ensemble.py:16:docs/PARKED_SUBSYSTEMS.md.
+./engine/kge/pareto_ensemble.py:19:``engine.kge.ensemble.EnsembleController``.
+./engine/kge/pareto_ensemble.py:30:from engine.config.schema import KGEEnsembleSpec
+./engine/kge/pareto_ensemble.py:31:from engine.kge.ensemble import (
+./engine/kge/pareto_ensemble.py:32:    EnsembleController,
+./engine/kge/pareto_ensemble.py:37:from engine.kge.parked import require_unparked
+./engine/kge/pareto_ensemble.py:116:class ParetoEnsembleController(EnsembleController):
+./engine/kge/pareto_ensemble.py:117:    """Extends ``EnsembleController`` to produce a Pareto front across all
+./engine/kge/pareto_ensemble.py:120:    def __init__(self, spec: KGEEnsembleSpec | None = None) -> None:
+./engine/kge/pareto_ensemble.py:121:        require_unparked("KGE Pareto ensemble")
+./engine/kge/pareto_ensemble.py:142:            # broad-except retained (#642): a failing strategy is skipped (parked module)
+./engine/kge/pareto_ensemble.py:145:                    "Strategy %s failed during Pareto ensemble; skipping",
+./engine/kge/pareto_ensemble.py:181:            "Pareto ensemble: %d/%d strategies on front",
+./engine/kge/ensemble.py:6:layer: [kge]
+./engine/kge/ensemble.py:7:tags: [kge, ensemble, aggregation]
+./engine/kge/ensemble.py:12:Ensemble Methods for CompoundE3D Fusion.
+./engine/kge/ensemble.py:15:to combine multiple KGE variants for improved triple classification accuracy
+./engine/kge/ensemble.py:19:- engine.config.schema.KGEEnsembleSpec (strategy, cypherweight, kgeweight)
+./engine/kge/ensemble.py:20:- engine.config.settings.settings (kge_enabled, kge_confidence_threshold)
+./engine/kge/ensemble.py:21:- engine.scoring.assembler (output kge_score consumed by _compile_kge)
+./engine/kge/ensemble.py:44:from engine.config.schema import KGEEnsembleSpec
+./engine/kge/ensemble.py:56:    Maps to KGEEnsembleSpec.strategy values in domain packs.
+./engine/kge/ensemble.py:77:    """Score from a single KGE variant."""
+./engine/kge/ensemble.py:98:    ``final_score`` is the fused value written to Neo4j as ``kge_score``
+./engine/kge/ensemble.py:99:    and read by ``engine.scoring.assembler._compile_kge()``.
+./engine/kge/ensemble.py:264:        Superior to Borda on DB100K/YAGO3-10 per CompoundE3D paper §4.3.
+./engine/kge/ensemble.py:316:        """Ensemble confidence from gating entropy (Eq. 21 in KGE briefing).
+./engine/kge/ensemble.py:375:class EnsembleController:
+./engine/kge/ensemble.py:380:    - Validate scores against settings.kge_confidence_threshold
+./engine/kge/ensemble.py:383:    - Map to/from KGEEnsembleSpec in domain packs
+./engine/kge/ensemble.py:386:    def __init__(self, spec: KGEEnsembleSpec | None = None) -> None:
+./engine/kge/ensemble.py:396:    def from_spec(cls, spec: KGEEnsembleSpec | None) -> EnsembleController:
+./engine/kge/ensemble.py:397:        """Construct from domain-pack KGEEnsembleSpec."""
+./engine/kge/ensemble.py:447:            EnsembleResult with final_score ready for kge_score writeback.
+./engine/kge/ensemble.py:453:        if not settings.kge_enabled:
+./engine/kge/ensemble.py:454:            logger.warning("EnsembleController.predict skipped — kge_enabled=False")
+./engine/kge/ensemble.py:460:                explanation="kge_enabled=False",
+./engine/kge/ensemble.py:469:        threshold = settings.kge_confidence_threshold
+./engine/kge/ensemble.py:493:        # broad-except retained (#642): a fusion plug-in failure falls back to the mean (parked module)
+./engine/kge/cross_dimensional_ensemble.py:6:layer: [kge, scoring]
+./engine/kge/cross_dimensional_ensemble.py:7:tags: [ensemble, hgkr, cross-dimensional]
+./engine/kge/cross_dimensional_ensemble.py:12:PARKED (CEG-KGE-PARK, operator decision 2026-11-14): the cross-dimensional ensemble, never
+./engine/kge/cross_dimensional_ensemble.py:13:created at runtime, is parked with the KGE pieces it serves. No runtime path
+./engine/kge/cross_dimensional_ensemble.py:15:engine.kge.parked.ParkedSubsystemError. Code kept, not deleted — see
+./engine/kge/cross_dimensional_ensemble.py:16:docs/PARKED_SUBSYSTEMS.md.
+./engine/kge/cross_dimensional_ensemble.py:18:Cross-Dimensional Ensemble — HGKR Semantic-Level Fusion.
+./engine/kge/cross_dimensional_ensemble.py:24:Instead of fusing only KGE beam search variants (as VariantEnsemble does),
+./engine/kge/cross_dimensional_ensemble.py:26:behavioral + KGE + geographic signals. Each dimension's contribution is
+./engine/kge/cross_dimensional_ensemble.py:43:from engine.kge.parked import require_unparked
+./engine/kge/cross_dimensional_ensemble.py:66:class CrossDimensionalResult:
+./engine/kge/cross_dimensional_ensemble.py:67:    """Result of cross-dimensional ensemble fusion.
+./engine/kge/cross_dimensional_ensemble.py:86:class CrossDimensionalEnsemble:
+./engine/kge/cross_dimensional_ensemble.py:87:    """HGKR-inspired cross-dimensional ensemble fusion.
+./engine/kge/cross_dimensional_ensemble.py:101:        ensemble = CrossDimensionalEnsemble(propagation_depth=2)
+./engine/kge/cross_dimensional_ensemble.py:117:            ParkedSubsystemError: While the subsystem is parked.
+./engine/kge/cross_dimensional_ensemble.py:119:        require_unparked("KGE cross-dimensional ensemble")
+./engine/kge/cross_dimensional_ensemble.py:129:    ) -> CrossDimensionalResult:
+./engine/kge/cross_dimensional_ensemble.py:139:            CrossDimensionalResult with fused score and breakdown.
+./engine/kge/cross_dimensional_ensemble.py:142:            return CrossDimensionalResult(
+./engine/kge/cross_dimensional_ensemble.py:170:        return CrossDimensionalResult(
+./engine/kge/cross_dimensional_ensemble.py:268:    def explain(self, result: CrossDimensionalResult) -> str:
+./engine/kge/cross_dimensional_ensemble.py:274:            f"Cross-Dimensional Ensemble (L={self._depth} passes)",
+./engine/kge/compound_e3d.py:6:layer: [kge]
+./engine/kge/compound_e3d.py:7:tags: [kge, compound-e3d, model]
+./engine/kge/compound_e3d.py:12:PARKED (CEG-KGE-PARK, operator decision 2026-11-14): CompoundE3D is parked. No runtime path
+./engine/kge/compound_e3d.py:14:engine.kge.parked.ParkedSubsystemError. Code kept, not deleted — see
+./engine/kge/compound_e3d.py:15:docs/PARKED_SUBSYSTEMS.md.
+./engine/kge/compound_e3d.py:17:CompoundE3D — 3-D Knowledge Graph Embedding Model.
+./engine/kge/compound_e3d.py:20:- engine.config.schema.KGESpec  (model = "CompoundE3D")
+./engine/kge/compound_e3d.py:21:- engine.config.settings  (kge_enabled, kge_embedding_dim)
+./engine/kge/compound_e3d.py:22:- engine.scoring.assembler._compile_kge()
+./engine/kge/compound_e3d.py:29:Phase 4 implementation — gated behind settings.kge_enabled.
+./engine/kge/compound_e3d.py:42:from engine.config.schema import KGESpec
+./engine/kge/compound_e3d.py:44:from engine.kge.parked import COMPOUND_E3D, require_unparked
+./engine/kge/compound_e3d.py:45:from engine.kge.transformations import Rotation, Scale, Transformation3D
+./engine/kge/compound_e3d.py:57:class CompoundE3DConfig:
+./engine/kge/compound_e3d.py:58:    """Runtime configuration for CompoundE3D.
+./engine/kge/compound_e3d.py:60:    Defaults pulled from KGESpec / Settings so the model can be
+./engine/kge/compound_e3d.py:61:    instantiated with just ``CompoundE3DConfig.from_domain_spec(spec)``.
+./engine/kge/compound_e3d.py:74:    def from_kge_spec(cls, spec: KGESpec) -> CompoundE3DConfig:
+./engine/kge/compound_e3d.py:75:        """Construct from domain-pack KGESpec."""
+./engine/kge/compound_e3d.py:82:    def from_settings(cls) -> CompoundE3DConfig:
+./engine/kge/compound_e3d.py:84:        config = cls(embedding_dim=settings.kge_embedding_dim)
+./engine/kge/compound_e3d.py:87:                "KGE embedding_dim=%d differs from schema default (256). "
+./engine/kge/compound_e3d.py:88:                "Ensure domain spec KGESpec.embeddingdim matches.",
+./engine/kge/compound_e3d.py:94:class CompoundE3D:
+./engine/kge/compound_e3d.py:95:    """CompoundE3D embedding model.
+./engine/kge/compound_e3d.py:98:    - ``engine.kge.beam_search.BeamSearchEngine`` (scoring candidates)
+./engine/kge/compound_e3d.py:99:    - ``engine.kge.ensemble.EnsembleController`` (fusing variant scores)
+./engine/kge/compound_e3d.py:100:    - ``engine.scoring.assembler._compile_kge()`` (Cypher integration)
+./engine/kge/compound_e3d.py:108:        6. ``write_to_graph()`` — persist kge_score properties for assembler.
+./engine/kge/compound_e3d.py:111:    def __init__(self, config: CompoundE3DConfig) -> None:
+./engine/kge/compound_e3d.py:112:        require_unparked(COMPOUND_E3D)
+./engine/kge/compound_e3d.py:119:        # --- CompoundE3D operator stores (Ge et al. 2023 §3.2) ---
+./engine/kge/compound_e3d.py:127:        # Platt scaling calibration parameters (learned post-training).
+./engine/kge/compound_e3d.py:129:        self._platt_alpha: float = 1.0
+./engine/kge/compound_e3d.py:130:        self._platt_beta: float = 0.0
+./engine/kge/compound_e3d.py:145:        if not settings.kge_enabled:
+./engine/kge/compound_e3d.py:146:            logger.warning("KGE training skipped — kge_enabled=False")
+./engine/kge/compound_e3d.py:147:            return {"status": "skipped", "reason": "kge_enabled=False"}
+./engine/kge/compound_e3d.py:151:            "CompoundE3D.train: %d triples, dim=%d, epochs=%d",
+./engine/kge/compound_e3d.py:209:        """Build the CompoundE3D operator cascade for each relation that has none.
+./engine/kge/compound_e3d.py:214:        ``||S_r R_r h + r - t||`` (CompoundE3D-Head with the relation
+./engine/kge/compound_e3d.py:287:                msg = f"CompoundE3D operator {type(op).__name__} has no training gradient"
+./engine/kge/compound_e3d.py:313:        from engine.kge.beam_search import _CascadeTransformation
+./engine/kge/compound_e3d.py:423:    # Graph Writeback (for assembler._compile_kge)
+./engine/kge/compound_e3d.py:426:    def compute_kge_scores(
+./engine/kge/compound_e3d.py:432:        """Batch-compute kge_score for candidates.
+./engine/kge/compound_e3d.py:436:        ``engine.scoring.assembler._compile_kge()``.
+./engine/kge/compound_e3d.py:445:        """CompoundE3D triple scoring (Ge et al. 2023, arXiv:2304.00378).
+./engine/kge/compound_e3d.py:452:          'head'     : ||H_r(h) + r - t||          (CompoundE3D-Head)
+./engine/kge/compound_e3d.py:453:          'tail'     : ||h + r - T_r(t)||          (CompoundE3D-Tail)
+./engine/kge/compound_e3d.py:454:          'complete' : ||H_r(h) + r - T_r(t)||     (CompoundE3D-Complete, default)
+./engine/kge/compound_e3d.py:473:        from engine.kge.beam_search import _CascadeTransformation
+./engine/kge/compound_e3d.py:481:    def calibrate_platt(
+./engine/kge/compound_e3d.py:486:        """Fit Platt scaling parameters (alpha, beta) on a validation set.
+./engine/kge/compound_e3d.py:489:        Stores results in self._platt_alpha and self._platt_beta.
+./engine/kge/compound_e3d.py:499:            msg = "calibrate_platt: val_distances and val_labels must be non-empty and equal length."
+./engine/kge/compound_e3d.py:515:        self._platt_alpha, self._platt_beta = (
+./engine/kge/compound_e3d.py:520:    def build_icp_centroid(
+./engine/kge/compound_e3d.py:524:        """Construct a synthetic ICP (Ideal Customer Profile) entity.
+./engine/kge/compound_e3d.py:526:        The ICP is the centroid of known high-value account embeddings.
+./engine/kge/compound_e3d.py:527:        Stores result in self._icp_centroid for use by score_against_icp().
+./engine/kge/compound_e3d.py:534:            Centroid embedding as np.ndarray of shape (embed_dim,).
+./engine/kge/compound_e3d.py:540:            msg = "build_icp_centroid: account_ids must be non-empty."
+./engine/kge/compound_e3d.py:546:                msg = f"build_icp_centroid: entity '{aid}' not found in embedding table. Run train() first."
+./engine/kge/compound_e3d.py:549:        centroid: npt.NDArray[np.float64] = np.mean(np.stack(embeddings, axis=0), axis=0)
+./engine/kge/compound_e3d.py:550:        self._icp_centroid = centroid
+./engine/kge/compound_e3d.py:551:        return centroid
+./engine/kge/compound_e3d.py:553:    def score_against_icp(
+./engine/kge/compound_e3d.py:558:        """Score a candidate entity against the ICP centroid via CompoundE3D.
+./engine/kge/compound_e3d.py:560:        Returns calibrated probability in [0, 1].
+./engine/kge/compound_e3d.py:562:        kge_score = sigmoid(-(alpha * d(candidate, relation, ICP) - beta))
+./engine/kge/compound_e3d.py:566:            relation:     Relation type for the triple (h, r, ICP).
+./engine/kge/compound_e3d.py:572:            RuntimeError: If build_icp_centroid() has not been called.
+./engine/kge/compound_e3d.py:574:        if not hasattr(self, "_icp_centroid"):
+./engine/kge/compound_e3d.py:575:            msg = "score_against_icp: ICP centroid not built. Call build_icp_centroid(account_ids) first."
+./engine/kge/compound_e3d.py:577:        # Register the ICP centroid as a named entity for this one _distance
+./engine/kge/compound_e3d.py:580:        icp_key = "__ICP_CENTROID__"
+./engine/kge/compound_e3d.py:581:        prior = self._entity_embeddings.get(icp_key)
+./engine/kge/compound_e3d.py:582:        self._entity_embeddings[icp_key] = self._icp_centroid
+./engine/kge/compound_e3d.py:584:            raw_dist = self._distance(candidate_id, relation, icp_key)
+./engine/kge/compound_e3d.py:587:                del self._entity_embeddings[icp_key]
+./engine/kge/compound_e3d.py:589:                self._entity_embeddings[icp_key] = prior
+./engine/kge/compound_e3d.py:590:        # Apply Platt calibration
+./engine/kge/compound_e3d.py:591:        logit = -(self._platt_alpha * raw_dist - self._platt_beta)
+./engine/inference_rule_registry.py:373:@register_inference_rule("infer_icp_fit_score")
+./engine/inference_rule_registry.py:374:def infer_icp_fit_score(entity: dict, ctx: InferenceContext) -> InferenceResult | None:
+./engine/inference_rule_registry.py:376:    Generic ICP fit scoring: weighted sum of known firmographic signals.
+./engine/inference_rule_registry.py:377:    Returns a 0.0-1.0 score in the 'icp_fit_score' field.
+./engine/inference_rule_registry.py:405:        field_name="icp_fit_score",
+./engine/inference_rule_registry.py:408:        rule_name="infer_icp_fit_score",
+./engine/kge/beam_search.py:6:layer: [kge]
+./engine/kge/beam_search.py:7:tags: [kge, beam-search, link-prediction]
+./engine/kge/beam_search.py:12:PARKED (CEG-KGE-PARK, operator decision 2026-11-14): KGE beam search, which needs a
+./engine/kge/beam_search.py:13:CompoundE3D model, is parked. No runtime path
+./engine/kge/beam_search.py:15:engine.kge.parked.ParkedSubsystemError. Code kept, not deleted — see
+./engine/kge/beam_search.py:16:docs/PARKED_SUBSYSTEMS.md.
+./engine/kge/beam_search.py:18:Beam Search for CompoundE3D Variant Discovery.
+./engine/kge/beam_search.py:20:Implements efficient beam search over 3D transformation space to discover
+./engine/kge/beam_search.py:21:novel KGE variants and geometric embeddings with constraint satisfaction.
+./engine/kge/beam_search.py:24:- engine.config.schema.KGEBeamSearchSpec (beamwidth, maxdepth)
+./engine/kge/beam_search.py:25:- engine.config.settings.settings (kge_enabled gate)
+./engine/kge/beam_search.py:26:- engine.kge.compound_e3d.CompoundE3D (model scoring)
+./engine/kge/beam_search.py:27:- engine.kge.transformations.* (3D operations)
+./engine/kge/beam_search.py:52:from engine.config.schema import KGEBeamSearchSpec
+./engine/kge/beam_search.py:54:from engine.kge.compound_e3d import CompoundE3D
+./engine/kge/beam_search.py:55:from engine.kge.parked import require_unparked
+./engine/kge/beam_search.py:56:from engine.kge.transformations import (
+./engine/kge/beam_search.py:70:    """Represents a discovered CompoundE3D operator cascade.
+./engine/kge/beam_search.py:76:    in the beam search over the design space.
+./engine/kge/beam_search.py:94:    """Pruning strategies for beam search."""
+./engine/kge/beam_search.py:105:    """Represents a candidate variant in beam search."""
+./engine/kge/beam_search.py:166:    """Configuration for beam search.
+./engine/kge/beam_search.py:168:    Can be constructed from KGEBeamSearchSpec in a domain pack::
+./engine/kge/beam_search.py:170:        config = BeamSearchConfig.from_spec(domain_spec.kge.beamsearch)
+./engine/kge/beam_search.py:173:    # C-20 (CEG-COR-110): defaults equal KGEBeamSearchSpec() (beamwidth=10,
+./engine/kge/beam_search.py:184:    def from_spec(cls, spec: KGEBeamSearchSpec | None) -> BeamSearchConfig:
+./engine/kge/beam_search.py:185:        """Construct from domain-pack KGEBeamSearchSpec."""
+./engine/kge/beam_search.py:187:            return cls.from_spec(KGEBeamSearchSpec())
+./engine/kge/beam_search.py:196:    Beam search engine for discovering CompoundE3D variants.
+./engine/kge/beam_search.py:202:            b. Score candidates using CompoundE3D model.
+./engine/kge/beam_search.py:210:        model: CompoundE3D,
+./engine/kge/beam_search.py:213:        require_unparked("KGE beam search")
+./engine/kge/beam_search.py:243:        non-deterministic, meaningless beam search results.
+./engine/kge/beam_search.py:295:        """Adaptive stopping for beam search (Algorithm 1, Ge et al. 2023).
+./engine/kge/beam_search.py:551:        """Execute beam search for variant discovery.
+./engine/kge/beam_search.py:567:        if not settings.kge_enabled:
+./engine/kge/beam_search.py:568:            logger.warning("BeamSearchEngine.search skipped — kge_enabled=False")
+./engine/kge/beam_search.py:569:            return {"variants": [], "status": "skipped", "reason": "kge_enabled=False"}
+./engine/kge/beam_search.py:573:            msg = (  # type: ignore[unreachable]  # kge_enabled is runtime-configurable
+./engine/kge/beam_search.py:575:                "Assign a trained CompoundE3D instance to config.model."
+./agents/cursor/cursor_workflow_kernel.yaml:307:      name: KGE EMBEDDINGS (CompoundE3D)
+./agents/cursor/cursor_workflow_kernel.yaml:309:        Model: CompoundE3D, 256-dim. Beam search width=10, depth=3.
+./agents/cursor/cursor_workflow_kernel.yaml:310:        KGE scores feed into the same WITH clause as all other scoring dimensions.
+./engine/hoprag/indexer.py:6:layer: [hoprag, indexing]
+./engine/hoprag/indexer.py:7:tags: [hoprag, indexer, graph-construction, pseudo-query]
+./engine/hoprag/indexer.py:12:PARKED (CEG-KGE-PARK, operator decision 2026-11-14): HopRAG is parked. No runtime path
+./engine/hoprag/indexer.py:14:engine.kge.parked.ParkedSubsystemError. Code kept, not deleted — see
+./engine/hoprag/indexer.py:15:docs/PARKED_SUBSYSTEMS.md.
+./engine/hoprag/indexer.py:17:Graph index builder for HopRAG.
+./engine/hoprag/indexer.py:19:Orchestrates the full HopRAG index construction pipeline:
+./engine/hoprag/indexer.py:29:- engine.hoprag.config.HopRAGConfig
+./engine/hoprag/indexer.py:36:- engine.hoprag.config.HopRAGConfig (all parameters)
+./engine/hoprag/indexer.py:46:from engine.hoprag.config import HopRAGConfig
+./engine/hoprag/indexer.py:47:from engine.kge.parked import HOPRAG, require_unparked
+./engine/hoprag/indexer.py:80:        edge_type: str = "HOPRAG_EDGE",
+./engine/hoprag/indexer.py:125:    """Builds HopRAG graph-structured index.
+./engine/hoprag/indexer.py:136:            config=HopRAGConfig(enabled=True),
+./engine/hoprag/indexer.py:146:        config: HopRAGConfig,
+./engine/hoprag/indexer.py:154:            config: HopRAG configuration.
+./engine/hoprag/indexer.py:160:            ParkedSubsystemError: While HopRAG is parked.
+./engine/hoprag/indexer.py:162:        require_unparked(HOPRAG)
+./engine/hoprag/indexer.py:176:        """Build the complete HopRAG graph index.
+./engine/hoprag/indexer.py:188:            logger.warning("HopRAG indexer skipped — hoprag.enabled=False")
+./engine/hoprag/indexer.py:282:                    edge_type="HOPRAG_EDGE",
+./engine/hoprag/indexer.py:286:        # broad-except retained (#642): any store failure is recorded on the build result (parked module)
+./engine/kge/__init__.py:6:layer: [kge]
+./engine/kge/__init__.py:7:tags: [kge, embeddings]
+./engine/kge/__init__.py:12:Knowledge Graph Embedding (KGE) — Phase 4 module.
+./engine/kge/__init__.py:14:PARKED (CEG-KGE-PARK, operator decision 2026-11-14): CompoundE3D, KGE beam
+./engine/kge/__init__.py:15:search, the KGE Pareto ensemble and the cross-dimensional ensemble are parked.
+./engine/kge/__init__.py:16:Their constructors raise ``engine.kge.parked.ParkedSubsystemError``. Code kept,
+./engine/kge/__init__.py:17:not deleted — see docs/PARKED_SUBSYSTEMS.md. ``EnsembleController`` and the 3D
+./engine/kge/__init__.py:18:transformations are generic and stay unparked.
+./engine/kge/__init__.py:20:``ParkedSubsystemError`` is imported eagerly from ``engine.kge.parked``, which
+./engine/kge/__init__.py:21:imports no parked module. The other public names resolve lazily (PEP 562):
+./engine/kge/__init__.py:22:importing ``engine.kge`` loads no parked module. ``from engine.kge import X``
+./engine/kge/__init__.py:31:from engine.kge.parked import ParkedSubsystemError
+./engine/kge/__init__.py:33:_BEAM_SEARCH = "engine.kge.beam_search"
+./engine/kge/__init__.py:34:_COMPOUND_E3D = "engine.kge.compound_e3d"
+./engine/kge/__init__.py:35:_CROSS_DIMENSIONAL = "engine.kge.cross_dimensional_ensemble"
+./engine/kge/__init__.py:36:_ENSEMBLE = "engine.kge.ensemble"
+./engine/kge/__init__.py:37:_PARETO_ENSEMBLE = "engine.kge.pareto_ensemble"
+./engine/kge/__init__.py:38:_TRANSFORMATIONS = "engine.kge.transformations"
+./engine/kge/__init__.py:44:    "CompoundE3D": _COMPOUND_E3D,
+./engine/kge/__init__.py:45:    "CompoundE3DConfig": _COMPOUND_E3D,
+./engine/kge/__init__.py:46:    "CrossDimensionalEnsemble": _CROSS_DIMENSIONAL,
+./engine/kge/__init__.py:47:    "CrossDimensionalResult": _CROSS_DIMENSIONAL,
+./engine/kge/__init__.py:48:    "DimensionalScore": _CROSS_DIMENSIONAL,
+./engine/kge/__init__.py:49:    "EnsembleController": _ENSEMBLE,
+./engine/kge/__init__.py:51:    "ParetoEnsembleController": _PARETO_ENSEMBLE,
+./engine/kge/__init__.py:66:    "CompoundE3D",
+./engine/kge/__init__.py:67:    "CompoundE3DConfig",
+./engine/kge/__init__.py:68:    "CrossDimensionalEnsemble",
+./engine/kge/__init__.py:69:    "CrossDimensionalResult",
+./engine/kge/__init__.py:71:    "EnsembleController",
+./engine/kge/__init__.py:74:    "ParetoEnsembleController",
+./engine/kge/__init__.py:76:    "ParkedSubsystemError",
+./engine/kge/__init__.py:89:        msg = f"module 'engine.kge' has no attribute {name!r}"
+./engine/hoprag/config.py:6:layer: [hoprag, config]
+./engine/hoprag/config.py:7:tags: [hoprag, configuration, settings]
+./engine/hoprag/config.py:12:PARKED (CEG-KGE-PARK, operator decision 2026-11-14): HopRAG is parked.
+./engine/hoprag/config.py:14:engine.kge.parked.ParkedSubsystemError. Code kept, not deleted — see
+./engine/hoprag/config.py:15:docs/PARKED_SUBSYSTEMS.md.
+./engine/hoprag/config.py:17:HopRAG configuration dataclass.
+./engine/hoprag/config.py:19:Defines all tunable parameters for the HopRAG subsystem, including:
+./engine/hoprag/config.py:27:Loaded from domain-spec YAML ``hoprag:`` section::
+./engine/hoprag/config.py:29:    hoprag:
+./engine/hoprag/config.py:38:All parameters have safe defaults matching the HopRAG paper's
+./engine/hoprag/config.py:70:class HopRAGConfig:
+./engine/hoprag/config.py:71:    """Configuration for the HopRAG subsystem.
+./engine/hoprag/config.py:74:        enabled: Master switch for HopRAG features. Default False.
+./engine/hoprag/config.py:139:    def from_dict(cls, data: dict[str, Any]) -> HopRAGConfig:
+./engine/hoprag/config.py:146:            HopRAGConfig instance.
+./engine/hoprag/config.py:157:    def from_domain_spec(cls, domain_spec: Any) -> HopRAGConfig:
+./engine/hoprag/config.py:158:        """Extract HopRAGConfig from a DomainSpec object.
+./engine/hoprag/config.py:160:        Looks for a ``hoprag`` attribute or section in the domain spec.
+./engine/hoprag/config.py:167:            HopRAGConfig instance.
+./engine/hoprag/config.py:169:        hoprag_data = getattr(domain_spec, "hoprag", None)
+./engine/hoprag/config.py:170:        if hoprag_data is None:
+./engine/hoprag/config.py:171:            logger.debug("No 'hoprag' section in domain spec, using defaults")
+./engine/hoprag/config.py:174:        if isinstance(hoprag_data, dict):
+./engine/hoprag/config.py:175:            return cls.from_dict(hoprag_data)
+./engine/hoprag/config.py:178:        if hasattr(hoprag_data, "model_dump"):
+./engine/hoprag/config.py:179:            return cls.from_dict(hoprag_data.model_dump())
+./engine/hoprag/config.py:181:        logger.warning("Unrecognized hoprag config type: %s, using defaults", type(hoprag_data))
+./tests/unit/test_spec_extract_scope.py:120:        ("engine/kge", "engine/kge/model.py", True),
+./engine/hoprag/__init__.py:6:layer: [hoprag]
+./engine/hoprag/__init__.py:7:tags: [hoprag, subsystem, init]
+./engine/hoprag/__init__.py:12:PARKED (CEG-KGE-PARK, operator decision 2026-11-14): HopRAG is parked. No runtime path
+./engine/hoprag/__init__.py:14:engine.kge.parked.ParkedSubsystemError. Code kept, not deleted — see
+./engine/hoprag/__init__.py:15:docs/PARKED_SUBSYSTEMS.md.
+./engine/hoprag/__init__.py:17:HopRAG subsystem for Cognitive Engine Graphs.
+./engine/hoprag/__init__.py:20:based on HopRAG (ACL 2025). This subsystem adds:
+./engine/hoprag/__init__.py:27:There is no ``hoprag_enabled`` setting: the subsystem is parked, and
+./engine/hoprag/__init__.py:28:``settings.parked_subsystems_enabled`` (default ``False``) is the only
+./engine/hoprag/__init__.py:33:    from engine.hoprag.config import HopRAGConfig
+./engine/hoprag/__init__.py:38:    config = HopRAGConfig()
+./engine/hoprag/__init__.py:46:    "HopRAGConfig",
+./engine/hoprag/__init__.py:49:from engine.hoprag.config import HopRAGConfig
+./agents/cursor/cursor_system_prompt.md:5:# Constellation Role: Deterministic intelligence — gates, scoring, community detection, KGE
+./agents/cursor/cursor_system_prompt.md:16:temporal decay, outcome feedback loops, and KGE embeddings (CompoundE3D / Phase 4).
+./agents/cursor/cursor_system_prompt.md:59:  kge/                ← KGE embeddings CompoundE3D, Phase 4 (defer if not ready, document in DEFERRED.md)
+./tests/unit/test_settings.py:61:    def test_default_kge_config(self) -> None:
+./tests/unit/test_settings.py:62:        """Default KGE config is disabled."""
+./tests/unit/test_settings.py:64:        assert s.kge_enabled is False
+./tests/unit/test_settings.py:65:        assert s.kge_embedding_dim == 256
+./tests/unit/test_settings.py:66:        assert s.kge_confidence_threshold == 0.3
+./SECURITY.md:36:- KGE embeddings MUST NOT be shared cross-tenant
+./ROADMAP.md:17:The earlier MVP plan below is preserved as historical planning. Its old handler/protocol descriptions, phase ordering and activation assumptions do not establish current capabilities or authorize parked work. Follow the evolution source index and current owning contracts for present-state decisions. This routing update does not activate features or change an implementation campaign.
+./ROADMAP.md:72:- [ ] Integration with KGE (CompoundE3D) scoring dimension
+./tests/unit/test_scoring_compiler_defaults.py:449:        pytest.param("kge", {"candidateprop": None, "alias": 3}, id="kge-int-alias"),
+./docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/CENSUS.md:49:| M2-P08 | partially realized | Tenant-negative refusal is witnessed across match, sync, trigger, health, score and admin. Reproducibility works only through a caller-side record (A19); CEG emits no spec digest, flags or effective weights (GAP-4). No calibrated or learned improvement is claimed. |
+./docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/CENSUS.md:363:- Knownness is presence or validity only. Reliability and calibration are not addressed
+./docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/CENSUS.md:365:  docs for "reliability" or "calibration" finds nothing).
+./docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/CENSUS.md:528:## M2-P08 — exact inputs reproduce the result; tenant-negative cases refuse contamination; no unproven calibrated or learned claim
+./docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/CENSUS.md:530:**Final status (M2-CLOSE):** partially realized. Tenant-negative step: M2-L1 #655 (`1ebf9467`), `tests/integration/m2_first_proof/test_first_proof_real_graph.py::test_p08_an_enriched_row_for_another_tenant_changes_nothing_here`. GAP-4 (reproduction coordinates) stays downstream (M4), and no calibrated or learned improvement is claimed. See [CLOSE.md](CLOSE.md).
+./docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/CENSUS.md:558:- *Calibration or learning claims.* None is made by CEG's M2 surface. The roadmap notes
+./docs/campaigns/ceg-m2-adaptive-graph-intelligence-12-03-26/CENSUS.md:559:  that EIE confidence is uncalibrated and that CEG's calibration report does not compute
+./tests/invariants/test_configuration.py:21:class TestT501KGEDimensionConsistency:
+./tests/invariants/test_configuration.py:22:    """T5-01: KGE embedding dimension must be consistent across settings and schema."""
+./tests/invariants/test_configuration.py:24:    def test_settings_kge_dim_matches_schema(self):
+./tests/invariants/test_configuration.py:25:        """settings.kge_embedding_dim must equal KGESpec default."""
+./tests/invariants/test_configuration.py:26:        from engine.config.schema import KGESpec
+./tests/invariants/test_configuration.py:30:        kge = KGESpec()
+./tests/invariants/test_configuration.py:31:        assert s.kge_embedding_dim == kge.embeddingdim, (
+./tests/invariants/test_configuration.py:32:            f"Settings kge_embedding_dim={s.kge_embedding_dim} != KGESpec.embeddingdim={kge.embeddingdim}"
+./tests/invariants/test_compliance.py:49:class TestT305KGESystem:
+./tests/invariants/test_compliance.py:50:    """T3-05: KGE system components must be importable."""
+./tests/invariants/test_compliance.py:52:    def test_kge_module_importable(self):
+./tests/invariants/test_compliance.py:53:        """KGE modules should exist and be importable."""
+./tests/invariants/test_compliance.py:55:            from engine.config.schema import KGESpec
+./tests/invariants/test_compliance.py:57:            spec = KGESpec()
+./tests/invariants/test_compliance.py:58:            assert spec.model == "CompoundE3D"
+./tests/invariants/test_compliance.py:60:            pytest.skip("KGE module not available")
+./tests/invariants/test_compliance.py:62:    def test_kge_scoring_computation_registered(self):
+./tests/invariants/test_compliance.py:63:        """KGE computation type must be in the ComputationType enum."""
+./tests/invariants/test_compliance.py:66:        assert hasattr(ComputationType, "KGE")
+./tests/unit/test_scoring.py:189:        """VariantDiscovery dimension reads pre-computed beam search score."""
+./tests/unit/test_scoring.py:272:    def test_kge_scoring_dimensions_combined(self) -> None:
+./tests/unit/test_scoring.py:273:        """All 3 KGE scoring dimensions (kge, variantdiscovery, ensembleconfidence) work together."""
+./tests/unit/test_scoring.py:277:                    "name": "kge_score",
+./tests/unit/test_scoring.py:278:                    "candidateprop": "kge_score",
+./tests/unit/test_scoring.py:279:                    "computation": "kge",
+./tests/unit/test_scoring.py:281:                    "weightkey": "wkge",
+./tests/unit/test_scoring.py:306:            weights={"wkge": 0.5, "wvariant": 0.3, "wensemble": 0.2},
+./tests/unit/test_scoring.py:309:        assert "kge_score" in cypher
+./engine/feedback/drift_detector.py:29:from engine.scoring.calibration import SIGNAL_OUTCOME_DIMENSION_MIX
+./engine/feedback/drift_detector.py:46:    :func:`engine.scoring.calibration.score_distribution_drift`. With
+./tests/unit/test_score_numeric_lifecycle.py:33:from engine.config.schema import CalibrationPair, ComputationType, DecisionArbitrationSpec
+./tests/unit/test_score_numeric_lifecycle.py:44:from engine.scoring.calibration import ScoreCalibrator, score_distribution_drift
+./tests/unit/test_score_numeric_lifecycle.py:57:    generate_calibration_pairs,
+./tests/unit/test_score_numeric_lifecycle.py:349:def test_calibration_null_fails_closed_zero_passes_and_nan_is_not_a_distribution() -> None:
+./tests/unit/test_score_numeric_lifecycle.py:351:    pair = CalibrationPair(node_a="m", node_b="c", expected_score_min=0.0, expected_score_max=0.2, label="zero")
+./tests/unit/test_score_numeric_lifecycle.py:352:    report = ScoreCalibrator(spec).run_calibration([pair], {("m", "c"): 0.0})
+./tests/unit/test_score_numeric_lifecycle.py:354:    missing = ScoreCalibrator(spec).run_calibration([pair], {})
+./tests/unit/test_score_numeric_lifecycle.py:357:    poisoned = ScoreCalibrator(spec).run_calibration([pair], {("m", "c"): float("nan")})
+./tests/unit/test_score_numeric_lifecycle.py:371:async def test_calibration_admin_reaches_the_module_and_match_does_not() -> None:
+./tests/unit/test_score_numeric_lifecycle.py:373:    result = await handle_admin(ORBITAL, {"subaction": "calibration_run", "domain_id": ORBITAL})
+./tests/unit/test_score_numeric_lifecycle.py:374:    assert result["subaction"] == "calibration_run"
+./tests/unit/test_score_numeric_lifecycle.py:377:    assert "ScoreCalibrator" not in handle_match.__code__.co_names
+./tests/unit/test_score_numeric_lifecycle.py:381:    pairs = generate_calibration_pairs(
+./tests/unit/test_score_numeric_lifecycle.py:410:    result = await handle_admin(ORBITAL, {"subaction": "generate_calibration_pairs", "domain_id": ORBITAL})
+./tests/unit/test_score_numeric_lifecycle.py:411:    assert result["subaction"] == "generate_calibration_pairs"
+./tests/unit/test_score_numeric_lifecycle.py:414:    assert "generate_calibration_pairs" not in handle_match.__code__.co_names
+./tests/unit/test_score_numeric_lifecycle.py:437:        await handle_admin(ORBITAL, {"subaction": "discover_weights", "domain_id": ORBITAL})
+./engine/handlers.py:3471:    # --- W2-01: Score Calibration ---
+./engine/handlers.py:3472:    if subaction == "calibration_run":
+./engine/handlers.py:3475:        from engine.scoring.calibration import ScoreCalibrator
+./engine/handlers.py:3477:        calibrator = ScoreCalibrator(spec)
+./engine/handlers.py:3478:        report = calibrator.generate_calibration_report(domain_id)
+./engine/handlers.py:3479:        return {"status": "calibration_report", **report}
+./engine/handlers.py:3676:    # --- W6-01: KGE Activation Pathway ---
+./engine/handlers.py:3677:    if subaction == "trigger_kge":
+./engine/handlers.py:3679:        from engine.config.settings import settings as _kge_s
+./engine/handlers.py:3681:        if not _kge_s.kge_enabled:
+./engine/handlers.py:3682:            raise FeatureNotEnabled("KGE", flag="KGE_ENABLED", action="admin", tenant=tenant)
+./engine/handlers.py:3685:        if spec.kge is None:
+./engine/handlers.py:3687:                "Domain spec has no 'kge' section — cannot activate KGE",
+./engine/handlers.py:3692:        if spec.kge.embeddingdim != _kge_s.kge_embedding_dim:
+./engine/handlers.py:3694:                f"Domain spec kge.embeddingdim={spec.kge.embeddingdim} differs from "
+./engine/handlers.py:3695:                f"settings.kge_embedding_dim={_kge_s.kge_embedding_dim}",
+./engine/handlers.py:3699:        # CEG-KGE-PARK: the only implemented model, CompoundE3D, is parked.
+./engine/handlers.py:3700:        # Refuse explicitly while parked; never fall back to another model.
+./engine/handlers.py:3701:        from engine.kge.parked import (
+./engine/handlers.py:3702:            COMPOUND_E3D,
+./engine/handlers.py:3703:            PARKED_FLAG,
+./engine/handlers.py:3704:            ParkedSubsystemError,
+./engine/handlers.py:3705:            construct_compound_e3d,
+./engine/handlers.py:3708:        if spec.kge.model != COMPOUND_E3D:
+./engine/handlers.py:3710:                f"KGE model '{spec.kge.model}' has no implementation in this engine",
+./engine/handlers.py:3715:            model = construct_compound_e3d(spec.kge)  # instantiation validates config
+./engine/handlers.py:3716:        except ParkedSubsystemError as exc:
+./engine/handlers.py:3718:                COMPOUND_E3D,
+./engine/handlers.py:3719:                flag=PARKED_FLAG,
+./engine/handlers.py:3723:                detail="parked",
+./engine/handlers.py:3729:        index_name = spec.kge.vectorindex.name if spec.kge.vectorindex else f"{domain_id}_kge_index"
+./engine/handlers.py:3738:            msg = f"KGE not activated: vector index check for '{index_name}' failed: {exc}"
+./engine/handlers.py:3741:            msg = f"KGE not activated: vector index '{index_name}' does not exist in database '{domain_id}'"
+./engine/handlers.py:3744:            "status": "kge_activated",
+./engine/handlers.py:3748:            "model": spec.kge.model,
+./engine/handlers.py:3752:    if subaction == "kge_status":
+./engine/handlers.py:3753:        from engine.config.settings import settings as _kge_s
+./engine/handlers.py:3754:        from engine.kge.parked import PARKED_DECISION, PARKED_KGE_MODELS, is_parked_model, parked_subsystems_enabled
+./engine/handlers.py:3757:        kge_config_info: dict[str, Any] = {}
+./engine/handlers.py:3761:                if spec.kge:
+./engine/handlers.py:3762:                    kge_config_info = {
+./engine/handlers.py:3763:                        "model": spec.kge.model,
+./engine/handlers.py:3764:                        "model_parked": is_parked_model(spec.kge.model),
+./engine/handlers.py:3765:                        "embeddingdim": spec.kge.embeddingdim,
+./engine/handlers.py:3766:                        "training_relations": list(spec.kge.trainingrelations),
+./engine/handlers.py:3768:            # broad-except retained (#642): any kge_status spec load failure is reported in kge_config, not raised
+./engine/handlers.py:3770:                kge_config_info = {"error": f"Could not load domain '{domain_id}'"}
+./engine/handlers.py:3773:            "kge_enabled": _kge_s.kge_enabled,
+./engine/handlers.py:3774:            "kge_embedding_dim": _kge_s.kge_embedding_dim,
+./engine/handlers.py:3775:            "kge_confidence_threshold": _kge_s.kge_confidence_threshold,
+./engine/handlers.py:3776:            "parked": {
+./engine/handlers.py:3777:                "decision": PARKED_DECISION,
+./engine/handlers.py:3778:                "models": sorted(PARKED_KGE_MODELS),
+./engine/handlers.py:3779:                "active": not parked_subsystems_enabled(),
+./engine/handlers.py:3781:            "domain_config": kge_config_info,
+./engine/handlers.py:3986:                # --- Phase 4 / KGE ---
+./engine/handlers.py:3987:                "kge_enabled": _fs.kge_enabled,
+./engine/handlers.py:4031:    # --- S2-08: Auto-generate calibration pairs from outcomes ---
+./engine/handlers.py:4032:    if subaction == "generate_calibration_pairs":
+./engine/handlers.py:4037:        outcome_label = _outcome_label(spec, tenant, "admin", "admin generate_calibration_pairs")
+./engine/handlers.py:4052:        # broad-except retained (#642): any calibration-pair read failure becomes ExecutionError (failure contract)
+./engine/handlers.py:4055:                "Failed to read outcomes for calibration pair generation",
+./engine/handlers.py:4061:        from engine.scoring.hgkr_utils import generate_calibration_pairs
+./engine/handlers.py:4063:        pairs = generate_calibration_pairs(list(outcome_records))
+./engine/handlers.py:4065:            "status": "calibration_pairs_generated",
+./engine/handlers.py:4148:    if subaction == "discover_weights":
+./engine/handlers.py:4181:        outcome_label = _outcome_label(spec, tenant, "admin", "admin discover_weights")
+./engine/handlers.py:4196:        # broad-except retained (#642): any discover_weights read failure becomes ExecutionError (failure contract)
+./engine/handlers.py:4934:    discover_weights. Raises ValueError for a malformed fingerprint. OUTCOME-BIND:
+./engine/config/settings.py:136:    # D6 / SC-002 (FEATURE_GATES §4): ScoreCalibrator.run_calibration reported
+./engine/config/settings.py:142:    calibration_ndcg_abstract_basis_enabled: bool = True
+./engine/config/settings.py:143:    # SCR-12 (FEATURE_GATES §4): ScoreCalibrator.detect_score_drift and
+./engine/config/settings.py:208:    # --- KGE (Phase 4) ---
+./engine/config/settings.py:209:    kge_enabled: bool = False

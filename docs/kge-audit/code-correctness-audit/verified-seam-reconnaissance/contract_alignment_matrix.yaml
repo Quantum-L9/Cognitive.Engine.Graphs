@@ -1,0 +1,18 @@
+schema: ceg_kge_recon.contract_alignment.v1
+foundation: {kge_semantics: absent, revision: 56e0bb25}
+rows:
+  - {clause: "KGE_EMBEDDINGS.md Status dormant/tested", code: parked by CEG-KGE-PARK, aligned: false, id: TRC-02}
+  - {clause: "KGE_EMBEDDINGS.md training relations derived from spec.ontology.edges", code: "spec.kge.trainingrelations compound_e3d.py:78, unenforced", aligned: false, id: TRC-03}
+  - {clause: "KGE_EMBEDDINGS.md link prediction via beam search", code: "beam search searches transformation variants; no link prediction", aligned: false, id: TRC-04}
+  - {clause: "KGE_EMBEDDINGS.md vector index Neo4j cosine", code: "name-only SHOW INDEXES check; never created/used", aligned: false, id: TRC-05}
+  - {clause: "KGE_EMBEDDINGS.md correct example custom_cypher weight 0.15", code: "enum is customcypher; field defaultweight", aligned: false, id: TRC-06}
+  - {clause: "KGE_EMBEDDINGS.md tenant isolation", code: "no sharing path exists; model has no tenant notion", aligned: vacuous}
+  - {clause: "FEATURE_GATES.md:653 KGE off -> dimensions 0.0", code: "assembler.py:935-945 ungated", aligned: false, id: TRC-01}
+  - {clause: "FEATURE_GATES.md:654 embeddings remain in Neo4j", code: never written, aligned: false, id: TRC-10}
+  - {clause: "FEATURE_GATES.md:636 index dimension+cosine prerequisite", code: not verified, aligned: false, id: TRC-05}
+  - {clause: "FEATURE_GATES.md:647 kge_status enabled:true", code: "key kge_enabled handlers.py:3773", aligned: false, id: TRC-09}
+  - {clause: "PARKED_SUBSYSTEMS.md:25 generic consumer unchanged", code: consumer live, aligned: true}
+  - {clause: "PARKED_SUBSYSTEMS.md:56-57 never a fake success", code: "aligned while parked; kge_activated after no work once unparked", aligned: conditional, id: KGE-012}
+  - {clause: "FEATURE_FLAG_DISCIPLINE.md:18 every behavioral change flag-gated", code: kge computation ungated, aligned: false, id: TRC-01}
+  - {clause: "SCORING_WEIGHT_CEILING.md", code: kge dimension counted like any other, aligned: true}
+  - {clause: "tests/architecture/test_parked_subsystems_guard.py import direction", code: "kge imports scoring private _dominates; scoring does not import kge", aligned: true, note: private-helper coupling (ENS-28)}

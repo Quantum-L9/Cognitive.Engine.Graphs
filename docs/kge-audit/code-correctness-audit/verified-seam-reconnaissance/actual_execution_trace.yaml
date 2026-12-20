@@ -1,0 +1,22 @@
+schema: ceg_kge_recon.execution_trace.v1
+revision: c2093da0a343548392223c1b9c50a06bada85c41
+summary: No production code path connects graph data to KGE scoring. Reachable pieces are admin trigger_kge/kge_status and the ungated property reader _compile_kge.
+stages:
+  - {stage: graph_source, entrypoint: none, classification: declared_but_absent, note: engine/kge has no execute_query/Cypher}
+  - {stage: training_data_extraction, entrypoint: none, input_contract: "train(list[tuple[str,str,str]]) compound_e3d.py:136-140 caller-supplied", tenant_filter: absent, withdrawn_filter: absent, classification: declared_but_absent}
+  - {stage: identity_mapping, implementation: "compound_e3d.py:115-116,158-173 in-memory dicts", determinism: "unseeded default_rng() :164", tenant_key: absent, classification: partially_implemented}
+  - {stage: model_initialization, entrypoint: "parked.construct_compound_e3d parked.py:118-127", caller: "handlers.py:3715", gate: "PARKED_SUBSYSTEMS_ENABLED settings.py:216 default False", failure: ParkedSubsystemError -> FeatureNotEnabled, classification: implemented_but_parked}
+  - {stage: training, implementation: "CompoundE3D.train compound_e3d.py:136-206", caller: tests only, gate: "kge_enabled -> status skipped :145-147", failure: "reports completed on empty/no-op (MATH-05)", classification: implemented_but_unreachable}
+  - {stage: candidate_transformation_search, implementation: "BeamSearchEngine beam_search.py:194-621", caller: tests only, gate: parked :213, output: dict discarded, classification: incorrectly_implemented (ENS-01) + implemented_but_parked}
+  - {stage: ensemble_evaluation, implementation: "EnsembleController ensemble.py:435-517 (NOT parked); ParetoEnsembleController pareto_ensemble.py:121 parked; CrossDimensionalEnsemble cross_dimensional_ensemble.py:119 parked", caller: tests only, classification: implemented_but_unreachable}
+  - {stage: calibration, implementation: "calibrate_platt compound_e3d.py:481-518", dependency: scipy undeclared, consumer: "score_against_icp only; score_triple uses fixed sigmoid :388", classification: partially_implemented}
+  - {stage: model_persistence, entrypoint: "none; write_to_graph documented compound_e3d.py:108 does not exist", classification: declared_but_absent}
+  - {stage: relationship_prediction, implementation: "predict_tail :394, compute_kge_scores :426-438", caller: none, classification: implemented_but_unreachable}
+  - {stage: score_persistence, entrypoint: none, note: "no writer of kge_score / variant_discovery_score / ensemble_confidence", classification: declared_but_absent}
+  - {stage: scoring_consumption, entrypoint: "ComputationType.KGE schema.py:119 -> assembler.py:582 -> _compile_kge assembler.py:935-945", gate: none (TRC-01), behavior: "coalesce(<alias|candidate>.<prop>, defaultwhennull)", classification: operational (generic reader, no engine producer)}
+  - {stage: downstream_decision, behavior: "generic dimension: weight ceiling, dimension_scores, __known", kge_specific_explanation: "absent; check_ensemble_divergence confidence.py:105 stub, unwired", classification: operational (generic) / absent (KGE-specific)}
+activation_lifecycle:
+  trigger_kge: "handlers.py:3677-3750; guarded by admin:write only; admin:kge capability (capabilities.py:68) maps no action"
+  kge_status: "handlers.py:3752-3782 status ok; catches spec-load errors (:3769, ledgered)"
+  readiness: "handle_health handlers.py:5956 no KGE probe; boot.py no KGE reference"
+  shutdown_cleanup: none (no state held)

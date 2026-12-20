@@ -1,0 +1,54 @@
+schema: l9.kge-qualification-dependency-graph.v0-candidate
+status: candidate
+signal: >
+  A repair dependency is SATISFIED when its witness in
+  acceptance_witnesses/test_repair_dependency_witnesses.py XPASSes on the
+  candidate revision (strict xfail turns that into a failure, and the marker is
+  then removed). Witnesses are never edited to pass. Parking controls
+  (TestParkingPreserved) must pass on every revision.
+run: >
+  PYTHONHASHSEED=0 PYTHONPATH=<scratch>/_deps CEG_ROOT=<checkout>
+  <checkout>/.venv/bin/python -m pytest -p no:cacheprovider -q --rootdir=acceptance_witnesses acceptance_witnesses
+baseline_on_d453bad4: "15 passed, 13 xfailed (all 13 fail for their named reason under --runxfail)"
+
+repairs:            # owned by the first agent unless stated
+  R-SEED:   {findings: [KGE-004, D1], witness: test_seeded_training_is_hash_seed_independent}
+  R-NEG-N:  {findings: [KGE-029, D2], witness: test_negative_sample_size_is_honoured}
+  R-NEG-F:  {findings: [KGE-036, D3], witness: test_known_positive_never_sampled_as_negative}
+  R-PLATT:  {findings: [KGE-023, D5], witnesses: [test_platt_refuses_nonfinite, test_platt_refuses_nonbinary_labels,
+                                                  test_platt_refuses_single_class]}
+  R-ICP-UNK: {findings: [KGE-022, NF-03], witnesses: [test_icp_unknown_candidate_never_scores_high,
+                                                      test_icp_score_is_finite_for_unknown_candidate_at_alpha_zero],
+              open_decision: "0.0 vs refusal (NF-03)"}
+  R-ICP-MUT: {findings: [KGE-037], witness: test_icp_scoring_never_touches_entity_table}
+  R-DIM:    {findings: [KGE-009, KGE-011, D4], witness: test_trailing_coordinate_rule_is_uniform,
+             note: "witness API probe must be re-bound to the adopted rule"}
+  R-CTX:    {findings: [KGE-024, KGE-025, D7], witness: test_score_output_carries_context_identity}
+  R-SCIPY:  {findings: [NF-01, D6], witness: test_scipy_declared_or_calibration_refuses_explicitly,
+             owner: UNASSIGNED (MATH-CTO SciPy lane)}
+  R-CALID:  {findings: [NF-02], witness: test_calibration_records_its_dataset_identity, owner: UNASSIGNED}
+
+decisions:          # not agent-decidable
+  DEC-DATA:   Founder - data-use authorization for real customer / outcome data (no contract exists)
+  DEC-OUTVOC: Founder/CTO - one outcome vocabulary mapping (three exist) for labels
+  DEC-ICPSEM: CTO - intended ICP semantics (NF-04)
+  DEC-SCIPY:  CTO + MATH-CTO - SciPy declared vs NumPy fit (NF-01)
+  DEC-HIST:   CTO - unshallow clones or GHCR tag read for Meta/Topology history
+  DEC-WRITE:  CTO - bounded write authorization for qualification code inside CEG (see CTO_handoff.md)
+
+experiments:
+  E0_harness:            {requires: [], status: DONE_IN_SCRATCH, receipt: acceptance_witnesses (harness tests 12/12)}
+  E1_link_prediction:    {requires_for_trustworthy_result: [R-SEED, R-NEG-N, R-NEG-F, R-DIM],
+                          dry_run: receipts/e1_full.json, runs_today: true}
+  E2_reproducibility:    {requires: [R-SEED], dry_run: receipts/e1_replay_h0.json + e1_replay_h7.json}
+  E2b_sensitivity:       {requires: [R-SEED, R-NEG-N]}
+  E4_calibration:        {requires: [R-PLATT, R-SCIPY, R-CALID], dry_run: receipts/e1_full.json calibration}
+  E3_icp:                {requires: [R-ICP-UNK, R-ICP-MUT, DEC-ICPSEM], dry_run: receipts/e3_icp.json}
+  E5_temporal_real:      {requires: [E1, E2, E4, DEC-DATA, DEC-OUTVOC, NF-08 export path]}
+  E6_commercial:         {requires: [E5_temporal_real, E3_icp, R-CTX, DEC-DATA]}
+  E7_engineering:        {requires: [E1, E2, DEC-HIST]}
+  E8_activation_case:    {requires: [E6_commercial or E7_engineering showing measured lift, R-CTX, R-SCIPY],
+                          note: "activation itself is out of scope; parking preserved"}
+
+critical_path: [R-SEED, R-NEG-F, R-NEG-N, E1, E2, R-PLATT + R-SCIPY + R-CALID, E4, DEC-DATA, E5_temporal_real, E6_commercial]
+independent_now: [E0_harness, E1 dry run, E2 dry run, E3 dry run, E7 fixture adapter design]
