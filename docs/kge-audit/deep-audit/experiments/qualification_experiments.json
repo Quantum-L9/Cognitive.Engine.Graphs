@@ -1,0 +1,62 @@
+{
+  "mathematical_runtime": {
+    "objective": "Establish baseline correctness and readiness without production activation",
+    "stages": [
+      "primitive property witnesses",
+      "seeded independent-process replay",
+      "temporal filtered link prediction",
+      "negative-sampling policy comparison",
+      "head/tail/complete consistency",
+      "held-out Platt calibration",
+      "collapse/stability diagnostics",
+      "resource measurements"
+    ],
+    "exit": "All tests pass, dependencies install, results reproduce, and simplest qualified baseline is met or exceeded under predeclared thresholds",
+    "thresholds": "Unknown until authorized dataset and label quality are confirmed"
+  },
+  "quantum_match": {
+    "objective": "Determine whether KGE discovers commercially valuable relationships missed by current CEG",
+    "data": "Authorized historical Odoo data; chronological snapshots; customers, suppliers, products, materials, transactions, industries, locations, outcomes where available",
+    "models": [
+      "historical popularity",
+      "existing CEG",
+      "graph heuristics",
+      "TransE or equivalent",
+      "CompoundE3D",
+      "CEG plus CompoundE3D"
+    ],
+    "metrics": [
+      "Recall@10",
+      "Recall@50",
+      "Precision@10 with label limits",
+      "MRR",
+      "filtered link prediction",
+      "calibration",
+      "cold-start/sparse slices",
+      "uncertainty",
+      "cost",
+      "new successful relationships",
+      "estimated opportunity separate from realized margin"
+    ],
+    "rule": "Prefer simplest qualified model with meaningful incremental value; simpler model winning is valid",
+    "status": "data availability Unknown"
+  },
+  "engineering_relationships": {
+    "objective": "Assess whether historical L9 relationships support useful prediction of later verifiable engineering relationships",
+    "data": "Historical Meta and Topology snapshots with stable later outcomes",
+    "controls": [
+      "chronological split",
+      "semantic leakage prevention",
+      "predictions remain investigation candidates",
+      "no writes to authoritative dependencies"
+    ],
+    "metrics": [
+      "discovery yield",
+      "false-positive investigation cost",
+      "latency",
+      "calibration",
+      "CTO prioritization usefulness"
+    ],
+    "status": "hypothesis; no causal result established"
+  }
+}

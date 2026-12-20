@@ -1,0 +1,5 @@
+PARK: refused -> ParkedSubsystemError
+GRAD compound dim9: max|analytic-FD| = {'t': '4.4e-10', 'h': '5.0e-10', 'n': '2.2e-10', 'rel': '4.4e-10', 'angle_rad': '5.0e-10', 'factor': '4.4e-10'}
+GRAD compound dim10 (trailing coord): max|analytic-FD| = {'t': '2.2e-10', 'h': '5.6e-10', 'n': '4.4e-10', 'rel': '4.4e-10', 'angle_rad': '3.9e-10', 'factor': '4.4e-10'}
+GRAD transE fallback dim9: max|analytic-FD| = {'t': '4.4e-10', 'h': '3.3e-10', 'n': '4.4e-10', 'rel': '3.2e-10'}
+GRAD compound aliased neg==head: max|analytic-FD| = {'t': '4.4e-10', 'h': '4.4e-10', 'rel': '4.4e-10', 'angle_rad': '3.3e-10', 'factor': '6.7e-10'}

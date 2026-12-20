@@ -223,12 +223,12 @@ repos:
             \.github/pr_review_config\.yaml|
             \.github/.*\.yml
           )$
-      # Unified diffs are data: a blank context line is a single space, and
-      # stripping it corrupts the patch (tests/e2e/constellation_odoo/patches).
+      # Unified diffs are data (stripping a blank context line corrupts tests/e2e/constellation_odoo/patches);
+      # root ^docs/ is out of CI scope per ADR-0021 (Quantum-L9/.github#427) and holds byte-pinned audit evidence.
       - id: end-of-file-fixer
-        exclude: \.(diff|patch)$
+        exclude: ^docs/|\.(diff|patch)$  # ADR-0021: root-anchored; nested docs/, docsx/, .github/ still fixed
       - id: trailing-whitespace
-        exclude: \.(diff|patch)$
+        exclude: ^docs/|\.(diff|patch)$  # ADR-0021: root-anchored; nested docs/, docsx/, .github/ still fixed
       # CEG-PRECOMMIT-CI: --enforce-all checks every file name the hook is
       # given. Without it the hook keeps only `git diff --staged
       # --diff-filter=A`, which is empty in CI, and this hook has no other CI

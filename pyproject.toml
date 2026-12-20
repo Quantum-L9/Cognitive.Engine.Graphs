@@ -109,7 +109,9 @@ exclude-dependencies = ["bandit", "mypy", "pip", "pip-audit", "pre-commit", "pyt
 constellation-node-sdk = { git = "https://github.com/Quantum-L9/Gate_SDK.git", tag = "v1" }
 
 [tool.coverage.run]
-source = ["engine"]
+# tools/ is measured too: its programs (C-18 l9_meta_injector, contract checkers)
+# carry unit tests, and the PR Sonar scan imports this coverage (sonar.yml).
+source = ["engine", "tools"]
 omit = ["engine/db/*", "tests/*"]
 
 [tool.coverage.report]
@@ -124,7 +126,10 @@ exclude_lines = [
 [tool.ruff]
 target-version = "py312"
 line-length = 120
-extend-exclude = ["odoo-consumer"]  # pinned consumer checkout (.l9/external-checkout.json)
+extend-exclude = [
+    "odoo-consumer",    # pinned consumer checkout (.l9/external-checkout.json)
+    "docs/**",          # root docs/ is not code-quality scope (Quantum-L9/.github ADR-0021)
+]
 
 [tool.ruff.lint]
 select = [

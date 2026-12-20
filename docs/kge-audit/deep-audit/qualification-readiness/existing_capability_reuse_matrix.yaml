@@ -1,0 +1,97 @@
+schema: l9.kge-capability-reuse-matrix.v0-candidate
+status: candidate
+rule: no duplicate numerical infrastructure - reuse what CEG/constellation already has; anything new is a candidate to land beside its nearest existing home.
+ceg_revision: d453bad4
+capabilities:
+  embedding_models:
+    - need: "CompoundE3D"
+      use: "engine/kge/compound_e3d.py (existing class)"
+      status: "reuse"
+    - {need: TransE baseline, use: same class with scoring_mode='tail' (empty cascades), status: reuse,
+       caveat: "KGE-030 - attribute is undeclared; the scratch adapter sets it dynamically"}
+  icp:
+    - need: "centroid + scorer"
+      use: "build_icp_centroid / score_against_icp"
+      status: "reuse (under test)"
+    - need: "deterministic comparator"
+      use: "SimilarityScorer engine/resolution/similarity.py:87; GDS nodeSimilarity engine/gds/node_similarity.py; Louvain communities"
+      status: "reuse"
+  ranking_metrics:
+    - need: "NDCG"
+      use: "engine/scoring/pareto.py _ndcg:321 and calibration.py _dcg:45"
+      status: "reuse via public API only (#774 renames private helpers)"
+    - need: "P/R/F1/NDCG@K on match lists"
+      use: "engine/handlers.py _handle_evaluate:4443"
+      status: "reuse as the deterministic-CEG comparator"
+    - need: "Kendall tau / forward simulation"
+      use: "calibration.py forward_simulate:265"
+      status: "reuse"
+    - need: "filtered MRR / Hits@k / realistic ranks"
+      status: "MISSING in CEG; scratch qual_lib.py; landing candidate tools/release_eval.py"
+  distribution_and_drift:
+    - need: "KS statistic"
+      use: "calibration.py score_distribution_drift:144 (and _ks_statistic after #774 merges)"
+      status: "reuse"
+    - need: "entropy"
+      use: "pareto.py _shannon_entropy:284"
+      status: "reuse"
+  pareto:
+    - need: "dominance / fronts"
+      use: "pareto.py _dominates:94, compute_pareto_front:157, non_dominated_ranks:226"
+      status: "reuse; do not edit while #773/#774 open"
+  uncertainty:
+    - need: "CI width"
+      use: "engine/feedback/signal_weights.py _lift_ci_width:159"
+      status: "reuse for lift"
+    - need: "quantile CI"
+      use: "tools/release_benchmark.py quantile_ci"
+      status: "reuse"
+    - need: "bootstrap CI and paired bootstrap of per-query deltas"
+      status: "MISSING; scratch qual_lib.py; landing candidate beside quantile_ci"
+  calibration:
+    - need: "Platt fit"
+      use: "CompoundE3D.calibrate_platt (SciPy L-BFGS-B)"
+      status: "reuse after R-PLATT; SciPy undeclared (NF-01)"
+    - need: "NumPy Platt reference"
+      status: "scratch qual_lib.fit_platt_numpy (Newton + backtracking) - agrees with SciPy to 1e-6; offered only as the NF-01 alternative, not a second provider"
+    - need: "Brier / log loss / ECE / reliability"
+      status: "MISSING in CEG; scratch qual_lib.py"
+  temporal:
+    - need: "as-of predicate"
+      use: "GDS as_of predicate pattern (engine/gds)"
+      status: "reuse pattern"
+    - need: "replay of outcomes"
+      use: "engine/replay/outcome.py"
+      status: "reuse"
+    - need: "precedence checks"
+      use: "causal precedence validator (engine/causal)"
+      status: "reuse for leakage assertions"
+    - need: "chronological split + leakage assert"
+      status: "MISSING; scratch qual_lib.py"
+  receipts_and_benchmarks:
+    - need: "receipt + thresholds"
+      use: "tools/release_eval.py, tools/release_benchmark.py"
+      status: "reuse scaffold"
+    - need: "synthetic graph builder"
+      use: "match_intelligence_bench build_graph"
+      status: "reuse for scale tests"
+    - need: "neutral domains"
+      use: "orbital-logistics and cheese-aging packs (tests/fixtures/design_packs)"
+      status: "reuse"
+    - need: "timestamped commerce generator"
+      status: "MISSING; scratch experimental_fixtures/synthetic_commerce.py"
+  numpy_scipy:
+    numpy: 2.5.5 locked in CEG uv.lock - sufficient for every metric above
+    scipy: not declared; used only at compound_e3d.py:501. Qualification needs no SciPy beyond calibrate_platt.
+  constellation:
+    - need: "engineering baselines"
+      use: "Topology impact.py / change_impact.py / bridge_gaps.py"
+      status: "reuse read-only"
+    - need: "engineering embedding precedent"
+      use: "Meta corpus_embeddings"
+      status: "reuse as precedent (model_derived_candidate)"
+    - need: "external yardstick"
+      use: "W4-SCORE (37 questions)"
+      status: "reuse"
+missing_total: [filtered MRR/Hits@k, bootstrap + paired bootstrap, Brier/log loss/ECE, chronological split + leakage, timestamped generator]
+landing_rule: these land in tools/ (release_eval / release_benchmark neighbourhood), never in engine/, and only under DEC-WRITE

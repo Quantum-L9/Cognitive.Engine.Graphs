@@ -1,0 +1,113 @@
+{
+  "artifact": "CEG_KGE_Deep_Audit_and_Qualification_Plan",
+  "generated": "2026-12-17",
+  "read_only": true,
+  "production_changes": false,
+  "files": [
+    {
+      "path": "CEG_KGE_Deep_Audit_Report.md",
+      "bytes": 26614,
+      "sha256": "7a9e52c134dae751b72239ae0654611ac6b661dd7aeda692cdf112a6eea78303"
+    },
+    {
+      "path": "evidence/core_logic_review.txt",
+      "bytes": 404271,
+      "sha256": "b941dd2cc8c561dea0274ddc3ff87a622a7d564f58da190965ea689f3a4637df"
+    },
+    {
+      "path": "evidence/cross_repo_trace.txt",
+      "bytes": 263227,
+      "sha256": "9e6ce9bf6270e5a2f61faf5a47a1d0b11637ea02836fe60f6ffc0a03b97baee3"
+    },
+    {
+      "path": "evidence/integration_flags_solver.txt",
+      "bytes": 172391,
+      "sha256": "c35ca0964ca33698e3b626e00fe5748d845461027f6851233cea34b4994c8e43"
+    },
+    {
+      "path": "evidence/kge_history.txt",
+      "bytes": 544,
+      "sha256": "0d55937441547d08b3c13b7ece4a3045f56430f6befff212491bc4c775005a99"
+    },
+    {
+      "path": "evidence/kge_python_files.txt",
+      "bytes": 3501,
+      "sha256": "2a1cd5866f0b78033eae2d559c6e42cd3b3ad186b2e9752e269baf69f0c7da33"
+    },
+    {
+      "path": "evidence/mathematical_witnesses.json",
+      "bytes": 624,
+      "sha256": "aa8857bc0825db5983b8069b7f5340a8943227302623bb773dbf5bba36ea5bc5"
+    },
+    {
+      "path": "evidence/open_pr_details.txt",
+      "bytes": 256294,
+      "sha256": "cf06eda293ac854974489ad49258aae38c78ebb7e04b422262b7da324e0da30e"
+    },
+    {
+      "path": "evidence/open_prs.json",
+      "bytes": 3192,
+      "sha256": "08aa3212b00153151834851722d43f03f948316cfbcac838067dcb62d8504cf1"
+    },
+    {
+      "path": "evidence/parking_contract_roadmap.txt",
+      "bytes": 21979,
+      "sha256": "3c5eed041619625b780bb2284c15f3a19c4c36c2ca4f17d5bc0dbd12957c6e38"
+    },
+    {
+      "path": "evidence/relevant_paths_and_docs.txt",
+      "bytes": 11283,
+      "sha256": "a419638831eb85c007858a7b72a345e661346f6e219a0f3fbbb71f66d68597fa"
+    },
+    {
+      "path": "evidence/repo_metadata.json",
+      "bytes": 222,
+      "sha256": "2c570affee5aec8917901fb4d31382857cc8b3d6e5b43c581633c8edb0e25822"
+    },
+    {
+      "path": "evidence/semantic_contracts_targeted.txt",
+      "bytes": 160290,
+      "sha256": "495e5d33a44d04629aea79f2eea1d8c003b89dd84a0249f468456c00f77ec2d4"
+    },
+    {
+      "path": "evidence/source_and_test_review.txt",
+      "bytes": 378587,
+      "sha256": "b1a818a188bfd2e90acd1b04bb639a6eb990342cdbf8ba93c69221cb9e9cb8c7"
+    },
+    {
+      "path": "evidence/target_keyword_inventory.txt",
+      "bytes": 157725,
+      "sha256": "58c79e51062b3859d43ab3453bf6a1e461355f6e0a575a06326011f1fd27d821"
+    },
+    {
+      "path": "evidence/targeted_pytest.txt",
+      "bytes": 571,
+      "sha256": "6eb2e1c360f7b70497eb6550bd18feb577bb2531a0a5d7b5048938b463a4d42d"
+    },
+    {
+      "path": "experiments/qualification_experiments.json",
+      "bytes": 2365,
+      "sha256": "3bd16e0de78a1d4256deca9ab087eb69c5b897dea84d85fd61a13edbdbb56f2b"
+    },
+    {
+      "path": "experiments/run_witnesses.py",
+      "bytes": 3117,
+      "sha256": "06c5ba6c01d6f49be4d6f700b8615f03bc9580131a42321468778aeaf81c161a"
+    },
+    {
+      "path": "plans/cto_qualification_plan.json",
+      "bytes": 2077,
+      "sha256": "ae5120ba02f12faa414d6794d21c83e930ebfaa7d54873e86fdeb115e4b55988"
+    },
+    {
+      "path": "receipts/component_matrix.json",
+      "bytes": 2418,
+      "sha256": "88296e7425596e442d821085636fc7126a8c155d4145b3613daf9ed8624aa051"
+    },
+    {
+      "path": "receipts/defect_inventory.json",
+      "bytes": 3477,
+      "sha256": "e9de2942008c1285aeb158678c24a142129cf1eb04c855110de5baeed0ccbd91"
+    }
+  ]
+}

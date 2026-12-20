@@ -1,0 +1,214 @@
+Command: python -m pytest witnesses -p no:cacheprovider --tb=short -W ignore --color=no -rA -q
+Target: harness transcription of engine/kge at c2093da0a343548392223c1b9c50a06bada85c41 (NOT a repository checkout)
+
+................FFFFFFFFFFFFFFFFFFFFFFFFFFFF                             [100%]
+=================================== FAILURES ===================================
+_ test_kge_001_diversity_prunes_duplicate_when_another_kept_candidate_differs __
+witnesses/test_kge_regression_witnesses.py:35: in test_kge_001_diversity_prunes_duplicate_when_another_kept_candidate_differs
+    assert [c.transformation_id for c in kept] == ["a", "b"]
+E   AssertionError: assert ['a', 'b', 'dup'] == ['a', 'b']
+E     
+E     Left contains one more item: 'dup'
+E     Use -v to get more diff
+__________ test_kge_002_candidate_score_consults_model_triple_scoring __________
+witnesses/test_kge_regression_witnesses.py:47: in test_kge_002_candidate_score_consults_model_triple_scoring
+    assert calls["n"] > 0, "beam score never consults CompoundE3D triple scoring"
+E   AssertionError: beam score never consults CompoundE3D triple scoring
+E   assert 0 > 0
+_ test_kge_003_search_on_model_without_embeddings_is_not_a_silent_empty_success _
+witnesses/test_kge_regression_witnesses.py:58: in test_kge_003_search_on_model_without_embeddings_is_not_a_silent_empty_success
+    assert result.get("status") not in (None, "completed") or result["variants"], result.get("status")
+E   AssertionError: None
+E   assert (None not in (None, 'completed') or [])
+E    +  where None = <built-in method get of dict object at 0x7f8276ec9180>('status')
+E    +    where <built-in method get of dict object at 0x7f8276ec9180> = {'audit_trail': [{'after_pruning': 0, 'beam_size': 0, 'depth': 1, 'generated': 52, ...}], 'depth_levels': {0: [{'chain..., ...], 'search_config': {'beam_width': 10, 'max_depth': 1, 'prune_strategy': 'combined', 'score_threshold': 0.3}, ...}.get
+__________ test_kge_004_training_is_reproducible_for_identical_inputs __________
+witnesses/test_kge_regression_witnesses.py:67: in test_kge_004_training_is_reproducible_for_identical_inputs
+    assert np.array_equal(out[0], out[1])
+E   assert False
+E    +  where False = <function array_equal at 0x7f827a317af0>(array([ 0.14619056, -0.97243319, -0.76790289,  0.10403042,  0.28481312,\n       -0.05159674]), array([ 0.41569687, -0.15857838,  0.83272911,  0.18278515, -0.36774648,\n       -0.5648092 ]))
+E    +    where <function array_equal at 0x7f827a317af0> = np.array_equal
+__________________ test_kge_005_epochs_zero_runs_zero_epochs ___________________
+witnesses/test_kge_regression_witnesses.py:72: in test_kge_005_epochs_zero_runs_zero_epochs
+    assert m.train(list(TRIPLES), epochs=0)["epochs"] == 0
+E   assert 7 == 0
+_____ test_kge_006_training_on_no_triples_does_not_report_a_trained_model ______
+witnesses/test_kge_regression_witnesses.py:78: in test_kge_006_training_on_no_triples_does_not_report_a_trained_model
+    assert result["status"] != "completed" and m._trained is False
+E   AssertionError: assert ('completed' != 'completed')
+_____________________ test_kge_007_exact_triple_scores_one _____________________
+witnesses/test_kge_regression_witnesses.py:88: in test_kge_007_exact_triple_scores_one
+    assert m.score_triple("h", "R", "t") == pytest.approx(1.0)
+E   assert 0.7310585786300049 == 1.0 ± 1.0e-06
+E     
+E     comparison failed
+E     Obtained: 0.7310585786300049
+E     Expected: 1.0 ± 1.0e-06
+_______________ test_kge_008_empty_candidate_list_ranks_nothing ________________
+witnesses/test_kge_regression_witnesses.py:94: in test_kge_008_empty_candidate_list_ranks_nothing
+    assert m.predict_tail("h0", "R", candidates=[]) == []
+E   AssertionError: assert [('h0', 0.493...8040106), ...] == []
+E     
+E     Left contains 10 more items, first extra item: ('h0', 0.4936730654447411)
+E     Use -v to get more diff
+_____ test_kge_009_reflection_agrees_with_flip_at_contract_dimension[256] ______
+witnesses/test_kge_regression_witnesses.py:100: in test_kge_009_reflection_agrees_with_flip_at_contract_dimension
+    assert np.allclose(Hyperplane(normal=(1.0, 0.0, 0.0), d=0.0).apply(x), Flip(axis=0).apply(x))
+E   assert False
+E    +  where False = <function allclose at 0x7f827a317830>(array([-0.12573022, -0.13210486,  0.64042265, -0.10490012, -0.53566937,\n        0.36159505, -1.30400005,  0.94708096, ... -0.32447186,  1.22122335,\n        0.20191   , -0.03883504, -1.06632455, -0.92163392,  0.80471693,\n        0.85274847]), array([-0.12573022, -0.13210486,  0.64042265, -0.10490012, -0.53566937,\n        0.36159505, -1.30400005,  0.94708096, ... -0.32447186,  1.22122335,\n        0.20191   , -0.03883504, -1.06632455, -0.92163392,  0.80471693,\n       -0.85274847]))
+E    +    where <function allclose at 0x7f827a317830> = np.allclose
+E    +    and   array([-0.12573022, -0.13210486,  0.64042265, -0.10490012, -0.53566937,\n        0.36159505, -1.30400005,  0.94708096, ... -0.32447186,  1.22122335,\n        0.20191   , -0.03883504, -1.06632455, -0.92163392,  0.80471693,\n        0.85274847]) = apply(array([ 0.12573022, -0.13210486,  0.64042265,  0.10490012, -0.53566937,\n        0.36159505,  1.30400005,  0.94708096, ... -0.32447186, -1.22122335,\n        0.20191   , -0.03883504,  1.06632455, -0.92163392,  0.80471693,\n        0.85274847]))
+E    +      where apply = Hyperplane(normal=(1.0, 0.0, 0.0), d=0.0).apply
+E    +        where Hyperplane(normal=(1.0, 0.0, 0.0), d=0.0) = Hyperplane(normal=(1.0, 0.0, 0.0), d=0.0)
+E    +    and   array([-0.12573022, -0.13210486,  0.64042265, -0.10490012, -0.53566937,\n        0.36159505, -1.30400005,  0.94708096, ... -0.32447186,  1.22122335,\n        0.20191   , -0.03883504, -1.06632455, -0.92163392,  0.80471693,\n       -0.85274847]) = apply(array([ 0.12573022, -0.13210486,  0.64042265,  0.10490012, -0.53566937,\n        0.36159505,  1.30400005,  0.94708096, ... -0.32447186, -1.22122335,\n        0.20191   , -0.03883504,  1.06632455, -0.92163392,  0.80471693,\n        0.85274847]))
+E    +      where apply = Flip(axis=0).apply
+E    +        where Flip(axis=0) = Flip(axis=0)
+___________ test_kge_010_rotation_of_integer_vector_is_not_truncated ___________
+witnesses/test_kge_regression_witnesses.py:105: in test_kge_010_rotation_of_integer_vector_is_not_truncated
+    assert np.allclose(out, [np.sqrt(0.5), np.sqrt(0.5), 0.0])
+E   assert False
+E    +  where False = <function allclose at 0x7f827a317830>(array([0, 0, 0]), [0.7071067811865476, 0.7071067811865476, 0.0])
+E    +    where <function allclose at 0x7f827a317830> = np.allclose
+_____________ test_kge_011_flip_axis_is_validated_on_construction ______________
+witnesses/test_kge_regression_witnesses.py:109: in test_kge_011_flip_axis_is_validated_on_construction
+    with pytest.raises(ValueError):
+E   Failed: DID NOT RAISE <class 'ValueError'>
+________________________ test_kge_011_scale_rejects_nan ________________________
+witnesses/test_kge_regression_witnesses.py:113: in test_kge_011_scale_rejects_nan
+    with pytest.raises(ValueError):
+E   Failed: DID NOT RAISE <class 'ValueError'>
+__________ test_kge_011_transformations_round_trip_through_from_dict ___________
+witnesses/test_kge_regression_witnesses.py:117: in test_kge_011_transformations_round_trip_through_from_dict
+    assert hasattr(Rotation, "from_dict")
+E   AssertionError: assert False
+E    +  where False = hasattr(Rotation, 'from_dict')
+_______ test_kge_013_zero_weight_dimension_does_not_move_the_fused_score _______
+witnesses/test_kge_regression_witnesses.py:122: in test_kge_013_zero_weight_dimension_does_not_move_the_fused_score
+    assert r.final_score == pytest.approx(1.0)
+E   assert 0.7310585786300049 == 1.0 ± 1.0e-06
+E     
+E     comparison failed
+E     Obtained: 0.7310585786300049
+E     Expected: 1.0 ± 1.0e-06
+_____ test_kge_014_duplicate_dimension_names_are_rejected_or_stay_in_range _____
+witnesses/test_kge_regression_witnesses.py:130: in test_kge_014_duplicate_dimension_names_are_rejected_or_stay_in_range
+    assert 0.0 <= r.pass_2_score <= 1.0
+E   AssertionError: assert 2.0 <= 1.0
+E    +  where 2.0 = CrossDimensionalResult(final_score=1.0, confidence=1.0, pass_1_score=1.0, pass_2_score=2.0, contributions={'a': 1.0}, iteration_count=2).pass_2_score
+_ test_kge_016_mixture_of_experts_agrees_with_single_variant_path_for_identical_variants _
+witnesses/test_kge_regression_witnesses.py:137: in test_kge_016_mixture_of_experts_agrees_with_single_variant_path_for_identical_variants
+    assert two.final_score == pytest.approx(one.final_score)
+E   assert 0.45 == 0.9 ± 9.0e-07
+E     
+E     comparison failed
+E     Obtained: 0.45
+E     Expected: 0.9 ± 9.0e-07
+_ test_kge_017_unimplemented_rank_method_is_refused_not_relabelled_borda[condorcet] _
+witnesses/test_kge_regression_witnesses.py:143: in test_kge_017_unimplemented_rank_method_is_refused_not_relabelled_borda
+    with pytest.raises(ValueError):
+E   Failed: DID NOT RAISE <class 'ValueError'>
+_ test_kge_017_unimplemented_rank_method_is_refused_not_relabelled_borda[kemeny] _
+witnesses/test_kge_regression_witnesses.py:143: in test_kge_017_unimplemented_rank_method_is_refused_not_relabelled_borda
+    with pytest.raises(ValueError):
+E   Failed: DID NOT RAISE <class 'ValueError'>
+____ test_kge_018_disabled_kge_does_not_put_zero_scores_on_the_pareto_front ____
+witnesses/test_kge_regression_witnesses.py:151: in test_kge_018_disabled_kge_does_not_put_zero_scores_on_the_pareto_front
+    assert res.pareto_front == []
+E   AssertionError: assert [EnsembleResu...abled=False')] == []
+E     
+E     Left contains 3 more items, first extra item: EnsembleResult(final_score=0.0, component_scores=[], weights={}, fusion_strategy='disabled', rank=None, explanation='kge_enabled=False')
+E     Use -v to get more diff
+------------------------------ Captured log call -------------------------------
+WARNING  engine.kge.ensemble:ensemble.py:188 EnsembleController.predict skipped — kge_enabled=False
+WARNING  engine.kge.ensemble:ensemble.py:188 EnsembleController.predict skipped — kge_enabled=False
+WARNING  engine.kge.ensemble:ensemble.py:188 EnsembleController.predict skipped — kge_enabled=False
+_______________ test_kge_020_single_variant_decision_is_audited ________________
+witnesses/test_kge_regression_witnesses.py:157: in test_kge_020_single_variant_decision_is_audited
+    assert len(ctrl.get_audit_log()) == 1
+E   assert 0 == 1
+E    +  where 0 = len([])
+E    +    where [] = get_audit_log()
+E    +      where get_audit_log = <engine.kge.ensemble.EnsembleController object at 0x7f8276e87200>.get_audit_log
+_____ test_kge_021_degenerate_wds_parameters_are_rejected_with_value_error _____
+witnesses/test_kge_regression_witnesses.py:162: in test_kge_021_degenerate_wds_parameters_are_rejected_with_value_error
+    WeightedDistributionScore(weights={"a": 0.0, "b": 0.0}).fuse([VariantScore("a", "r", 0.9), VariantScore("b", "r", 0.1)])
+engine/kge/ensemble.py:70: in fuse
+    w = {k: v / total for k, v in w.items()}
+E   ZeroDivisionError: float division by zero
+_________ test_kge_022_unknown_candidate_never_scores_high_against_icp _________
+witnesses/test_kge_regression_witnesses.py:174: in test_kge_022_unknown_candidate_never_scores_high_against_icp
+    assert s == 0.0
+E   assert 1.0 == 0.0
+____________ test_kge_023_calibration_rejects_non_finite_distances _____________
+witnesses/test_kge_regression_witnesses.py:186: in test_kge_023_calibration_rejects_non_finite_distances
+    pytest.fail("non-finite validation distance accepted without error")
+E   Failed: non-finite validation distance accepted without error
+___________ test_kge_029_training_relations_restrict_what_is_trained ___________
+witnesses/test_kge_regression_witnesses.py:192: in test_kge_029_training_relations_restrict_what_is_trained
+    assert "B" not in m._relation_embeddings
+E   AssertionError: assert 'B' not in {'A': array([ 0.44951618, -0.01196113, -0.61923705, -0.87273861, -0.9486097 ,\n        0.09530059]), 'B': array([-0.8936534 , -0.19223615,  0.70062748,  0.41068776,  0.61719899,\n        0.32793409])}
+E    +  where {'A': array([ 0.44951618, -0.01196113, -0.61923705, -0.87273861, -0.9486097 ,\n        0.09530059]), 'B': array([-0.8936534 , -0.19223615,  0.70062748,  0.41068776,  0.61719899,\n        0.32793409])} = <engine.kge.compound_e3d.CompoundE3D object at 0x7f826e334050>._relation_embeddings
+_________________ test_kge_030_scoring_mode_is_a_config_field __________________
+witnesses/test_kge_regression_witnesses.py:196: in test_kge_030_scoring_mode_is_a_config_field
+    assert CompoundE3DConfig(scoring_mode="head").scoring_mode == "head"
+E   TypeError: CompoundE3DConfig.__init__() got an unexpected keyword argument 'scoring_mode'
+___________________ test_kge_031_documented_writeback_exists ___________________
+witnesses/test_kge_regression_witnesses.py:200: in test_kge_031_documented_writeback_exists
+    assert hasattr(CompoundE3D, "write_to_graph")
+E   AssertionError: assert False
+E    +  where False = hasattr(CompoundE3D, 'write_to_graph')
+_______________ test_kge_033_reparked_instance_refuses_to_train ________________
+witnesses/test_kge_regression_witnesses.py:206: in test_kge_033_reparked_instance_refuses_to_train
+    with pytest.raises(ParkedSubsystemError):
+E   Failed: DID NOT RAISE <class 'engine.kge.parked.ParkedSubsystemError'>
+_ test_kge_037_icp_scoring_does_not_expose_synthetic_entity_to_concurrent_readers _
+witnesses/test_kge_regression_witnesses.py:221: in test_kge_037_icp_scoring_does_not_expose_synthetic_entity_to_concurrent_readers
+    assert "__ICP_CENTROID__" not in seen["keys"]
+E   AssertionError: assert '__ICP_CENTROID__' not in {'__ICP_CENTROID__', 'h0', 'h1', 'h2', 'h3', 'h4', ...}
+==================================== PASSES ====================================
+=========================== short test summary info ============================
+PASSED witnesses/test_kge_controls.py::test_parking_refuses_every_entry_point_by_default
+PASSED witnesses/test_kge_controls.py::test_only_literal_true_unparks[1]
+PASSED witnesses/test_kge_controls.py::test_only_literal_true_unparks[true]
+PASSED witnesses/test_kge_controls.py::test_only_literal_true_unparks[True]
+PASSED witnesses/test_kge_controls.py::test_only_literal_true_unparks[None]
+PASSED witnesses/test_kge_controls.py::test_only_literal_true_unparks[0]
+PASSED witnesses/test_kge_controls.py::test_inverses_compose_to_identity[3]
+PASSED witnesses/test_kge_controls.py::test_inverses_compose_to_identity[6]
+PASSED witnesses/test_kge_controls.py::test_inverses_compose_to_identity[8]
+PASSED witnesses/test_kge_controls.py::test_inverses_compose_to_identity[256]
+PASSED witnesses/test_kge_controls.py::test_rotation_preserves_block_norms
+PASSED witnesses/test_kge_controls.py::test_cascade_gradients_match_finite_differences[6]
+PASSED witnesses/test_kge_controls.py::test_cascade_gradients_match_finite_differences[8]
+PASSED witnesses/test_kge_controls.py::test_cascade_gradients_match_finite_differences[256]
+PASSED witnesses/test_kge_controls.py::test_margin_training_separates_true_from_corrupted_tails
+PASSED witnesses/test_kge_controls.py::test_train_does_not_reorder_caller_list
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_001_diversity_prunes_duplicate_when_another_kept_candidate_differs
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_002_candidate_score_consults_model_triple_scoring
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_003_search_on_model_without_embeddings_is_not_a_silent_empty_success
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_004_training_is_reproducible_for_identical_inputs
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_005_epochs_zero_runs_zero_epochs
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_006_training_on_no_triples_does_not_report_a_trained_model
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_007_exact_triple_scores_one
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_008_empty_candidate_list_ranks_nothing
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_009_reflection_agrees_with_flip_at_contract_dimension[256]
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_010_rotation_of_integer_vector_is_not_truncated
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_011_flip_axis_is_validated_on_construction
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_011_scale_rejects_nan
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_011_transformations_round_trip_through_from_dict
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_013_zero_weight_dimension_does_not_move_the_fused_score
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_014_duplicate_dimension_names_are_rejected_or_stay_in_range
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_016_mixture_of_experts_agrees_with_single_variant_path_for_identical_variants
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_017_unimplemented_rank_method_is_refused_not_relabelled_borda[condorcet]
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_017_unimplemented_rank_method_is_refused_not_relabelled_borda[kemeny]
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_018_disabled_kge_does_not_put_zero_scores_on_the_pareto_front
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_020_single_variant_decision_is_audited
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_021_degenerate_wds_parameters_are_rejected_with_value_error
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_022_unknown_candidate_never_scores_high_against_icp
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_023_calibration_rejects_non_finite_distances
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_029_training_relations_restrict_what_is_trained
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_030_scoring_mode_is_a_config_field
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_031_documented_writeback_exists
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_033_reparked_instance_refuses_to_train
+FAILED witnesses/test_kge_regression_witnesses.py::test_kge_037_icp_scoring_does_not_expose_synthetic_entity_to_concurrent_readers
+28 failed, 16 passed in 3.15s
