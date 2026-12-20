@@ -16,9 +16,11 @@ WP2.1: the dimension -> field mapping and the priority arithmetic behind ``evide
 * Health credits a dimension's weight to its declared ``candidateprop``
   (``dimension_scoring_field``). MEASURED against the compiler's resolution over every pack under
   ``tests/fixtures/design_packs`` and ``tests/fixtures/domains``: they agree for 49 of 60
-  dimensions. The 11 differences are ``KNOWN_DIFFERENCES``; health-assess output is deliberately
-  left as it is (the EIE sweep consumes it), so this test pins the list instead of removing it.
-  A new difference fails here until it is listed and understood.
+  dimensions. The 11 differences are ``KNOWN_DIFFERENCES``. With
+  ``health_compiler_field_alignment_enabled`` off (the default) health-assess output is left as it
+  is, so this test pins the list: a new difference fails here until it is listed and understood.
+* With the flag on, health's rule (``scoring_field_resolver``) is the compiler's resolution: zero
+  differences over the same 60 dimensions, and ``build_field_map`` credits exactly those fields.
 * ``gap_priority_score`` is the arithmetic ``prioritize_gaps_v2`` always used.
 """
 
@@ -31,9 +33,10 @@ import pytest
 import yaml
 
 from engine.config.schema import ComputationType, DomainSpec
-from engine.health.domain_field_mapper import build_field_map, dimension_scoring_field
+from engine.config.settings import settings
+from engine.health.domain_field_mapper import build_field_map, dimension_scoring_field, scoring_field_resolver
 from engine.health.field_health import FieldHealth
-from engine.health.gap_prioritizer import gap_priority_score, prioritize_gaps_v2
+from engine.health.gap_prioritizer import gap_priority_score, get_field_importance, prioritize_gaps_v2
 from engine.scoring.assembler import DimensionSource, ScoringAssembler
 from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT, SYNTHETIC_DOMAINS_ROOT
 
@@ -92,21 +95,118 @@ def test_every_fixture_pack_is_measured() -> None:
     assert {_pack_id(p) for p in PACKS} >= {"plasticos", "orbital-logistics", "cheese-aging", "_template"}
 
 
-def test_health_and_the_compiler_map_a_dimension_to_different_fields_only_where_listed() -> None:
-    differences: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]] = {}
+ALIGNMENT_FLAG = "health_compiler_field_alignment_enabled"
+
+Differences = dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]]
+
+
+def _measure() -> tuple[int, Differences]:
+    """Every fixture dimension: the fields health's rule in force credits vs the fields the compiler reads."""
+    differences: Differences = {}
     measured = 0
     for path in PACKS:
         spec = _spec(path)
         assembler = ScoringAssembler(spec)
+        credited_fields = scoring_field_resolver(spec)
         for dim in spec.scoring.dimensions:
             measured += 1
-            credited = dimension_scoring_field(dim)
-            health = (credited,) if credited else ()
+            health = credited_fields(dim)
             compiler = _compiler_fields(assembler.dimension_source(dim))
             if health != compiler:
                 differences[(_pack_id(path), dim.name)] = (health, compiler)
+    return measured, differences
+
+
+def test_health_and_the_compiler_map_a_dimension_to_different_fields_only_where_listed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Flag off: health's rule is the declared candidateprop, and the 11 known differences stand."""
+    monkeypatch.setattr(settings, ALIGNMENT_FLAG, False)
+    measured, differences = _measure()
     assert differences == KNOWN_DIFFERENCES
     assert (measured, measured - len(differences)) == (60, 49)
+    for path in PACKS:
+        spec = _spec(path)
+        credited_fields = scoring_field_resolver(spec)
+        for dim in spec.scoring.dimensions:
+            declared = dimension_scoring_field(dim)
+            assert credited_fields(dim) == ((declared,) if declared else ()), dim.name
+
+
+def test_with_the_alignment_flag_health_and_the_compiler_map_every_dimension_to_the_same_fields(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, ALIGNMENT_FLAG, True)
+    assert _measure() == (60, {})
+
+
+def _expected_weights(spec: DomainSpec, node_label: str, *, aligned: bool) -> dict[str, float]:
+    """Per declared property of the node: the weight of the last dimension crediting it, else 0.0.
+
+    Written out here, not read from the mapper: ``aligned`` credits the compiler's candidate
+    properties, otherwise the declared ``candidateprop``.
+    """
+    assembler = ScoringAssembler(spec)
+    credited: dict[str, float] = {}
+    for dim in spec.scoring.dimensions:
+        if aligned:
+            fields = _compiler_fields(assembler.dimension_source(dim))
+        else:
+            fields = (dim.candidateprop,) if dim.candidateprop else ()
+        for name in fields:
+            credited[name] = dim.defaultweight
+    node = next(n for n in spec.ontology.nodes if n.label == node_label)
+    return {prop.name: credited.get(prop.name, 0.0) for prop in node.properties}
+
+
+@pytest.mark.parametrize("aligned", [False, True], ids=["flag-off", "flag-on"])
+@pytest.mark.parametrize("path", PACKS, ids=_pack_id)
+def test_the_field_map_credits_the_fields_of_the_rule_in_force(
+    monkeypatch: pytest.MonkeyPatch, path: Path, aligned: bool
+) -> None:
+    """Every node label of every pack; the flag moves ``scoring_weight`` and never ``gate_critical``."""
+    spec = _spec(path)
+    for node in spec.ontology.nodes:
+        monkeypatch.setattr(settings, ALIGNMENT_FLAG, False)
+        legacy = build_field_map(spec, node.label).fields
+        monkeypatch.setattr(settings, ALIGNMENT_FLAG, aligned)
+        fields = build_field_map(spec, node.label).fields
+        weights = {name: meta.scoring_weight for name, meta in fields.items()}
+        assert weights == _expected_weights(spec, node.label, aligned=aligned), node.label
+        assert {n: (m.gate_critical, m.required) for n, m in fields.items()} == {
+            n: (m.gate_critical, m.required) for n, m in legacy.items()
+        }, node.label
+
+
+def test_the_alignment_flag_moves_exactly_these_fixture_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MEASURED: across every node label of every fixture pack, the weights the flag changes.
+
+    Fewer than the 11 dimension differences: a compiler-default property and weightedrate's
+    confidence are not declared on any node of their pack, and health reports declared properties
+    only. ``lat`` keeps its weight, so the geodecay rows add ``lon`` beside it.
+    """
+    moved: dict[tuple[str, str, str], tuple[float, float]] = {}
+    for path in PACKS:
+        spec = _spec(path)
+        for node in spec.ontology.nodes:
+            monkeypatch.setattr(settings, ALIGNMENT_FLAG, False)
+            off = build_field_map(spec, node.label).fields
+            monkeypatch.setattr(settings, ALIGNMENT_FLAG, True)
+            on = build_field_map(spec, node.label).fields
+            for name, meta in off.items():
+                if meta.scoring_weight != on[name].scoring_weight:
+                    moved[(_pack_id(path), node.label, name)] = (meta.scoring_weight, on[name].scoring_weight)
+    assert moved == {
+        ("_template", "Candidate", "lon"): (0.0, 0.2),
+        ("freight-matching", "Carrier", "currentlon"): (0.0, 0.4),
+        # The customcypher expression reads lender.approvalratepct through an alias: not a stored
+        # property of the candidate, so the aligned rule credits it on no node.
+        ("mortgage-brokerage", "Lender", "approvalratepct"): (0.25, 0.0),
+        ("plasticos", "Facility", "lon"): (0.0, 0.5),
+        ("plasticos", "MaterialIntake", "lon"): (0.0, 0.5),
+        ("plasticos", "SupplyOpportunity", "lon"): (0.0, 0.5),
+        ("plasticos", "BuyerDemand", "lon"): (0.0, 0.5),
+    }
 
 
 @pytest.mark.parametrize("path", PACKS, ids=_pack_id)
@@ -206,6 +306,18 @@ def test_health_credits_the_declared_candidateprop() -> None:
     spec = _spec(SYNTHETIC_DOMAINS_ROOT / "orbital-logistics" / "spec.yaml")
     weights = {name: meta.scoring_weight for name, meta in build_field_map(spec, "OrbitalDepot").fields.items()}
     assert (weights["reliability"], weights["docking_ports"], weights["lat"]) == (0.6, 0.3, 0.0)
+
+
+def test_field_importance_follows_the_rule_in_force(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``get_field_importance`` (the inference-unlock term) credits a dimension the same way."""
+    spec = _spec(DESIGN_PACKS_ROOT / "freight-matching" / "spec.yaml")
+    geo = next(d for d in spec.scoring.dimensions if d.name == "deadhead_distance")
+    monkeypatch.setattr(settings, ALIGNMENT_FLAG, False)
+    off = {name: get_field_importance(name, spec) for name in ("currentlat", "currentlon")}
+    monkeypatch.setattr(settings, ALIGNMENT_FLAG, True)
+    on = {name: get_field_importance(name, spec) for name in ("currentlat", "currentlon")}
+    assert on["currentlat"] == off["currentlat"]
+    assert on["currentlon"] - off["currentlon"] == pytest.approx(geo.defaultweight)
 
 
 @pytest.mark.parametrize(

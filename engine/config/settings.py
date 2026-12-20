@@ -1279,6 +1279,17 @@ class Settings(BaseSettings):
     # score 40.0. On: the blocked score is the 60% gate component
     # round(gate_score * 60, 2), always < 30. Off: gate_score * 100.
     health_blocked_score_scale_enabled: bool = True
+    # WP2.1: health credits a scoring dimension's weight to its declared `candidateprop`, which is
+    # not always what the scoring compiler reads: geodecay also reads the longitude, weightedrate
+    # the confidence, an undeclared `candidateprop` falls back to the compiler's default property,
+    # and a customcypher or alias-owned dimension reads no candidate property at all. On: the
+    # weight goes to every stored candidate property `ScoringAssembler.dimension_source` names
+    # (the resolution the match side's `evidence_gaps` uses) and to nothing else, so health and a
+    # match name the same fields. Changes per-field `scoring_weight` and what derives from it
+    # (impact tier, target priority and cost, scoring coverage, readiness); gate-critical fields
+    # are untouched. Off: `candidateprop` only, health output byte-identical.
+    # FEATURE_GATES "Health compiler field alignment".
+    health_compiler_field_alignment_enabled: bool = False
     # Correctness remediation lane I (plan 0d84ec8, RU-044..RU-057)
     # RU-044 / CEG-COR-024: the default-weight ceiling summed each scope bucket
     # alone, so {'*': 0.6, 'd1': 0.6} loaded with an effective d1 sum of 1.2.
