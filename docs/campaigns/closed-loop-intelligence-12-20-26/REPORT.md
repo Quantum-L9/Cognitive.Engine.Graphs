@@ -358,9 +358,14 @@ merge, because every consumer path is behind a flag that ships off.
    `match_query_id` column, its trigger and index), and backfill older matches as documented in
    `docs/FEATURE_GATES.md`.
 3. **Gate**: grant `outcomes` to the Odoo key.
-4. **Neo4j Enterprise**: the weight-admission constraints need it, as relationship evidence sync
-   already does. Before the first admission in a tenant database, check that no dimension has two
-   `DimensionWeight` nodes; if one does, every admission there is refused until it is repaired.
+4. **Weight admission constraints.** The first admission in a tenant database creates two node
+   property uniqueness constraints, `ceg_dimension_weight_identity` on
+   `DimensionWeight (tenant, dimension)` and `ceg_weight_admission_key` on
+   `DimensionWeightChange (admission_key)`. The Cypher manual marks existence constraints, not
+   uniqueness constraints, as Enterprise-only; the admission tests ran only on Neo4j 5.18 Enterprise,
+   so Community is NOT RUN. Before the first admission, check that no dimension has two
+   `DimensionWeight` nodes; if one does, the constraint cannot be created and every admission there
+   is refused until it is repaired.
 5. **Activation order**:
    - CEG `match_evidence_gap_fields_enabled` (with `match_consumer_contract_enabled`) before any Odoo
      run relies on named fields; Odoo's narrowing follows CEG's flag and has no switch of its own.
