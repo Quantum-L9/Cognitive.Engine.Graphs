@@ -336,6 +336,42 @@ class RecommendedAction(BaseModel):
     message: str
 
 
+class EvidenceGap(BaseModel):
+    """WP2.1: one stored field whose value is missing behind a match's missing dimensions or its gates.
+
+    A row's ``evidence_gaps`` hold the ``candidate`` entries; the response's ``query_evidence_gaps``
+    hold the ``query`` entries (declared request fields that resolved to null), once per match.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    # The property as the DomainSpec declares it; null when the missing dimension has no stored
+    # candidate property at all (a traversal alias, customcypher, community_bridge).
+    field: str | None
+    owner: Literal["candidate", "query"]
+    node_label: str
+    source: Literal["dimension", "gate"]
+    source_ids: list[str] = Field(min_length=1)
+    gate_critical: bool
+    priority_score: float = Field(ge=0)
+    researchable: bool
+
+    @model_validator(mode="after")
+    def no_field_is_never_researchable(self) -> EvidenceGap:
+        if self.field is None and self.researchable:
+            msg = "an evidence gap without a field is not researchable"
+            raise ValueError(msg)
+        return self
+
+
+def _require_gap_owner(gaps: list[EvidenceGap] | None, owner: str, key: str) -> list[EvidenceGap] | None:
+    """WP2.1: every entry of ``key`` is owned by ``owner`` (rows: the candidate; the response: the query)."""
+    misplaced = sorted({gap.owner for gap in gaps or [] if gap.owner != owner})
+    if misplaced:
+        msg = f"{key} entries must have owner {owner!r}, got {misplaced}"
+        raise ValueError(msg)
+    return gaps
+
+
 class ConfidenceDetail(BaseModel):
     """W2-03 detail written with a confidence flag (``engine/scoring/confidence.py``)."""
 
@@ -363,6 +399,9 @@ class MatchCandidate(BaseModel):
     abstained: Literal["insufficient_evidence"] | None = None
     # GR-3, only with match_explanation_catalog_enabled and a pack-declared explanation catalog.
     recommended_actions: list[RecommendedAction] | None = None
+    # WP2.1: only with match_evidence_gap_fields_enabled (absent on the wire otherwise). Candidate-side
+    # entries only; the request side is MatchResponse.query_evidence_gaps.
+    evidence_gaps: list[EvidenceGap] | None = None
     # SCR-13 / CEG-11 / CEG-16: W2-03 flags in check order when the confidence
     # stage ran ([] = ran, nothing found); None (absent on the wire) when it did not.
     confidence_flag: list[str] | None = None
@@ -388,6 +427,11 @@ class MatchCandidate(BaseModel):
             raise ValueError(msg)
         return _require_entity_refs(values)
 
+    @field_validator("evidence_gaps")
+    @classmethod
+    def _candidate_gaps(cls, values: list[EvidenceGap] | None) -> list[EvidenceGap] | None:
+        return _require_gap_owner(values, "candidate", "evidence_gaps")
+
     @field_validator("confidence_flag")
     @classmethod
     def _confidence_flags(cls, values: list[str] | None) -> list[str] | None:
@@ -406,7 +450,12 @@ class MatchCandidate(BaseModel):
     def _omit_unrun_confidence(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         """CEG-16: a stage that did not run serializes no ``confidence_flag`` (never [])."""
         data: dict[str, Any] = handler(self)
-        for key in ("known_weight_fraction", "abstained", "recommended_actions"):  # absent unless flagged on
+        for key in (  # absent unless flagged on
+            "known_weight_fraction",
+            "abstained",
+            "recommended_actions",
+            "evidence_gaps",
+        ):
             if getattr(self, key) is None:
                 data.pop(key, None)
         if self.confidence_flag is None:
@@ -511,6 +560,14 @@ class MatchResponse(PayloadBase):
     status: Literal["success"] | None = None
     match_direction: str | None = Field(default=None, pattern=IDENTIFIER_PATTERN)
     pareto: ParetoMeta | None = None
+    # WP2.1: present only under match_evidence_gap_fields_enabled. The declared request fields a gate
+    # null-checks that resolved to null, once per match; rows carry the candidate side.
+    query_evidence_gaps: list[EvidenceGap] | None = None
+
+    @field_validator("query_evidence_gaps")
+    @classmethod
+    def _query_gaps(cls, values: list[EvidenceGap] | None) -> list[EvidenceGap] | None:
+        return _require_gap_owner(values, "query", "query_evidence_gaps")
 
     def _admit(self, contract: DomainContract) -> None:
         contract.require_direction(self.direction)

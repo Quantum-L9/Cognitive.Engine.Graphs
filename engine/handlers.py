@@ -49,6 +49,12 @@ from engine.config.schema import DomainSpec, SyncEndpointSpec, SyncStrategy
 from engine.gates.compiler import GateCompiler
 from engine.gds.scheduler import GDSScheduler
 from engine.graph.driver import ExpectedWriteOutcome, GraphDriver
+from engine.health.evidence_gaps import (
+    EvidenceGapPlan,
+    build_evidence_gap_plan,
+    query_evidence_gaps,
+    row_evidence_gaps,
+)
 from engine.scoring.assembler import ScoringAssembler
 from engine.scoring.evidence_priority import (
     EvidenceBinding,
@@ -1335,8 +1341,14 @@ def _gate_exclusion_row(
     normalized: bool,
     blocking: dict[int, Any],
     blocking_limit: int,
+    evidence_gap_plan: EvidenceGapPlan | None = None,
 ) -> dict[str, Any]:
-    """One excluded candidate as an ineligible MatchCandidate-shaped row."""
+    """One excluded candidate as an ineligible MatchCandidate-shaped row.
+
+    WP2.1: with an ``evidence_gap_plan`` the row also lists its candidate-side ``evidence_gaps``,
+    judged on the full node the diagnostic read (field names only; the row still carries the
+    identity alone).
+    """
     full = dict(record["candidate"]) if record["candidate"] is not None else {}
     # A row the match filtered out carries its identity only, never its other properties.
     node = {id_property: full.get(id_property)}
@@ -1365,6 +1377,14 @@ def _gate_exclusion_row(
     entity_ref = _namespaced_entity_ref(node.get("entity_ref")) or _namespaced_entity_ref(node.get(id_property))
     if entity_ref is not None:
         row["entity_ref"] = entity_ref
+    if evidence_gap_plan is not None:
+        # Never scored: every dimension's stored properties are judged on the node (missing_dimensions=None).
+        row["evidence_gaps"] = row_evidence_gaps(
+            evidence_gap_plan,
+            full,
+            missing_dimensions=None,
+            failed_gates=[entry["gate_id"] for entry in failed_gates],
+        )
     return row
 
 
@@ -1381,6 +1401,7 @@ async def _gate_exclusion_rows(
     active_dimensions: list[str],
     normalized: bool,
     limit: int,
+    evidence_gap_plan: EvidenceGapPlan | None = None,
 ) -> list[dict[str, Any]]:
     """AG-04R GAP-3: candidates the gates excluded, as ineligible MatchCandidate-shaped rows.
 
@@ -1433,6 +1454,7 @@ async def _gate_exclusion_rows(
             normalized=normalized,
             blocking=blocking,
             blocking_limit=blocking_limit,
+            evidence_gap_plan=evidence_gap_plan,
         )
         for record in records
     ]
@@ -1511,6 +1533,25 @@ def _apply_explanation_catalog(candidates: list[Any], domain_spec: DomainSpec) -
         contributions = row.get("feature_contributions")
         if isinstance(contributions, list):
             row["feature_contributions"] = order_feature_contributions(contributions, catalog)
+
+
+def _attach_evidence_gaps(candidates: list[Any], plan: EvidenceGapPlan) -> None:
+    """WP2.1 (``match_evidence_gap_fields_enabled``): list, on each ranked row, the candidate fields whose value is missing.
+
+    Reads the row's ``missing_evidence`` (the dimension names the consumer contract already reports) and
+    its candidate node; ``engine.health.evidence_gaps.row_evidence_gaps`` decides the entries. Only adds
+    the key: which rows pass, their scores, order and every other field are untouched. The request side
+    is not a row's: ``handle_match`` reports it once, as ``query_evidence_gaps``.
+    """
+    for row in candidates:
+        if not isinstance(row, dict):
+            continue
+        node = row.get("candidate")
+        missing = [name for name in row.get("missing_evidence") or [] if isinstance(name, str)]
+        # A row without a readable node judges no candidate property: unread is not missing.
+        row["evidence_gaps"] = row_evidence_gaps(
+            plan, node if isinstance(node, dict) else None, missing_dimensions=missing
+        )
 
 
 def _attach_null_passed_gates(candidates: list[Any], props_by_gate: dict[str, tuple[str, ...]]) -> None:
@@ -2605,6 +2646,22 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             effective_weights=scoring_assembler.last_effective_weights,
             dimension_evidence=dimension_evidence,
         )
+    evidence_gap_plan: EvidenceGapPlan | None = None
+    if _w2_settings.match_consumer_contract_enabled and _w2_settings.match_evidence_gap_fields_enabled:
+        # WP2.1: resolved once from the compilers that built this match; the excluded rows below reuse it.
+        # The priority weighs each dimension by the coefficient this match's score expression applied
+        # (request override, learned adjustment), whether or not evaluation coordinates report it.
+        evidence_gap_plan = build_evidence_gap_plan(
+            domain_spec,
+            scoring_assembler,
+            gate_compiler,
+            candidate_label=candidate_labels[0],
+            match_direction=match_direction,
+            active_dimensions=scoring_assembler.last_active_dimension_names,
+            resolved_query=resolved_query,
+            effective_weights=applied_weights,
+        )
+        _attach_evidence_gaps(candidates_out, evidence_gap_plan)
     if (
         candidates_out
         and _w2_settings.match_consumer_contract_enabled
@@ -2637,6 +2694,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 active_dimensions=list(scoring_assembler.last_active_dimension_names),
                 normalized=bool(scoring_meta["normalization_applied"]),
                 limit=int(_w2_settings.match_gate_exclusion_diagnostics_limit),
+                evidence_gap_plan=evidence_gap_plan,
             )
         # broad-except retained (#642): any diagnostics failure is logged and becomes ExecutionError (failure contract)
         except Exception as exc:
@@ -2676,6 +2734,9 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         "execution_time_ms": round(execution_time_ms, 2),
         "scoring_meta": scoring_meta,
     }
+    if evidence_gap_plan is not None:
+        # WP2.1: the request fields that resolved to null, once for the match (rows carry the candidate side).
+        response["query_evidence_gaps"] = query_evidence_gaps(evidence_gap_plan)
     if settings.outcome_evaluation_binding_enabled:
         # OUTCOME-BIND (PREREG F4): the id a caller passes back to `outcomes` as `match_id`.
         response["match_id"] = response["query_id"]
