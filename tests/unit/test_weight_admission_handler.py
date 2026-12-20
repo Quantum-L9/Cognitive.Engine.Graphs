@@ -91,11 +91,27 @@ class TestComputedFormNeverPersists:
         assert graph.transactions == 0
         assert graph.weight(_GEO) == 1.0
 
+    @pytest.mark.parametrize("admission_enabled", [False, True])
+    @pytest.mark.parametrize("extra", [{"approver": "ops"}, {"reason": "why"}, {"dimensions": [_GEO]}])
+    async def test_keys_it_never_read_are_still_ignored(
+        self, graph: _Graph, monkeypatch: pytest.MonkeyPatch, extra: dict[str, Any], admission_enabled: bool
+    ) -> None:
+        """Only a recalculation key selects a persisting form: this payload computed before and computes now."""
+        monkeypatch.setattr(settings, "learned_weight_admission_enabled", admission_enabled)
+
+        result = await handle_admin(_TENANT, {**_LEGACY, **extra})
+
+        assert (result["status"], result["persisted"]) == ("weights_applied", False)
+        assert result["new_weights"] == {"geo": pytest.approx(0.27)}
+        assert graph.statements == []
+
     async def test_missing_weights_are_still_the_original_error(self, graph: _Graph) -> None:
         with pytest.raises(ValidationError, match="Missing required field 'proposed_weights'"):
             await handle_admin(_TENANT, {"subaction": "apply_weight_proposal"})
         with pytest.raises(ValidationError, match="Missing required field 'current_weights'"):
             await handle_admin(_TENANT, {"subaction": "apply_weight_proposal", "proposed_weights": {}})
+        with pytest.raises(ValidationError, match="Missing required field 'proposed_weights'"):
+            await handle_admin(_TENANT, {"subaction": "apply_weight_proposal", "approver": "ops", "reason": "why"})
 
 
 class TestFlagOff:
@@ -157,10 +173,7 @@ class TestFlagOff:
 
 class TestForms:
     @pytest.mark.parametrize("admission_enabled", [False, True])
-    @pytest.mark.parametrize(
-        "extra",
-        [{"recalculation_id": _RID}, {"revert_recalculation_id": _RID}, {"approver": "ops"}, {"dimensions": [_GEO]}],
-    )
+    @pytest.mark.parametrize("extra", [{"recalculation_id": _RID}, {"revert_recalculation_id": _RID}])
     async def test_mixing_the_forms_is_a_validation_error(
         self, graph: _Graph, monkeypatch: pytest.MonkeyPatch, extra: dict[str, Any], admission_enabled: bool
     ) -> None:
@@ -213,6 +226,22 @@ class TestFlagOn:
         reverted = await handle_admin(_TENANT, dict(_REVERT))
         assert reverted["status"] == "weights_reverted"
         assert reverted["dimensions"][0]["reverts_change_id"] == admitted["change_id"]
+        assert graph.weight(_GEO) == 1.0
+
+    async def test_a_store_that_cannot_serialize_admissions_is_an_execution_error(self, graph: _Graph) -> None:
+        from neo4j.exceptions import ClientError
+
+        from engine.handlers import ExecutionError
+
+        graph.store(_GEO, 1.0)
+        graph.candidate(_GEO, new=1.4)
+        graph.raise_on_constraint = ClientError("ConstraintCreationFailed")
+
+        with pytest.raises(ExecutionError, match="could not create the constraint") as failure:
+            await handle_admin(_TENANT, {**_ADMIT, "dimensions": [_GEO]})
+
+        assert (failure.value.action, failure.value.tenant) == ("admin", _TENANT)
+        assert "ConstraintCreationFailed" in str(failure.value.detail)
         assert graph.weight(_GEO) == 1.0
 
     async def test_the_spec_and_tenant_are_the_packet_tenants_own(self, graph: _Graph) -> None:

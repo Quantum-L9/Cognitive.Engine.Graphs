@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from neo4j.exceptions import ConstraintError
+from neo4j.exceptions import ClientError, ConstraintError
 
 from engine.feedback import signal_weights, weight_admission
 from engine.feedback.weight_admission import (
@@ -34,6 +34,7 @@ from engine.feedback.weight_admission import (
     KIND_REVERT,
     WeightAdmissionRequest,
     WeightAdmissionRequestError,
+    WeightAdmissionStoreError,
     admit_candidate,
     parse_request,
     request_form,
@@ -69,7 +70,9 @@ class _Graph:
         self.statements: list[str] = []
         self.transactions = 0
         self.commits = 0
-        self.constraint_ensured = 0
+        self.constraints: set[str] = set()
+        self.constraint_statements = 0
+        self.raise_on_constraint: Exception | None = None
         self.before_change: Any = None  # called once, just before the writing statement runs
         self.raise_on_change: Exception | None = None
         self.committed_elsewhere: Any = None  # another caller's commit, applied when this transaction rolls back
@@ -127,9 +130,11 @@ class _Graph:
     ) -> list[dict[str, Any]]:
         assert database == _TENANT
         parameters = parameters or {}
-        if cypher == signal_weights.ADMISSION_KEY_CONSTRAINT_CYPHER:
-            self.constraint_ensured += 1
-            return []
+        if cypher == signal_weights.ADMISSION_CONSTRAINTS_PRESENT_CYPHER:
+            return [{"name": name} for name in sorted(self.constraints) if name in parameters["names"]]
+        if cypher == signal_weights.DUPLICATE_DIMENSION_WEIGHTS_CYPHER:
+            keys = [(n["tenant"], n["dimension"]) for n in self.nodes]
+            return [{"duplicated": len({key for key in keys if keys.count(key) > 1})}]
         if cypher == signal_weights.RECALCULATION_RECORDS_CYPHER:
             self.statements.append("records")
             return [
@@ -141,8 +146,24 @@ class _Graph:
         self.statements.append("state_unlocked")
         return self._state(parameters)
 
-    async def execute_write(self, function: Any, plan: Any, database: str | None = None) -> Any:
+    async def execute_write(
+        self,
+        function: Any = None,
+        plan: Any = None,
+        *,
+        cypher: str | None = None,
+        parameters: dict[str, Any] | None = None,
+        database: str | None = None,
+    ) -> Any:
         assert database == _TENANT
+        if cypher is not None:
+            # A schema statement, in its own transaction.
+            (name,) = [n for n, statement in signal_weights.ADMISSION_CONSTRAINTS.items() if statement == cypher]
+            self.constraint_statements += 1
+            if self.raise_on_constraint is not None:
+                raise self.raise_on_constraint
+            self.constraints.add(name)
+            return {"status": "ok"}
         self.transactions += 1
         snapshot = (copy.deepcopy(self.nodes), copy.deepcopy(self.changes))
         try:
@@ -189,6 +210,14 @@ class _Graph:
                     "dimension": dimension,
                     "stored_nodes": len(nodes),
                     "stored_weights": [n["weight"] for n in nodes if n.get("weight") is not None],
+                    "latest_applied": next(
+                        (
+                            {key: c.get(key) for key in ("change_id", "change_kind", "recalculation_id")}
+                            for c in reversed(self.changes)
+                            if c["tenant"] == parameters["tenant"] and c["dimension"] == dimension and c.get("applied")
+                        ),
+                        None,
+                    ),
                     "changes": [
                         {
                             key: c.get(key)
@@ -294,15 +323,25 @@ class TestRequestForm:
         [
             {"current_weights": {}, "proposed_weights": {}, "recalculation_id": _RID},
             {"proposed_weights": {}, "revert_recalculation_id": _RID},
-            {"current_weights": {}, "proposed_weights": {}, "approver": "a"},
-            {"current_weights": {}, "proposed_weights": {}, "dimensions": [_GEO]},
+            {"current_weights": {}, "revert_recalculation_id": _RID, "approver": "a", "reason": "r"},
             {"recalculation_id": _RID, "revert_recalculation_id": _RID},
+        ],
+    )
+    def test_a_recorded_candidate_and_supplied_weights_do_not_mix(self, payload: dict[str, Any]) -> None:
+        with pytest.raises(WeightAdmissionRequestError, match="not both"):
+            request_form(payload)
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"current_weights": {}, "proposed_weights": {}, "approver": "a", "reason": "r"},
+            {"current_weights": {}, "proposed_weights": {}, "dimensions": [_GEO]},
             {"approver": "a", "reason": "r"},
         ],
     )
-    def test_forms_do_not_mix(self, payload: dict[str, Any]) -> None:
-        with pytest.raises(WeightAdmissionRequestError):
-            request_form(payload)
+    def test_without_a_recalculation_key_it_is_the_weights_form_as_before(self, payload: dict[str, Any]) -> None:
+        """Keys the weights form never read are still ignored there; only a recalculation key selects a persisting form."""
+        assert request_form(payload) is None
 
     def test_a_valid_request_is_trimmed_and_sorted(self) -> None:
         request = parse_request(
@@ -359,7 +398,10 @@ class TestAdmission:
         assert graph.weight(_GEO) == 1.4
         # Lock first, then the read of the stored state, then the write: one transaction.
         assert graph.statements == ["records", "lock", "state", "change"]
-        assert (graph.transactions, graph.commits, graph.constraint_ensured) == (1, 1, 1)
+        assert (graph.transactions, graph.commits) == (1, 1)
+        # Both constraints were absent and were created, each in its own schema transaction.
+        assert graph.constraints == set(signal_weights.ADMISSION_CONSTRAINTS)
+        assert graph.constraint_statements == 2
         # The candidate row is exactly as recorded; the admission is a new row.
         assert candidate == untouched
         (admission,) = graph.records(KIND_ADMISSION)
@@ -597,16 +639,61 @@ class TestAdmission:
         assert (graph.transactions, graph.commits) == (2, 0)
         assert len(graph.records(KIND_ADMISSION)) == 1
 
-    async def test_a_second_constraint_refusal_is_not_swallowed(self, graph: _Graph, spec: Any) -> None:
+    async def test_endless_collisions_end_in_a_store_error_not_a_raw_constraint_error(
+        self, graph: _Graph, spec: Any
+    ) -> None:
         graph.candidate(_GEO, new=1.4, prior=None)
-        attempts = iter([ConstraintError("first"), ConstraintError("second")])
+        graph.constraints = set(signal_weights.ADMISSION_CONSTRAINTS)
+        attempts: list[int] = []
 
         async def always_refused(function: Any, plan: Any, database: str | None = None) -> Any:
-            raise next(attempts)
+            attempts.append(1)
+            raise ConstraintError("admission_key already exists")
 
         graph.execute_write = always_refused  # type: ignore[method-assign]
-        with pytest.raises(ConstraintError, match="second"):
+        with pytest.raises(WeightAdmissionStoreError, match="kept colliding") as refusal:
             await admit_candidate(graph, spec, _request())  # type: ignore[arg-type]
+
+        assert len(attempts) == weight_admission.WRITE_ATTEMPTS == 3
+        assert isinstance(refusal.value.__cause__, ConstraintError)
+
+    async def test_an_established_database_runs_no_schema_statement(self, graph: _Graph, spec: Any) -> None:
+        graph.store(_GEO, 1.0)
+        graph.candidate(_GEO, new=1.4)
+        graph.constraints = set(signal_weights.ADMISSION_CONSTRAINTS)
+
+        assert (await admit_candidate(graph, spec, _request()))["status"] == "weights_admitted"  # type: ignore[arg-type]
+        assert graph.constraint_statements == 0
+
+    async def test_duplicate_weight_nodes_stop_the_admission_before_any_schema_statement(
+        self, graph: _Graph, spec: Any
+    ) -> None:
+        """One weight per dimension cannot be promised: asked first, so the server is never made to refuse it."""
+        graph.store(_GEO, 1.0)
+        graph.store(_PRICE, 1.0)
+        graph.store(_PRICE, 2.0)
+        graph.candidate(_GEO, new=1.4)
+
+        with pytest.raises(WeightAdmissionStoreError, match="1 dimension.s. store more than one DimensionWeight node"):
+            await admit_candidate(graph, spec, _request())  # type: ignore[arg-type]
+
+        assert (graph.constraint_statements, graph.transactions) == (0, 0)
+        assert graph.weight(_GEO) == 1.0
+        assert graph.records(KIND_ADMISSION) == []
+
+    async def test_a_constraint_the_store_refuses_stops_the_admission(self, graph: _Graph, spec: Any) -> None:
+        """Whatever the reason the store will not create a constraint, nothing is admitted without it."""
+        graph.store(_GEO, 1.0)
+        graph.candidate(_GEO, new=1.4)
+        graph.raise_on_constraint = ClientError("ConstraintCreationFailed")
+
+        with pytest.raises(WeightAdmissionStoreError, match="ceg_dimension_weight_identity") as refusal:
+            await admit_candidate(graph, spec, _request())  # type: ignore[arg-type]
+
+        assert isinstance(refusal.value.__cause__, ClientError)
+        assert graph.transactions == 0
+        assert graph.weight(_GEO) == 1.0
+        assert graph.records(KIND_ADMISSION) == []
 
     async def test_the_writing_statement_refuses_a_weight_that_moved_after_the_read(
         self, graph: _Graph, spec: Any
@@ -631,14 +718,17 @@ class TestAdmission:
         assert graph.weight(_PRICE) == 1.0
 
     async def test_two_stored_nodes_for_one_dimension_are_ambiguous(self, graph: _Graph, spec: Any) -> None:
+        """A request refused for another dimension is judged from a plain read, which names the duplicate."""
         graph.store(_GEO, 1.0)
         graph.store(_GEO, 1.0)
         graph.candidate(_GEO, new=1.4)
+        graph.candidate(_PRICE, status="uniform_scores")
 
         reply = await admit_candidate(graph, spec, _request())  # type: ignore[arg-type]
 
         assert _detail(reply, _GEO) == {"dimension": _GEO, "verdict": "stored_weight_ambiguous", "stored_nodes": 2}
         assert [n["weight"] for n in graph.nodes] == [1.0, 1.0]
+        assert graph.transactions == 0
 
     @pytest.mark.parametrize("recalculation_id", ["no-such-recalculation", "theirs"])
     async def test_another_tenants_recalculation_is_one_that_does_not_exist(
@@ -717,9 +807,42 @@ class TestRevert:
             "verdict": "weight_changed_since_admission",
             "stored_weight": 2.0,
             "admitted_weight": 1.4,
+            "later_change_applied": False,
         }
         assert _verdicts(reply)[_PRICE] == "revertible"
         assert (graph.weight(_GEO), graph.weight(_PRICE)) == (2.0, 0.7)
+        assert graph.records(KIND_REVERT) == []
+
+    async def test_a_later_applied_change_that_left_the_same_value_is_not_discarded(
+        self, graph: _Graph, spec: Any
+    ) -> None:
+        """The admission must be the newest change applied to the dimension, not merely equal in value."""
+        graph.store(_GEO, 1.0)
+        graph.candidate(_GEO, new=3.0)
+        await admit_candidate(graph, spec, _request())  # type: ignore[arg-type]
+        # An approved automatic recalculation lands on the same clamped value afterwards.
+        graph.changes.append(
+            {
+                "tenant": _TENANT,
+                "dimension": _GEO,
+                "recalculation_id": "later-recalculation",
+                "prior_weight": 3.0,
+                "new_weight": 3.0,
+                "applied": True,
+            }
+        )
+
+        reply = await revert_admission(graph, spec, _request(KIND_REVERT))  # type: ignore[arg-type]
+
+        assert reply["status"] == "weight_revert_refused"
+        assert _detail(reply, _GEO) == {
+            "dimension": _GEO,
+            "verdict": "weight_changed_since_admission",
+            "stored_weight": 3.0,
+            "admitted_weight": 3.0,
+            "later_change_applied": True,
+        }
+        assert graph.weight(_GEO) == 3.0
         assert graph.records(KIND_REVERT) == []
 
     async def test_reverting_twice_writes_once(self, graph: _Graph, spec: Any) -> None:
@@ -858,8 +981,12 @@ class TestStatements:
             assert not re.search(r"\b(SET|REMOVE|DELETE)\s+(c|rec|prev)\b", statement)
             assert "MERGE (c" not in statement
             assert "DETACH" not in statement
-        assert "IS UNIQUE" in signal_weights.ADMISSION_KEY_CONSTRAINT_CYPHER
-        assert "c.admission_key" in signal_weights.ADMISSION_KEY_CONSTRAINT_CYPHER
+        constraints = signal_weights.ADMISSION_CONSTRAINTS
+        assert "REQUIRE c.admission_key IS UNIQUE" in constraints["ceg_weight_admission_key"]
+        assert "REQUIRE (dw.tenant, dw.dimension) IS UNIQUE" in constraints["ceg_dimension_weight_identity"]
+        for name, statement in constraints.items():
+            assert statement.startswith(f"CREATE CONSTRAINT {name} IF NOT EXISTS ")
+        assert "$names" in signal_weights.ADMISSION_CONSTRAINTS_PRESENT_CYPHER
 
     def test_every_read_is_scoped_to_the_tenant(self) -> None:
         assert "{tenant: $tenant, recalculation_id: $recalculation_id}" in signal_weights.RECALCULATION_RECORDS_CYPHER

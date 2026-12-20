@@ -23,7 +23,9 @@ and port capacity with failure, and the two depots are chosen so that the spec
 weights rank the roomy one first and the learned weights rank the steady one
 first. The other tests prove the refusals on the real statements: a stale
 candidate, a second admission, an inadmissible candidate, another tenant's
-recalculation, a weight moved before a revert, and concurrent callers.
+recalculation, a weight moved before a revert, a later change of equal value,
+duplicate weight nodes, and concurrent callers of one candidate and of two,
+with and without a stored weight and with and without the constraints.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ from typing import Any
 import pytest
 
 from engine.config.settings import settings
-from engine.feedback.signal_weights import SignalWeightCalculator
+from engine.feedback.signal_weights import ADMISSION_CONSTRAINTS, SignalWeightCalculator
 from tests.fixtures.orbital_match import DIRECTION, ORBITAL, depot, with_feedback_loop
 
 pytestmark = pytest.mark.integration
@@ -505,18 +507,38 @@ async def _clear_changes_and_seed(graph_driver: Any, *, weight: float | None) ->
         )
 
 
-@pytest.mark.parametrize("stored_weight", [1.0, None], ids=["stored_weight_locked", "nothing_stored"])
-async def test_concurrent_admissions_of_one_candidate_write_once(spec, graph_driver, candidate, stored_weight):
+async def _drop_constraints(graph_driver: Any) -> None:
+    """The database as an admission first finds it: neither constraint exists yet."""
+    for name in ADMISSION_CONSTRAINTS:
+        await graph_driver.execute_query(f"DROP CONSTRAINT {name} IF EXISTS", parameters={}, database=ORBITAL)
+
+
+async def _constraints(graph_driver: Any) -> set[str]:
+    rows = await graph_driver.execute_query("SHOW CONSTRAINTS YIELD name RETURN name", parameters={}, database=ORBITAL)
+    return {row["name"] for row in rows} & set(ADMISSION_CONSTRAINTS)
+
+
+_STORED = pytest.mark.parametrize("stored_weight", [1.0, None], ids=["stored_weight", "nothing_stored"])
+_SCHEMA = pytest.mark.parametrize("first_use", [False, True], ids=["constraints_present", "constraints_absent"])
+
+
+@_STORED
+@_SCHEMA
+async def test_concurrent_admissions_of_one_candidate_write_once(
+    spec, graph_driver, candidate, stored_weight, first_use
+):
     """Four callers admit the same candidate at once, round after round.
 
     With a stored weight the lock serializes them and the later ones read the
-    first one's record. With nothing stored there is no node to lock, each
-    caller's MERGE can create its own, and the uniqueness constraint on the
-    admission key refuses every writer but one, whose transaction (and node)
-    rolls back whole.
+    first one's record. With nothing stored there is no node to lock; the
+    identity constraint makes the later MERGEs wait for the first caller's node,
+    and the admission key refuses a second writer outright. On first use the
+    callers also race to create the constraints: nobody may see that as an error.
     """
     for round_no in range(_CONCURRENT_ROUNDS):
         await _clear_changes_and_seed(graph_driver, weight=stored_weight)
+        if first_use:
+            await _drop_constraints(graph_driver)
         recalculation_id = await _recalculate(graph_driver, spec)
 
         replies = await asyncio.gather(*(_admit(recalculation_id) for _ in range(_CONCURRENT_CALLERS)))
@@ -536,3 +558,89 @@ async def test_concurrent_admissions_of_one_candidate_write_once(spec, graph_dri
         for record in admissions:
             assert stored[record["dimension"]] == [pytest.approx(record["new_weight"])], round_no
             assert record.get("prior_weight") == stored_weight, round_no
+        assert await _constraints(graph_driver) == set(ADMISSION_CONSTRAINTS), round_no
+
+
+@_STORED
+@_SCHEMA
+async def test_concurrent_admissions_of_two_candidates_admit_one(
+    spec, graph_driver, candidate, stored_weight, first_use
+):
+    """Two recalculations of one dimension, admitted at the same instant: one wins, the other is stale.
+
+    Both candidates were computed against the same stored weight (or against
+    nothing). Whichever is admitted second finds the weight moved and is
+    refused; it is never re-based, and never becomes a second weight node.
+    """
+    for round_no in range(_CONCURRENT_ROUNDS):
+        await _clear_changes_and_seed(graph_driver, weight=stored_weight)
+        if first_use:
+            await _drop_constraints(graph_driver)
+        first = await _recalculate(graph_driver, spec)
+        second = await _recalculate(graph_driver, spec)
+        assert first != second
+
+        replies = await asyncio.gather(_admit(first), _admit(second))
+
+        assert sorted(r["status"] for r in replies) == ["weight_admission_refused", "weights_admitted"], round_no
+        (winner,) = [reply for reply in replies if reply["status"] == "weights_admitted"]
+        (loser,) = [reply for reply in replies if reply is not winner]
+        assert _verdicts(loser) == {_RELIABILITY: "stale", _PORTS: "stale"}, round_no
+        admissions = await _records(graph_driver, "admission")
+        assert sorted(r["dimension"] for r in admissions) == sorted([_RELIABILITY, _PORTS]), round_no
+        assert {r["recalculation_id"] for r in admissions} == {winner["recalculation_id"]}, round_no
+        stored = await _stored(graph_driver)
+        assert {name: len(weights) for name, weights in stored.items()} == {_RELIABILITY: 1, _PORTS: 1}, round_no
+
+
+async def test_duplicate_weight_nodes_stop_an_admission_before_any_write(spec, graph_driver, candidate):
+    """The store cannot promise one weight per dimension, so nothing is admitted until it is repaired."""
+    from engine.handlers import ExecutionError
+
+    await _drop_constraints(graph_driver)
+    await graph_driver.execute_query(
+        "UNWIND [1, 2] AS copy CREATE (:DimensionWeight {tenant: $tenant, dimension: $dimension, weight: 1.0})",
+        parameters={"tenant": ORBITAL, "dimension": "wp5_duplicated_dimension"},
+        database=ORBITAL,
+    )
+
+    with pytest.raises(ExecutionError, match="1 dimension.s. store more than one DimensionWeight node"):
+        await _admit(candidate)
+    assert graph_driver._circuit_breaker.state.name == "CLOSED"
+
+    assert await _records(graph_driver, "admission") == []
+    assert list(await _stored(graph_driver)) == ["wp5_duplicated_dimension"]
+    assert "ceg_dimension_weight_identity" not in await _constraints(graph_driver)
+
+    # Repaired (one node per dimension), the same request is admitted.
+    await graph_driver.execute_query(
+        "MATCH (dw:DimensionWeight {tenant: $tenant, dimension: $dimension}) WITH dw LIMIT 1 DETACH DELETE dw",
+        parameters={"tenant": ORBITAL, "dimension": "wp5_duplicated_dimension"},
+        database=ORBITAL,
+    )
+    assert (await _admit(candidate))["status"] == "weights_admitted"
+    assert await _constraints(graph_driver) == set(ADMISSION_CONSTRAINTS)
+
+
+async def test_a_revert_does_not_discard_a_later_change_that_left_the_same_value(
+    spec, graph_driver, candidate, monkeypatch
+):
+    """An approved automatic recalculation after the admission lands on the same weight: the revert is refused."""
+    admitted = await _admit(candidate)
+    stored = await _stored(graph_driver)
+    monkeypatch.setattr(settings, "learned_weight_auto_apply_enabled", True)
+    later = await _recalculate(graph_driver, spec)  # the same outcomes: applied, same weights
+    monkeypatch.setattr(settings, "learned_weight_auto_apply_enabled", False)
+    assert later != candidate
+    assert await _stored(graph_driver) == stored
+
+    refused = await _revert(candidate)
+
+    assert refused["status"] == "weight_revert_refused"
+    for row in refused["dimensions"]:
+        assert row["verdict"] == "weight_changed_since_admission"
+        assert row["later_change_applied"] is True
+        assert row["stored_weight"] == pytest.approx(row["admitted_weight"])
+    assert await _stored(graph_driver) == stored
+    assert await _records(graph_driver, "revert") == []
+    assert admitted["status"] == "weights_admitted"
