@@ -2659,6 +2659,86 @@ recalculation records `DimensionWeightChange` candidates and only
 Tests: `tests/unit/test_signal_weight_dimension_scores.py`,
 `tests/integration/test_feedback_dimension_scores.py`.
 
+### `signal_weight_value_lift_enabled` (default `False`)
+
+Presence says a dimension was evaluated, not that it predicted success. Once
+every outcome records every active dimension, the presence count above equals
+the total for each of them, every lift is 1.0 and no weight is learned. On, the
+learner reads the recorded **value**, not the presence.
+
+For each dimension, over the bounded outcome window (the 500 newest outcomes
+of the tenant, the read admin `score_feedback` uses, `dimension_scores` decoded
+with `decode_outcome_map`):
+
+| Term | Definition |
+|---|---|
+| Scored population | Outcomes with a finite numeric recorded score for the dimension. |
+| Median | The median recorded score of the scored population. |
+| Dimension group | Scored outcomes at or above the median; ties at the median are in the group. When more than half of the scores tie at the lowest value, the median is that value and "at or above" would be everyone, so the group is the scores strictly above the median (`evidence_group_rule: above_median`). |
+| `dim_win_rate` | Share of `success` in the dimension group. |
+| `base_win_rate` | Share of `success` in the scored population, not in all outcomes: an outcome with no score for the dimension can be in neither group, so counting it in the base would bias the lift. `partial` counts as not a win on both sides, as before. |
+| Frequency ratio | Scored population over the window size. |
+
+The lift, frequency factor, dampening, clamp to `[min_weight, max_weight]`,
+confidence interval and the multiplier scale (baseline 1.0) are unchanged; both
+definitions run the same arithmetic (`SignalWeightCalculator._lift_weight`).
+Only `dimension_scores` is read: the legacy `<dim>_score` property is not a
+recorded value here.
+
+`OutcomeFeedback` (the computation behind `score_feedback`) qualifies each
+candidate from the same records:
+
+- **Minimums.** Fewer than `MIN_OUTCOMES` outcomes in the window, or an outcome
+  class below the per-class minimum (`feedback_min_samples_per_class` under
+  `feedback_per_class_minimum_enabled`), gives no signal: baseline weight,
+  confidence 0. One outcome class only is this case.
+- **No split.** No recorded score, or every recorded score equal, gives no
+  signal.
+- **Conflict.** When the lift is above 1.0 and `discriminability` (success mean
+  minus failure mean) is not positive, or below 1.0 and it is not negative, the
+  dimension is held: the candidate's `new_weight` is the stored weight (read in
+  the writing statement; the baseline when none is stored), its confidence is 0
+  and `evidence_conflict` is `true`. Under auto-apply a held weight does not
+  move.
+
+Each `DimensionWeightChange` of a value-lift recalculation has `method`
+`value_lift/<ci>/v1` and these properties, created with the record (an absent
+value is an absent property):
+
+| Property | Meaning |
+|---|---|
+| `evidence_status` | `value_lift`, `no_recorded_scores`, `minimums_not_met`, `uniform_scores` or `evidence_conflict` |
+| `evidence_window_size` | Outcomes read |
+| `evidence_sample_size` | Scored population |
+| `evidence_success_count`, `evidence_failure_count` | `success` and `failure` in the scored population |
+| `evidence_group_size`, `evidence_group_success_count` | Dimension group and its `success` count (`sample_size` is the group size) |
+| `evidence_median`, `evidence_group_rule` | The median used and which side of it the group took |
+| `evidence_discriminability` | From `OutcomeFeedback`; absent when its minimums are not met |
+| `evidence_minimums_met` | Whether `OutcomeFeedback`'s minimums were met |
+| `evidence_conflict` | Lift direction and discriminability disagree |
+| `evidence_unqualified_weight` | On a conflict only: the weight the lift alone would have given |
+
+Turning the flag on moves no weight by itself. A recalculation still records
+unapplied `DimensionWeightChange` candidates; only
+`learned_weight_auto_apply_enabled` (§34, default off by the operator decision
+of 2026-11-30) applies one, and `apply_weight_proposal` is untouched. Off: the
+presence count above and the statements it sends, byte for byte; no evidence
+property is written. The flag is independent of
+`signal_weight_dimension_scores_enabled`, which only changes the presence
+predicate.
+
+Limits: the evidence is the 500 newest outcomes, not the tenant's history
+(`outcome_count` / `win_count` on the record stay tenant totals). The window
+read in `engine/feedback/signal_weights.py` (`read_recent_outcomes`) duplicates
+the inline read of `score_feedback` in `engine/handlers.py`; the handler should
+call it.
+
+Rollback: `SIGNAL_WEIGHT_VALUE_LIFT_ENABLED=false`. Recorded candidates stay;
+none was applied by this flag.
+
+Tests: `tests/unit/test_signal_weight_value_lift.py`,
+`tests/integration/test_feedback_value_lift.py`.
+
 ### Scoring bounds and effective null strategies (CEG scoring audit L2, D3a / D5)
 
 `NULL_STRATEGY_EFFECTIVE_ENABLED` (default `True`, decision D3a) makes
