@@ -1,0 +1,10 @@
+schema: ceg_kge_recon.seam_inventory.v1
+seams:
+  - {seam: mathematical_kernel, owner: engine/kge/transformations.py + compound_e3d.py, contract: KGE_EMBEDDINGS.md (no math clauses), state: correct_core_with_defective_edges, defects: [MATH-10, MATH-11, MATH-12, MATH-13, MATH-14], positive_controls: inverses/dets/gradients/learning, counterexample: "Hyperplane(normal=(0,0,2),d=2) maps (5,-3,1)->(5,-3,3)"}
+  - {seam: training_pipeline, owner: compound_e3d.py:136-373, state: defective_config_wiring, defects: [MATH-01, MATH-02, MATH-03, MATH-04, MATH-05, MATH-06], counterexample: "train(epochs=-3) -> status completed, trained True, 0 iterations"}
+  - {seam: beam_search, owner: beam_search.py, state: defective + disconnected + parked, defects: [ENS-01..ENS-08], counterexample: "identity objective 1.0 vs true rotation 0.3075 (MRR 0.238 vs 1.0)"}
+  - {seam: ensemble_and_calibration, owner: ensemble.py / cross_dimensional_ensemble.py / pareto_ensemble.py / compound_e3d.py:481-593, state: defective + unreachable, defects: [ENS-11..ENS-30, MATH-07, MATH-08, DEP-01], counterexample: "two experts score 1.0 conf 0.5 fuse to 0.5; weight-0 dimension moves final 0.90->0.64"}
+  - {seam: graph_integration, producer: none, consumer: engine/scoring/assembler.py, contract_producer_side: absent, state: disconnected (no producer), reusable: [driver.py:313/390/705, sync/generator.py]}
+  - {seam: scoring_integration, producer_grain: "(h,r,t)", consumer_grain: "node property", agreement: false, state: contract_gap (KGE-025), gate_agreement: false (TRC-01)}
+  - {seam: activation_and_lifecycle, owner: engine/handlers.py:3677-3782, state: honest_while_parked / false_success_when_unparked (KGE-012), readiness: absent (TRC-12)}
+  - {seam: contract_alignment, owner: docs/contracts/KGE_EMBEDDINGS.md, docs/FEATURE_GATES.md, state: drifted, defects: [TRC-02..TRC-11]}

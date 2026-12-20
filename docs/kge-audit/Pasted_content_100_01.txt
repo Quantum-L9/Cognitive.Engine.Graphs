@@ -1,0 +1,379 @@
+Bottom Line: Repair these six areas as one coordinated KGE foundation campaign, not six disconnected bug fixes. The objective is to establish a reproducible, mathematically trustworthy training pipeline whose predictions retain their meaning throughout CEG and whose operational status accurately reflects completed work.
+
+Keep KGE parked in production throughout. Leverage the existing CompoundE3D kernel, NumPy infrastructure, SciPy optimization, GraphDriver and scoring machinery wherever their contracts permit.
+
+1. Training reproducibility
+
+Problem: Identical training inputs can produce different models without an explainable reason.
+
+Repair
+
+Establish deterministic execution across the complete training path:
+
+* Use an explicitly seeded NumPy random generator.
+* Establish stable entity and relationship indexing.
+* Canonically order training triples before seeded shuffling.
+* Bind initialization, sampling and batching to the controlled random state.
+* Record the effective training configuration, input snapshot and numerical environment.
+* Reuse CEG’s existing deterministic replay infrastructure where applicable.
+
+Required reproducibility witness
+
+Training run A
+
+Seed: 42Graph snapshot: S1Configuration: C1
+
+Equivalent results
+
+Training run B
+
+Seed: 42Graph snapshot: S1Configuration: C1
+
+Equivalent results
+
+Illustrative acceptance target, not observed CEG results.
+
+Acceptance: Same input, seed, configuration and controlled numerical environment produce equivalent model parameters, loss trajectories and rankings within explicitly justified tolerances.
+
+Different seeds should also be tested to establish model stability.
+
+2. Negative sampling
+
+Problem: KGE can inadvertently learn that known relationships are false.
+
+This is the most consequential training-quality defect.
+
+Repair
+
+Replace unrestricted random corruption with filtered, relation-compatible negative sampling.
+
+Negative sampling pipeline
+
+Generate candidate corrupted triple
+
+Use seeded NumPy sampling
+
+Validate entity and relation compatibility
+
+Reject semantically invalid candidates
+
+Check known positive relationships
+
+Reject contradictions
+
+Classify remaining candidates
+
+Unobserved does not mean proven false
+
+Supply training negatives
+
+Apply the effective sampling configuration
+
+Use NumPy to generate and evaluate batches efficiently. Reuse existing graph identity and relationship-type constraints instead of introducing a second semantic type system.
+
+Acceptance criteria
+
+Test	Required result
+Known positive sampled as negative	Rejected
+Incompatible relationship endpoint	Rejected
+Configured 64 negatives	Effective sampling honors configuration
+Insufficient eligible negatives	Explicit, documented outcome
+Identical seed and snapshot	Reproducible samples
+Unobserved relationship	Never persisted as confirmed false
+
+For temporal qualification, filtering must use only information available at the relevant historical cutoff. Otherwise, future information leaks into training.
+
+3. Score context and provenance
+
+Problem: KGE produces relationship-specific intelligence, but downstream scoring can strip away the context that makes it meaningful.
+
+This is the most important architectural repair.
+
+Repair
+
+Bind each prediction to its complete evaluation context using existing admitted identity and provenance primitives wherever possible.
+
+Insufficient representation
+
+entity: Manufacturer_B
+kge_score: 0.92
+
+Required semantic information
+
+prediction:
+  head: Supplier_A
+  relation: can_supply
+  tail: Manufacturer_B
+  raw_score: 0.92
+  model_revision: M1
+  graph_snapshot: G1
+  tenant_scope: T1
+  calibration_revision: C1
+
+Illustrative semantic requirements, not a proposed canonical schema.
+
+The scoring consumer must resolve the prediction corresponding to the actual relationship being evaluated.
+
+Additionally, enforce compatibility between the prediction’s model, graph snapshot, tenant and evaluation context.
+
+Acceptance criteria
+
+Scenario	Required behavior
+Same tail, different head	Independent predictions
+Same entities, different relation	Independent predictions
+Model superseded	Apply defined freshness policy
+Graph snapshot incompatible	Reject or explicitly qualify
+Cross-tenant prediction	Refuse
+Missing prediction	Explicit unavailable state
+Unverified predicted relationship	Never treated as authoritative fact
+
+GAR decision required: Determine whether existing CEG relationship-scoring and Foundation provenance contracts already express these obligations. Extend canonical meaning only where a demonstrated gap remains.
+
+4. Calibration correctness
+
+Problem: Raw embedding scores are not necessarily probabilities.
+
+A score of 0.9 does not inherently mean a relationship has a 90% probability of being valid.
+
+Repair
+
+Properly qualify the existing calibration implementation using SciPy.
+
+The existing Platt calibration approach can map raw scores through a fitted logistic function:
+
+P(y=1\mid s)=\frac{1}{1+e^{-(as+b)}}
+
+Where the parameters and are fitted against appropriate labeled validation evidence.
+
+Interactive calibration illustration
+
+Slope1.5
+
+Offset-0.5
+
+Calibrated probability for a raw score of 1.0
+
+73.1%
+
+Illustrative parameters, not fitted CEG calibration results.
+
+Implementation obligations
+
+* Validate score direction, input shapes, labels and finite values.
+* Fit calibration against separate validation data.
+* Verify optimizer convergence and fitted parameter validity.
+* Reject insufficient or degenerate calibration datasets.
+* Bind calibration parameters to the compatible model revision.
+* Make calibration failures explicit rather than silently falling back.
+* Verify SciPy dependency declaration and runtime availability.
+
+Measure actual calibration quality
+
+Metric	Purpose
+Brier score	Probability prediction accuracy
+Log loss	Penalizes incorrect confidence
+Expected calibration error	Measures confidence versus observed frequency
+Reliability diagram	Reveals systematic overconfidence
+Held-out ranking metrics	Detects degradation in ranking quality
+
+Important: Calibration against artificially sampled negatives does not automatically produce real-world commercial probabilities. The validation population must represent the intended prediction task.
+
+5. Numerical configuration contracts
+
+Problem: Configuration parameters exist but do not consistently govern actual mathematical execution.
+
+Repair
+
+Consolidate validation and interpretation at the existing configuration owner.
+
+Every accepted parameter must have a demonstrated effect or an explicitly documented role.
+
+Parameter	Required enforcement
+Embedding dimension	Compatible transformation semantics
+Negative sample count	Effective sampler behavior
+Batch size	Actual training batch behavior
+Regularization	Actual loss or update contribution
+Learning rate	Effective optimizer behavior
+Epoch count	Actual training limits
+Random seed	Controlled stochastic execution
+Ensemble weights	Actual fusion behavior
+Relation restrictions	Actual training scope
+Calibration settings	Actual fitting behavior
+
+The 256-dimensional problem
+
+CompoundE3D operates on three-dimensional transformation blocks.
+
+256
+
+85 complete blocks + 1 coordinate
+
+Remainder semantics required
+
+255
+
+85 complete blocks
+
+No remainder
+
+Illustrative block structure, not drawn to full dimensional scale.
+
+There are three legitimate solutions:
+
+Option	Tradeoff
+Require dimensions divisible by three	Simplest mathematical invariant
+Explicitly preserve remainder coordinates	Supports existing dimensions but requires consistent transformation semantics
+Explicit padding and masking	Preserves external dimensions but adds complexity
+
+My provisional preference is divisibility by three, provided existing vector-index and consumer contracts permit it.
+
+Do not blindly change 256 to 255 or 300. First inspect storage, index dimensions, scoring compatibility and existing configuration authority.
+
+Acceptance: Invalid configurations fail before training. Every supported configuration parameter is covered by behavioral tests demonstrating its actual effect.
+
+6. Operational success reporting
+
+Problem: The subsystem can report successful activation without producing a trained, usable model.
+
+Repair this at the existing lifecycle and orchestration owner.
+
+Required evidence chain
+
+1
+
+Configuration validated
+
+Effective settings established
+
+2
+
+Training data prepared
+
+Valid, nonempty, scoped input
+
+3
+
+Model trained
+
+Finite parameters and completed training
+
+4
+
+Model qualified
+
+Required mathematical checks satisfied
+
+5
+
+Model persisted
+
+Compatible artifact verified by readback
+
+6
+
+Predictions available
+
+Context-bound scores verified
+
+7
+
+Scoring integration verified
+
+Actual consumer receives valid predictions
+
+Evidence obligations, not proposed new canonical lifecycle states.
+
+A vector index existing proves only that the vector index exists.
+
+It does not prove training, qualification, persistence, prediction availability or scoring integration.
+
+Mandatory failure witnesses
+
+Injected failure	Required outcome
+KGE parked	Execution refused
+Empty training graph	Training success not emitted
+Nonfinite loss	Training failure
+Optimizer failure	Calibration failure
+Persistence failure	Persistence success not emitted
+Incompatible model readback	Model unavailable
+Missing predictions	No fabricated scores
+Consumer integration failure	Operational readiness not established
+
+Reuse existing typed results, lifecycle contracts and evidence mechanisms. Do not build another orchestration framework.
+
+7. How I would structure the engineering campaign
+
+Rather than six separate agents, I would provisionally organize the work into four lanes with explicit integration dependencies.
+
+Lane	Responsibility	Dependency
+A	Numerical configuration and deterministic foundations	Verified source and contracts
+B	Relationship score identity, provenance and compatibility	Semantic convergence
+C	Reproducible training, negative sampling and calibration	A
+D	Lifecycle, persistence and scoring integration	B and relevant C outputs
+
+Actual PR independence and stacking must be determined by the reconnaissance agent from shared write surfaces and current open PRs.
+
+8. Fully leverage existing CEG infrastructure
+
+Existing capability	Proposed reuse
+CompoundE3D	Preserve validated transformation mathematics
+NumPy	Seeded sampling, batched scoring, numerical diagnostics
+SciPy	Calibration optimization and convergence diagnostics
+GraphDriver	Training extraction and compatible persistence
+Shared Pareto kernel	Later ensemble qualification
+Scoring assembler	Context-aware prediction consumption
+Tenant binding	Isolation enforcement
+Replay infrastructure	Deterministic regression witnesses
+Feature gates	Continued production parking
+
+No new mathematical framework. No parallel graph storage. No second scoring engine.
+
+9. Definition of repaired
+
+Repair acceptance checklist
+
+0 / 10
+
+Training is reproducible within declared tolerances
+
+Negative sampling excludes known positive relationships
+
+Every effective configuration parameter is enforced
+
+Predictions retain relationship context and provenance
+
+Calibration is validated against appropriate held-out evidence
+
+Operational success requires actual execution evidence
+
+Tenant isolation and compatibility checks pass
+
+Native regression tests pass against actual CEG code
+
+Existing scoring behavior does not regress
+
+Production parking remains enforced
+
+Passing these obligations establishes correctness qualification. It does not yet establish predictive value or authorize production activation.
+
+10. Strategic recommendation
+
+Repair the core before touching advanced KGE capabilities.
+
+Capability	Priority
+CompoundE3D training	Now
+Negative sampling	Now
+Numerical correctness	Now
+Score provenance	Now
+Calibration	Now
+Operational integration	Now
+Beam search	After core qualification
+Advanced ensembles	After baseline comparison
+ICP intelligence	Commercial qualification
+Additional embedding architectures	Deferred
+
+Devil’s Advocate: More sophisticated mathematics cannot compensate for contaminated training data, ambiguous score semantics or false operational success. A correctly implemented simple embedding model could outperform the entire advanced subsystem.
+
+Evidence boundary: This is a candidate repair architecture based on the reported audit findings, not a verified implementation contract. Current CEG source, canonical authority, exact implementation owners and active PR dependencies have not been independently resolved in this turn. The four-lane partition and dimensional preference are recommendations, not frozen decisions.
+
+Next Highest Leverage Move: Extend the Claude Code reconnaissance contract to investigate these six repair obligations explicitly. Have it return the exact existing implementation owners, reusable capabilities, necessary contract decisions and regression witnesses. Then converge the architecture and authorize a single coordinated correctness campaign.

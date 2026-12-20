@@ -1,0 +1,84 @@
+{
+  "target": {
+    "repository": "Quantum-L9/Cognitive.Engine.Graphs",
+    "branch": "main",
+    "commit": "c2093da0a343548392223c1b9c50a06bada85c41",
+    "audit_mode": "read_only"
+  },
+  "states": {
+    "implemented": "partial",
+    "tested": "partial",
+    "qualified": false,
+    "integrated": "partial",
+    "operational": false,
+    "economically_demonstrated": false
+  },
+  "components": [
+    {
+      "component": "transformations",
+      "disposition": "retain_and_qualify",
+      "status": "implemented; low-level witnesses pass"
+    },
+    {
+      "component": "CompoundE3D",
+      "disposition": "repair_then_qualify_remain_parked",
+      "status": "implemented skeleton; unqualified"
+    },
+    {
+      "component": "ICP centroid",
+      "disposition": "experiment_only",
+      "status": "implemented arithmetic centroid; no lift evidence"
+    },
+    {
+      "component": "EnsembleController",
+      "disposition": "retain_and_qualify_independently",
+      "status": "unparked generic consumer"
+    },
+    {
+      "component": "Pareto ensemble",
+      "disposition": "defer",
+      "status": "parked; no live consumer"
+    },
+    {
+      "component": "cross-dimensional ensemble",
+      "disposition": "defer",
+      "status": "parked; no live consumer"
+    },
+    {
+      "component": "beam search",
+      "disposition": "defer_and_reframe_objective",
+      "status": "parked; magnitude heuristic not validation objective"
+    },
+    {
+      "component": "HopRAG",
+      "disposition": "defer",
+      "status": "parked; no production caller"
+    },
+    {
+      "component": "KGE scoring compiler",
+      "disposition": "retain_as_boundary",
+      "status": "implemented scoring dimension path; producer context contract incomplete"
+    },
+    {
+      "component": "calibration",
+      "disposition": "retain_and_repair",
+      "status": "manual library; admin action is spec echo"
+    }
+  ],
+  "parking": {
+    "decision": "CEG-KGE-PARK",
+    "date": "2026-11-14",
+    "reassessed": {
+      "SI-01": "remains valid",
+      "SI-02": "remains valid",
+      "SI-03": "remains valid",
+      "SI-04": "corrected",
+      "SI-21": "remains valid"
+    }
+  },
+  "test_execution": {
+    "status": "blocked_before_start",
+    "reason": "offline uv could not obtain lockfile-required numpy wheel; system Python lacked pytest, SciPy, PyYAML",
+    "classification": "environment blocker, not repository failure"
+  }
+}

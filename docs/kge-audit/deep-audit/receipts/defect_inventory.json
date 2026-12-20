@@ -1,0 +1,86 @@
+[
+  {
+    "id": "D1",
+    "severity": "blocking",
+    "defect": "Unseeded RNG and set iteration prevent reproducible training",
+    "correction": "Add explicit seed and sorted indexing; record seed in model metadata",
+    "regression": "Independent-process replay produces identical parameter/metric hashes"
+  },
+  {
+    "id": "D2",
+    "severity": "blocking",
+    "defect": "Configured negative_sample_size=64 is ignored; one negative is sampled",
+    "correction": "Implement bounded multi-negative sampling or revise contract to one",
+    "regression": "Instrumentation verifies configured sampling behavior"
+  },
+  {
+    "id": "D3",
+    "severity": "blocking",
+    "defect": "Uniform negative sampling can label known positives as negatives",
+    "correction": "Filtered/type-compatible negative policy",
+    "regression": "Known positives excluded from negative pool"
+  },
+  {
+    "id": "D4",
+    "severity": "high",
+    "defect": "Dimension 256 is not divisible by 3 and trailing coordinate semantics are implicit",
+    "correction": "Schema-level divisibility/remainder contract",
+    "regression": "Dimensions 3/4/255/256 tested"
+  },
+  {
+    "id": "D5",
+    "severity": "blocking",
+    "defect": "Platt calibration does not validate labels, finiteness, optimizer success, or independence",
+    "correction": "Validate inputs and optimizer result; bind calibration dataset identity",
+    "regression": "Invalid and failed cases refuse"
+  },
+  {
+    "id": "D6",
+    "severity": "blocking",
+    "defect": "SciPy runtime dependency is unresolved in inspected manifest",
+    "correction": "Resolve packaging owner or approved optional capability refusal",
+    "regression": "Clean install calibration capability test"
+  },
+  {
+    "id": "D7",
+    "severity": "blocking",
+    "defect": "Scalar score writeback lacks query/relation/model/snapshot/provenance identity",
+    "correction": "Contextual score envelope and tenant checks",
+    "regression": "Cross-context score reuse is refused"
+  },
+  {
+    "id": "D8",
+    "severity": "high",
+    "defect": "Admin calibration action echoes spec rather than running calibration",
+    "correction": "Rename as inspection or wire explicit execution contract",
+    "regression": "No computed claim without actual inputs"
+  },
+  {
+    "id": "D9",
+    "severity": "high",
+    "defect": "Beam search score is transformation magnitude, not validated link-prediction quality",
+    "correction": "Use declared validation metric and retain parked",
+    "regression": "Ordering matches fixture objective"
+  },
+  {
+    "id": "D10",
+    "severity": "high",
+    "defect": "Broad ensemble exception falls back to arithmetic mean",
+    "correction": "Typed errors and fail-closed diagnostics",
+    "regression": "Unexpected errors are observable and do not silently average"
+  },
+  {
+    "id": "D11",
+    "severity": "medium",
+    "defect": "ICP centroid lacks segment, weighting, outlier, and uncertainty semantics",
+    "correction": "Qualify baseline and compare robust/segmented alternatives experimentally",
+    "regression": "Leave-one-out and outlier sensitivity report"
+  },
+  {
+    "id": "D12",
+    "severity": "blocking",
+    "defect": "Runtime qualification was not executable in audit environment and no temporal benchmark receipt exists",
+    "correction": "Controlled CI qualification environment with locked dependencies and authorized data",
+    "regression": "Receipt contains environment, hashes, metrics, and resources"
+  }
+]

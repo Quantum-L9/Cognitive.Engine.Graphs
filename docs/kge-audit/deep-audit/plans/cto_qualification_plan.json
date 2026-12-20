@@ -1,0 +1,84 @@
+{
+  "phases": [
+    {
+      "phase": 0,
+      "type": "preserve_parking",
+      "actions": [
+        "keep parked refusals",
+        "do not enable broad parked flag"
+      ],
+      "exit": "guards and refusal tests"
+    },
+    {
+      "phase": 1,
+      "type": "repair",
+      "actions": [
+        "D1-D8 at authoritative owners",
+        "resolve SciPy dependency",
+        "define score context"
+      ],
+      "exit": "focused tests and clean install"
+    },
+    {
+      "phase": 2,
+      "type": "qualification",
+      "actions": [
+        "run mathematical/runtime experiment"
+      ],
+      "exit": "reproducible metrics, calibration, stability, cost"
+    },
+    {
+      "phase": 3,
+      "type": "integration",
+      "actions": [
+        "contextual score producer",
+        "prediction/evidence separation",
+        "shadow mode"
+      ],
+      "exit": "end-to-end contract tests and rollback"
+    },
+    {
+      "phase": 4,
+      "type": "value_qualification",
+      "actions": [
+        "Quantum Match experiment",
+        "engineering relationship experiment"
+      ],
+      "exit": "incremental value or investigation utility"
+    },
+    {
+      "phase": 5,
+      "type": "activation_decision",
+      "actions": [
+        "new operator decision",
+        "smallest scoped activation only"
+      ],
+      "exit": "monitoring and rollback ready"
+    },
+    {
+      "phase": 6,
+      "type": "deferral",
+      "actions": [
+        "defer CompGCN/NBFNet/AGEA/new solver architecture"
+      ],
+      "exit": "revisit only after measured failure of existing capability"
+    }
+  ],
+  "production_prerequisites": [
+    "superseding operator decision",
+    "SI-02 closed",
+    "seeded reproducibility",
+    "installable dependency policy",
+    "filtered temporal evaluation",
+    "independent calibration",
+    "score context identity",
+    "tenant isolation",
+    "model/graph versioning",
+    "provenance and invalidation",
+    "no prediction-to-fact promotion",
+    "resource envelope",
+    "drift/NaN monitoring",
+    "rollback",
+    "measured incremental value"
+  ]
+}

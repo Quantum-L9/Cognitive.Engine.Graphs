@@ -1,0 +1,9 @@
+Using CPython 3.12.3 interpreter at: /usr/bin/python3
+Creating virtual environment at: .venv
+   Updating https://github.com/Quantum-L9/Gate_SDK.git (v1)
+error: Failed to download `numpy==2.5.5`
+  cause: Network connectivity is disabled, but the
+         requested data wasn't found in the cache:
+         https://files.pythonhosted.org/packages/c2/22/82184e9a5b50a4a298e9f8fe0bd8cfc483672dbfea8a3b57c78e2376b139/numpy-2.5.5-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl
+
+hint: `numpy` (v2.5.5) was included because `l9-engine` (v2.5.0) depends on `numpy`

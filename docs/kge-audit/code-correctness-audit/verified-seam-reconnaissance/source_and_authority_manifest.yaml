@@ -1,0 +1,47 @@
+schema: ceg_kge_recon.source_manifest.v1
+generated: 2026-12-17
+mode: read_only
+repository:
+  name: Quantum-L9/Cognitive.Engine.Graphs
+  current_revision: c2093da0a343548392223c1b9c50a06bada85c41   # origin/main == HEAD, 2026-12-17T06:51:03Z (#777)
+  audited_revision: UNKNOWN   # input artifact absent; see evidence_limitations
+  last_kge_source_change: d91a894  # #733 broad-except ledger; engine/kge otherwise unchanged since #489 park
+  tree_state_at_end: clean (git status --short empty; gitignored .hypothesis/ cache touched by scoped pytest)
+foundation_authority:
+  repository: Quantum-L9/.github
+  revision: 56e0bb2570e32f45c9df3828348212e1e48f4dcd
+  admitted_release: v3.60.0 (admitted head a30491ef6619ab0b2d629d494e86c475b3e0ff59)
+  kge_semantics_present: false   # no KGE / embedding semantics in semantics/ or policies/
+  consequence: KGE interface semantics are owned by CEG repository contracts, not Foundation
+architect_mode:
+  status: ACTIVE
+  blockers: []
+  composition_digests:
+    architecture: sha256:4ad2bdb935454cda3175cc6afd16ca2ef61d720af46ed99a9f10c8ab3623979e
+    governance: sha256:43c73398d0873d89b5b16f2eefc4e5392c1c14b787ac1a43e765a6a44049e15a
+    evidence_provenance: sha256:eb129a5e2bffd830cb6ea3a4b54dc66cc60c89d481289abf7a687fbc1ba5e417
+    contracts_conformance: sha256:2818c01ce2c61a2dead7445910491396eda5bbcba0730db94f5e750578909293
+    capabilities_dependencies: sha256:e6e0520fd020e679aae59bff7081611f48a17837e5d02e4bcabfef3c5e2d5e7a
+    strategic_value: sha256:b4af54746ac6c406063143fe97b23900a12290da160f790c3359cbed6096a229
+    signals: sha256:6def1978bd0a972f946ab3aa0a1fb304e24f7bea1d541e165d5e6e2ec4e0b8f5
+governing_repository_contracts:
+  - docs/contracts/KGE_EMBEDDINGS.md
+  - docs/PARKED_SUBSYSTEMS.md   # operator decision CEG-KGE-PARK 2026-11-14 (#489)
+  - docs/FEATURE_GATES.md (KGE sections, :51, :636-654)
+  - docs/contracts/FEATURE_FLAG_DISCIPLINE.md
+  - docs/contracts/SCORING_WEIGHT_CEILING.md
+  - docs/contracts/BROAD_EXCEPT_BOUNDARIES.md
+source_digests: evidence/source_digests.txt
+active_prs_inspected:
+  open: ["#773 d0293c03", "#774 8dba72d0 (stacked on #773)", "#776 c51ca64c", "#768", "#767", "#738"]
+  merged_relevant: ["#772 97140bff bit-exact pins", "#719 ServedRevision", "#748 EngineState", "#712/#713/#745 withdrawn readers", "#489 park"]
+  external: ["Cursor-Governance #2194 17f0caf0 MATH-QS evidence (open, docs only)"]
+evidence_limitations:
+  - id: LIM-01
+    text: Input artifact CEG_KGE_Code_Correctness_and_Contract_Audit.zip not present (searched /mnt/user-data/uploads, /mnt/attach, all 19 repos, filesystem). The 39 original findings, their severities, audited revision and supplied witnesses could not be read.
+  - id: LIM-02
+    text: Repo .venv lacks pytest and scipy; scoped tests ran with scratch-installed pytest on PYTHONPATH (not -I). Witness scripts ran with -I.
+  - id: LIM-03
+    text: Producer-validated canonical authority receipts were NOT obtained; no L9 evidence-assessment validator was run over this pack (NOT RUN).
+  - id: LIM-04
+    text: Whether any external service writes kge_score into production graphs is UNKNOWN (no evidence in repo).

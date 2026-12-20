@@ -1,0 +1,2588 @@
+
+===== /home/ubuntu/ceg_kge_audit/repos/Cognitive.Engine.Graphs/docs/contracts/SCORING_WEIGHT_CEILING.md =====
+9-/L9_META -->
+10-
+11-# Scoring Weight Ceiling Contract
+12-
+13-**Enforces:** `CONTRACT-22` (`contracts/contract_22.yaml`)
+14:**Closes:** Agents adding a scoring dimension whose weight pushes the composite score above 1.0
+15-
+16-## Rule
+17-
+18-A domain's scoring dimensions and their default weights are the domain's declaration
+19-(`scoring.dimensions[*].defaultweight` in its `spec.yaml`). For every match direction the
+20:default weights of the dimensions that score in it sum to **at most 1.0**. The check runs
+21-when the spec loads, so a pack that breaches the ceiling is refused rather than emitting
+22:scores outside `[0, 1]`.
+23-
+24-The engine declares no scoring dimensions and no default weights of its own. The former
+25-engine-wide settings `w_structural`, `w_geo`, `w_reinforcement` and `w_freshness` (and the
+26-boot-time assertion over their sum) named one pack's dimensions, reached no scoring path,
+27-and were retired (CEG domain-neutrality Stage 2).
+--
+29-## Where it is checked
+30-
+31-`engine/config/schema.py` — `DomainSpec` cross-reference validation, with
+32-`domain_strict_validation` on (the default):
+33-
+34:- dimensions are bucketed by `matchdirections` (an unscoped dimension scores in every
+35-  direction);
+36-- with `weight_ceiling_includes_unscoped` (default on, RU-044) each declared direction
+37-  carries the unscoped weight on top of its own;
+38-- a bucket over `1.0` (with a `1e-9` float tolerance) raises
+39-  `ValueError("Scoring dimension default weights sum to … for direction …, exceeding 1.0")`.
+--
+71-
+72-## Per-request weights
+73-
+74-Weights supplied in a `match` payload are validated separately (`_validate_match_weights`,
+75-and with `match_effective_weight_validation` the merged per-dimension weights scoring will
+76:apply) when `score_clamp_enabled` is set. The spec-load check covers declared defaults
+77-only — it cannot see request-time overrides.
+78-
+79-## Verified by
+80-
+81-- `tests/contracts/test_contracts.py::TestContract22ScoringWeightCeiling`
+
+===== /home/ubuntu/ceg_kge_audit/repos/Cognitive.Engine.Graphs/contracts/contract_20.yaml =====
+1-id: CONTRACT-20
+2:name: KGE Embeddings
+3-layer: intelligence
+4-level: MUST
+5-scope:
+6-  paths:
+7:  - engine/kge/**/*.py
+8-preconditions:
+9:- KGE scoring dimension used
+10-postconditions:
+11-- CompoundE3D 256-dim
+12:- Domain-specific, never cross-tenant
+13-docs:
+14:- docs/contracts/KGE_EMBEDDINGS.md
+15-verification:
+16-  scanner_rules: []
+17:  test: tests/contracts/test_contracts.py::TestContract20KGEEmbeddings
+
+===== /home/ubuntu/ceg_kge_audit/repos/Cognitive.Engine.Graphs/engine/scoring/assembler.py =====
+106-
+107-        Returns a mapping of dimension_name -> learned weight adjustment factor.
+108-        Falls back to empty dict if feedback loop is disabled or no weights exist.
+109-
+110-        RU-022 / CEG-COR-030: the writer (``SignalWeightCalculator._store_weights``)
+111:        keys DimensionWeight on ``{dimension, tenant}``. While
+112:        ``settings.learned_weights_tenant_keyed`` is on (default) the reader
+113:        filters on exactly those properties, with ``$tenant`` = the domain id;
+114-        off emits the legacy ``dimension_name`` / ``domain_id`` reader, which
+115-        matches nothing the writer stores.
+116-        """
+117-        from engine.config.settings import settings
+118-
+--
+127-        dim_names = [dim.name for dim in self.scoring_spec.dimensions]
+128-        if not dim_names:
+129-            return {}
+130-
+131-        parameters: dict[str, Any]
+132:        if settings.learned_weights_tenant_keyed:
+133-            cypher = """
+134:        MATCH (dw:DimensionWeight {tenant: $tenant})
+135-        WHERE dw.dimension IN $names
+136-        RETURN dw.dimension AS name, dw.weight AS weight
+137-        """
+138:            parameters = {"names": dim_names, "tenant": domain_id}
+139-        else:
+140-            cypher = """
+141-        MATCH (dw:DimensionWeight)
+142-        WHERE dw.dimension_name IN $names AND dw.domain_id = $domain_id
+143-        RETURN dw.dimension_name AS name, dw.weight AS weight
+--
+168-    def _finite_learned_weights(loaded: dict[str, Any], domain_id: str) -> dict[str, float]:
+169-        """D5: keep only finite numeric learned weights; each one ignored is logged with its reason.
+170-
+171-        A NaN or infinite DimensionWeight.weight cannot be emitted as a Cypher
+172-        literal (``cypher_number`` refuses it) and has no meaning as a
+173:        multiplier; the dimension then scores with its request / spec weight.
+174-        """
+175-        kept: dict[str, float] = {}
+176-        for name, raw in loaded.items():
+177-            if isinstance(raw, bool) or not isinstance(raw, int | float):
+178-                logger.warning(
+--
+241-        learned_multiplier_applied = False
+242-
+243-        learned = self._learned_weights or {}
+244-        sw_spec = self.domain_spec.feedbackloop.signal_weights if learned else None
+245-
+246:        scored_names: list[str] = []  # dimensions with a score term, in weight_entries order
+247-        for dim in self.scoring_spec.dimensions:
+248-            role = self._dimension_role(dim, match_direction, weights)
+249-            if role is None:
+250-                continue
+251-            alias = sanitize_label(dim.name)
+252-            dimension_exprs.append(f"{self._clamped_dimension(dim)} AS {alias}")
+253-            active_dim_names.append(dim.name)
+254:            if role == "observed":
+255-                # CEG-R02: a 0-weight dimension an arbitration constraint or Pareto
+256:                # objective names is compiled and projected for it, with no score
+257-                # term and no learned-weight multiplier or penalty.
+258-                continue
+259-            pre_learning = self._request_weight(dim, weights)
+260-            weight, penalised, multiplied = self._learned_coefficient(dim.name, pre_learning, learned, sw_spec)
+261-            learned_multiplier_applied = learned_multiplier_applied or multiplied
+262-            if not penalised:
+263-                rescalable[len(weight_entries)] = pre_learning
+264-            weight_entries.append((weight, alias))
+265:            scored_names.append(dim.name)
+266-
+267-        if settings.learned_weight_renormalization and learned_multiplier_applied:
+268-            self._renormalize_learned(weight_entries, rescalable)
+269-        weight_exprs = [f"({cypher_number(w)} * {a})" for w, a in weight_entries]
+270-        # RU-032: the monoculture check reads the coefficients actually emitted.
+271:        coefficients = {name: w for name, (w, _a) in zip(scored_names, weight_entries, strict=True)}
+272-        effective_weights = {name: coefficients.get(name, 0.0) for name in active_dim_names}
+273-
+274-        self._last_active_dims = list(active_dim_names)
+275-        self._last_effective_weights = effective_weights
+276-        all_exprs, passthrough = self._projected_columns(dimension_exprs, active_dim_names)
+277:        score_expr = self._build_score_expression(weight_exprs)
+278:        if settings.score_clamp_enabled and weight_exprs:
+279-            # D5: the composite is bounded to [0, 1] too. A learned-weight
+280-            # penalty is a negative coefficient, so the weighted sum can fall
+281-            # below 0; it subtracts inside the range and floors at 0.0.
+282:            score_expr = self._clamp_expression(score_expr)
+283-
+284-        if all_exprs:
+285:            clause = f"WITH candidate, {all_exprs}\nWITH candidate, {passthrough}, {score_expr} AS score"
+286-        else:
+287:            clause = f"WITH candidate, {score_expr} AS score"
+288-
+289-        return clause, pareto_metadata
+290-
+291-    def _projected_columns(self, dimension_exprs: list[str], active_dim_names: list[str]) -> tuple[str, str]:
+292-        """The first scoring WITH's columns and the names the second WITH passes through.
+293-
+294-        CEG-13 (``dimension_knownness_projection_enabled``): each active and
+295:        observed-only dimension also projects ``<dim>__known``, computed here
+296-        while its operands (traversal aliases included) are still in scope.
+297-        Off: the dimension columns alone, byte-identical to before.
+298-        """
+299-        from engine.config.settings import settings
+300-
+--
+311-                self._last_known_aliases[name] = known_alias
+312-        return ", ".join(exprs), ", ".join(names)
+313-
+314-    # Columns the match query binds beside the dimensions (CEG-13 alias reservation).
+315-    _RESERVED_COLUMNS: frozenset[str] = frozenset(
+316:        {"candidate", "score", "best", "dimension_scores", "absent_sources", "dimension_known"}
+317-    )
+318-    _KNOWN_SUFFIX = "__known"
+319-    _MAX_COLUMN_LEN = 64  # sanitize_label's limit
+320-
+321-    @classmethod
+322-    def _known_alias(cls, name: str, index: int, taken: set[str]) -> str:
+323-        """A ``<dim>__known`` column name that is a valid label and binds no other column.
+324-
+325-        A dimension already named ``<dim>__known``, or a name too long for the
+326:        suffix, gets the positional ``_known_<index>`` form instead (underscored
+327-        until unique), so a valid pack never compiles a duplicate or an invalid alias.
+328-        """
+329-        alias = f"{name}{cls._KNOWN_SUFFIX}"
+330-        if len(alias) > cls._MAX_COLUMN_LEN or alias in taken:
+331-            alias = f"_known_{index}"
+--
+394-        return list(self._last_active_dims)
+395-
+396-    def absent_sources_expr(self) -> str:
+397-        """Cypher list of active dimensions whose stored source is null.
+398-
+399:        The clamped score may still be 0.0. That zero is not observed evidence;
+400-        callers project this list beside the numeric map.
+401-        """
+402-        active = set(getattr(self, "_last_active_dims", []) or [])
+403-        cases = [
+404-            case
+--
+467-            scale = pre_sum / post_sum
+468-            for i in rescalable:
+469-                weight_entries[i] = (weight_entries[i][0] * scale, weight_entries[i][1])
+470-
+471-    def _clamped_dimension(self, dim: ScoringDimensionSpec) -> str:
+472:        """The dimension's compiled expression, clamped to [0.0, 1.0] under score_clamp_enabled (W1-02)."""
+473-        from engine.config.settings import settings
+474-
+475-        expr = self._compile_dimension(dim)
+476:        return self._clamp_expression(expr) if settings.score_clamp_enabled else expr
+477-
+478-    @staticmethod
+479-    def _learned_coefficient(name: str, weight: Any, learned: dict[str, float], sw_spec: Any) -> tuple[Any, bool, bool]:
+480-        """Convergence loop: (coefficient, penalised, multiplier applied) for one dimension.
+481-
+--
+489-        if learned_w < sw_spec.penalty_threshold:
+490-            return -abs(sw_spec.penalty_factor), True, False
+491-        return weight * learned_w, False, True
+492-
+493-    def _dimension_role(self, dim: ScoringDimensionSpec, match_direction: str, weights: dict[str, float]) -> str | None:
+494:        """How ``dim`` takes part in this direction and request: ``scored``, ``observed`` or ``None`` (excluded).
+495-
+496-        Scoped to another direction: excluded. SCR-01 (rule Q1, under
+497-        ``zero_weight_dimension_excluded_enabled``): a 0 pre-learning weight
+498-        (request override, else spec default) removes it from ranking, so
+499-        learning cannot give it a coefficient (penalty or multiplier). CEG-R02:
+500:        it never disables declared decision arbitration, so a 0-weight
+501-        dimension an arbitration constraint or Pareto objective names is
+502:        ``observed``: compiled and projected for the constraint and the front,
+503:        with no score term.
+504-        """
+505-        from engine.config.settings import settings
+506-
+507-        if dim.matchdirections and match_direction not in dim.matchdirections:
+508-            return None
+509-        if not (
+510-            settings.zero_weight_dimension_excluded_enabled and self._is_zero_weight(self._request_weight(dim, weights))
+511-        ):
+512:            return "scored"
+513:        return "observed" if dim.name in self._arbitration_read_dimensions() else None
+514-
+515-    def _arbitration_read_dimensions(self) -> set[str]:
+516:        """Dimensions an enabled decision_arbitration reads: its constraints and its Pareto objectives (CEG-R02)."""
+517:        arbitration = getattr(self.domain_spec, "decision_arbitration", None)
+518-        if arbitration is None or not getattr(arbitration, "enabled", False):
+519-            return set()
+520-        pareto = getattr(arbitration, "pareto_config", None)
+521-        named = [
+522-            *(getattr(c, "dimension", None) for c in getattr(arbitration, "constraints", None) or []),
+--
+537-    def merged_request_weights(self, match_direction: str, weights: dict[str, float]) -> dict[str, Any]:
+538-        """RU-009: per active dimension, the request-merged weight scoring will use.
+539-
+540-        Same merge (``_request_weight``) and same direction filter as
+541-        ``assemble_scoring_clause``, before any learned-weight adjustment, so the
+542:        match weight-ceiling check validates what the score expression applies.
+543-        Values are returned as supplied: the caller's validator parses them, so a
+544-        non-numeric override surfaces as its ValidationError, not a ValueError here.
+545-        """
+546-        return {
+547-            dim.name: self._request_weight(dim, weights)
+--
+552-    @property
+553-    def last_effective_weights(self) -> dict[str, float]:
+554-        """Weight coefficient per active dimension emitted by the most recent assemble call.
+555-
+556-        RU-032: request override or spec default, times any learned adjustment —
+557:        exactly the number written into the score expression.
+558-        """
+559-        return dict(self._last_effective_weights)
+560-
+561-    @property
+562-    def last_query_params(self) -> dict[str, Any]:
+--
+577-            ComputationType.INVERSELINEAR: self._compile_inverselinear,
+578-            ComputationType.WEIGHTEDRATE: self._compile_weightedrate,
+579-            ComputationType.PRICEALIGNMENT: self._compile_pricealignment,
+580-            ComputationType.TEMPORALPROXIMITY: self._compile_temporalproximity,
+581-            ComputationType.TRAVERSALALIAS: self._compile_traversalalias,
+582:            ComputationType.KGE: self._compile_kge,
+583-            ComputationType.VARIANTDISCOVERY: self._compile_variantdiscovery,
+584-            ComputationType.ENSEMBLECONFIDENCE: self._compile_ensembleconfidence,
+585-            ComputationType.PREFERENCEATTENTION: self._compile_preference_attention,
+586-            ComputationType.COMMUNITYBRIDGE: self._compile_community_bridge,
+587-        }
+--
+677-
+678-        S2-17: When soft_match=True, uses graduated scoring based on community
+679-        distance rather than binary match/no-match. Falls back to original
+680-        binary logic when soft_match=False.
+681-
+682:        Returns bias score if communities match, graduated score otherwise.
+683-        Does not require APOC - uses native Cypher only.
+684-
+685-        SI-19 / SI-20: with ``communitymatch_membership_scoring_enabled`` on, a
+686:        community id is a label: only membership equality scores, so
+687-        ``soft_match`` compiles exactly like the binary match (no partial
+688-        credit from the numeric difference of two ids), and an undeclared
+689-        ``bias`` is 1.0 (full credit for a match) instead of a hidden 1.5 the
+690:        score clamp cut to 1.0. A declared ``bias`` (including 0.0) is used
+691-        as declared. Off: legacy.
+692-        """
+693-        from engine.config.settings import settings
+694-        from engine.config.structural_vocabulary import declared, required
+695-
+--
+733-    def _communitymatch_singleton_predicate(self, cand_prop: str) -> str:
+734-        """M2-L8 (``communitymatch_singleton_as_unknown_enabled``): `` OR <one member>``.
+735-
+736-        A candidate whose community no other candidate-label node shares is a
+737-        Louvain singleton (an edgeless node after Louvain), so its community
+738:        carries no evidence: it scores like an unknown community (0.5), not a
+739-        mismatch (0.2). Members are counted over the domain's declared candidate
+740-        labels, as one label expression, and only within the candidate's own
+741:        ``_tenant`` (read from the candidate node: the match query carries no tenant
+742:        parameter), so another tenant sharing the id never makes a singleton look
+743:        populated. A candidate without ``_tenant`` counts no peer and keeps the
+744-        legacy branches. No declared candidate label: no predicate.
+745-        """
+746-        labels = sorted({entity.label for entity in self.domain_spec.matchentities.candidate})
+747-        if not labels:
+748-            return ""
+--
+753-            + peers
+754-            + ") WHERE peer."
+755-            + prop
+756-            + " = candidate."
+757-            + prop
+758:            + " AND peer._tenant = candidate._tenant } = 1"
+759-        )
+760-
+761-    def _compile_inverselinear(self, dim: ScoringDimensionSpec) -> str:
+762-        min_val = cypher_number(self._declared_number(dim.minvalue, 0.0))
+763-        max_val = cypher_number(self._declared_number(dim.maxvalue, 100.0))
+--
+776-        rate_prop = sanitize_label(dim.candidateprop or "rate")
+777-        confidence_prop = sanitize_label(self._weightedrate_confidence_property(dim))
+778-        default = float(dim.defaultwhennull)
+779-        if settings.weightedrate_unknown_confidence_enabled:
+780-            # SCR-08 (rule Q3): a missing confidence is unknown, not 1.0. Under
+781:            # null_strategy `zero` the dimension scores defaultwhennull; the
+782-            # other strategies substitute through the null-strategy guard,
+783-            # whose predicate tests the confidence property too.
+784-            return (
+785-                f"CASE WHEN candidate.{confidence_prop} IS NULL THEN {default} "
+786-                f"ELSE coalesce(candidate.{rate_prop}, {default}) * candidate.{confidence_prop} END"
+--
+806-        """
+807-        from engine.config.settings import settings
+808-
+809-        cand_prop = sanitize_label(dim.candidateprop or "price_per_unit")
+810-        query_prop = sanitize_label(dim.queryprop or "target_price")
+811:        tau = cypher_number(self._declared_number(dim.maxvalue, 2.0))  # tolerance: 2.0 = ~7.4x ratio scores 0
+812-        default = float(dim.defaultwhennull)
+813-        if settings.pricealignment_float_division:
+814-            ratio = f"toFloat(candidate.{cand_prop}) / toFloat(${query_prop})"
+815-        else:
+816-            ratio = f"candidate.{cand_prop} / ${query_prop}"
+--
+823-        )
+824-
+825-    def _compile_temporalproximity(self, dim: ScoringDimensionSpec) -> str:
+826-        """Multi-signal temporal scoring.
+827-
+828:        score = w1 * recency_decay + w2 * touch_frequency + w3 * acceleration_flag
+829-
+830-        Reads last_activity_date, touch_count_30d, and is_accelerating from node.
+831-
+832-        CEG-FEEDBACK-1 (FEATURE_GATES §37): with
+833-        ``settings.temporalproximity_declared_signals_enabled`` on, the
+--
+854-        )
+855-
+856-    def _compile_temporalproximity_declared(self, dim: ScoringDimensionSpec) -> str:
+857-        """temporalproximity over the signals the dimension declares (FEATURE_GATES §37).
+858-
+859:        score = w_r * recency_decay + w_f * min(frequency / scale, 1) + w_a * acceleration
+860-
+861-        ``metadata.frequency_property`` / ``metadata.acceleration_property`` name
+862-        the auxiliary candidate properties; each contributes only when declared,
+863-        with ``frequency_weight`` (default 0.25) / ``acceleration_weight``
+864-        (default 0.15) and ``frequency_scale`` (default 30.0, the count that
+865:        scores 1.0). Recency takes the remaining weight ``1 - w_f - w_a``, so a
+866-        dimension declaring no auxiliary signal is pure recency decay in
+867-        [0, 1]. A weight or scale declared without its property, or auxiliary
+868-        weights summing past 1.0, is refused. Weights and the scale bind as
+869-        query parameters; every property name passes ``sanitize_label`` (C-9).
+870-        """
+--
+915-            )
+916-            raise ValueError(msg)
+917-        recency_key = f"tp_recency_w_{safe_dim}"
+918-        self._query_params[recency_key] = max(0.0, 1.0 - aux_weight)
+919-        # D2: a future date has a negative age; it is floored at 0 days so it
+920:        # never outscores a fresh one (exp of a positive exponent exceeds 1.0).
+921-        age = f"duration.inDays(candidate.{date_prop}, datetime()).days"
+922-        recency = f"${recency_key} * exp(-1.0 * CASE WHEN {age} < 0 THEN 0 ELSE {age} END / {decay_days})"
+923-        body = " + ".join([recency, *terms])
+924-        return f"CASE WHEN candidate.{date_prop} IS NULL THEN {default} ELSE ({body}) END"
+925-
+926-    def _compile_traversalalias(self, dim: ScoringDimensionSpec) -> str:
+927-        """Read a property from a traversal step alias."""
+928-        if not dim.alias:
+929-            raise ValueError(f"Dimension '{dim.name}': traversalalias requires 'alias' field")
+930-        alias = sanitize_label(dim.alias)
+931:        prop = sanitize_label(dim.candidateprop or "score")
+932-        default = float(dim.defaultwhennull)
+933-        return f"coalesce({alias}.{prop}, {default})"
+934-
+935:    def _compile_kge(self, dim: ScoringDimensionSpec) -> str:
+936:        """KGE embedding similarity score (CompoundE3D)."""
+937-        default = float(dim.defaultwhennull)
+938-        if dim.alias:
+939-            alias = sanitize_label(dim.alias)
+940:            prop = sanitize_label(dim.candidateprop or "kge_score")
+941-            return f"coalesce({alias}.{prop}, {default})"
+942-        if dim.candidateprop:
+943-            prop = sanitize_label(dim.candidateprop)
+944-            return f"coalesce(candidate.{prop}, {default})"
+945:        raise ValueError(f"Dimension '{dim.name}': kge requires 'alias' or 'candidateprop'")
+946-
+947-    def _compile_variantdiscovery(self, dim: ScoringDimensionSpec) -> str:
+948:        """Variant discovery score from BeamSearchEngine.
+949-
+950:        Reads pre-computed variant_discovery_score from candidate node.
+951:        This score represents novel scoring dimensions discovered autonomously
+952-        through beam search over CompoundE3D geometric space.
+953-
+954:        The score is written to Neo4j by BeamSearchEngine.search() and
+955-        consumed here during match scoring.
+956-
+957:        Ref: engine/kge/beam_search.py, Deep Research Directive §8
+958-        """
+959-        default = float(dim.defaultwhennull)
+960:        prop = sanitize_label(dim.candidateprop or "variant_discovery_score")
+961-        if dim.alias:
+962-            alias = sanitize_label(dim.alias)
+963-            return f"coalesce({alias}.{prop}, {default})"
+964-        return f"coalesce(candidate.{prop}, {default})"
+965-
+966-    def _compile_ensembleconfidence(self, dim: ScoringDimensionSpec) -> str:
+967-        """Ensemble confidence from multi-variant fusion.
+968-
+969-        Reads pre-computed ensemble_confidence from candidate node.
+970:        This score indicates inference robustness from WDS, Borda count,
+971-        or Mixture-of-Experts ensemble fusion.
+972-
+973:        Higher confidence = more agreement across KGE variants.
+974:        Lower confidence = divergent predictions (higher uncertainty).
+975-
+976:        The score is written to Neo4j by EnsembleController.predict() and
+977-        consumed here during match scoring.
+978-
+979:        Ref: engine/kge/ensemble.py, Deep Research Directive §9
+980-        """
+981-        default = float(dim.defaultwhennull)
+982-        prop = sanitize_label(dim.candidateprop or "ensemble_confidence")
+983-        if dim.alias:
+984-            alias = sanitize_label(dim.alias)
+--
+986-        return f"coalesce(candidate.{prop}, {default})"
+987-
+988-    def _compile_preference_attention(self, dim: ScoringDimensionSpec) -> str:
+989-        """Preference-attention scoring inspired by HGKR knowledge-perceiving filter.
+990-
+991:        Traverses from query_entity through configurable outcome relationship,
+992-        finds successful outcomes, samples top-K by recency, computes
+993-        community-overlap between candidate and each outcome, and returns
+994:        normalized weighted score.
+995-
+996-        Properties from domain spec YAML (via dim.metadata):
+997-        - outcome_relation (default: the domain's feedbackloop.outcome_edge_type)
+998-        - outcome_node (default: the domain's feedbackloop.outcome_node_label)
+999-        - success_property (default: "outcome_type")
+--
+1061-        # most recent successes) / (size of that sample). The sample is taken
+1062-        # once — successes ordered by created_at DESC (undated last, elementId
+1063-        # tie-break), first K — and the community filter runs inside it. The
+1064-        # former expression sliced the filtered list and the unfiltered list
+1065-        # separately, i.e. min(K, matches) / min(K, total) (100 successes, 50
+1066:        # matching, K=28 scored 1.0 instead of 0.5). Variables are dimension-
+1067-        # scoped so the COLLECT subquery cannot correlate with an outer name.
+1068-        sample_var = f"pa_sample_{safe_dim}"
+1069-        outcome_var = f"pa_o_{safe_dim}"
+1070-        member_var = f"pa_m_{safe_dim}"
+1071:        # Labels and relationship type above passed sanitize_label() (C-9).
+1072-        success_path = f"(qe)-[:{outcome_rel}]->({outcome_var}:{outcome_node})"
+1073-        success_where = f"{outcome_var}.{success_prop} = ${success_key}"
+1074-        if withdrawn_edges_excluded():
+1075-            # WITHDRAWN-READERS: a withdrawn history edge takes no sample slot (filtered before the LIMIT).
+1076-            success_path = f"(qe)-[{WITHDRAWN_REL}:{outcome_rel}]->({outcome_var}:{outcome_node})"
+--
+1091-    def _compile_community_bridge(self, dim: ScoringDimensionSpec) -> str:
+1092-        """Multi-community bridge scoring for cross-graph overlap.
+1093-
+1094-        Reads multiple community_id properties (from different per-relation
+1095-        Louvain runs), counts how many match between candidate and query_entity,
+1096:        and returns score = matching / total community properties.
+1097-
+1098-        NULL-safe: NULL community values treated as non-match.
+1099-
+1100-        Properties from domain spec YAML (via dim.metadata or defaults):
+1101-        - community_properties: list[str] (e.g., ["community_id_supply", "community_id_geo"])
+--
+1135-
+1136-    @staticmethod
+1137-    def _clamp_expression(expr: str) -> str:
+1138-        """W1-02: Wrap a Cypher expression in a CASE-based clamp to [0.0, 1.0].
+1139-
+1140:        Prevents unbounded scores from propagating through the scoring pipeline.
+1141-        Mirrors seL4's invariant enforcement on all capability-transfer outputs.
+1142-
+1143:        A null dimension is outside [0.0, 1.0] too: a candidate missing a scored
+1144-        property (``point.distance`` on a null ``lat``, a freshness date never
+1145:        synced) made the whole weighted ``score`` null, which the handler then
+1146-        tried to rank. Null clamps to 0.0, the ``NullStrategy.ZERO`` contract.
+1147-
+1148-        RU-031 / CEG-COR-166: NaN (``log`` of a negative argument, ``0.0 / 0.0``)
+1149-        compares false to both bounds and so fell through to ELSE. It is treated
+1150-        like null and clamps to 0.0; the test follows IS NULL so ``isNaN`` never
+--
+1158-
+1159-    def _apply_null_strategy(self, dim: ScoringDimensionSpec, base_expr: str) -> str:
+1160-        """S2-01: Apply null inheritance strategy to dimension expression.
+1161-
+1162-        HGKR Eq. 4: non-participant entities inherit prior embeddings.
+1163:        - ZERO: score 0.0 when NULL (current default behavior)
+1164:        - INHERIT_PRIOR: carry forward candidate's last known score for dimension
+1165:        - POPULATION_MEAN: substitute the population mean score
+1166-        """
+1167-        from engine.config.settings import settings
+1168-
+1169-        strategy = getattr(dim, "null_strategy", NullStrategy.ZERO)
+1170-        if strategy == NullStrategy.ZERO:
+--
+1188-        ComputationType.INVERSELINEAR: "value",
+1189-        ComputationType.CANDIDATEPROPERTY: "value",
+1190-        ComputationType.WEIGHTEDRATE: "rate",
+1191-        ComputationType.PRICEALIGNMENT: "price_per_unit",
+1192-        ComputationType.TEMPORALPROXIMITY: "last_activity_date",
+1193:        ComputationType.TRAVERSALALIAS: "score",
+1194:        ComputationType.VARIANTDISCOVERY: "variant_discovery_score",
+1195-        ComputationType.ENSEMBLECONFIDENCE: "ensemble_confidence",
+1196-    }
+1197-    # Computations whose source property resolves through structural_vocabulary.declared().
+1198-    _STRUCTURAL_SOURCE_KIND: dict[ComputationType, str] = {
+1199-        ComputationType.GEODECAY: "latitude",
+--
+1201-        ComputationType.PREFERENCEATTENTION: "community",
+1202-    }
+1203-    _ALIAS_SOURCED: frozenset[ComputationType] = frozenset(
+1204-        {
+1205-            ComputationType.TRAVERSALALIAS,
+1206:            ComputationType.KGE,
+1207-            ComputationType.VARIANTDISCOVERY,
+1208-            ComputationType.ENSEMBLECONFIDENCE,
+1209-        }
+1210-    )
+1211-
+--
+1224-        return "candidate"
+1225-
+1226-    def _source_property(self, dim: ScoringDimensionSpec) -> str | None:
+1227-        """The stored property the compiler reads for the dimension, if a single one exists."""
+1228-        computation = dim.computation
+1229:        if computation is ComputationType.KGE:
+1230:            return dim.candidateprop or ("kge_score" if dim.alias else None)
+1231-        if computation in self._STRUCTURAL_SOURCE_KIND:
+1232-            # The property the compiler resolves: the declaration, else (with
+1233-            # declared_structural_properties_required_enabled off) the former
+1234-            # default; flag on, an undeclared one is refused by the compiler.
+1235-            from engine.config.structural_vocabulary import UndeclaredStructuralPropertyError, declared
+--
+1244-        self, dim: ScoringDimensionSpec, *, include_confidence: bool | None = None
+1245-    ) -> str | None:
+1246-        """Cypher predicate true when the dimension's stored source property is missing.
+1247-
+1248-        ``None`` when the computation has no single stored source (customcypher,
+1249:        community_bridge, an aliasless kge without candidateprop): the legacy
+1250-        wrapper is kept for those.
+1251-        """
+1252-        computation: Any = dim.computation  # Any: duck-typed dimension doubles reach here too
+1253-        if not isinstance(computation, ComputationType):
+1254-            # Same rule as _compile_dimension: an unknown computation has no
+--
+1345-            return base_expr
+1346-        if fallback == ColdStartFallback.STRUCTURAL_SIMILARITY:
+1347-            # Adamic-Adar proxy: count shared neighbors as structural similarity
+1348-            return (
+1349-                f"CASE WHEN ({base_expr}) IS NULL OR ({base_expr}) = 0.0 "
+1350:                f"THEN coalesce(candidate.shared_neighbor_score, 0.1) "
+1351-                f"ELSE ({base_expr}) END"
+1352-            )
+1353-        if fallback == ColdStartFallback.POPULATION_MEAN:
+1354-            param = sanitize_label(f"_popmean_{dim.name}")
+1355-            return (
+--
+1367-        Standard ReLU zeros out negative signals permanently; LeakyReLU
+1368-        allows weak negative contribution.
+1369-        """
+1370-        return f"CASE WHEN ({expr}) >= 0 THEN ({expr}) ELSE {negative_slope} * ({expr}) END"
+1371-
+1372:    def _build_score_expression(self, weight_exprs: list[str]) -> str:
+1373-        if not weight_exprs:
+1374-            return "0.0"
+1375-        return " + ".join(weight_exprs)
+
+===== /home/ubuntu/ceg_kge_audit/repos/Cognitive.Engine.Graphs/engine/config/schema.py =====
+114-    WEIGHTEDRATE = "weightedrate"
+115-    PRICEALIGNMENT = "pricealignment"
+116-    TEMPORALPROXIMITY = "temporalproximity"
+117-    CUSTOMCYPHER = "customcypher"
+118-    TRAVERSALALIAS = "traversalalias"
+119:    KGE = "kge"
+120-    VARIANTDISCOVERY = "variantdiscovery"
+121-    ENSEMBLECONFIDENCE = "ensembleconfidence"
+122-    PREFERENCEATTENTION = "preference_attention"
+123-    COMMUNITYBRIDGE = "community_bridge"
+124-
+--
+132-    TRAVERSALALIAS = "traversalalias"
+133-    EXTERNAL = "external"
+134-
+135-
+136-class NullStrategy(StrEnum):
+137:    """Null score handling strategy for scoring dimensions (HGKR S2-01).
+138-
+139-    Controls behavior when a scoring dimension cannot compute for a candidate.
+140-    Inspired by HGKR Equation 4: non-participant embedding inheritance.
+141-    """
+142-
+143:    ZERO = "zero"  # Current default: score 0.0 when dimension can't compute
+144:    INHERIT_PRIOR = "inherit_prior"  # Carry forward last successful score
+145-    POPULATION_MEAN = "population_mean"  # Substitute population mean for dimension
+146-
+147-
+148-class AggregationStrategy(StrEnum):
+149-    """GDS aggregation strategy (HGKR S2-03).
+--
+170-
+171-    Controls scoring when a candidate has zero historical outcomes.
+172-    Paper motivation: KGs solve cold-start via graph-structural signals.
+173-    """
+174-
+175:    ZERO = "zero"  # Score 0.0 for cold-start entities
+176-    STRUCTURAL_SIMILARITY = "structural_similarity"  # Adamic-Adar / shared neighbors
+177:    POPULATION_MEAN = "population_mean"  # Average score across all candidates
+178-
+179-
+180-class ScoringAggregation(StrEnum):
+181:    """Score combination method."""
+182-
+183-    ADDITIVE = "additive"
+184-    MULTIPLICATIVE = "multiplicative"
+185-
+186-
+--
+276-    managedby: ManagedByType | None = None
+277-    description: str | None = None
+278-    items: ItemSpec | None = None  # For list types
+279-    properties: list[PropertySpec] | None = None  # For map types
+280-    # L10 (l-l10-capture amendment): the field lives only in the graph (no CRM
+281:    # column). A marker for consumers; it changes no gate, score or sync by itself.
+282-    graphonly: bool = False
+283-
+284-    @model_validator(mode="after")
+285-    def validate_shape(self) -> PropertySpec:
+286-        """``items`` iff list, ``properties`` iff map (purely additive: scalars are unchanged)."""
+--
+341-    direction: EdgeDirection
+342-    category: EdgeCategory
+343-    managedby: ManagedByType
+344-    properties: list[PropertySpec] = Field(default_factory=list)
+345-    # Server-owned approved relevance of this evidence edge type in [0, 1]
+346:    # (engine/config/tenant_mapping.py; honoured only at -reviewed/-production).
+347-    evidencerelevance: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+348-
+349-    class Config:
+350-        populate_by_name = True
+351-
+--
+562-                    raise ValueError(msg)
+563-        return self
+564-
+565-
+566-class EdgePredicateSpec(BaseModel):
+567:    """One predicate on the relationship a traversal gate matches.
+568-
+569-    ``equals`` is a literal operand (bound by the compiler, never a parameter
+570-    name). ``present`` requires the property to be a non-empty string. Exactly
+571-    one of the two is set. Unknown keys are refused.
+572-    """
+--
+674-    queryparam_end: str | None = None
+675-    candidateprop_start: str | None = None
+676-    candidateprop_end: str | None = None
+677-    pattern: str | None = None  # For traversal gate
+678-    condition: str | None = None
+679:    # Traversal only: predicates on the matched relationship, AND-ed with the
+680-    # target-node comparison inside the same EXISTS. Empty keeps the target-only
+681-    # form. Honoured when buyer_line_identity_enabled is on.
+682-    edgepredicates: list[EdgePredicateSpec] | None = None
+683-
+684-
+--
+924-            msg = f"Scoring dimension {self.name!r}: defaultwhennull must be finite, got {self.defaultwhennull!r}"
+925-            raise ValueError(msg)
+926-        if self.aggregation is ScoringAggregation.MULTIPLICATIVE:
+927-            msg = (
+928-                f"Scoring dimension {self.name!r}: aggregation 'multiplicative' is not implemented "
+929:                "(the score is always the additive weighted sum)"
+930-            )
+931-            raise ValueError(msg)
+932-        dead = [
+933-            key
+934-            for key, unset in (("normalization", None), ("edge_type_strategy", {}), ("entity_types", []))
+--
+1111-    field: str  # targetnode property declared list<map>; one child per element
+1112-    targetnode: str
+1113-    targetid: str
+1114-    edgetype: str
+1115-    edgedirection: str  # parenttochild, childtoparent
+1116:    # When set, each item is also a relationship identity: MERGE keys the edge
+1117:    # on ``edgeidentity`` and writes ``edgeproperties`` on that relationship,
+1118-    # not on the child node. ``fromrow`` names parent-row keys copied onto an
+1119-    # item that omits them (the item value wins). Honoured when
+1120-    # buyer_line_identity_enabled is on. Admission: engine/sync/row_contract.py.
+1121-    edgeidentity: str | None = None
+1122-    edgeproperties: list[str] | None = None
+--
+1127-PROVIDER_OBJECT_TYPE_PATTERN = r"^(?:[a-z][a-z0-9_]{0,63}|\d+-\d+)$"
+1128-PROVIDER_ASSOCIATION_CATEGORY_PATTERN = r"^[A-Z][A-Z0-9_]{0,63}$"
+1129-REF_NAMESPACE_PATTERN = r"^[a-z0-9_.-]{1,64}$"
+1130-
+1131-
+1132:class ObservedAssociationSourceSpec(BaseModel):
+1133:    """A provider association a relationship endpoint accepts as an observation.
+1134-
+1135-    Records of ``fromobjecttype`` are the endpoint's ``fromnode`` (subject),
+1136-    records of ``toobjecttype`` its ``tonode`` (object). The block names the
+1137:    provider-side identity of the observation only; the relationship type and
+1138-    labels come from the enclosing endpoint, and relevance is never declared here.
+1139-    Object types are provider-native (D-4); the category is pattern-checked, not
+1140-    enumerated (D-5); the provider is a neutral token (D-3).
+1141-    """
+1142-
+--
+1148-    associationcategory: str = Field(pattern=PROVIDER_ASSOCIATION_CATEGORY_PATTERN)
+1149-    associationtypeid: StrictInt = Field(ge=1)
+1150-
+1151-    @property
+1152-    def key(self) -> tuple[str, str, str, str, int]:
+1153:        """The association identity; unique across a spec (one observation, one relationship)."""
+1154-        return (
+1155-            self.provider,
+1156-            self.fromobjecttype,
+1157-            self.toobjecttype,
+1158-            self.associationcategory,
+--
+1174-    taxonomyedges: list[TaxonomyEdgeSpec] | None = None
+1175-    childsync: list[ChildSyncSpec] | None = None
+1176-    fieldsupdated: list[str] | None = None  # For PATCH operations
+1177-    # Node endpoints only: node ids are graph refs ``<refnamespace>:<record id>`` (D-13).
+1178-    refnamespace: str | None = Field(default=None, pattern=REF_NAMESPACE_PATTERN)
+1179:    # Relationship endpoints only: provider associations this edge accepts as observations.
+1180:    observedfrom: list[ObservedAssociationSourceSpec] | None = None
+1181-
+1182-
+1183-class SyncSpec(BaseModel):
+1184-    """Sync configuration."""
+1185-
+--
+1204-    """Bounds for a ``nodeSimilarity`` GDS job (CEG-GDS-SIM).
+1205-
+1206-    Maps one-to-one onto the ``gds.nodeSimilarity.write`` configuration keys
+1207-    ``topK``, ``similarityCutoff``, ``degreeCutoff`` and ``similarityMetric``.
+1208-    ``topk`` is always sent and capped, so a run writes at most ``topk``
+1209:    relationships per compared node. ``similaritycutoff`` left unset keeps the
+1210-    GDS default (1E-42: zero-similarity pairs are never written).
+1211-    """
+1212-
+1213-    model_config = ConfigDict(extra="forbid")
+1214-
+1215-    topk: int = Field(default=10, ge=1, le=100, description="Similar nodes written per source node")
+1216-    similaritycutoff: float | None = Field(
+1217:        default=None, ge=0.0, le=1.0, description="Lowest similarity score written; unset keeps the GDS default"
+1218-    )
+1219-    degreecutoff: int = Field(default=1, ge=1, description="Lowest node degree compared")
+1220-    similaritymetric: Literal["JACCARD", "OVERLAP", "COSINE"] = "JACCARD"
+1221-
+1222-
+--
+1270-
+1271-    class Config:
+1272-        populate_by_name = True
+1273-
+1274-
+1275:class KGEBeamSearchSpec(BaseModel):
+1276:    """KGE beam search configuration."""
+1277-
+1278-    beamwidth: int = 10
+1279-    maxdepth: int = 3
+1280-
+1281-
+1282:class KGEEnsembleSpec(BaseModel):
+1283:    """KGE ensemble strategy."""
+1284-
+1285-    strategy: str  # weightedaverage, rankaggregation, mixtureofexperts
+1286-    cypherweight: float = 0.6
+1287:    kgeweight: float = 0.4
+1288-
+1289-
+1290:class KGEVectorIndexSpec(BaseModel):
+1291:    """Vector index for KGE embeddings."""
+1292-
+1293-    name: str
+1294-    dimension: int = 256
+1295-    similarityfunction: str = "cosine"
+1296-
+1297-
+1298:class KGESpec(BaseModel):
+1299-    """Knowledge graph embedding configuration."""
+1300-
+1301-    model: str = "CompoundE3D"
+1302-    embeddingdim: int = 256
+1303-    trainingrelations: list[str] = Field(default_factory=list)
+1304:    beamsearch: KGEBeamSearchSpec | None = None
+1305:    ensemble: KGEEnsembleSpec | None = None
+1306:    vectorindex: KGEVectorIndexSpec | None = None
+1307-
+1308-
+1309-class CalibrationPair(BaseModel):
+1310:    """A labeled calibration pair defining expected score range for two entities."""
+1311-
+1312-    node_a: str
+1313-    node_b: str
+1314:    expected_score_min: float = Field(ge=0.0, le=1.0)
+1315:    expected_score_max: float = Field(ge=0.0, le=1.0)
+1316-    label: str | None = None
+1317-
+1318-    @model_validator(mode="after")
+1319-    def validate_range(self) -> CalibrationPair:
+1320-        """Ensure min <= max."""
+1321:        if self.expected_score_min > self.expected_score_max:
+1322:            msg = f"Calibration pair: expected_score_min ({self.expected_score_min}) > expected_score_max ({self.expected_score_max})"
+1323-            raise ValueError(msg)
+1324-        return self
+1325-
+1326-
+1327-class CalibrationSpec(BaseModel):
+--
+1445-
+1446-
+1447-class CapabilitySpec(BaseModel):
+1448-    """W3-02: A named capability token in the domain spec.
+1449-
+1450:    Each entry maps a set of actions to a list of allowed subjects (tenant IDs
+1451-    or ``"*"`` for wildcard). Compiled into a ``CapabilitySet`` at load time.
+1452-
+1453-    Example YAML::
+1454-
+1455-        capabilities:
+--
+1458-            allowed_subjects: ["*"]
+1459-          - name: sync_write
+1460-            actions: [sync:write]
+1461-            allowed_subjects: [acme, globex]
+1462-          - name: admin_all
+1463:            actions: [admin:write, admin:kge]
+1464-            allowed_subjects: [acme]
+1465-    """
+1466-
+1467-    name: str
+1468-    actions: list[str]
+--
+1585-    """Hard or soft constraint on a scoring dimension."""
+1586-
+1587-    model_config = ConfigDict(frozen=True)
+1588-
+1589-    dimension: str = Field(description="Scoring dimension to constrain")
+1590:    threshold: float = Field(ge=0.0, le=1.0, description="Minimum acceptable score")
+1591-    hard: bool = Field(default=False, description="If True, reject candidates below threshold")
+1592-    penalty: float = Field(default=0.5, ge=0.0, le=1.0, description="Soft penalty multiplier when below threshold")
+1593-
+1594-
+1595-class HardConstraint(BaseModel):
+1596:    """Hard constraint for DecisionPolicy — fails if not met."""
+1597-
+1598-    model_config = ConfigDict(frozen=True)
+1599-
+1600-    metric: str = Field(description="Input metric to evaluate (e.g. 'risk', 'compliance_pass')")
+1601-    operator: str = Field(description="Comparison operator: eq, lt, lte, gt, gte")
+1602-    value: bool | float | int | str = Field(description="Threshold value for comparison")
+1603-
+1604-
+1605-class PolicyWeights(BaseModel):
+1606:    """Weight distribution for composite score calculation."""
+1607-
+1608-    model_config = ConfigDict(frozen=True)
+1609-
+1610-    revenue: float = Field(ge=0.0, le=1.0)
+1611-    margin: float = Field(ge=0.0, le=1.0)
+1612-    risk: float = Field(ge=0.0, le=1.0)
+1613-    capacity: float = Field(ge=0.0, le=1.0)
+1614-
+1615-
+1616-class PolicyThresholds(BaseModel):
+1617:    """Decision thresholds for approve/reject/escalate outcomes."""
+1618-
+1619-    model_config = ConfigDict(frozen=True)
+1620-
+1621:    approve_threshold: float = Field(ge=0.0, le=1.0, description="Composite score >= this → approve")
+1622:    reject_threshold: float = Field(ge=0.0, le=1.0, description="Composite score < this → reject")
+1623-    conflict_tolerance: float = Field(ge=0.0, le=1.0, description="Signal spread > this → escalate")
+1624-
+1625-
+1626:class DecisionPolicy(BaseModel):
+1627:    """Decision policy for the ArbitrationEngine.
+1628-
+1629:    Defines hard constraints, scoring weights, and decision thresholds
+1630-    used by engine/arbitration/engine.py to resolve approve/reject/defer/escalate.
+1631-    """
+1632-
+1633-    model_config = ConfigDict(frozen=True)
+1634-
+--
+1636-    hard_constraints: list[HardConstraint] = Field(default_factory=list)
+1637-    weights: PolicyWeights
+1638-    thresholds: PolicyThresholds
+1639-
+1640-
+1641:class DecisionArbitrationSpec(BaseModel):
+1642:    """Multi-objective decision arbitration configuration.
+1643-
+1644-    When enabled, the match handler applies Pareto dominance filtering
+1645-    and constraint enforcement to the candidate set before returning results.
+1646-    """
+1647-
+--
+1655-        default_factory=dict,
+1656-        description="Named weight policies, e.g. {'balanced': {'geo': 0.5, 'price': 0.5}}",
+1657-    )
+1658-
+1659-    @model_validator(mode="after")
+1660:    def refuse_unread_options(self) -> DecisionArbitrationSpec:
+1661-        """ND-DEAD: optimization_method and policy_weights have no reader (scoring_spec_strict_validation_enabled)."""
+1662-        if not _scoring_strict():
+1663-            return self
+1664-        dead = [
+1665-            key
+1666-            for key, unset in (("optimization_method", "pareto"), ("policy_weights", {}))
+1667-            if getattr(self, key) != unset
+1668-        ]
+1669-        if dead:
+1670:            msg = f"decision_arbitration: {_dead_option_defect(dead)}"
+1671-            raise ValueError(msg)
+1672-        return self
+1673-
+1674-
+1675-class FeatureCatalogEntry(BaseModel):
+--
+1698-    """Deterministic recommended next action for match explanations."""
+1699-
+1700-    model_config = ConfigDict(frozen=True)
+1701-
+1702-    action_id: str
+1703:    when: Literal["missing_evidence", "failed_gate", "low_score", "ineligible"]
+1704-    message: str
+1705-
+1706-
+1707-class ExplanationCatalogSpec(BaseModel):
+1708-    """Explanation / recommended-action taxonomy (no tensor runtime)."""
+1709-
+1710-    model_config = ConfigDict(frozen=True)
+1711-
+1712-    version: str = "1.0.0"
+1713:    contribution_ordering: Literal["deterministic_feature_id", "score_desc"] = "deterministic_feature_id"
+1714-    recommended_actions: list[RecommendedActionSpec] = Field(default_factory=list)
+1715-    missing_evidence_codes: list[str] = Field(default_factory=list)
+1716-
+1717-
+1718-class OutcomeSignalSpec(BaseModel):
+--
+1736-
+1737-    ACTIVE = "active"
+1738-    DORMANT = "dormant"
+1739-
+1740-
+1741:class TemplateProvenance(BaseModel):
+1742-    """Which vertical template a customer spec was derived from (CEG-IDENT-01).
+1743-
+1744:    Under the identity contract a tenant id is the spec id and the database name,
+1745:    so a vertical ("roofing-company") is never itself a tenant: a customer spec
+1746:    lives in ``domains/<tenant>/spec.yaml`` with ``domain.id == <tenant>`` and
+1747-    records the vertical it was cut from here. The engine reads this block for
+1748:    provenance only; it never resolves a tenant to a template at runtime.
+1749-    """
+1750-
+1751-    id: str = Field(min_length=1)
+1752-    version: str = Field(min_length=1)
+1753-    source: str | None = None
+--
+1762-    version: str
+1763-    alternatedomains: list[str] = Field(default_factory=list)
+1764-    activation: DomainActivation = DomainActivation.ACTIVE
+1765-    # Required on customer specs by docs/contracts/DOMAIN_SPEC_VERSIONING.md;
+1766-    # absent on the shipped vertical packs, which are the templates themselves.
+1767:    template: TemplateProvenance | None = None
+1768-
+1769-    @field_validator("version")
+1770-    @classmethod
+1771-    def validate_version_semver(cls, v: str) -> str:
+1772-        """RU-057 / CEG-COR-152: `{major}.{minor}.{patch}[-{stage}]` per DOMAIN_SPEC_VERSIONING.md.
+--
+1794-
+1795-def missing_edge_property_reason(spec: DomainSpec, gate: GateSpec) -> str | None:
+1796-    """Reject a traversal predicate property the declared edge does not define.
+1797-
+1798-    Sanitizing the name and compiling the comparison admits the pack, then Neo4j
+1799:    evaluates the missing relationship property as null and drops every candidate.
+1800-    """
+1801-    predicates = gate.edgepredicates or []
+1802-    if not predicates:
+1803-        return None
+1804-    edge_type = gate.edgetype or ""
+--
+1836-            )
+1837-    return None
+1838-
+1839-
+1840-def scoring_candidate_labels(spec: DomainSpec, direction: str) -> list[str]:
+1841:    """The candidate label(s) ``handle_match`` scores in ``direction``.
+1842-
+1843-    ``handle_match`` takes the ``matchentities.candidate`` entries declared for
+1844-    the direction and matches ``(candidate:<first label>)``; a direction with
+1845-    none is refused there. The producer checks read the same selection
+1846-    (CEG-R01 / CEG-06), so what they validate is what the match reads.
+--
+1850-
+1851-def dimension_candidate_properties(spec: DomainSpec, dim: ScoringDimensionSpec) -> set[str]:
+1852-    """Candidate properties that ``dim`` can read in every match direction it applies to (CEG-R01).
+1853-
+1854-    Under ``scoring_spec_strict_validation_enabled``: for each direction the
+1855:    dimension scores (``matchdirections``, else every declared direction), the
+1856:    properties declared on the candidate label ``handle_match`` scores there
+1857-    (``scoring_candidate_labels``); the result is their intersection, so a
+1858-    producer declared on another direction's candidate does not count. A
+1859-    direction with no candidate label contributes nothing (``handle_match``
+1860-    refuses it). Off: the legacy union over every candidate node.
+1861-    """
+--
+1876-    """ND-PARAM: a null / cold-start option whose input nothing produces (the FEATURE_GATES §16 producer rules).
+1877-
+1878-    ``population_mean`` reads ``$_popmean_<dim>``, bound only when the pack
+1879-    declares it as a queryschema field or derived parameter; ``inherit_prior``
+1880-    reads ``candidate._prior_<dim>`` and ``structural_similarity`` reads
+1881:    ``candidate.shared_neighbor_score``, written by sync only when a candidate
+1882-    node declares them. Without a producer the option silently does nothing.
+1883-    """
+1884-    params = {f.name for f in spec.queryschema.fields} | {p.name for p in spec.derivedparameters}
+1885-    props = dimension_candidate_properties(spec, dim)
+1886-    needs: list[tuple[str, str, set[str], str]] = []
+--
+1890-    ):
+1891-        needs.append(("population_mean", "_popmean_" + dim.name, params, "query parameter"))
+1892-    if dim.null_strategy is NullStrategy.INHERIT_PRIOR:
+1893-        needs.append(("inherit_prior", "_prior_" + dim.name, props, "candidate property"))
+1894-    if dim.cold_start_fallback is ColdStartFallback.STRUCTURAL_SIMILARITY:
+1895:        needs.append(("structural_similarity", "shared_neighbor_score", props, "candidate property"))
+1896-    for option, name, declared_names, kind in needs:
+1897-        if name not in declared_names:
+1898-            return (
+1899-                "Scoring dimension "
+1900-                + repr(dim.name)
+--
+1976-    scoring: ScoringSpec
+1977-    derivedparameters: list[DerivedParameterSpec] = Field(default_factory=list)
+1978-    softsignals: list[SoftSignalSpec] = Field(default_factory=list)
+1979-    sync: SyncSpec | None = None
+1980-    gdsjobs: list[GDSJobSpec] = Field(default_factory=list)
+1981:    kge: KGESpec | None = None
+1982-    compliance: ComplianceSpec | None = None
+1983-    capabilities: list[CapabilitySpec] = Field(default_factory=list)
+1984-    plugins: PluginsSpec | None = None
+1985-    calibration: CalibrationSpec | None = None
+1986-    feedbackloop: FeedbackLoopSpec = Field(default_factory=FeedbackLoopSpec)
+1987-    causal: CausalSubgraphSpec = Field(default_factory=CausalSubgraphSpec)
+1988-    counterfactual: CounterfactualSpec = Field(default_factory=CounterfactualSpec)
+1989-    semantic_registry: SemanticRegistrySpec = Field(default_factory=SemanticRegistrySpec)
+1990:    decision_arbitration: DecisionArbitrationSpec = Field(default_factory=DecisionArbitrationSpec)
+1991:    decision_policy: DecisionPolicy | None = None
+1992-    feature_catalog: list[FeatureCatalogEntry] = Field(default_factory=list)
+1993-    explanations: ExplanationCatalogSpec = Field(default_factory=ExplanationCatalogSpec)
+1994-    outcome_signals: list[OutcomeSignalSpec] = Field(default_factory=list)
+1995-
+1996-    @model_validator(mode="after")
+--
+2112-            for dim in self.scoring.dimensions:
+2113-                keys = dim.matchdirections or ["*"]
+2114-                for key in keys:
+2115-                    buckets[key] = buckets.get(key, 0.0) + dim.defaultweight
+2116-            if settings.weight_ceiling_includes_unscoped:
+2117:                # RU-044: an unscoped dimension scores in every direction, so each
+2118-                # declared direction (and any direction a dimension is scoped to)
+2119-                # carries the unscoped weight on top of its own.
+2120-                unscoped = buckets.get("*", 0.0)
+2121-                directions = [*self.queryschema.matchdirections, *(k for k in buckets if k != "*")]
+2122-                for direction in dict.fromkeys(directions):
+--
+2156-                    "by +0.3-0.5%% AUC. Consider using 'auto' or varying "
+2157-                    "strategies per edge category.",
+2158-                    strategies.pop(),
+2159-                )
+2160-
+2161:        # Tenant association mapping, node ref namespaces and approved relevance:
+2162-        # unconditional, so a malformed declaration never loads (D-7).
+2163:        from engine.config.tenant_mapping import validate_tenant_mapping
+2164-
+2165:        validate_tenant_mapping(self)
+2166-
+2167-        return self
+2168-
+2169-    @model_validator(mode="after")
+2170-    def validate_scoring_references(self) -> DomainSpec:
+2171-        """D3: scoring references the compiler cannot resolve (scoring_spec_strict_validation_enabled).
+2172-
+2173-        An arbitration constraint naming an undeclared dimension constrains
+2174-        nothing; ``preference_attention`` matches from ``qe``, so a pack whose
+2175:        traversal binds no ``qe`` node fails every match that scores it.
+2176-        """
+2177-        if not _scoring_strict():
+2178-            return self
+2179-        declared = {dim.name for dim in self.scoring.dimensions}
+2180-        _validate_evidence_edges(self)
+2181:        unknown = sorted({c.dimension for c in self.decision_arbitration.constraints if c.dimension not in declared})
+2182-        if unknown:
+2183:            msg = f"decision_arbitration constraint(s) name undeclared scoring dimension(s): {unknown}"
+2184-            raise ValueError(msg)
+2185-        for direction in self.queryschema.matchdirections:
+2186-            attention = [
+2187-                d.name
+2188-                for d in self.scoring.dimensions
+
+===== /home/ubuntu/ceg_kge_audit/repos/Enrichment.Inference.Engine/docs/contracts/observed-association-ingest.md =====
+1:# Observed-association ingest
+2-
+3-L9_META:
+4-  tier: 2
+5-  domain: graph-evidence
+6:  authority: CTO campaign eie-capability-realization-iii-iv-12-03-26, unit W3 (G0-1 approved, G2-EIE)
+7-
+8-## 1. Scope
+9-
+10-One SDK action, carried as a TransportPacket payload and routed by Gate:
+11-
+12-| Action | Handler | Purpose |
+13-| --- | --- | --- |
+14:| `observed-association-ingest` | `app/engines/observed_association_ingest.py` `handle_observed_association_ingest` | Accept one observed association a CRM pushes, and propose it to CEG as relationship evidence. |
+15-
+16-The action exists for **Odoo push ingress**. The HubSpot and Salesforce pull
+17-paths are unchanged: the HubSpot producer
+18:(`app/services/crm/observed_relationship_producer.py`) is still operator-invoked
+19-and still resolves the mapping before it reads HubSpot. Both now delegate the
+20:provider-neutral part to `app/services/crm/observed_association_core.py`, and
+21-HubSpot's `evidence_ref` is byte-identical to before.
+22-
+23-Code layout:
+24-
+25-| Module | Role |
+26-| --- | --- |
+27:| `app/services/crm/odoo_ingress.py` | Structural translation of the request (§2) into an `ObservedAssociationFact` and `source_ref`. No model list, no business vocabulary, no direction logic; it never imports `odoo_client.py`. |
+28:| `app/services/crm/observed_association_core.py` | Key and tenant checks, tenant mapping resolution (`observedfrom` / `refnamespace`), `evidence_ref`, the `RelationshipAssertion` build and the outcome mapping. Names no provider. |
+29:| `app/engines/observed_association_ingest.py` | Flag gate, provider binding, adapter, core, and the result contract (§3). |
+30-
+31:Egress is the existing `PacketRouter.notify_relationship_sync` (Gate `sync` ->
+32:CEG). There is no new client and no new relationship type.
+33-
+34-Registration: the handler is registered with the SDK runtime unconditionally
+35-and listed in `app.main.RUNTIME_ALLOWED_ACTIONS`. It is in
+36-`app.main.ADVERTISED_ACTIONS` but advertised to Gate only while
+37:`L9_OBSERVED_ASSOCIATION_INGEST_ENABLED` is true, exactly as the sweep is gated
+38-by its own flag. Gate refuses a whole registration that names an action it does
+39-not own (GATE-OWN-01), so turn the flag on only where the deployed Gate owns the
+40-action: owner `eie`, class `CONSUMER_ACTIONS`, in `WORKER_OWNED_RETRY_ACTIONS`
+41-(Constellation.Gate PR #117, **pending, not merged**;
+42:`docs/contracts/observed-association-ingest-route.md` on that branch).
+43-
+44:## 2. Request `l9.observed_association_ingest/v1`
+45-
+46-One association per packet: CEG acknowledges exactly one row, and Gate makes one
+47-attempt. Golden example:
+48:`tests/fixtures/observed_association_ingest/observed-association-ingest.v1.request.example.json`.
+49-
+50-| Field | Type and rule |
+51-| --- | --- |
+52:| `contract` | Exactly `"l9.observed_association_ingest/v1"`. |
+53-| `provider` | Provider token (association-key grammar). Must be bound to the attested caller (§4). |
+54-| `association.source_model` | Model name, `^[a-z][a-z0-9_]*(\.[a-z0-9_]+)*$`, at most 63 characters. It becomes the category. |
+55-| `association.source_record_id` | int >= 1, not bool. Used for `source_ref` and the caller's idempotency header; not part of `evidence_ref`. |
+56-| `association.from` / `association.to` | Objects with exactly `model` (same grammar), `record_id` (int >= 1, not bool) and `field` (`^[a-z][a-z0-9_]{0,63}$`). `from` and `to` are not the same record. |
+57-
+58-Refused as `INVALID_INPUT`, with nothing sent:
+59-
+60-- any unknown key, at any level;
+61:- any `tenant`, `tenant_id`, `org_id` or tenant-shaped key (the tenant is the packet's);
+62:- `source_revision`, `observed_at` or any other time key (v1 carries no time field);
+63-- a list where an object is required;
+64-- a body larger than Gate's 262 144-byte packet limit (Gate rejects it first).
+65-
+66-Translation, the whole of the adapter's logic:
+67-
+--
+73-| `category` | `source_model.replace(".", "_").upper()`, checked against the association-key grammar |
+74-| `type_id` | `1` |
+75-| `source_ref` | `odoo:{source_model}/{source_record_id}#{from.field}->{to.field}` |
+76-
+77-An output that does not fit the grammar is refused, never truncated or
+78:rewritten. The dot-to-underscore rule applies to the association-key object
+79-types only; the graph ref namespace keeps its dots (§4).
+80-
+81:## 3. Result `l9.observed_association_ingest.result/v1`
+82-
+83-Every answer, refusals included, is this object (refusals are answers, not
+84-failure packets). Golden example:
+85:`tests/fixtures/observed_association_ingest/observed-association-ingest.v1.result.example.json`.
+86-
+87-Keys: `contract`, `outcome`, `status`, `evidence_ref`, `source_ref`, `mapping_verification`, `created`, `replayed`, `detail`.
+88-
+89-`evidence_ref`,
+90-`source_ref` and `mapping_verification` are `null` until known;
+--
+120-HTTP 200 is not proof: a caller marks a row sent only from a parsed `synced`
+121-result.
+122-
+123-Handler order, each step refusing before the next runs:
+124-
+125:1. `DISABLED` unless `L9_OBSERVED_ASSOCIATION_INGEST_ENABLED` and
+126:   `OBSERVED_ASSOCIATION_SEND_ENABLED` are both on.
+127-2. `INVALID_INPUT` when `provider` is missing or not a string.
+128-3. `PROVIDER_NOT_BOUND` (§4), with zero mapping resolutions and zero sends.
+129-4. `INVALID_INPUT` when the adapter refuses the request.
+130:5. The core, with the tenant from the packet (`packet.tenant.org_id`, the
+131:   handler's `tenant` argument), never from the payload:
+132-   `CONTRACT_NOT_DECLARED` before any send, else the router's typed answer.
+133-
+134-## 4. Trust chain and onward row
+135-
+136-1. **Caller -> Gate.** Gate verifies the signature; the signer must equal the
+137:   key's policy node, the tenant must be in the policy's tenants and the action
+138-   in its actions; a caller cannot claim `origin_kind=gate`, and a
+139-   caller-supplied `original_source_node` must equal the signer.
+140-2. **Gate -> EIE.** Gate re-authors the child (`original_source_node` = the
+141-   attested caller, `origin_kind = gate`), re-signs it and passes the payload
+142-   untouched. `app/middleware/gate_ingress.py` admits only Gate-originated
+143:   packets with a bound key id. Gate binds no payload field to the tenant; EIE
+144:   does (the payload contract forbids a tenant key).
+145-3. **EIE binding.** The handler admits `payload.provider == p` only if
+146:   `packet.provenance.original_source_node` is in
+147:   `observed_association_ingest_sources[p]`, read from
+148:   `L9_OBSERVED_ASSOCIATION_INGEST_SOURCES_JSON` (for example
+149-   `{"odoo": ["odoo"]}`). The map is empty by default; malformed JSON reads as
+150:   empty and is logged as an error. A missing provenance, an empty map, a
+151-   provider not in the map or another attested node is refused before any
+152-   mapping resolution or send, so another consumer key cannot impersonate a
+153-   provider.
+154-4. **EIE -> CEG.** The row carries the association key
+155:   (`observed_association_send_enabled` must be on). CEG refuses any key its
+156:   own `observedfrom` does not declare, before persisting
+157-   (`MAPPING_REJECTED_BY_CEG`).
+158-5. **What CEG can and cannot see.** CEG attests only `enrichment-engine` as the
+159-   sync writer. The CRM origin of a row is EIE's assertion, backed by step 3.
+160-
+161:The onward row is the existing `RelationshipAssertion`, built exactly as the
+162:HubSpot producer builds it: labels and relation from the tenant contract;
+163-`subject_id = "{subject_ref_namespace}:{from_record_id}"` and likewise for the
+164-object (for a `refnamespace` of `res.partner`, `res.partner:101`);
+165:`confidence = 1.0`, `assertion_status = "observed"`, `polarity = "positive"`;
+166:`evidence_ref = evidence:{provider}:association:{sha256[:24]}` over tenant,
+167-provider, ordered from/to `[type, id]`, category, type id and both ref
+168-namespaces (not `source_record_id`, so one `evidence_ref` per record pair, and
+169:a re-send replays in CEG); `source_revision = None`, `expires_at = None`;
+170:`observed_association` = the 5-field key.
+171-
+172-## 5. Meaning and lifecycle
+173-
+174-- `confidence = 1.0` means **association membership only**: the association
+175-  was present in the source when pushed. It states no interest, readiness,
+176:  suitability or relevance; relevance is CEG's tenant-approved
+177-  `evidencerelevance`.
+178:- **No withdrawal path exists in v1 while `L9_RELATIONSHIP_WITHDRAWAL_ENABLED` is
+179-  off** (the default): a pushed association is never retracted by this action, and `expires_at` is not a withdrawal mechanism (CEG honours it
+180-  in scoring only, never in gates or GDS). Production activation waits on the
+181:  withdrawal lifecycle decision (campaign OD-16, BLOCKERS P-7).
+182-
+183-## 6. Configuration (all default off or empty)
+184-
+185-| Setting | Env | Default |
+186-| --- | --- | --- |
+187:| `l9_observed_association_ingest_enabled` | `L9_OBSERVED_ASSOCIATION_INGEST_ENABLED` | `False` |
+188:| `l9_observed_association_ingest_sources_json` (read through `observed_association_ingest_sources`) | `L9_OBSERVED_ASSOCIATION_INGEST_SOURCES_JSON` | `""` (no provider bound) |
+189:| `observed_association_send_enabled` (existing) | `OBSERVED_ASSOCIATION_SEND_ENABLED` | `False` |
+190:| `l9_relationship_withdrawal_enabled` | `L9_RELATIONSHIP_WITHDRAWAL_ENABLED` | `False` |
+191-
+192-## 7. Withdrawal (lane N21; joint v1 with CEG M2-L9)
+193-
+194:Authority: the N21 contract v1 acceptance,
+195-`docs/campaigns/eie-capability-realization-ii-12-03-26/lanes/N21_CONTRACT_V1_ACCEPTANCE.md`
+196-(EIE #558), against CEG #666
+197-`lanes/M2-L9/CONTRACT-V1-RECONCILIATION.md` at `bb053e1c`.
+198-
+199:Only while `L9_RELATIONSHIP_WITHDRAWAL_ENABLED` is on; with it off the keys
+200-below are unknown and refused as `INVALID_INPUT`, no row carries
+201-`evidence_version`, nothing is recorded, and every answer is byte-identical
+202:to §2-§4. Wire names: `app/engines/relationship_withdrawal_wire.py` (the only
+203-module that spells them), pinned to CEG M2-L9 (Cognitive.Engine.Graphs PR #666,
+204-head `054b37f`, `lanes/M2-L9/EVIDENCE.md` "Hand-off to EIE (row contract)");
+205:they apply with CEG's `relationship_withdrawal_enabled` on.
+206-
+207-**Request additions** (top level, beside `association`):
+208-
+209-| Field | Rule |
+210-| --- | --- |
+--
+212-| `evidence_version` | int in [0, 2^63 - 1], not bool (CEG's lower bound; the upper is the signed 64-bit range CEG's graph and EIE's BIGINT ledger store; a larger value is refused, never truncated). Set by the source owner and carried unchanged; EIE never synthesizes one. Required for a withdrawal, optional on an assert. |
+213-| `reason` | Required for a withdrawal, forbidden on an assert: `facility_deactivated`, `partner_merged`, `partner_archived`, `facility_flag_changed` or `source_invalidated`. |
+214-
+215-A withdrawal names the same `association` it asserted. It never names an
+216-`evidence_ref`: EIE recomputes it with the function that built the asserted row
+217:(tenant, provider, endpoints, category, type id, namespaces; not the version).
+218-
+219-**Assert.** The row carries `op: "assert"`, and `evidence_version` when the
+220-request did (CEG stores it on the edge; EIE does not send the optional
+221:`relationship_type`). CEG answers a versioned assert row `created`, `replayed`,
+222-`version_advanced`, `reinstated` or `assertion_not_newer` (and may answer
+223-`stale_evidence_version` or `withdrawal_row_invalid`). `created` and `replayed`
+224-are decided by the counts as before; `version_advanced` (a strictly newer assert
+225-of live evidence, both counts 0) answers `synced/VERSION_ADVANCED` and
+226-`reinstated` (withdrawn evidence asserted again) `synced/REINSTATED`, and both
+--
+229-`withdrawal_not_owner` on an assert row (a newer assert of evidence another
+230-writer owns, contract v1 D-2) answers `refused/WITHDRAWAL_NOT_OWNER`, never the
+231-count-based fallback.
+232-
+233-An assert without `evidence_version` first reads the ledger (contract v1 D-3).
+234:If EIE recorded a version for that evidence under that relationship type, the
+235-assert is refused as `EVIDENCE_VERSION_REQUIRED` and nothing is sent: CEG
+236-would refuse the whole batch, and EIE never invents a version. An unreadable
+237-ledger answers `retryable/LEDGER_UNAVAILABLE`. A versioned assert reads
+238:nothing first. Once CEG acknowledges it, EIE records the evidence in `relationship_evidence_ledger`
+239:(migration 008; keyed per relationship type by migration 009, contract v1
+240:D-4): tenant, relationship type, `evidence_ref`, the provider and attested source node
+241-that first carried it, the endpoint, and the highest version seen. A ledger
+242-write failure answers `retryable/NOT_ACKNOWLEDGED`; the resend replays in CEG
+243-and records it.
+244-
+245-**Withdraw.** Same flag gate, provider binding (`PROVIDER_NOT_BOUND`) and
+246-mapping resolution (`CONTRACT_NOT_DECLARED`) as an assert, then the ledger,
+247-refusing locally with nothing sent:
+248-
+249:1. no record of this `evidence_ref` under this relationship type for the tenant: `WITHDRAWAL_EVIDENCE_NOT_FOUND`;
+250-2. recorded for another provider or attested source: `WITHDRAWAL_NOT_OWNER`;
+251-3. no version recorded: `EVIDENCE_VERSION_NOT_RECORDED`;
+252-4. a version equal to the recorded one: `WITHDRAWAL_NOT_NEWER`; lower: `STALE_EVIDENCE_VERSION`.
+253-
+254:Otherwise one row goes through the same `PacketRouter.notify_relationship_sync`
+255:(Gate `sync`, the same relationship endpoint, `{"entity_type", "batch": [row]}`):
+256-
+257-```text
+258:{relationship_type, evidence_ref, from_id, to_id, evidence_version, op: "withdraw", reason}
+259-```
+260-
+261:with its own idempotency key (`eie:relwithdraw:<tenant>:<evidence_ref>:<digest>`).
+262-`from_id` and `to_id` are the endpoints the evidence was recorded on (the same
+263:association, so the same ids). CEG answers with `relationship_ack_schema`
+264:equal to `"ceg.relationship_withdrawal_ack.v1"` and `relationship_rows`, in batch order,
+265-each `{index, evidence_ref, op, outcome, stored_version, incoming_version}`
+266-(`detail` added on `withdrawal_row_invalid`). EIE reads exactly the entry with
+267-`index` 0 whose `evidence_ref` and `op` are the row's; its outcome is
+268-`withdrawn`, `reinstated`, `withdrawal_not_newer`, `stale_evidence_version`,
+269-`withdrawal_evidence_not_found`, `withdrawal_not_owner` or
+
+===== solver and optimization paths in CEG =====
+engine/traversal/resolver.py-3-l9_schema: 1
+engine/traversal/resolver.py-4-origin: engine-specific
+engine/traversal/resolver.py-5-engine: graph
+engine/traversal/resolver.py-6-layer: [config]
+engine/traversal/resolver.py:7:tags: [traversal, resolver]
+engine/traversal/resolver.py-8-owner: engine-team
+engine/traversal/resolver.py-9-status: active
+engine/traversal/resolver.py-10---- /L9_META ---
+engine/traversal/resolver.py-11-
+engine/traversal/resolver.py:12:Parameter resolver.
+engine/traversal/resolver.py-13-Resolves derived parameters from query fields.
+engine/traversal/resolver.py-14-"""
+engine/traversal/resolver.py-15-
+engine/traversal/resolver.py-16-import logging
+--
+engine/traversal/resolver.py-28-    Maps to HTTP 422 (Unprocessable Entity) in the handler layer.
+engine/traversal/resolver.py-29-    """
+engine/traversal/resolver.py-30-
+engine/traversal/resolver.py-31-
+engine/traversal/resolver.py:32:class ParameterResolver:
+engine/traversal/resolver.py-33-    """Resolves derived parameters from query input."""
+engine/traversal/resolver.py-34-
+engine/traversal/resolver.py-35-    def __init__(self, domain_spec: DomainSpec):
+engine/traversal/resolver.py-36-        self.domain_spec = domain_spec
+--
+engine/traversal/__init__.py-11-
+engine/traversal/__init__.py-12-Traversal system."""
+engine/traversal/__init__.py-13-
+engine/traversal/__init__.py-14-from engine.traversal.assembler import TraversalAssembler
+engine/traversal/__init__.py:15:from engine.traversal.resolver import ParameterResolver
+engine/traversal/__init__.py-16-
+engine/traversal/__init__.py:17:__all__ = ["ParameterResolver", "TraversalAssembler"]
+--
+engine/personas/types.py-91-
+engine/personas/types.py-92-
+engine/personas/types.py-93-class Persona(BaseModel):
+engine/personas/types.py-94-    """
+engine/personas/types.py:95:    Persona definition — a named cognitive agent with trait vector, system prompt, and constraints.
+engine/personas/types.py-96-
+engine/personas/types.py-97-    The system_prompt drives LLM behavior. The trait_vector determines activation scoring.
+engine/personas/types.py:98:    forbidden_behaviors list behaviors to suppress via constraint injection.
+engine/personas/types.py-99-    """
+engine/personas/types.py-100-
+engine/personas/types.py-101-    id: str
+engine/personas/types.py-102-    name: str
+--
+docs/runbooks/match-intelligence-profile.md-157-|---|---|---|---|---|---|
+docs/runbooks/match-intelligence-profile.md-158-| 1 | `MATCH_DIMENSION_EVIDENCE_EDGES_ENABLED=true` | **Measured.** One-hop path: p95 1.25× / 1.76× / 1.37× at 1k / 10k / 50k (+6–26 ms). Three-hop path at constant fan-out (about 50 per hop): 4.15× / 3.86× / 1.75× (+37–45 ms p50 at every size). Bounded by the returned rows, not the tenant. | Only on packs that declare `evidence_edges`. **Hub fan-out:** the cost grows with fan-out per hop, which the bench held fixed. For each node type a declared path passes through, check the largest degree on the declared edge type: `MATCH (n:<Label>)-[r:<TYPE>]-() WITH n, count(r) AS d RETURN max(d)`. A hub far above ~50 on a multi-hop path needs its own measurement first. | `feature_contributions[].evidence_refs` is non-empty for a known dimension that walks an edge; p95 compared against the pre-change baseline. | Unset; contributions return to their previous refs. |
+docs/runbooks/match-intelligence-profile.md-159-| 2 | `MATCH_KNOWNNESS_ABSTAIN_ENABLED=true` with `MATCH_KNOWNNESS_MAX_UNKNOWN_WEIGHT=<per pack>` | One inline expression per row; changes `ORDER BY` (estimated: negligible). | **Changes ranking.** Choose the bound per pack from Set 1 step 3's `known_weight_fraction` distribution. Get each consumer's acknowledgement that rows can come back `eligible: false`, `rank: null`, `abstained: "insufficient_evidence"`, and that `total_candidates` counts ranked rows only. | The rows over the bound come after every ranked row, with `abstained` set; ranked rows are numbered from 1. | Unset; ranking returns to the previous order. |
+docs/runbooks/match-intelligence-profile.md-160-| 3 | `RELATIONSHIP_WITHDRAWAL_ENABLED=true` **and** `WITHDRAWN_EDGES_EXCLUDED_ENABLED=true` (#12), together | Sync: one version comparison per relationship row. Readers: one `coalesce(r._withdrawn, false) = false` per traversed relationship, or `all(...)` over a bound path. With either flag on alone, the Louvain and nodeSimilarity jobs still use their native projections; with both on they switch to the Cypher aggregation projection (estimated: a slower projection, measured by no bench). | **Changes ranking and GDS results.** Released by WITHDRAWN-READERS (#712, #713): every CEG reader of a declared edge skips a withdrawn one. **Order (contract v1 §4.2, in every environment):** set both CEG variables in one restart, then EIE's `L9_RELATIONSHIP_WITHDRAWAL_ENABLED`. Until CEG's flags are on, an EIE withdrawal row is an unknown key and refuses its batch. Never turn on `WITHDRAWN_EDGES_EXCLUDED_ENABLED` alone: the settings refuse it. | Sync one known withdrawal row; then check the four points below. | Turn EIE's flag off first, then unset both CEG variables and restart. Withdrawn edges keep their `_withdrawn*` history fields, and every reader traverses them again, as before. A withdrawal sent while CEG is off is refused (unknown key). |
+docs/runbooks/match-intelligence-profile.md:161:| 4 | `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED=true`, then `MATCH_GATE_BLOCKING_NODES_ENABLED=true` | **Measured after DIAG-BOUND (#715)** ([benchmark, "DIAG-BOUND" section](../benchmarks/match-intelligence-2026-12-05.md#2026-12-05-later--diag-bound-diagnostics-bounded-by-the-returned-rows)). Typical tenant (most candidates fail the gates): p95 1.26× / 1.32× / 1.02× of baseline at 1k / 10k / 50k (56.6 ms at 50k, down from 6.18×); `blocking_nodes` adds 0.17–0.45× on top (1.19× at 50k). The diagnostic query walks candidates in id order and stops at the first `MATCH_GATE_EXCLUSION_DIAGNOSTICS_LIMIT` (default 20) excluded ones; at 50k it read 30 candidates (1,034 db hits). Worst case (most candidates pass, fewer excluded than the limit): it reads every candidate, as before, with about 27 % more db hits (1.76 M against 1.39 M at 50k), although wall time was the same or lower (1,408 ms against 1,590 ms). | Run the pass-ratio check below on the target tenant. **Enable** when the pass ratio is at most **0.9** and the tenant has at least `MATCH_GATE_EXCLUSION_DIAGNOSTICS_LIMIT` (20) excluded candidates, and the candidate id property has existence and uniqueness constraints (without them the planner sorts every candidate id first). **Hold for that tenant** otherwise: the walk then reads the whole tenant on every match. Diagnostics first; `blocking_nodes` needs them. | Appended rows with `eligible: false`, `rank: null` and `failed_gates[]`; with `blocking_nodes`, `failed_gates[].blocking_nodes` on exclusion gates. p95 compared against the pre-change baseline. | Unset the variable (both, `blocking_nodes` first) and restart; the response loses the appended rows. Nothing is written. |
+docs/runbooks/match-intelligence-profile.md-162-
+docs/runbooks/match-intelligence-profile.md-163-Verification for step 3. Run it on a tenant where one relationship-evidence edge `<TYPE>` with
+docs/runbooks/match-intelligence-profile.md-164-`evidence_ref` `<ref>` has just been withdrawn:
+docs/runbooks/match-intelligence-profile.md-165-
+--
+docs/runbooks/match-intelligence-profile.md-195-Why 0.9: the walk reads about `limit / (1 − pass_ratio)` candidates before it has `limit` excluded
+docs/runbooks/match-intelligence-profile.md-196-ones. At 0.9 that is about ten times the limit, 200 candidates at the default 20, which keeps the
+docs/runbooks/match-intelligence-profile.md-197-cost bounded by the returned rows and not by the tenant. The benchmark's typical graph read 30
+docs/runbooks/match-intelligence-profile.md-198-candidates. If `excluded` is below the limit, the walk reads the whole tenant whatever the ratio,
+docs/runbooks/match-intelligence-profile.md:199:which is the benchmark's "most pass" row. Check the constraints with `SHOW CONSTRAINTS` on the
+docs/runbooks/match-intelligence-profile.md-200-candidate label's id property.
+docs/runbooks/match-intelligence-profile.md-201-
+docs/runbooks/match-intelligence-profile.md-202-**With withdrawn edges excluded (2026-12-05).** When `WITHDRAWN_EDGES_EXCLUDED_ENABLED` is on (Set 2
+docs/runbooks/match-intelligence-profile.md-203-step 3), the gates skip an edge marked `_withdrawn`, so the check must skip it too. Otherwise it counts
+--
+engine/personas/suppression.py-10---- /L9_META ---
+engine/personas/suppression.py-11-
+engine/personas/suppression.py-12-Forbidden behavior suppression mechanics.
+engine/personas/suppression.py-13-
+engine/personas/suppression.py:14:Before LLM calls, injects explicit constraint blocks for each forbidden_behavior
+engine/personas/suppression.py:15:in persona definitions. Wraps constraints in a clearly delimited block within
+engine/personas/suppression.py-16-the system prompt.
+engine/personas/suppression.py-17-
+engine/personas/suppression.py-18-Reference: "Algorithmic Primitives and Compositional Geometry of Reasoning
+engine/personas/suppression.py-19-in Language Models" (arXiv 2510.15987v1)
+--
+engine/personas/suppression.py-26-from engine.personas.types import Persona
+engine/personas/suppression.py-27-
+engine/personas/suppression.py-28-logger = logging.getLogger(__name__)
+engine/personas/suppression.py-29-
+engine/personas/suppression.py:30:_CONSTRAINT_BLOCK_START = "=== BEHAVIORAL CONSTRAINTS ==="
+engine/personas/suppression.py:31:_CONSTRAINT_BLOCK_END = "=== END CONSTRAINTS ==="
+engine/personas/suppression.py-32-
+engine/personas/suppression.py:33:_CONSTRAINT_TEMPLATE = (
+engine/personas/suppression.py:34:    "CONSTRAINT: You must NOT engage in {behavior}. "
+engine/personas/suppression.py-35-    "If you notice yourself doing this, immediately stop and redirect "
+engine/personas/suppression.py-36-    "your reasoning to your core competency."
+engine/personas/suppression.py-37-)
+engine/personas/suppression.py-38-
+engine/personas/suppression.py-39-
+engine/personas/suppression.py:40:def build_constraint_block(persona: Persona) -> str:
+engine/personas/suppression.py-41-    """
+engine/personas/suppression.py:42:    Build a delimited constraint block from a persona's forbidden_behaviors.
+engine/personas/suppression.py-43-
+engine/personas/suppression.py-44-    Args:
+engine/personas/suppression.py-45-        persona: Persona with forbidden_behaviors list.
+engine/personas/suppression.py-46-
+engine/personas/suppression.py-47-    Returns:
+engine/personas/suppression.py:48:        Formatted constraint block string. Empty string if no forbidden behaviors.
+engine/personas/suppression.py-49-    """
+engine/personas/suppression.py-50-    if not persona.forbidden_behaviors:
+engine/personas/suppression.py-51-        return ""
+engine/personas/suppression.py-52-
+engine/personas/suppression.py:53:    constraints = [_CONSTRAINT_TEMPLATE.format(behavior=b) for b in persona.forbidden_behaviors]
+engine/personas/suppression.py-54-
+engine/personas/suppression.py:55:    block = f"\n\n{_CONSTRAINT_BLOCK_START}\n" + "\n".join(constraints) + f"\n{_CONSTRAINT_BLOCK_END}\n"
+engine/personas/suppression.py-56-
+engine/personas/suppression.py-57-    logger.debug(
+engine/personas/suppression.py:58:        "Built %d constraint(s) for persona '%s'",
+engine/personas/suppression.py:59:        len(constraints),
+engine/personas/suppression.py-60-        persona.name,
+engine/personas/suppression.py-61-    )
+engine/personas/suppression.py-62-    return block
+engine/personas/suppression.py-63-
+engine/personas/suppression.py-64-
+engine/personas/suppression.py-65-def inject_suppression(persona: Persona) -> str:
+engine/personas/suppression.py-66-    """
+engine/personas/suppression.py:67:    Return the persona's system prompt with forbidden behavior constraints injected.
+engine/personas/suppression.py-68-
+engine/personas/suppression.py:69:    The constraint block is appended to the end of the system prompt, clearly
+engine/personas/suppression.py-70-    delimited so the LLM treats them as hard boundaries.
+engine/personas/suppression.py-71-
+engine/personas/suppression.py-72-    Args:
+engine/personas/suppression.py:73:        persona: Persona whose system prompt needs constraint injection.
+engine/personas/suppression.py-74-
+engine/personas/suppression.py-75-    Returns:
+engine/personas/suppression.py:76:        The augmented system prompt with constraint block appended.
+engine/personas/suppression.py-77-    """
+engine/personas/suppression.py-78-    base_prompt = persona.system_prompt or ""
+engine/personas/suppression.py:79:    constraint_block = build_constraint_block(persona)
+engine/personas/suppression.py-80-
+engine/personas/suppression.py:81:    if not constraint_block:
+engine/personas/suppression.py-82-        return base_prompt
+engine/personas/suppression.py-83-
+engine/personas/suppression.py:84:    return base_prompt + constraint_block
+--
+engine/health/health_schemas.py-80-    HEALTH-02 / COMM-01 / COMM-02: ``TIER_FEATURES`` was keyed by the request's
+engine/health/health_schemas.py-81-    self-declared ``tier``, so any caller could claim ``autonomous`` and receive
+engine/health/health_schemas.py-82-    auto-enrichment (which spends EIE budget), while Seed callers were shown
+engine/health/health_schemas.py-83-    upgrade prompts and recorded in a conversion funnel for a product that has
+engine/health/health_schemas.py:84:    no billing or entitlement source. This is the single resolver every health
+engine/health/health_schemas.py-85-    subaction and the report generator consult.
+engine/health/health_schemas.py-86-
+engine/health/health_schemas.py-87-    ``requested_tier`` is echoed for observability only; it grants nothing.
+engine/health/health_schemas.py-88-    """
+--
+tests/unit/test_withdrawn_edges_excluded_gds.py-148-
+tests/unit/test_withdrawn_edges_excluded_gds.py-149-
+tests/unit/test_withdrawn_edges_excluded_gds.py-150-async def _resolution(name: str, driver: _Recorder, monkeypatch: pytest.MonkeyPatch) -> None:
+tests/unit/test_withdrawn_edges_excluded_gds.py-151-    from engine.config.schema import SemanticRegistrySpec
+tests/unit/test_withdrawn_edges_excluded_gds.py:152:    from engine.resolution.resolver import EntityResolver
+tests/unit/test_withdrawn_edges_excluded_gds.py-153-    from engine.resolution.similarity import SimilarityScorer
+tests/unit/test_withdrawn_edges_excluded_gds.py-154-
+tests/unit/test_withdrawn_edges_excluded_gds.py-155-    spec = _spec()
+tests/unit/test_withdrawn_edges_excluded_gds.py-156-    registry = SemanticRegistrySpec(enabled=True)
+--
+tests/unit/test_withdrawn_edges_excluded_gds.py-158-        scorer = SimilarityScorer(registry, driver, spec.domain.id, spec)  # type: ignore[arg-type]
+tests/unit/test_withdrawn_edges_excluded_gds.py-159-        await scorer._structural_similarity("s1", "s2", "Site")
+tests/unit/test_withdrawn_edges_excluded_gds.py-160-        return
+tests/unit/test_withdrawn_edges_excluded_gds.py-161-    monkeypatch.setattr(settings, "entity_resolution_merge_integrity", name == "resolve_degree")
+tests/unit/test_withdrawn_edges_excluded_gds.py:162:    resolver = EntityResolver(registry, driver, spec.domain.id, spec)  # type: ignore[arg-type]
+tests/unit/test_withdrawn_edges_excluded_gds.py:163:    await resolver._find_canonical(["s1", "s2"], "Site")
+tests/unit/test_withdrawn_edges_excluded_gds.py-164-
+tests/unit/test_withdrawn_edges_excluded_gds.py-165-
+tests/unit/test_withdrawn_edges_excluded_gds.py-166-async def _attribution(driver: _Recorder) -> None:
+tests/unit/test_withdrawn_edges_excluded_gds.py-167-    from engine.causal.attribution import AttributionCalculator
+--
+engine/sync/idea_portfolio.py-28-DOMAIN_ID = "idea-portfolio"
+engine/sync/idea_portfolio.py-29-_STATE_ID = "canonical"
+engine/sync/idea_portfolio.py-30-STATE_LABEL = "IdeaPortfolioHydrationState"
+engine/sync/idea_portfolio.py-31-STATE_ID_PROPERTY = "state_id"
+engine/sync/idea_portfolio.py:32:SHOW_CONSTRAINTS_CYPHER = "SHOW CONSTRAINTS YIELD labelsOrTypes, properties, type, entityType"
+engine/sync/idea_portfolio.py-33-# Both spellings are load-bearing: 5.18 (the pinned test server) reports
+engine/sync/idea_portfolio.py-34-# UNIQUENESS, later versions renamed it NODE_PROPERTY_UNIQUENESS. Accepting only
+engine/sync/idea_portfolio.py:35:# the new name fails open — the constraint exists and we would not see it.
+engine/sync/idea_portfolio.py-36-# NODE_KEY is uniqueness plus existence, so it satisfies the precondition too.
+engine/sync/idea_portfolio.py:37:_UNIQUENESS_CONSTRAINT_TYPES = frozenset({"UNIQUENESS", "NODE_PROPERTY_UNIQUENESS", "NODE_KEY"})
+engine/sync/idea_portfolio.py-38-_MODEL_CONFIG = ConfigDict(extra="forbid")
+engine/sync/idea_portfolio.py-39-PROJECTION_SCHEMA = "ideaos.idea-graph-projection/v1"
+engine/sync/idea_portfolio.py-40-SYNC_RECORD_SCHEMA = "ceg.idea-portfolio-sync-record/v1"
+engine/sync/idea_portfolio.py-41-HYDRATION_SCHEMA = "ceg.idea-portfolio-hydration/v1"
+--
+engine/sync/idea_portfolio.py-435-        {"tenant": DOMAIN_ID, "idea_id": idea_id, "graph_revision": graph_revision},
+engine/sync/idea_portfolio.py-436-    )
+engine/sync/idea_portfolio.py-437-
+engine/sync/idea_portfolio.py-438-
+engine/sync/idea_portfolio.py:439:def state_uniqueness_constraint_present(rows: Iterable[Mapping[str, Any]]) -> bool:
+engine/sync/idea_portfolio.py:440:    """True when SHOW CONSTRAINTS rows prove STATE_LABEL.STATE_ID_PROPERTY is unique."""
+engine/sync/idea_portfolio.py-441-    for row in rows:
+engine/sync/idea_portfolio.py-442-        if row.get("entityType") not in (None, "NODE"):
+engine/sync/idea_portfolio.py-443-            continue
+engine/sync/idea_portfolio.py:444:        if row.get("type") not in _UNIQUENESS_CONSTRAINT_TYPES:
+engine/sync/idea_portfolio.py-445-            continue
+engine/sync/idea_portfolio.py-446-        labels = row.get("labelsOrTypes") or []
+engine/sync/idea_portfolio.py-447-        properties = row.get("properties") or []
+engine/sync/idea_portfolio.py-448-        if STATE_LABEL in labels and list(properties) == [STATE_ID_PROPERTY]:
+--
+engine/sync/idea_portfolio.py-539-
+engine/sync/idea_portfolio.py-540-
+engine/sync/idea_portfolio.py-541-__all__ = [
+engine/sync/idea_portfolio.py-542-    "DOMAIN_ID",
+engine/sync/idea_portfolio.py:543:    "SHOW_CONSTRAINTS_CYPHER",
+engine/sync/idea_portfolio.py-544-    "STATE_ID_PROPERTY",
+engine/sync/idea_portfolio.py-545-    "STATE_LABEL",
+engine/sync/idea_portfolio.py-546-    "AssertionKind",
+engine/sync/idea_portfolio.py-547-    "AssertionRelation",
+--
+engine/sync/idea_portfolio.py-558-    "compile_hydration_plan",
+engine/sync/idea_portfolio.py-559-    "compile_tombstone_command",
+engine/sync/idea_portfolio.py-560-    "compile_upsert_command",
+engine/sync/idea_portfolio.py-561-    "projection_digest",
+engine/sync/idea_portfolio.py:562:    "state_uniqueness_constraint_present",
+engine/sync/idea_portfolio.py-563-]
+--
+engine/health/api.py-90-
+engine/health/api.py-91-async def handle_health_assess(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
+engine/health/api.py-92-    """POST /assess — Single entity health assessment.
+engine/health/api.py-93-
+engine/health/api.py:94:    Capabilities come from the server-side resolver, not from ``payload.tier``.
+engine/health/api.py-95-    Nothing is dispatched: ``enrichment_priority`` and ``enrichment_dispatch``
+engine/health/api.py-96-    are always null (the trigger moved to EIE, operator decision 2026-11-15).
+engine/health/api.py-97-    """
+engine/health/api.py-98-    request = HealthAssessmentRequest(**payload)
+--
+tests/unit/test_wave4_state_resilience.py-887-            ("Forbidden", True),
+tests/unit/test_wave4_state_resilience.py-888-            ("ClientError", False),
+tests/unit/test_wave4_state_resilience.py-889-            ("CypherSyntaxError", False),
+tests/unit/test_wave4_state_resilience.py-890-            ("CypherTypeError", False),
+tests/unit/test_wave4_state_resilience.py:891:            ("ConstraintError", False),
+tests/unit/test_wave4_state_resilience.py-892-        ],
+tests/unit/test_wave4_state_resilience.py-893-    )
+tests/unit/test_wave4_state_resilience.py-894-    def test_classifier_credential_carve_out(self, error_name: str, counts: bool) -> None:
+tests/unit/test_wave4_state_resilience.py-895-        import neo4j.exceptions as nx
+--
+engine/sync/generator.py-1491-        ]
+engine/sync/generator.py-1492-    )
+engine/sync/generator.py-1493-
+engine/sync/generator.py-1494-
+engine/sync/generator.py:1495:def relationship_uniqueness_constraint_query(declaration: RelationshipDeclaration) -> str:
+engine/sync/generator.py-1496-    """Schema statement enforcing one edge per ``(_tenant, evidence_ref)`` for the declared type.
+engine/sync/generator.py-1497-
+engine/sync/generator.py-1498-    A transaction alone cannot stop two concurrent writers recording one
+engine/sync/generator.py-1499-    ``evidence_ref`` on different endpoint pairs: each MERGE matches only its own
+engine/sync/generator.py:1500:    pair. The relationship property uniqueness constraint makes the database
+engine/sync/generator.py-1501-    refuse the second commit. Idempotent (``IF NOT EXISTS``); it is a schema
+engine/sync/generator.py-1502-    statement and must run in its own transaction, never inside a data write.
+engine/sync/generator.py-1503-    """
+engine/sync/generator.py-1504-    edge_type = sanitize_label(declaration.edge_type)
+engine/sync/generator.py-1505-    # The name is built only from the sanitised type, so it is a plain identifier.
+engine/sync/generator.py-1506-    return (
+engine/sync/generator.py:1507:        f"CREATE CONSTRAINT ceg_relationship_evidence_{edge_type} IF NOT EXISTS "
+engine/sync/generator.py-1508-        f"FOR ()-[r:{edge_type}]-() REQUIRE (r._tenant, r.evidence_ref) IS UNIQUE"
+engine/sync/generator.py-1509-    )
+engine/sync/generator.py-1510-
+engine/sync/generator.py-1511-
+--
+tests/unit/test_wave3_capabilities.py-81-                {
+tests/unit/test_wave3_capabilities.py-82-                    "label": "Facility",
+tests/unit/test_wave3_capabilities.py-83-                    "managedby": "sync",
+tests/unit/test_wave3_capabilities.py-84-                    "candidate": True,
+tests/unit/test_wave3_capabilities.py:85:                    "matchdirection": "supply_opportunity_to_buyer_facility",
+tests/unit/test_wave3_capabilities.py-86-                    "properties": [{"name": "facility_id", "type": "int", "required": True}],
+tests/unit/test_wave3_capabilities.py-87-                },
+tests/unit/test_wave3_capabilities.py-88-                {
+tests/unit/test_wave3_capabilities.py-89-                    "label": "MaterialIntake",
+tests/unit/test_wave3_capabilities.py-90-                    "managedby": "api",
+tests/unit/test_wave3_capabilities.py-91-                    "queryentity": True,
+tests/unit/test_wave3_capabilities.py:92:                    "matchdirection": "supply_opportunity_to_buyer_facility",
+tests/unit/test_wave3_capabilities.py-93-                    "properties": [{"name": "intake_id", "type": "int", "required": True}],
+tests/unit/test_wave3_capabilities.py-94-                },
+tests/unit/test_wave3_capabilities.py-95-            ],
+tests/unit/test_wave3_capabilities.py-96-            "edges": [],
+tests/unit/test_wave3_capabilities.py-97-        },
+tests/unit/test_wave3_capabilities.py-98-        "matchentities": {
+tests/unit/test_wave3_capabilities.py:99:            "candidate": [{"label": "Facility", "matchdirection": "supply_opportunity_to_buyer_facility"}],
+tests/unit/test_wave3_capabilities.py:100:            "queryentity": [{"label": "MaterialIntake", "matchdirection": "supply_opportunity_to_buyer_facility"}],
+tests/unit/test_wave3_capabilities.py-101-        },
+tests/unit/test_wave3_capabilities.py:102:        "queryschema": {"matchdirections": ["supply_opportunity_to_buyer_facility"], "fields": []},
+tests/unit/test_wave3_capabilities.py-103-        "gates": [],
+tests/unit/test_wave3_capabilities.py-104-        "scoring": {"dimensions": []},
+tests/unit/test_wave3_capabilities.py-105-        "capabilities": [
+tests/unit/test_wave3_capabilities.py-106-            {"name": "match_read", "actions": ["match:read"], "allowed_subjects": ["*"]},
+--
+tests/unit/test_wave3_capabilities.py-521-                    {
+tests/unit/test_wave3_capabilities.py-522-                        "label": "Facility",
+tests/unit/test_wave3_capabilities.py-523-                        "managedby": "sync",
+tests/unit/test_wave3_capabilities.py-524-                        "candidate": True,
+tests/unit/test_wave3_capabilities.py:525:                        "matchdirection": "supply_opportunity_to_buyer_facility",
+tests/unit/test_wave3_capabilities.py-526-                        "properties": [{"name": "facility_id", "type": "int", "required": True}],
+tests/unit/test_wave3_capabilities.py-527-                    },
+tests/unit/test_wave3_capabilities.py-528-                    {
+tests/unit/test_wave3_capabilities.py-529-                        "label": "MaterialIntake",
+tests/unit/test_wave3_capabilities.py-530-                        "managedby": "api",
+tests/unit/test_wave3_capabilities.py-531-                        "queryentity": True,
+tests/unit/test_wave3_capabilities.py:532:                        "matchdirection": "supply_opportunity_to_buyer_facility",
+tests/unit/test_wave3_capabilities.py-533-                        "properties": [{"name": "intake_id", "type": "int", "required": True}],
+tests/unit/test_wave3_capabilities.py-534-                    },
+tests/unit/test_wave3_capabilities.py-535-                ],
+tests/unit/test_wave3_capabilities.py-536-                "edges": [],
+tests/unit/test_wave3_capabilities.py-537-            },
+tests/unit/test_wave3_capabilities.py-538-            "matchentities": {
+tests/unit/test_wave3_capabilities.py:539:                "candidate": [{"label": "Facility", "matchdirection": "supply_opportunity_to_buyer_facility"}],
+tests/unit/test_wave3_capabilities.py:540:                "queryentity": [{"label": "MaterialIntake", "matchdirection": "supply_opportunity_to_buyer_facility"}],
+tests/unit/test_wave3_capabilities.py-541-            },
+tests/unit/test_wave3_capabilities.py:542:            "queryschema": {"matchdirections": ["supply_opportunity_to_buyer_facility"], "fields": []},
+tests/unit/test_wave3_capabilities.py-543-            "gates": [],
+tests/unit/test_wave3_capabilities.py-544-            "scoring": {"dimensions": []},
+tests/unit/test_wave3_capabilities.py-545-        }
+tests/unit/test_wave3_capabilities.py-546-        spec = DomainSpec(**raw)
+--
+engine/state.py-48-        "same_findings",
+engine/state.py-49-        "emit",
+engine/state.py-50-        "entity_not_found_for_tenant",
+engine/state.py-51-        "superseded_by_concurrent_evaluation",
+engine/state.py:52:        "obligation_constraint_missing",
+engine/state.py-53-        "retract",  # M2-L3: graph_inference_retraction_enabled
+engine/state.py-54-    ),
+engine/state.py-55-    "dispositions": ("accepted", "partial", "unconfirmed", "blocked", "skipped", "pending"),
+engine/state.py-56-    # M2-L3 (L3-x): a committed node sync's rows written or refused stale, and under contract v1 Half B
+--
+engine/state.py-90-        self._gds_schedulers: dict[str, GDSScheduler] = {}
+engine/state.py-91-        self._compliance_engines: dict[str, ComplianceEngine] = {}
+engine/state.py-92-        self._tenant_allowlist: set[str] | None = None  # None = all tenants allowed
+engine/state.py-93-        self._db_pool: Any | None = None  # optional asyncpg pool for compliance audit flush
+engine/state.py:94:        # graph_inference_trigger: running deliveries (bounded); constraint-confirmed dbs.
+engine/state.py-95-        self._inference_deliveries: set[asyncio.Task[Any]] = set()
+engine/state.py:96:        self._inference_constraint_databases: set[str] = set()
+engine/state.py-97-        # M2-L6: per-tenant stage counters (fixed keys, bounded tenants) and the uncounted overflow.
+engine/state.py-98-        self._inference_stage_counts: dict[str, dict[str, dict[str, int]]] = {}
+engine/state.py-99-        self._inference_stage_overflow: int = 0
+engine/state.py-100-        # M2-L7: the obligation recovery task (graph_inference_obligation_recovery_enabled), if started.
+--
+engine/state.py-149-    def inference_deliveries(self) -> set[asyncio.Task[Any]]:
+engine/state.py-150-        return self._inference_deliveries
+engine/state.py-151-
+engine/state.py-152-    @property
+engine/state.py:153:    def inference_constraint_databases(self) -> set[str]:
+engine/state.py:154:        return self._inference_constraint_databases
+engine/state.py-155-
+engine/state.py-156-    @property
+engine/state.py-157-    def inference_recovery_task(self) -> asyncio.Task[Any] | None:
+engine/state.py-158-        return self._inference_recovery_task
+--
+engine/state.py-269-            self._graph_driver = None
+engine/state.py-270-            self._domain_loader = None
+engine/state.py-271-            self._tenant_allowlist = None
+engine/state.py-272-            self._db_pool = None
+engine/state.py:273:            self._inference_constraint_databases.clear()  # confirmations belong to the old driver
+engine/state.py-274-            self._shutdown_time = time.time()
+engine/state.py-275-            self._initialized = False
+engine/state.py-276-            logger.info("EngineState shut down at %.3f", self._shutdown_time)
+engine/state.py-277-
+--
+engine/state.py-285-        self._compliance_engines = {}
+engine/state.py-286-        self._tenant_allowlist = None
+engine/state.py-287-        self._db_pool = None
+engine/state.py-288-        self._inference_deliveries = set()
+engine/state.py:289:        self._inference_constraint_databases = set()
+engine/state.py-290-        self._inference_stage_counts = {}
+engine/state.py-291-        self._inference_stage_overflow = 0
+engine/state.py-292-        self.cancel_inference_recovery_task()
+engine/state.py-293-        self._lock = asyncio.Lock()
+--
+contracts/contract_07.yaml-8-preconditions:
+contracts/contract_07.yaml-9-- PacketEnvelope mutation attempted
+contracts/contract_07.yaml-10-postconditions:
+contracts/contract_07.yaml-11-- Mutations via .derive() only
+contracts/contract_07.yaml:12:- content_hash SHA-256 UNIQUE constraint
+contracts/contract_07.yaml-13-docs:
+contracts/contract_07.yaml-14-- docs/contracts/PACKET_ENVELOPE_FIELDS.md
+contracts/contract_07.yaml-15-- docs/contracts/SHARED_MODELS.md
+contracts/contract_07.yaml-16-verification:
+--
+tests/unit/test_wave1_invariants.py-49-                {
+tests/unit/test_wave1_invariants.py-50-                    "label": "Facility",
+tests/unit/test_wave1_invariants.py-51-                    "managedby": "sync",
+tests/unit/test_wave1_invariants.py-52-                    "candidate": True,
+tests/unit/test_wave1_invariants.py:53:                    "matchdirection": "supply_opportunity_to_buyer_facility",
+tests/unit/test_wave1_invariants.py-54-                    "properties": [
+tests/unit/test_wave1_invariants.py-55-                        {"name": "facility_id", "type": "int", "required": True},
+tests/unit/test_wave1_invariants.py-56-                        {"name": "name", "type": "string"},
+tests/unit/test_wave1_invariants.py-57-                        {"name": "lat", "type": "float"},
+--
+tests/unit/test_wave1_invariants.py-65-                {
+tests/unit/test_wave1_invariants.py-66-                    "label": "MaterialIntake",
+tests/unit/test_wave1_invariants.py-67-                    "managedby": "api",
+tests/unit/test_wave1_invariants.py-68-                    "queryentity": True,
+tests/unit/test_wave1_invariants.py:69:                    "matchdirection": "supply_opportunity_to_buyer_facility",
+tests/unit/test_wave1_invariants.py-70-                    "properties": [
+tests/unit/test_wave1_invariants.py-71-                        {"name": "intake_id", "type": "int", "required": True},
+tests/unit/test_wave1_invariants.py-72-                    ],
+tests/unit/test_wave1_invariants.py-73-                },
+--
+tests/unit/test_wave1_invariants.py-83-                },
+tests/unit/test_wave1_invariants.py-84-            ],
+tests/unit/test_wave1_invariants.py-85-        },
+tests/unit/test_wave1_invariants.py-86-        "matchentities": {
+tests/unit/test_wave1_invariants.py:87:            "candidate": [{"label": "Facility", "matchdirection": "supply_opportunity_to_buyer_facility"}],
+tests/unit/test_wave1_invariants.py:88:            "queryentity": [{"label": "MaterialIntake", "matchdirection": "supply_opportunity_to_buyer_facility"}],
+tests/unit/test_wave1_invariants.py-89-        },
+tests/unit/test_wave1_invariants.py-90-        "queryschema": {
+tests/unit/test_wave1_invariants.py:91:            "matchdirections": ["supply_opportunity_to_buyer_facility"],
+tests/unit/test_wave1_invariants.py-92-            "fields": [
+tests/unit/test_wave1_invariants.py-93-                {"name": "density", "type": "float"},
+tests/unit/test_wave1_invariants.py-94-                {"name": "target_score", "type": "float"},
+tests/unit/test_wave1_invariants.py-95-            ],
+--
+tests/unit/test_wave1_invariants.py-240-                    "candidateprop": "credit_score",
+tests/unit/test_wave1_invariants.py-241-                    "computation": "candidateproperty",
+tests/unit/test_wave1_invariants.py-242-                    "weightkey": "w_scoped",
+tests/unit/test_wave1_invariants.py-243-                    "defaultweight": scoped,
+tests/unit/test_wave1_invariants.py:244:                    "matchdirections": ["supply_opportunity_to_buyer_facility"],
+tests/unit/test_wave1_invariants.py-245-                },
+tests/unit/test_wave1_invariants.py-246-                {
+tests/unit/test_wave1_invariants.py-247-                    "name": "unscoped_dim",
+tests/unit/test_wave1_invariants.py-248-                    "source": "candidateproperty",
+--
+tests/unit/test_wave1_invariants.py-260-        Effective weight for the direction is 0.6 (scoped) + 0.6 (unscoped) = 1.2.
+tests/unit/test_wave1_invariants.py-261-        """
+tests/unit/test_wave1_invariants.py-262-        raw = _minimal_spec_raw()
+tests/unit/test_wave1_invariants.py-263-        raw["scoring"] = self._mixed_scope_dimensions(scoped=0.6, unscoped=0.6)
+tests/unit/test_wave1_invariants.py:264:        with pytest.raises(ValueError, match="'supply_opportunity_to_buyer_facility'"):
+tests/unit/test_wave1_invariants.py-265-            DomainSpec.model_validate(raw)
+tests/unit/test_wave1_invariants.py-266-
+tests/unit/test_wave1_invariants.py-267-    def test_scoring_weight_mixed_scope_at_ceiling_passes(self) -> None:
+tests/unit/test_wave1_invariants.py-268-        """RU-044: scoped 0.4 + unscoped 0.6 is exactly the ceiling and is accepted."""
+--
+tests/unit/test_wave1_invariants.py-438-
+tests/unit/test_wave1_invariants.py-439-        assembler = ScoringAssembler(spec)
+tests/unit/test_wave1_invariants.py-440-        s = _make_settings(score_clamp_enabled=True)
+tests/unit/test_wave1_invariants.py-441-        with patch(_SETTINGS_TARGET, s):
+tests/unit/test_wave1_invariants.py:442:            clause, _ = assembler.assemble_scoring_clause("supply_opportunity_to_buyer_facility", {})
+tests/unit/test_wave1_invariants.py-443-        assert "CASE WHEN" in clause
+tests/unit/test_wave1_invariants.py-444-
+tests/unit/test_wave1_invariants.py-445-    def test_scoring_assembler_no_clamp_when_disabled(self) -> None:
+tests/unit/test_wave1_invariants.py-446-        """Dimension expressions are NOT clamped when SCORE_CLAMP_ENABLED=False."""
+--
+tests/unit/test_wave1_invariants.py-463-
+tests/unit/test_wave1_invariants.py-464-        assembler = ScoringAssembler(spec)
+tests/unit/test_wave1_invariants.py-465-        s = _make_settings(score_clamp_enabled=False)
+tests/unit/test_wave1_invariants.py-466-        with patch(_SETTINGS_TARGET, s):
+tests/unit/test_wave1_invariants.py:467:            clause, _ = assembler.assemble_scoring_clause("supply_opportunity_to_buyer_facility", {})
+tests/unit/test_wave1_invariants.py-468-        # The raw expression (before AS test_dim) should NOT be wrapped in CASE clamp
+tests/unit/test_wave1_invariants.py-469-        before_alias = clause.split("AS test_dim")[0]
+tests/unit/test_wave1_invariants.py-470-        assert "CASE WHEN" not in before_alias
+tests/unit/test_wave1_invariants.py-471-
+--
+tests/unit/test_wave1_invariants.py-781-
+tests/unit/test_wave1_invariants.py-782-        from engine.traversal.assembler import TraversalAssembler
+tests/unit/test_wave1_invariants.py-783-
+tests/unit/test_wave1_invariants.py-784-        assembler = TraversalAssembler(spec)
+tests/unit/test_wave1_invariants.py:785:        warnings = assembler.validate_traversal("supply_opportunity_to_buyer_facility")
+tests/unit/test_wave1_invariants.py-786-        assert any("UNKNOWN_EDGE" in w for w in warnings)
+tests/unit/test_wave1_invariants.py-787-
+tests/unit/test_wave1_invariants.py-788-    def test_empty_traversal_passes(self) -> None:
+tests/unit/test_wave1_invariants.py-789-        """Spec with no traversal steps passes validation."""
+--
+tests/unit/test_wave1_invariants.py-793-        assert spec.traversal is not None
+tests/unit/test_wave1_invariants.py-794-
+tests/unit/test_wave1_invariants.py-795-
+tests/unit/test_wave1_invariants.py-796-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+tests/unit/test_wave1_invariants.py:797:# W1-05: Parameter Resolver Strict Mode
+tests/unit/test_wave1_invariants.py-798-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+tests/unit/test_wave1_invariants.py-799-
+tests/unit/test_wave1_invariants.py-800-
+tests/unit/test_wave1_invariants.py-801-class TestW105ParamStrictMode:
+tests/unit/test_wave1_invariants.py:802:    """W1-05: Parameter resolver strict mode tests."""
+tests/unit/test_wave1_invariants.py-803-
+tests/unit/test_wave1_invariants.py-804-    def test_strict_mode_raises_on_bad_expression(self) -> None:
+tests/unit/test_wave1_invariants.py-805-        """Strict mode raises ParameterResolutionError on failed derived param."""
+tests/unit/test_wave1_invariants.py-806-        raw = _minimal_spec_raw()
+--
+tests/unit/test_wave1_invariants.py-812-            },
+tests/unit/test_wave1_invariants.py-813-        ]
+tests/unit/test_wave1_invariants.py-814-        spec = DomainSpec.model_validate(raw)
+tests/unit/test_wave1_invariants.py-815-
+tests/unit/test_wave1_invariants.py:816:        from engine.traversal.resolver import ParameterResolutionError, ParameterResolver
+tests/unit/test_wave1_invariants.py-817-
+tests/unit/test_wave1_invariants.py:818:        resolver = ParameterResolver(spec)
+tests/unit/test_wave1_invariants.py-819-        s = _make_settings(param_strict_mode=True)
+tests/unit/test_wave1_invariants.py-820-        with patch(_SETTINGS_TARGET, s):
+tests/unit/test_wave1_invariants.py-821-            with pytest.raises(ParameterResolutionError, match="monthly_income"):
+tests/unit/test_wave1_invariants.py-822-                # Missing 'annualincomeusd' in query data → expression fails
+tests/unit/test_wave1_invariants.py:823:                resolver.resolve_parameters({"density": 0.95})
+tests/unit/test_wave1_invariants.py-824-
+tests/unit/test_wave1_invariants.py-825-    def test_lenient_mode_swallows_error(self) -> None:
+tests/unit/test_wave1_invariants.py-826-        """Lenient mode logs but doesn't raise on failed derived param."""
+tests/unit/test_wave1_invariants.py-827-        raw = _minimal_spec_raw()
+--
+tests/unit/test_wave1_invariants.py-833-            },
+tests/unit/test_wave1_invariants.py-834-        ]
+tests/unit/test_wave1_invariants.py-835-        spec = DomainSpec.model_validate(raw)
+tests/unit/test_wave1_invariants.py-836-
+tests/unit/test_wave1_invariants.py:837:        from engine.traversal.resolver import ParameterResolver
+tests/unit/test_wave1_invariants.py-838-
+tests/unit/test_wave1_invariants.py:839:        resolver = ParameterResolver(spec)
+tests/unit/test_wave1_invariants.py-840-        s = _make_settings(param_strict_mode=False)
+tests/unit/test_wave1_invariants.py-841-        with patch(_SETTINGS_TARGET, s):
+tests/unit/test_wave1_invariants.py:842:            result = resolver.resolve_parameters({"density": 0.95})
+tests/unit/test_wave1_invariants.py-843-        # Parameter not resolved — should be absent, not errored
+tests/unit/test_wave1_invariants.py-844-        assert "monthly_income" not in result
+tests/unit/test_wave1_invariants.py-845-
+tests/unit/test_wave1_invariants.py-846-    def test_strict_mode_succeeds_for_valid_expression(self) -> None:
+--
+tests/unit/test_wave1_invariants.py-854-            },
+tests/unit/test_wave1_invariants.py-855-        ]
+tests/unit/test_wave1_invariants.py-856-        spec = DomainSpec.model_validate(raw)
+tests/unit/test_wave1_invariants.py-857-
+tests/unit/test_wave1_invariants.py:858:        from engine.traversal.resolver import ParameterResolver
+tests/unit/test_wave1_invariants.py-859-
+tests/unit/test_wave1_invariants.py:860:        resolver = ParameterResolver(spec)
+tests/unit/test_wave1_invariants.py-861-        s = _make_settings(param_strict_mode=True)
+tests/unit/test_wave1_invariants.py-862-        with patch(_SETTINGS_TARGET, s):
+tests/unit/test_wave1_invariants.py:863:            result = resolver.resolve_parameters({"annualincomeusd": 120000.0})
+tests/unit/test_wave1_invariants.py-864-        assert result["monthly_income"] == 10000.0
+tests/unit/test_wave1_invariants.py-865-
+tests/unit/test_wave1_invariants.py-866-
+tests/unit/test_wave1_invariants.py-867-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+--
+tests/unit/test_wave1_invariants.py-930-    step = TraversalStepSpec(
+tests/unit/test_wave1_invariants.py-931-        name="polymer_capability",
+tests/unit/test_wave1_invariants.py-932-        pattern="(candidate:Facility)-[:PROCESSES]->(polymer:PolymerFamily)",
+tests/unit/test_wave1_invariants.py-933-        required=True,
+tests/unit/test_wave1_invariants.py:934:        matchdirections=["supply_opportunity_to_buyer_facility"],
+tests/unit/test_wave1_invariants.py-935-    )
+tests/unit/test_wave1_invariants.py-936-    spec = spec.model_copy(update={"traversal": TraversalSpec(steps=[step])})
+tests/unit/test_wave1_invariants.py-937-    driver = _MatchCypherCapture()
+tests/unit/test_wave1_invariants.py-938-    loader = MagicMock()
+tests/unit/test_wave1_invariants.py-939-    loader.load_domain.return_value = spec
+tests/unit/test_wave1_invariants.py-940-    init_dependencies(driver, loader)  # type: ignore[arg-type]
+tests/unit/test_wave1_invariants.py-941-    await handle_match(
+tests/unit/test_wave1_invariants.py-942-        "plasticos",
+tests/unit/test_wave1_invariants.py:943:        {"query": {"polymer_type": "PET"}, "match_direction": "supply_opportunity_to_buyer_facility"},
+tests/unit/test_wave1_invariants.py-944-    )
+tests/unit/test_wave1_invariants.py-945-    return driver.cyphers[0]
+tests/unit/test_wave1_invariants.py-946-
+tests/unit/test_wave1_invariants.py-947-
+--
+engine/handlers.py-25-import uuid
+engine/handlers.py-26-from collections.abc import Awaitable, Callable, Mapping
+engine/handlers.py-27-from typing import Any, cast
+engine/handlers.py-28-
+engine/handlers.py:29:from neo4j.exceptions import ConstraintError
+engine/handlers.py-30-
+engine/handlers.py-31-# T5-03: handlers.py is the sanctioned chassis bridge. Re-export chassis
+engine/handlers.py-32-# error types here so other engine modules can use them without importing
+engine/handlers.py-33-# chassis directly.
+--
+engine/handlers.py-76-    ref_namespace_defects,
+engine/handlers.py-77-    relationship_change_lock_query,
+engine/handlers.py-78-    relationship_merge_query,
+engine/handlers.py-79-    relationship_precheck_query,
+engine/handlers.py:80:    relationship_uniqueness_constraint_query,
+engine/handlers.py-81-    relationship_versioned_merge_query,
+engine/handlers.py-82-    relationship_withdrawal_apply_query,
+engine/handlers.py-83-    resolve_relationship_declaration,
+engine/handlers.py-84-    stored_evidence,
+engine/handlers.py-85-)
+engine/handlers.py-86-from engine.traversal.assembler import TraversalAssembler
+engine/handlers.py:87:from engine.traversal.resolver import ParameterResolutionError, ParameterResolver
+engine/handlers.py-88-from engine.utils.security import sanitize_label, tenant_id_defect
+engine/handlers.py-89-from engine.utils.withdrawn_edges import WITHDRAWN_REL, live_edge, live_path, withdrawn_edges_excluded
+engine/handlers.py-90-
+engine/handlers.py-91-__all_chassis_reexports__ = ["FeatureNotEnabled"]
+--
+engine/handlers.py-685-    ``targetnode`` is ``label`` (the key the engine MERGEs on). Exactly one
+engine/handlers.py-686-    distinct ``idproperty`` is the identity. None declared, or endpoints that
+engine/handlers.py-687-    disagree, resolve to None: the tie-break is then omitted, never guessed
+engine/handlers.py-688-    (no ``required``-property or ``entity_id`` fallback), and the pack is not
+engine/handlers.py:689:    refused. The existing resolvers (``engine.resolution.similarity`` /
+engine/handlers.py-690-    ``engine.causal.identity``) fall back silently and cannot report either case.
+engine/handlers.py-691-    """
+engine/handlers.py-692-    declared: list[str] = []
+engine/handlers.py-693-    if domain_spec.sync:
+--
+engine/handlers.py-723-    taken.add(name)
+engine/handlers.py-724-    return name
+engine/handlers.py-725-
+engine/handlers.py-726-
+engine/handlers.py:727:def _arbitration_constraint_cypher(
+engine/handlers.py-728-    domain_spec: DomainSpec,
+engine/handlers.py-729-    active_dimensions: list[str],
+engine/handlers.py-730-    reserved_params: set[str] | None = None,
+engine/handlers.py-731-    known_aliases: dict[str, str] | None = None,
+engine/handlers.py-732-) -> tuple[str, str, dict[str, Any]]:
+engine/handlers.py:733:    """ND-ARB (D4): ``decision_arbitration.constraints`` as Cypher, before the cut.
+engine/handlers.py-734-
+engine/handlers.py-735-    Returns ``(hard_predicate, soft_factor, params)``:
+engine/handlers.py-736-
+engine/handlers.py:737:    * ``hard_predicate`` — per hard constraint, ANDed; the caller attaches it
+engine/handlers.py-738-      as the scoring ``WITH``'s ``WHERE``. Under
+engine/handlers.py:739:      ``arbitration_unknown_fails_constraint_enabled`` (SCR-03, rule Q2) it is
+engine/handlers.py-740-      ``NOT (<dim> IS NULL OR isNaN(<dim>) OR <dim> < $t OR <raw unknown>)``:
+engine/handlers.py-741-      an unknown value fails. A null comparison is null and ``NaN < t`` is false
+engine/handlers.py-742-      in Cypher, so both are tested explicitly. ``<raw unknown>`` (CEG-A07,
+engine/handlers.py-743-      CEG-01/02, CEG-13) is ``NOT coalesce(<dim>__known, false)``: the
+--
+engine/handlers.py-749-      whether the value is known. Without projected columns
+engine/handlers.py-750-      (``dimension_knownness_projection_enabled`` off) the alias alone decides.
+engine/handlers.py-751-      Off: ``NOT coalesce(<dim> < $t, false)``, where an unknown passes.
+engine/handlers.py-752-    * ``soft_factor`` — ``(CASE WHEN <fails> THEN $p ELSE 1.0 END)`` per soft
+engine/handlers.py:753:      constraint, multiplied, with ``<fails>`` the same test; the caller
+engine/handlers.py-754-      rescales ``score``.
+engine/handlers.py-755-    * ``params`` — thresholds and penalties, bound as parameters (C-9). A name
+engine/handlers.py-756-      in ``reserved_params`` (query, derived, gate and scoring parameters) is
+engine/handlers.py-757-      never reused, so an arbitration value cannot overwrite a request value.
+engine/handlers.py-758-
+engine/handlers.py:759:    A constraint on a dimension that is not active for this direction has no
+engine/handlers.py-760-    alias in scope and no value, so it is not compiled (Python skipped it).
+engine/handlers.py-761-    Empty strings when arbitration is disabled or nothing applies.
+engine/handlers.py-762-    """
+engine/handlers.py-763-    arbitration = domain_spec.decision_arbitration
+engine/handlers.py:764:    if not arbitration.enabled or not arbitration.constraints:
+engine/handlers.py-765-        return "", "", {}
+engine/handlers.py-766-    active = set(active_dimensions)
+engine/handlers.py-767-    taken = set(reserved_params or ())
+engine/handlers.py-768-    from engine.config.settings import settings as _arb_settings
+engine/handlers.py-769-
+engine/handlers.py:770:    unknown_fails = bool(_arb_settings.arbitration_unknown_fails_constraint_enabled)
+engine/handlers.py-771-
+engine/handlers.py-772-    def fails(alias: str, threshold: str, dimension: str) -> str:
+engine/handlers.py-773-        if not unknown_fails:
+engine/handlers.py-774-            return f"coalesce({alias} < ${sanitize_label(threshold)}, false)"
+--
+engine/handlers.py-780-
+engine/handlers.py-781-    hard: list[str] = []
+engine/handlers.py-782-    soft: list[str] = []
+engine/handlers.py-783-    params: dict[str, Any] = {}
+engine/handlers.py:784:    for constraint in arbitration.constraints:
+engine/handlers.py:785:        if constraint.dimension not in active:
+engine/handlers.py-786-            continue
+engine/handlers.py:787:        alias = sanitize_label(constraint.dimension)
+engine/handlers.py:788:        if constraint.hard:
+engine/handlers.py-789-            name = _unbound_param_name(f"arb_hard_threshold_{len(hard)}", taken)
+engine/handlers.py:790:            params[name] = float(constraint.threshold)
+engine/handlers.py:791:            test = fails(alias, name, constraint.dimension)
+engine/handlers.py-792-            hard.append(f"NOT ({test})" if unknown_fails else f"NOT {test}")
+engine/handlers.py-793-        else:
+engine/handlers.py-794-            index = len(soft)
+engine/handlers.py-795-            threshold = _unbound_param_name(f"arb_soft_threshold_{index}", taken)
+engine/handlers.py-796-            penalty = _unbound_param_name(f"arb_soft_penalty_{index}", taken)
+engine/handlers.py:797:            params[threshold] = float(constraint.threshold)
+engine/handlers.py:798:            params[penalty] = float(constraint.penalty)
+engine/handlers.py:799:            test = fails(alias, threshold, constraint.dimension)
+engine/handlers.py-800-            soft.append(f"(CASE WHEN {test} THEN ${sanitize_label(penalty)} ELSE 1.0 END)")
+engine/handlers.py-801-    return " AND ".join(hard), " * ".join(soft), params
+engine/handlers.py-802-
+engine/handlers.py-803-
+--
+engine/handlers.py-1846-    *,
+engine/handlers.py-1847-    id_property: str,
+engine/handlers.py-1848-    top_n: int,
+engine/handlers.py-1849-    pool_limit: int,
+engine/handlers.py:1850:    constraints_applied: bool = False,
+engine/handlers.py-1851-    active_dimensions: list[str] | None = None,
+engine/handlers.py-1852-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+engine/handlers.py-1853-    """SI-06: decision arbitration on the fetched pool, before the ``top_n`` cut.
+engine/handlers.py-1854-
+engine/handlers.py:1855:    Hard / soft constraints apply to the whole pool first, exactly as the
+engine/handlers.py-1856-    post-cut path applies them to the cut list; the survivors are then ordered
+engine/handlers.py-1857-    by Pareto front over the declared objectives (``pareto_precut``) and cut.
+engine/handlers.py-1858-    """
+engine/handlers.py:1859:    from engine.scoring.pareto_integrator import apply_constraint_penalties, pareto_precut
+engine/handlers.py-1860-
+engine/handlers.py-1861-    arbitration = domain_spec.decision_arbitration
+engine/handlers.py:1862:    constraint_dicts = _arbitration_constraint_dicts(domain_spec, active_dimensions)
+engine/handlers.py:1863:    # ND-ARB: ``constraints_applied`` means the match Cypher already applied them
+engine/handlers.py-1864-    # (match_arbitration_in_cypher_enabled); the dormant SI-06 front reorder of
+engine/handlers.py-1865-    # the pool is a recorded known exception to D4 and stays as it was.
+engine/handlers.py-1866-    stats: dict[str, int] = {}
+engine/handlers.py:1867:    if constraint_dicts and not constraints_applied:
+engine/handlers.py:1868:        results = apply_constraint_penalties(results, constraint_dicts, stats=stats)
+engine/handlers.py-1869-    objectives = arbitration.pareto_config.objectives
+engine/handlers.py-1870-    ordered, meta = pareto_precut(
+engine/handlers.py-1871-        results,
+engine/handlers.py-1872-        [obj.dimension for obj in objectives],
+--
+engine/handlers.py-1874-        pool_limit=pool_limit,
+engine/handlers.py-1875-        candidate_id_key=id_property,
+engine/handlers.py-1876-        directions={obj.dimension: obj.direction for obj in objectives},
+engine/handlers.py-1877-    )
+engine/handlers.py:1878:    if constraint_dicts and _unknown_fails_constraint():
+engine/handlers.py:1879:        meta["unknown_rejected"] = None if constraints_applied else stats.get("unknown_rejected", 0)
+engine/handlers.py-1880-    return ordered, meta
+engine/handlers.py-1881-
+engine/handlers.py-1882-
+engine/handlers.py-1883-def _precut_rankable_first(
+--
+engine/handlers.py-1895-    ordered, meta = precut(rankable)
+engine/handlers.py-1896-    return [*ordered, *abstained[: max(0, top_n - len(ordered))]], meta
+engine/handlers.py-1897-
+engine/handlers.py-1898-
+engine/handlers.py:1899:def _unknown_fails_constraint() -> bool:
+engine/handlers.py-1900-    from engine.config.settings import settings as _arb_settings
+engine/handlers.py-1901-
+engine/handlers.py:1902:    return bool(_arb_settings.arbitration_unknown_fails_constraint_enabled)
+engine/handlers.py-1903-
+engine/handlers.py-1904-
+engine/handlers.py:1905:def _arbitration_constraint_dicts(
+engine/handlers.py-1906-    domain_spec: DomainSpec, active_dimensions: list[str] | None = None
+engine/handlers.py-1907-) -> list[dict[str, Any]]:
+engine/handlers.py:1908:    """The declared constraints as the Python pass reads them.
+engine/handlers.py-1909-
+engine/handlers.py:1910:    SCR-03: under ``arbitration_unknown_fails_constraint_enabled`` a constraint on
+engine/handlers.py-1911-    a dimension inactive for the direction is dropped, as the Cypher compiler
+engine/handlers.py-1912-    drops it: every candidate lacks that value, so "unknown fails" would reject
+engine/handlers.py:1913:    them all for a constraint the direction never scores.
+engine/handlers.py-1914-    """
+engine/handlers.py:1915:    keep = set(active_dimensions) if active_dimensions is not None and _unknown_fails_constraint() else None
+engine/handlers.py-1916-    return [
+engine/handlers.py-1917-        {
+engine/handlers.py-1918-            "dimension": c.dimension,
+engine/handlers.py-1919-            "threshold": c.threshold,
+engine/handlers.py-1920-            "hard": c.hard,
+engine/handlers.py-1921-            "penalty": c.penalty,
+engine/handlers.py-1922-        }
+engine/handlers.py:1923:        for c in domain_spec.decision_arbitration.constraints
+engine/handlers.py-1924-        if keep is None or c.dimension in keep
+engine/handlers.py-1925-    ]
+engine/handlers.py-1926-
+engine/handlers.py-1927-
+--
+engine/handlers.py-2085-            **{f.name: f.default for f in domain_spec.queryschema.fields if f.name not in query},
+engine/handlers.py-2086-            **query,
+engine/handlers.py-2087-        }
+engine/handlers.py-2088-
+engine/handlers.py:2089:    resolver = ParameterResolver(domain_spec)
+engine/handlers.py-2090-    try:
+engine/handlers.py:2091:        resolved_query = resolver.resolve_parameters(query)
+engine/handlers.py-2092-    except ParameterResolutionError as exc:
+engine/handlers.py-2093-        raise ValidationError(
+engine/handlers.py-2094-            str(exc),
+engine/handlers.py-2095-            action="match",
+--
+engine/handlers.py-2274-    if precut_active:
+engine/handlers.py-2275-        from engine.scoring.pareto_integrator import precut_pool_limit
+engine/handlers.py-2276-
+engine/handlers.py-2277-        fetch_limit = precut_pool_limit(top_n)
+engine/handlers.py:2278:    # ND-ARB (D4): arbitration constraints sit between the scoring WITH and every
+engine/handlers.py-2279-    # ORDER BY / LIMIT, so the cut ranks only admissible, penalised scores.
+engine/handlers.py-2280-    arbitration_in_cypher = bool(_match_settings.match_arbitration_in_cypher_enabled)
+engine/handlers.py-2281-    arbitration_clause = ""
+engine/handlers.py-2282-    arbitration_params: dict[str, Any] = {}
+--
+engine/handlers.py-2288-            *scoring_assembler.last_query_params,
+engine/handlers.py-2289-            "top_n",
+engine/handlers.py-2290-        }
+engine/handlers.py-2291-        known_aliases = scoring_assembler.last_dimension_known_aliases
+engine/handlers.py:2292:        hard_predicate, soft_factor, arbitration_params = _arbitration_constraint_cypher(
+engine/handlers.py-2293-            domain_spec, active_dims, reserved, known_aliases
+engine/handlers.py-2294-        )
+engine/handlers.py-2295-        if hard_predicate:
+engine/handlers.py-2296-            arbitration_clause += f"WHERE {hard_predicate}\n"
+--
+engine/handlers.py-2299-            # still project `dimension_known` after the penalty re-projection.
+engine/handlers.py-2300-            passthrough = "".join(f", {sanitize_label(name)}" for name in active_dims)
+engine/handlers.py-2301-            passthrough += "".join(f", {sanitize_label(alias)}" for alias in known_aliases.values())
+engine/handlers.py-2302-            penalised = f"score * {soft_factor}"
+engine/handlers.py:2303:            if _match_settings.arbitration_unknown_fails_constraint_enabled:
+engine/handlers.py-2304-                # SCR-04: a penalty never raises a score (a negative one, clamp off).
+engine/handlers.py-2305-                penalised = f"CASE WHEN {penalised} < score THEN {penalised} ELSE score END"
+engine/handlers.py-2306-            arbitration_clause += f"WITH candidate{passthrough}, {penalised} AS score\n"
+engine/handlers.py-2307-    # GR-EVREF (F-S4-5): rank and cut first, then read the admitting edges' refs per kept row.
+--
+engine/handlers.py-2371-                domain_spec,
+engine/handlers.py-2372-                id_property=precut_id_property,
+engine/handlers.py-2373-                top_n=top_n,
+engine/handlers.py-2374-                pool_limit=fetch_limit,
+engine/handlers.py:2375:                constraints_applied=arbitration_in_cypher,
+engine/handlers.py-2376-                active_dimensions=scoring_assembler.last_active_dimension_names,
+engine/handlers.py-2377-            )
+engine/handlers.py-2378-
+engine/handlers.py-2379-        if _match_settings.match_knownness_abstain_enabled:
+--
+engine/handlers.py-2417-                match_direction, weights, pareto_candidates=pareto_candidates_input
+engine/handlers.py-2418-            )
+engine/handlers.py-2419-
+engine/handlers.py-2420-        if precut_meta is not None:
+engine/handlers.py:2421:            # SI-06: constraints and the front were applied to the pool above.
+engine/handlers.py-2422-            if pareto_metadata is None:
+engine/handlers.py-2423-                pareto_metadata = {}
+engine/handlers.py-2424-            pareto_metadata["arbitration"] = precut_meta
+engine/handlers.py-2425-
+engine/handlers.py:2426:        # --- Milestone 2.1: Spec-driven constraint enforcement ---
+engine/handlers.py-2427-        elif domain_spec.decision_arbitration.enabled:
+engine/handlers.py-2428-            from engine.scoring.pareto_integrator import (
+engine/handlers.py:2429:                apply_constraint_penalties,
+engine/handlers.py-2430-                apply_pareto_filter,
+engine/handlers.py-2431-            )
+engine/handlers.py-2432-
+engine/handlers.py:2433:            constraint_dicts = _arbitration_constraint_dicts(domain_spec, scoring_assembler.last_active_dimension_names)
+engine/handlers.py-2434-
+engine/handlers.py-2435-            # ND-ARB: under match_arbitration_in_cypher_enabled the query already
+engine/handlers.py-2436-            # rejected and penalised before ORDER BY / LIMIT; re-applying here
+engine/handlers.py-2437-            # would drop or re-score rows after the cut.
+engine/handlers.py:2438:            constraint_stats: dict[str, int] = {}
+engine/handlers.py:2439:            if constraint_dicts and not arbitration_in_cypher:
+engine/handlers.py:2440:                results = apply_constraint_penalties(list(results), constraint_dicts, stats=constraint_stats)
+engine/handlers.py-2441-
+engine/handlers.py-2442-            # Spec-driven Pareto filter using declared objectives
+engine/handlers.py-2443-            arb_config = domain_spec.decision_arbitration.pareto_config
+engine/handlers.py-2444-            arb_dims = [obj.dimension for obj in arb_config.objectives]
+--
+engine/handlers.py-2462-                if _settings.arbitration_objective_direction:
+engine/handlers.py-2463-                    # RU-019: non-dominated ids dropped by front_size_limit are
+engine/handlers.py-2464-                    # reported, not silently folded into pruned_pct.
+engine/handlers.py-2465-                    pareto_metadata["arbitration"]["trimmed_ids"] = arb_pareto["trimmed"]
+engine/handlers.py:2466:            if constraint_dicts and _unknown_fails_constraint():
+engine/handlers.py-2467-                # SCR-03: hard rejections for an unknown value. Rows the Cypher WHERE
+engine/handlers.py-2468-                # removed never reach Python, so that count is unobserved (None).
+engine/handlers.py-2469-                if pareto_metadata is None:
+engine/handlers.py-2470-                    pareto_metadata = {}
+engine/handlers.py-2471-                pareto_metadata.setdefault("arbitration", {})["unknown_rejected"] = (
+engine/handlers.py:2472:                    None if arbitration_in_cypher else constraint_stats.get("unknown_rejected", 0)
+engine/handlers.py-2473-                )
+engine/handlers.py-2474-
+engine/handlers.py-2475-    execution_time_ms = (time.monotonic() - start_time) * 1000
+engine/handlers.py-2476-
+--
+engine/handlers.py-3457-    if subaction == "init_schema":
+engine/handlers.py-3458-        domain_id = _bind_admin_domain(tenant, payload, required=True)
+engine/handlers.py-3459-        spec = domain_loader.load_domain(domain_id)
+engine/handlers.py-3460-        count = await _init_schema(graph_driver, spec)
+engine/handlers.py:3461:        return {"status": "schema_initialized", "constraints_created": count}
+engine/handlers.py-3462-
+engine/handlers.py-3463-    if subaction == "trigger_gds":
+engine/handlers.py-3464-        domain_id = _bind_admin_domain(tenant, payload, required=True)
+engine/handlers.py-3465-        job_name = _require_key(payload, "job_name", "admin", tenant)
+--
+engine/handlers.py-4590-    }
+engine/handlers.py-4591-
+engine/handlers.py-4592-
+engine/handlers.py-4593-async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = False) -> int:
+engine/handlers.py:4594:    """Create Neo4j constraints and indexes from ontology.
+engine/handlers.py-4595-
+engine/handlers.py:4596:    Idempotent: every statement is ``CREATE CONSTRAINT ... IF NOT EXISTS``, so
+engine/handlers.py-4597-    boot (D8, ``init_schema_at_boot_enabled``) and ``admin init_schema`` may both
+engine/handlers.py-4598-    run it, concurrently included. Spec-required properties get a
+engine/handlers.py:4599:    property-existence constraint where the server enforces one (Neo4j
+engine/handlers.py-4600-    Enterprise). On Community Edition they are reported as not enforceable and
+engine/handlers.py:4601:    skipped rather than failed: Community has no property-existence constraint.
+engine/handlers.py-4602-
+engine/handlers.py:4603:    ``strict`` (boot): a required-property or uniqueness constraint that cannot
+engine/handlers.py-4604-    be created raises once every statement has been attempted, instead of being
+engine/handlers.py-4605-    logged and skipped (missing tenant database, missing privilege, data that
+engine/handlers.py:4606:    violates the constraint). ``admin init_schema`` keeps the best-effort default.
+engine/handlers.py-4607-    The Community-edition skip applies either way.
+engine/handlers.py-4608-    """
+engine/handlers.py-4609-    import asyncio as _schema_asyncio
+engine/handlers.py-4610-    import random as _schema_random
+--
+engine/handlers.py-4694-        except Exception as exc:
+engine/handlers.py-4695-            logger.warning("init_schema: Neo4j edition probe failed for %s: %s", db, exc)
+engine/handlers.py-4696-    if edition == "community":
+engine/handlers.py-4697-        logger.warning(
+engine/handlers.py:4698:            "init_schema: property existence constraints not enforceable on Neo4j community edition (database=%s): %s",
+engine/handlers.py-4699-            db,
+engine/handlers.py-4700-            ", ".join(f"{label}.{name}" for label, name in required),
+engine/handlers.py-4701-        )
+engine/handlers.py-4702-    else:
+engine/handlers.py-4703-        for label, name in required:
+engine/handlers.py:4704:            cypher = f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:{label}) REQUIRE n.{name} IS NOT NULL"
+engine/handlers.py-4705-            try:
+engine/handlers.py-4706-                await ensure(cypher)
+engine/handlers.py-4707-                count += 1
+engine/handlers.py:4708:            # broad-except retained (#642): any existence-constraint failure is logged and listed in failed
+engine/handlers.py-4709-            except Exception as exc:
+engine/handlers.py:4710:                logger.warning("Constraint failed for %s.%s: %s", label, name, exc)
+engine/handlers.py-4711-                failed.append(f"{label}.{name} IS NOT NULL: {type(exc).__name__}: {exc}")
+engine/handlers.py-4712-    # Uniqueness. Strict (boot) creates it only for declared identity: the
+engine/handlers.py-4713-    # ``idproperty`` of a node sync endpoint for that label, the key sync
+engine/handlers.py-4714-    # MERGEs on. A name heuristic would also select non-identity properties
+--
+engine/handlers.py-4728-            id_props = [p for p in node.properties if (node.label, p.name) in declared_ids]
+engine/handlers.py-4729-        else:
+engine/handlers.py-4730-            id_props = [p for p in node.properties if p.required and "id" in p.name.lower()]
+engine/handlers.py-4731-        for prop in id_props:
+engine/handlers.py:4732:            cypher = f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:{label}) REQUIRE n.{sanitize_label(prop.name)} IS UNIQUE"
+engine/handlers.py-4733-            try:
+engine/handlers.py-4734-                await ensure(cypher)
+engine/handlers.py-4735-                count += 1
+engine/handlers.py:4736:            # broad-except retained (#642): any uniqueness-constraint failure is logged and listed in failed
+engine/handlers.py-4737-            except Exception as exc:
+engine/handlers.py:4738:                logger.warning("Uniqueness constraint failed %s.%s: %s", label, prop.name, exc)
+engine/handlers.py-4739-                failed.append(f"{label}.{prop.name} IS UNIQUE: {type(exc).__name__}: {exc}")
+engine/handlers.py-4740-    # A3: one graph-inference obligation per (tenant, entity_type, entity_id), so
+engine/handlers.py-4741-    # two concurrent syncs of one entity cannot MERGE two obligation nodes.
+engine/handlers.py-4742-    # Created only while the trigger that writes those nodes is enabled.
+engine/handlers.py-4743-    from engine.config.settings import settings as _schema_settings
+engine/handlers.py-4744-
+engine/handlers.py-4745-    if _schema_settings.graph_inference_trigger_enabled:
+engine/handlers.py:4746:        from engine.feedback.graph_inference_trigger import obligation_constraint_cypher
+engine/handlers.py-4747-
+engine/handlers.py:4748:        # Propagated, not logged: without the constraint the trigger refuses to
+engine/handlers.py-4749-        # write obligations, so a silent failure would leave it inert. Attempted
+engine/handlers.py-4750-        # before any strict failure is raised; under strict it joins them.
+engine/handlers.py-4751-        try:
+engine/handlers.py:4752:            await ensure(obligation_constraint_cypher())
+engine/handlers.py-4753-            count += 1
+engine/handlers.py:4754:        # broad-except retained (#642): any obligation-constraint failure is re-raised (strict) or logged and listed
+engine/handlers.py-4755-        except Exception as exc:
+engine/handlers.py-4756-            if not strict:
+engine/handlers.py-4757-                raise
+engine/handlers.py:4758:            logger.warning("Obligation constraint failed in %s: %s", db, exc)
+engine/handlers.py-4759-            failed.append(f"ceg_inference_obligation_key: {type(exc).__name__}: {exc}")
+engine/handlers.py-4760-        # M2-L3 (L3-8): the obligation recovery sweep reads a tenant's obligations by status, oldest
+engine/handlers.py-4761-        # evaluation first. An index is inert for every other statement; a failure is logged, never fatal.
+engine/handlers.py-4762-        from engine.feedback.graph_inference_trigger import obligation_sweep_index_cypher
+engine/handlers.py-4763-
+engine/handlers.py-4764-        try:
+engine/handlers.py:4765:            await ensure(obligation_sweep_index_cypher())  # an index, not one of the constraints counted
+engine/handlers.py-4766-        # broad-except retained (#642): any obligation sweep index failure is logged; the index is optional
+engine/handlers.py-4767-        except Exception as exc:
+engine/handlers.py-4768-            logger.warning("Obligation sweep index failed in %s: %s", db, exc)
+engine/handlers.py-4769-    if strict and failed:
+engine/handlers.py:4770:        msg = f"init_schema failed for {len(failed)} constraint(s) in database {db}: " + "; ".join(failed)
+engine/handlers.py-4771-        raise RuntimeError(msg)
+engine/handlers.py-4772-    return count
+engine/handlers.py-4773-
+engine/handlers.py-4774-
+--
+engine/handlers.py-5111-        )
+engine/handlers.py-5112-    return value
+engine/handlers.py-5113-
+engine/handlers.py-5114-
+engine/handlers.py:5115:def _outcome_id_constraint_query(outcome_label: str) -> str:
+engine/handlers.py-5116-    """Uniqueness of ``outcome_id`` on the domain's outcome label (idempotent).
+engine/handlers.py-5117-
+engine/handlers.py-5118-    MERGE alone cannot stop two concurrent first writes of one key both
+engine/handlers.py:5119:    creating a node; the constraint makes the database refuse the second.
+engine/handlers.py-5120-    A schema statement, so it runs in its own transaction, never with the write.
+engine/handlers.py-5121-    """
+engine/handlers.py-5122-    label = sanitize_label(outcome_label)
+engine/handlers.py:5123:    return f"CREATE CONSTRAINT ceg_outcome_id_{label} IF NOT EXISTS FOR (o:{label}) REQUIRE o.outcome_id IS UNIQUE"
+engine/handlers.py-5124-
+engine/handlers.py-5125-
+engine/handlers.py-5126-def _keyed_outcome_write_cypher(outcome_label: str, unified: bool, binding: bool = False) -> str:
+engine/handlers.py-5127-    """MERGE form of the outcome write for a caller-supplied outcome_id.
+--
+engine/handlers.py-5434-    """On a keyed replay, whether the query entity resolves to exactly one node that is not the candidate.
+engine/handlers.py-5435-
+engine/handlers.py-5436-    The history statements ``MATCH`` every ``query_label`` node whose
+engine/handlers.py-5437-    ``query_property`` holds the id; on an id property without a uniqueness
+engine/handlers.py:5438:    constraint that can be several nodes, the outcome's candidate among them.
+engine/handlers.py-5439-    A replay links history only when the match is one node and that node does
+engine/handlers.py-5440-    not carry the outcome's ``candidate_id`` in any property (the rule the legacy
+engine/handlers.py-5441-    evidence uses); zero, several or the candidate refuse the replay before any
+engine/handlers.py-5442-    ``MERGE``.
+--
+engine/handlers.py-5632-        raise ValidationError(str(exc), action="outcomes", tenant=tenant) from exc
+engine/handlers.py-5633-    if keyed:
+engine/handlers.py-5634-        try:
+engine/handlers.py-5635-            await graph_driver.execute_query(
+engine/handlers.py:5636:                cypher=_outcome_id_constraint_query(
+engine/handlers.py-5637-                    _outcome_label(domain_spec, tenant, "outcomes", "an outcome write")
+engine/handlers.py-5638-                ),
+engine/handlers.py-5639-                database=domain_spec.domain.id,
+engine/handlers.py-5640-            )
+--
+engine/handlers.py-5836-    _enforce_capability(tenant, "resolve", domain_spec)
+engine/handlers.py-5837-
+engine/handlers.py-5838-    # R8: Semantic registry-based resolution
+engine/handlers.py-5839-    if domain_spec.semantic_registry.enabled and entity_type in domain_spec.semantic_registry.entity_labels:
+engine/handlers.py:5840:        from engine.resolution.resolver import EntityResolver
+engine/handlers.py-5841-
+engine/handlers.py:5842:        resolver = EntityResolver(
+engine/handlers.py-5843-            registry_spec=domain_spec.semantic_registry,
+engine/handlers.py-5844-            graph_driver=graph_driver,
+engine/handlers.py-5845-            domain_id=domain_spec.domain.id,
+engine/handlers.py-5846-            # The spec admitted above: declared ids and outcome label come from
+--
+engine/handlers.py-5850-
+engine/handlers.py-5851-        # Batch mode: resolve all entities of this type
+engine/handlers.py-5852-        if payload.get("mode") == "batch":
+engine/handlers.py-5853-            try:
+engine/handlers.py:5854:                result = await resolver.resolve_batch(
+engine/handlers.py-5855-                    entity_label=entity_type,
+engine/handlers.py-5856-                    threshold=payload.get("threshold"),
+engine/handlers.py-5857-                )
+engine/handlers.py-5858-            # broad-except retained (#642): any batch-resolution failure becomes ExecutionError (failure contract)
+--
+engine/handlers.py-5868-
+engine/handlers.py-5869-        # Single entity mode
+engine/handlers.py-5870-        source_id = _require_key(payload, "source_id", "resolve", tenant)
+engine/handlers.py-5871-        try:
+engine/handlers.py:5872:            result = await resolver.resolve_entity(
+engine/handlers.py-5873-                entity_id=source_id,
+engine/handlers.py-5874-                entity_label=entity_type,
+engine/handlers.py-5875-            )
+engine/handlers.py-5876-        # broad-except retained (#642): any entity-resolution failure becomes ExecutionError (failure contract)
+--
+engine/handlers.py-6707-
+engine/handlers.py-6708-async def _run_relationship_write(
+engine/handlers.py-6709-    graph_driver: GraphDriver, write: RelationshipWrite, database: str, tenant: str
+engine/handlers.py-6710-) -> tuple[list[str], Any]:
+engine/handlers.py:6711:    """One managed write transaction; a constraint failure propagates for the caller to classify."""
+engine/handlers.py-6712-    try:
+engine/handlers.py-6713-        # The callable form returns whatever the transaction function returns.
+engine/handlers.py-6714-        result = cast("tuple[list[str], Any]", await graph_driver.execute_write(write, database=database))
+engine/handlers.py:6715:    except ConstraintError:
+engine/handlers.py-6716-        raise
+engine/handlers.py-6717-    except _RelationshipNotRecordedError as exc:
+engine/handlers.py-6718-        raise ExecutionError(
+engine/handlers.py-6719-            "Relationship sync did not record the submitted evidence; rolled back",
+--
+engine/handlers.py-6731-    graph_driver: GraphDriver, write: RelationshipWrite, database: str, tenant: str
+engine/handlers.py-6732-) -> tuple[list[str], Any]:
+engine/handlers.py-6733-    """Run the relationship write transaction; retry once if a concurrent writer won the identity race.
+engine/handlers.py-6734-
+engine/handlers.py:6735:    The uniqueness constraint refuses the losing commit (rolled back whole).
+engine/handlers.py-6736-    The retry's precheck then sees the winner's edge: an identical assertion
+engine/handlers.py:6737:    replays, a different one is refused. A second constraint failure means the
+engine/handlers.py-6738-    evidence_ref is held by an edge the precheck cannot see (the same type
+engine/handlers.py-6739-    between other labels), which is a refusal, not an outage.
+engine/handlers.py-6740-    """
+engine/handlers.py-6741-    try:
+engine/handlers.py-6742-        return await _run_relationship_write(graph_driver, write, database, tenant)
+engine/handlers.py:6743:    except ConstraintError:
+engine/handlers.py-6744-        logger.info("Relationship sync lost an evidence identity race in %s; re-checking once", database)
+engine/handlers.py-6745-    try:
+engine/handlers.py-6746-        return await _run_relationship_write(graph_driver, write, database, tenant)
+engine/handlers.py:6747:    except ConstraintError as exc:
+engine/handlers.py-6748-        raise ValidationError(
+engine/handlers.py-6749-            f"Relationship sync refused, nothing written: an evidence_ref is already recorded ({exc.code})",
+engine/handlers.py-6750-            action="sync",
+engine/handlers.py-6751-            tenant=tenant,
+--
+engine/handlers.py-6766-    All-or-nothing: the declaration and every row are validated before any
+engine/handlers.py-6767-    graph I/O; then the precheck, the write and the post-write comparison run in
+engine/handlers.py-6768-    ONE managed write transaction, so a refused or unrecorded batch leaves the
+engine/handlers.py-6769-    graph unchanged. The tenant-scoped ``(type, evidence_ref)`` identity is a
+engine/handlers.py:6770:    database uniqueness constraint, so two concurrent writers can never both
+engine/handlers.py-6771-    commit one ``evidence_ref``: the loser's commit fails, and its single retry
+engine/handlers.py-6772-    re-reads the winner's edge and answers replay or conflict like any other.
+engine/handlers.py-6773-    Endpoints must already exist under this tenant; no node is created here.
+engine/handlers.py-6774-    """
+--
+engine/handlers.py-6827-
+engine/handlers.py-6828-async def _ensure_relationship_identity(
+engine/handlers.py-6829-    graph_driver: GraphDriver, declaration: Any, database: str, tenant: str
+engine/handlers.py-6830-) -> None:
+engine/handlers.py:6831:    """Create the per-type ``(_tenant, evidence_ref)`` uniqueness constraint, or refuse the sync."""
+engine/handlers.py-6832-    try:
+engine/handlers.py-6833-        # Schema statements cannot share a transaction with data writes.
+engine/handlers.py-6834-        await graph_driver.execute_query(
+engine/handlers.py:6835:            cypher=relationship_uniqueness_constraint_query(declaration), database=database
+engine/handlers.py-6836-        )
+engine/handlers.py-6837-    # broad-except retained (#642): any relationship-identity failure becomes ExecutionError (failure contract)
+engine/handlers.py-6838-    except Exception as exc:
+engine/handlers.py-6839-        raise ExecutionError(
+engine/handlers.py-6840-            "Relationship sync could not enforce evidence identity (the per-type uniqueness "
+engine/handlers.py:6841:            "constraint requires Neo4j Enterprise 5.7+); nothing written",
+engine/handlers.py-6842-            action="sync",
+engine/handlers.py-6843-            tenant=tenant,
+engine/handlers.py-6844-            detail=str(exc),
+engine/handlers.py-6845-        ) from exc
+--
+engine/handlers.py-6963-    tenant: str,
+engine/handlers.py-6964-) -> dict[str, Any]:
+engine/handlers.py-6965-    """Relationship sync under ``relationship_withdrawal_enabled`` (M2-L9, contract v1).
+engine/handlers.py-6966-
+engine/handlers.py:6967:    Same transaction, identity constraint, endpoint checks and conflict refusal as
+engine/handlers.py-6968-    :func:`_sync_relationships` for assertions. A row whose withdrawal keys are
+engine/handlers.py-6969-    malformed is refused alone; every other row gets one outcome in
+engine/handlers.py-6970-    ``relationship_rows``: created, replayed, version_advanced, reinstated,
+engine/handlers.py-6971-    assertion_not_newer, withdrawn, withdrawal_not_newer,
+--
+engine/scoring/pareto_integrator.py-18-
+engine/scoring/pareto_integrator.py-19-1. ``apply_pareto_filter()`` — Pareto-dominance filter for match candidates
+engine/scoring/pareto_integrator.py-20-2. ``build_pareto_candidates()`` — converts raw Neo4j result dicts to
+engine/scoring/pareto_integrator.py-21-   ``ParetoCandidate`` instances using dimension names from the spec
+engine/scoring/pareto_integrator.py:22:3. ``apply_constraint_penalties()`` — enforces hard/soft constraints from
+engine/scoring/pareto_integrator.py-23-   the ``DecisionArbitrationSpec``
+engine/scoring/pareto_integrator.py-24-4. ``pareto_precut()`` / ``precut_pool_limit()`` — SI-06: order a bounded
+engine/scoring/pareto_integrator.py-25-   pool by Pareto front before the ``top_n`` cut (``pareto_precut_enabled``)
+engine/scoring/pareto_integrator.py-26-"""
+--
+engine/scoring/pareto_integrator.py-45-
+engine/scoring/pareto_integrator.py-46-    RU-018 / CEG-COR-025: lookup order is ``dimension_scores[dim]`` ->
+engine/scoring/pareto_integrator.py-47-    top-level ``dim`` -> top-level ``f"{dim}_score"``, and each step tests
+engine/scoring/pareto_integrator.py-48-    ``is None`` rather than truthiness, so a genuine ``0.0`` is a score that
+engine/scoring/pareto_integrator.py:49:    constraints and dominance evaluate like any other value.
+engine/scoring/pareto_integrator.py-50-    """
+engine/scoring/pareto_integrator.py-51-    ds = record.get("dimension_scores")
+engine/scoring/pareto_integrator.py-52-    if isinstance(ds, dict):
+engine/scoring/pareto_integrator.py-53-        value = ds.get(dim)
+--
+engine/scoring/pareto_integrator.py-165-
+engine/scoring/pareto_integrator.py-166-    return candidates
+engine/scoring/pareto_integrator.py-167-
+engine/scoring/pareto_integrator.py-168-
+engine/scoring/pareto_integrator.py:169:# ── Constraint enforcement ───────────────────────────────────────────────────
+engine/scoring/pareto_integrator.py-170-
+engine/scoring/pareto_integrator.py-171-
+engine/scoring/pareto_integrator.py:172:def apply_constraint_penalties(
+engine/scoring/pareto_integrator.py-173-    candidates: list[dict[str, Any]],
+engine/scoring/pareto_integrator.py:174:    constraints: list[dict[str, Any]],
+engine/scoring/pareto_integrator.py-175-    *,
+engine/scoring/pareto_integrator.py-176-    stats: dict[str, int] | None = None,
+engine/scoring/pareto_integrator.py-177-) -> list[dict[str, Any]]:
+engine/scoring/pareto_integrator.py:178:    """Apply hard/soft constraint penalties from DecisionArbitrationSpec.
+engine/scoring/pareto_integrator.py-179-
+engine/scoring/pareto_integrator.py-180-    Parameters
+engine/scoring/pareto_integrator.py-181-    ----------
+engine/scoring/pareto_integrator.py-182-    candidates:
+engine/scoring/pareto_integrator.py-183-        Raw result dicts with dimension scores.
+engine/scoring/pareto_integrator.py:184:    constraints:
+engine/scoring/pareto_integrator.py:185:        List of constraint dicts from ``DecisionArbitrationSpec.constraints``.
+engine/scoring/pareto_integrator.py-186-        Each has: ``dimension``, ``threshold``, ``hard`` (bool), and optional
+engine/scoring/pareto_integrator.py-187-        ``penalty`` (float, default 0.5).
+engine/scoring/pareto_integrator.py-188-
+engine/scoring/pareto_integrator.py-189-    stats:
+engine/scoring/pareto_integrator.py-190-        SCR-03: when given, ``stats["unknown_rejected"]`` receives the number of
+engine/scoring/pareto_integrator.py:191:        candidates a hard constraint rejected for an unknown value (flag on only).
+engine/scoring/pareto_integrator.py-192-
+engine/scoring/pareto_integrator.py-193-    Returns
+engine/scoring/pareto_integrator.py-194-    -------
+engine/scoring/pareto_integrator.py:195:    Filtered list — hard constraint violations removed, soft penalties applied.
+engine/scoring/pareto_integrator.py-196-
+engine/scoring/pareto_integrator.py:197:    Under ``arbitration_unknown_fails_constraint_enabled`` (SCR-03 / SCR-04, rule
+engine/scoring/pareto_integrator.py-198-    Q2) a missing, None, non-numeric (``bool`` included) or NaN value fails the
+engine/scoring/pareto_integrator.py:199:    constraint, and the penalised score is ``min(score, score * penalty)`` with a
+engine/scoring/pareto_integrator.py-200-    None score left as None.
+engine/scoring/pareto_integrator.py-201-    """
+engine/scoring/pareto_integrator.py-202-    from engine.config.settings import settings
+engine/scoring/pareto_integrator.py-203-
+engine/scoring/pareto_integrator.py:204:    if settings.arbitration_unknown_fails_constraint_enabled:
+engine/scoring/pareto_integrator.py:205:        return _apply_constraints_unknown_fails(candidates, constraints, stats)
+engine/scoring/pareto_integrator.py-206-    zero_present = settings.arbitration_zero_score_present
+engine/scoring/pareto_integrator.py-207-    filtered: list[dict[str, Any]] = []
+engine/scoring/pareto_integrator.py-208-
+engine/scoring/pareto_integrator.py-209-    for candidate in candidates:
+--
+engine/scoring/pareto_integrator.py-211-        ds = candidate.get("dimension_scores", {})
+engine/scoring/pareto_integrator.py-212-        if not isinstance(ds, dict):
+engine/scoring/pareto_integrator.py-213-            ds = {}
+engine/scoring/pareto_integrator.py-214-
+engine/scoring/pareto_integrator.py:215:        for constraint in constraints:
+engine/scoring/pareto_integrator.py:216:            dim = constraint.get("dimension", "")
+engine/scoring/pareto_integrator.py:217:            # threshold / penalty come from ArbitrationConstraintSpec (pydantic float,
+engine/scoring/pareto_integrator.py-218-            # ge=0.0, le=1.0), copied verbatim by handle_match, the only caller.
+engine/scoring/pareto_integrator.py:219:            threshold = float(constraint.get("threshold", 0.0))
+engine/scoring/pareto_integrator.py:220:            is_hard = constraint.get("hard", False)
+engine/scoring/pareto_integrator.py:221:            penalty = float(constraint.get("penalty", 0.5))
+engine/scoring/pareto_integrator.py-222-
+engine/scoring/pareto_integrator.py-223-            if zero_present:
+engine/scoring/pareto_integrator.py-224-                # RU-018: dimension_scores[d] -> d -> d_score, presence by `is None`.
+engine/scoring/pareto_integrator.py-225-                score = _lookup_dimension_score(candidate, dim)
+--
+engine/scoring/pareto_integrator.py-250-        if not rejected:
+engine/scoring/pareto_integrator.py-251-            filtered.append(candidate)
+engine/scoring/pareto_integrator.py-252-
+engine/scoring/pareto_integrator.py-253-    logger.info(
+engine/scoring/pareto_integrator.py:254:        "Constraint enforcement: %d/%d candidates passed (%d rejected)",
+engine/scoring/pareto_integrator.py-255-        len(filtered),
+engine/scoring/pareto_integrator.py-256-        len(candidates),
+engine/scoring/pareto_integrator.py-257-        len(candidates) - len(filtered),
+engine/scoring/pareto_integrator.py-258-    )
+--
+engine/scoring/pareto_integrator.py-277-    value = float(raw)
+engine/scoring/pareto_integrator.py-278-    return None if math.isnan(value) else value
+engine/scoring/pareto_integrator.py-279-
+engine/scoring/pareto_integrator.py-280-
+engine/scoring/pareto_integrator.py:281:def _apply_constraints_unknown_fails(
+engine/scoring/pareto_integrator.py-282-    candidates: list[dict[str, Any]],
+engine/scoring/pareto_integrator.py:283:    constraints: list[dict[str, Any]],
+engine/scoring/pareto_integrator.py-284-    stats: dict[str, int] | None,
+engine/scoring/pareto_integrator.py-285-) -> list[dict[str, Any]]:
+engine/scoring/pareto_integrator.py:286:    """SCR-03 / SCR-04: unknown fails the constraint; a penalty never raises a score."""
+engine/scoring/pareto_integrator.py-287-    filtered: list[dict[str, Any]] = []
+engine/scoring/pareto_integrator.py-288-    unknown_rejected = 0
+engine/scoring/pareto_integrator.py-289-    for candidate in candidates:
+engine/scoring/pareto_integrator.py-290-        rejected = False
+engine/scoring/pareto_integrator.py:291:        for constraint in constraints:
+engine/scoring/pareto_integrator.py:292:            dim = constraint.get("dimension", "")
+engine/scoring/pareto_integrator.py:293:            threshold = float(constraint.get("threshold", 0.0))
+engine/scoring/pareto_integrator.py-294-            value = _known_dimension_value(candidate, dim)
+engine/scoring/pareto_integrator.py-295-            if value is not None and value >= threshold:
+engine/scoring/pareto_integrator.py-296-                continue
+engine/scoring/pareto_integrator.py:297:            if constraint.get("hard", False):
+engine/scoring/pareto_integrator.py-298-                rejected = True
+engine/scoring/pareto_integrator.py-299-                unknown_rejected += value is None
+engine/scoring/pareto_integrator.py-300-                break
+engine/scoring/pareto_integrator.py-301-            score = candidate.get("score")
+engine/scoring/pareto_integrator.py-302-            if isinstance(score, (int, float)) and not isinstance(score, bool):
+engine/scoring/pareto_integrator.py:303:                candidate["score"] = min(score, score * float(constraint.get("penalty", 0.5)))
+engine/scoring/pareto_integrator.py-304-        if not rejected:
+engine/scoring/pareto_integrator.py-305-            filtered.append(candidate)
+engine/scoring/pareto_integrator.py-306-    if stats is not None:
+engine/scoring/pareto_integrator.py-307-        stats["unknown_rejected"] = unknown_rejected
+engine/scoring/pareto_integrator.py-308-    logger.info(
+engine/scoring/pareto_integrator.py:309:        "Constraint enforcement: %d/%d candidates passed (%d rejected, %d for an unknown value)",
+engine/scoring/pareto_integrator.py-310-        len(filtered),
+engine/scoring/pareto_integrator.py-311-        len(candidates),
+engine/scoring/pareto_integrator.py-312-        len(candidates) - len(filtered),
+engine/scoring/pareto_integrator.py-313-        unknown_rejected,
+--
+engine/graph/driver.py-54-def _is_breaker_failure(exc: BaseException) -> bool:
+engine/graph/driver.py-55-    """RU-093 / CEG-COR-034: does this exception count toward opening the breaker?
