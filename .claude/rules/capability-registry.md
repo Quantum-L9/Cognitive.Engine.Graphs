@@ -38,6 +38,9 @@ Before building any of these, check if it already exists. Use the existing imple
 | Domain pack admission (generic, fail-closed) | engine/config/loader.py | `withholding_reason()`, `admission_defects()` — no per-domain flags |
 | Payload admission against the domain contract | engine/models/payloads.py | `DomainContract.from_spec()`, `admit_payload()` — domain, direction, entity type, outcome type, source system |
 | Semantic registry from the domain spec | engine/config/semantic_registry.py | `SemanticRegistry.from_spec()` |
+| CEG's own recorded match response, by tenant and `query_id` | engine/packet/packet_store.py | `PacketStore.get_match_response()` -> `RecordedMatch` (None when off, missing, ambiguous or malformed) |
+| One candidate's scoring context from a recorded match | engine/feedback/match_scoring_context.py | `scoring_context_for_candidate()`, `contradicts_outcome()`, `fingerprint_with_context()` |
+| Outcome written with the scores CEG served | engine/handlers.py | `_outcome_scoring_from_recorded_match()` in `handle_outcomes` (flag: `outcome_fingerprint_from_recorded_match_enabled`) |
 
 Do not add a second outbound client. `engine/gate_egress.py` is the only
 CEG → peer egress; Gate resolves the destination from the action.
