@@ -761,11 +761,13 @@ def test_the_response_key_is_optional_in_the_model_and_the_draft_schema() -> Non
 def test_each_level_takes_only_its_own_side() -> None:
     """A row lists candidate fields; the response lists request fields. Neither takes the other's."""
     validator = draft_response_validator()
+    candidate_row = _example_row(evidence_gaps=[LOAD_REQUEST_GAP])
     with pytest.raises(ValueError, match="evidence_gaps entries must have owner 'candidate'"):
-        MatchCandidate.model_validate(_example_row(evidence_gaps=[LOAD_REQUEST_GAP]))
+        MatchCandidate.model_validate(candidate_row)
     assert not validator.is_valid(_example_with(_example_row(evidence_gaps=[LOAD_REQUEST_GAP])))
+    query_payload = _example_response(query_evidence_gaps=[RELIABILITY_GAP])
     with pytest.raises(ValueError, match="query_evidence_gaps entries must have owner 'query'"):
-        _response_model(_example_response(query_evidence_gaps=[RELIABILITY_GAP]))
+        _response_model(query_payload)
     assert not validator.is_valid(_example_response(query_evidence_gaps=[RELIABILITY_GAP]))
 
 
