@@ -13,20 +13,28 @@
 # workflow replaces it. It runs no tests.
 #
 # Coverage source. CEG has no test job of its own on pull requests or push to
-# main: the only pull-request unit run is Core's `make test` inside the
-# required Analyze (central Core) job, which neither writes nor exports
-# coverage.xml. The only run that writes coverage.xml is the deep plan
-# (deep-plan.yml, main only), which uploads it as `ceg-deep-coverage`. So:
-#   * `sonar` (pull_request only): issues and duplication, no coverage.
+# main. The pull-request unit run is Core's `make test` inside the required
+# Analyze (central Core) job, which uploads the Cobertura reports it wrote as
+# `l9-core-coverage-<run_id>-<run_attempt>-<matrix_id>` (l9-ci-core #670,
+# CORE-COV). The deep plan (deep-plan.yml, main only) uploads its own
+# coverage.xml as `ceg-deep-coverage`. So:
+#   * `sonar` (pull_request, same-repository and non-Dependabot only): waits,
+#     bounded, for this head's Organization CI (Core) run, then imports that
+#     run's coverage through Core's run-sonar. It runs no test (the Core
+#     expense guard tags any pytest in a Sonar job SONAR_PYTEST), and it fails
+#     closed when Analyze does not succeed in time or its artifact holds no
+#     Cobertura report: it never scans without coverage.
 #   * `sonar-coverage` (after a successful Deep plan run on main): the only
 #     analysis of main, on the current main HEAD, with the deep plan's
 #     coverage.xml. It fails closed when the report is missing or when main
 #     has moved past the commit the deep plan measured.
-# Main gets no reportless analysis: Sonar analyses of one branch replace each
-# other, so a push-to-main scan without coverage would erase the imported
-# coverage. Main's Sonar state therefore advances with each deep plan run.
-# A Core step exporting `make test` coverage would let pull requests carry
-# coverage too; that is Core-lane work.
+# Each branch and pull request gets exactly one analysis with coverage:
+# analyses of one branch or pull request replace each other.
+#
+# INTERIM (Founder ruling 2026-12-17, Fix A'): the pull-request job runs on
+# pull_request, never on workflow_run or pull_request_target, so no privileged
+# run checks out pull request code. It holds a runner while Analyze finishes.
+# It is replaced when Core runs the Sonar scan inside Analyze itself (Fix B).
 #
 # A missing token fails the job: no analysis is never reported as a pass.
 # Fork and Dependabot pull requests are skipped, since GitHub withholds the
@@ -52,12 +60,20 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     # Job-level, so only a run that passed the `if` enters the group: a newer
-    # scan of the same pull request supersedes an older one.
+    # head of the same pull request cancels the older one's wait and scan.
     concurrency:
       group: sonar-pr-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The Analyze wait below is bounded at 30 minutes; the scan needs the rest.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      # Reads this head's Analyze run and downloads its coverage artifact.
+      actions: read
+      # Finds that run through the head commit's `Analyze (central Core)`
+      # check run (see the wait step).
+      checks: read
     steps:
       - name: Checkout event revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
@@ -75,14 +91,90 @@ jobs:
             exit 1
           fi
 
-      - name: SonarQube Cloud scan
-        uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4  # v8.5.0
-        with:
-          # The action default at this pin, stated so an action bump cannot
-          # float the scanner.
-          scannerVersion: 8.4.0.16527
+      # The scanner reads its settings, sonar.host.url included, from
+      # sonar-project.properties; the default branch's copy is the only one
+      # trusted with the token, never the pull request's.
+      - name: Use the default branch's Sonar settings
         env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          git show "refs/remotes/origin/${DEFAULT_BRANCH}:sonar-project.properties" > sonar-project.properties
+
+      # Coverage comes from this head's Analyze run, never from a second test
+      # run here. Bounded: a run that does not succeed within the bound fails
+      # this job, so a scan without coverage never happens.
+      - name: Wait for this head's Analyze run
+        id: analyze
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ANALYZE_WORKFLOW: Organization CI (Core)
+          ANALYZE_CHECK: Analyze (central Core)
+          # org-ci.yml `coverage_upload` names its artifact
+          # l9-core-coverage-<run_id>-<run_attempt>-<matrix_id>; Analyze's
+          # default matrix id is org-semgrep (run-sonar `coverage-artifact`).
+          MATRIX_ID: org-semgrep
+          WAIT_SECONDS: "1800"
+          POLL_SECONDS: "30"
+          # The run is located through this head's ANALYZE_CHECK check run,
+          # not the runs list: `actions/runs?head_sha=` omits the org-required
+          # Analyze run on a synchronize push (#798 552baf3c: run 50338182916
+          # completed but was never listed, so this step timed out).
+          # Newest Analyze run id named by this head's ANALYZE_CHECK check runs.
+          CHECK_FILTER: >-
+            [.check_runs[] | .details_url // ""
+            | capture("/actions/runs/(?<id>[0-9]+)/")? | .id | tonumber]
+            | max // empty
+          # That run, if it is ANALYZE_WORKFLOW on this head, as id, attempt,
+          # status, conclusion.
+          RUN_FILTER: >-
+            select(.name == env.ANALYZE_WORKFLOW and .head_sha == env.HEAD_SHA)
+            | [.id, .run_attempt, .status, (.conclusion // "")] | @tsv
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date +%s) + WAIT_SECONDS ))
+          checks="repos/${REPO}/commits/${HEAD_SHA}/check-runs?per_page=100"
+          while :; do
+            run=""
+            run_id="$(gh api -X GET "${checks}" -f check_name="${ANALYZE_CHECK}" --jq "${CHECK_FILTER}")"
+            if [ -n "${run_id}" ]; then
+              run="$(gh api "repos/${REPO}/actions/runs/${run_id}" --jq "${RUN_FILTER}")"
+            fi
+            if [ -n "${run}" ]; then
+              IFS=$'\t' read -r run_id attempt status conclusion <<< "${run}"
+              if [ "${status}" = "completed" ]; then
+                if [ "${conclusion}" != "success" ]; then
+                  echo "::error::${ANALYZE_WORKFLOW} run ${run_id} for ${HEAD_SHA}" \
+                    "concluded '${conclusion}'; no coverage to import, so no Sonar analysis ran"
+                  exit 1
+                fi
+                {
+                  echo "run-id=${run_id}"
+                  echo "artifact=l9-core-coverage-${run_id}-${attempt}-${MATRIX_ID}"
+                } >> "$GITHUB_OUTPUT"
+                echo "${ANALYZE_WORKFLOW} run ${run_id} attempt ${attempt} succeeded"
+                exit 0
+              fi
+            fi
+            if [ "$(date +%s)" -ge "${deadline}" ]; then
+              echo "::error::${ANALYZE_WORKFLOW} did not complete for ${HEAD_SHA}" \
+                "within ${WAIT_SECONDS}s; no Sonar analysis ran"
+              exit 1
+            fi
+            sleep "${POLL_SECONDS}"
+          done
+
+      - name: SonarQube Cloud scan with Analyze coverage
+        # Core's run-sonar with the CORE-COV input, at l9-ci-core #670's merge
+        # commit.
+        uses: Quantum-L9/l9-ci-core/.github/actions/run-sonar@705ce8371a7e47af6ed5fed0a583149bd161ed68
+        with:
+          sonar-token: ${{ secrets.SONAR_TOKEN }}
+          coverage-artifact: ${{ steps.analyze.outputs.artifact }}
+          coverage-run-id: ${{ steps.analyze.outputs.run-id }}
+          github-token: ${{ github.token }}
 
   sonar-coverage:
     name: SonarQube Cloud (deep-plan coverage, main)
@@ -127,7 +219,8 @@ jobs:
         run: |
           head_sha="$(git rev-parse HEAD)"
           if [ "${head_sha}" != "${MEASURED_SHA}" ]; then
-            echo "::error::main is at ${head_sha} but the deep plan measured ${MEASURED_SHA}; re-run the deep plan on current main"
+            echo "::error::main is at ${head_sha} but the deep plan measured ${MEASURED_SHA};" \
+              "re-run the deep plan on current main"
             exit 1
           fi
 

@@ -1,0 +1,117 @@
+Bottom Line: Launch a concurrent agent now, but assign it second-audit qualification and delta reconnaissance, not overlapping correctness repairs. This keeps both agents productive while preventing conflicting changes to KGE’s foundations.
+
+The first agent repairs KGE. The second prepares to prove that KGE is worth using.
+
+1. Divide ownership
+
+Workstream	Agent 1: Repair	Agent 2: Qualification
+Training reproducibility	Owns	Defines qualification experiments
+Negative sampling	Owns	Evaluates sampling quality
+Score provenance	Owns verified local fixes	Investigates remaining semantic gaps
+Calibration	Owns correctness	Designs calibration benchmarks
+Numerical configuration	Owns	Evaluates sensitivity
+Operational reporting	Owns	Defines independent acceptance witnesses
+ICP centroid intelligence	Out of scope unless already assigned	Owns investigation
+Temporal prediction benchmark	Out of scope unless already assigned	Owns investigation
+TransE baseline comparison	Out of scope unless already assigned	Owns qualification design
+Commercial intelligence	Out of scope	Owns experiment design
+Engineering intelligence	Out of scope	Owns experiment design
+
+2. Concurrent execution strategy
+
+3. Give Agent 2 this directive
+
+role: KGE_qualification_and_delta_investigator
+repository_access:
+  writable: []
+  read_only:
+    - https://github.com/Quantum-L9/Cognitive.Engine.Graphs
+    - https://github.com/Quantum-L9/.github
+    - https://github.com/Quantum-L9/l9-meta-injector
+    - https://github.com/Quantum-L9/l9-constellation-topology
+    - https://github.com/Quantum-L9/Enrichment.Inference.Engine
+  unlisted_repositories: no_access
+inputs:
+  - CEG_KGE_Code_Correctness_and_Contract_Audit.zip
+  - CEG_KGE_Deep_Audit_and_Qualification_Plan.zip
+objective: >
+  Independently investigate the additional findings and
+  qualification opportunities identified by the second KGE
+  audit while another agent repairs the first audit's findings.
+  Prepare everything necessary to qualify KGE immediately
+  after the correctness repairs become available.
+tasks:
+  - Reconcile both audit finding inventories.
+  - Identify genuinely new findings from audit two.
+  - Eliminate duplicate remediation obligations.
+  - Identify exact implementation seams for new findings.
+  - Inspect existing ICP centroid capabilities.
+  - Investigate existing temporal benchmark infrastructure.
+  - Inspect reusable TransE baseline implementations.
+  - Design filtered link prediction qualification.
+  - Design reproducibility and sensitivity experiments.
+  - Design calibration quality experiments.
+  - Design Quantum Match commercial qualification.
+  - Design Meta and Topology engineering qualification.
+  - Establish measurable incremental value against
+    existing deterministic CEG capabilities.
+  - Identify reusable NumPy and SciPy capabilities.
+  - Prepare isolated experimental fixtures and witnesses.
+  - Identify dependencies on the first agent's repairs.
+coordination:
+  - Do not duplicate the first agent's remediation.
+  - Inspect its active PRs and assigned scope.
+  - Report genuinely new correctness findings to the CTO.
+  - Prepare independent qualification artifacts in scratch.
+  - Identify non-overlapping implementation opportunities.
+  - Request bounded write authorization only after
+    implementation independence is demonstrated.
+  - Do not wait unnecessarily for correctness PRs to merge.
+constraints:
+  - Preserve production parking.
+  - No production activation.
+  - No repository mutations.
+  - No new embedding architectures.
+  - No duplicate numerical infrastructure.
+  - No unauthorized semantic changes.
+  - No predictive value claims without measured evidence.
+deliverables:
+  - reconciled_audit_delta.yaml
+  - additional_findings.yaml
+  - qualification_dependency_graph.yaml
+  - mathematical_qualification_plan.yaml
+  - temporal_benchmark_plan.yaml
+  - ICP_qualification_plan.yaml
+  - commercial_qualification_plan.yaml
+  - engineering_qualification_plan.yaml
+  - experimental_fixtures/
+  - acceptance_witnesses/
+  - existing_capability_reuse_matrix.yaml
+  - CTO_handoff.md
+completion:
+  - Every second-audit finding dispositioned.
+  - All overlapping obligations identified.
+  - Every new finding evidence-bound.
+  - Qualification experiments implementation-ready.
+  - Dependencies on correctness repairs explicit.
+  - No unauthorized repository changes.
+output:
+  package: CEG_KGE_Qualification_Readiness.zip
+
+4. Why concurrency is better
+
+Agent 2 can accomplish substantial independent work before Agent 1 finishes:
+
+* Establish experimental datasets and evaluation methodology.
+* Investigate ICP and temporal prediction capabilities.
+* Identify additional defects without duplicating repairs.
+* Prepare independent acceptance witnesses.
+* Establish whether advanced KGE capabilities outperform simpler alternatives.
+
+This reduces the time between KGE repaired and KGE qualified.
+
+Devil’s Advocate: The exact non-overlapping write surfaces have not yet been verified. Giving both agents unrestricted CEG write access now risks conflicting implementations and moving acceptance targets.
+
+Next Highest Leverage Move: Launch Agent 2 immediately with both audits and the directive above. Grant bounded implementation authority once it demonstrates genuinely independent work.
+
+Do not let the correctness campaign become a serial bottleneck for intelligence qualification.

@@ -1,0 +1,1 @@
+trace evidence captured from subagent report; key claims re-verified by parent at c2093da0: assembler.py:935-945 ungated, no write_to_graph def, compound_e3d.py:164 unseeded rng, handlers.py:3743-3750 kge_activated return

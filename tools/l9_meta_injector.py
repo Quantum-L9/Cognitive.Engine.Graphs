@@ -1748,6 +1748,13 @@ EXCLUDED_PATTERNS: dict[str, str] = {
         "generated: rewritten on every run by tools/audit_engine.py (write_report), "
         "tools/spec_extract.py and tools/audit_harness.py, which emit no header"
     ),
+    "docs/**": (
+        "root docs/ is documentation, not code-quality scope (Quantum-L9/.github ADR-0021, amended "
+        "2026-12-17: CI omits root docs/** org-wide, metadata headers included). Root-anchored: a "
+        "nested docs/ directory stays in scope. A docs/ file registered in FILE_REGISTRY is the "
+        "ADR's explicit-validator carve-out and stays checked (see is_excluded). It also keeps the "
+        "digest-pinned audit evidence under docs/kge-audit/ byte-for-byte"
+    ),
     "reports/end-session/**": (
         "generated: session and governance handoff reports written on every publish by "
         "the governance post-publish hook, which emits no header"
@@ -1953,43 +1960,6 @@ HEADERLESS_BASELINE: frozenset[str] = frozenset(
         "contracts/payloads/negative_examples/sync-projection-unknown-operation.json",
         "contracts/payloads/outcome-feedback.schema.yaml",
         "contracts/payloads/sync-projection.schema.yaml",
-        "docs/AUDIT_HARNESS.md",
-        "docs/CI_CONSTELLATION_BOUNDARY.md",
-        "docs/Commands.md",
-        "docs/SEL4_UPGRADES.md",
-        "docs/SEL4_UPGRADES_EXECUTIVE.md",
-        "docs/adr/ADR-103-ceg-plasticos-spec-authority.md",
-        "docs/adr/ADR-104-first-match-direction.md",
-        "docs/adr/ADR-105-second-match-direction.md",
-        "docs/adr/ADR-106-detach-match-improvement-payloads.md",
-        "docs/adr/ADR-107-harvest-ceg-gates-features-outcomes.md",
-        "docs/adr/ADR-108-ceg-projection-outcome-schemas.md",
-        "docs/adr/ADR-109-ceg-contract-compiler-validator.md",
-        "docs/adr/ADR-110-ceg-shadow-comparison-outputs.md",
-        "docs/adr/ADR-111-ceg-outcome-replay.md",
-        "docs/adr/ADR-112-ceg-domain-neutral-core.md",
-        "docs/adr/ADR-DEC-001-candidate-identity.md",
-        "docs/archive/plasticos/ARCHIVE_MAP.md",
-        "docs/audits/2026-08-23-gap-fix-artifact-convergence/GAP_FIX_ARTIFACT_INVENTORY.yaml",
-        "docs/audits/2026-08-23-gap-fix-artifact-convergence/GAP_FIX_REACHABILITY_CLASSIFICATION.yaml",
-        "docs/audits/2026-08-23-gap-fix-artifact-convergence/IMPLEMENTATION_FILETREE.yaml",
-        "docs/audits/2026-10-11-ceg-domain-neutrality-stage2/STAGE2_FINDING_CLOSURE.yaml",
-        "docs/contracts/README.md",
-        "docs/contracts/VERSIONING.md",
-        "docs/contracts/_templates/api-endpoint.template.yaml",
-        "docs/contracts/_templates/data-model.template.json",
-        "docs/contracts/_templates/tool-schema.template.json",
-        "docs/contracts/agents/tool-schemas/_index.yaml",
-        "docs/contracts/api/openapi.yaml",
-        "docs/contracts/config/env-contract.yaml",
-        "docs/contracts/data/graph-schema.yaml",
-        "docs/contracts/data/models/outcome-record.schema.json",
-        "docs/contracts/data/models/packet-envelope.schema.json",
-        "docs/contracts/dependencies/neo4j.yaml",
-        "docs/contracts/events/asyncapi.yaml",
-        "docs/github-ruleset-diagnostics.md",
-        "docs/runbooks/CEG_OUTCOME_REPLAY.md",
-        "docs/runbooks/CEG_SHADOW_COMPARISON.md",
         "engine/security/llm.py",
         "memory-bank/activeContext.md",
         "memory-bank/progress.md",
@@ -2151,7 +2121,14 @@ def in_scope(path: str) -> bool:
 
 
 def is_excluded(path: str) -> bool:
-    return any(glob_match(path, pat) for pat in EXCLUDED_PATTERNS)
+    """Whether *path* is outside C-18 scope: it matches EXCLUDED_PATTERNS and is not registered.
+
+    A registered file is always checked, so registering a file under an excluded
+    pattern (a generated artifact a tool validates, a contract doc) carves it back in.
+    """
+    if not any(glob_match(path, pat) for pat in EXCLUDED_PATTERNS):
+        return False
+    return all(fm.path != path for fm in FILE_REGISTRY)
 
 
 def headerless_allowed(path: str) -> bool:

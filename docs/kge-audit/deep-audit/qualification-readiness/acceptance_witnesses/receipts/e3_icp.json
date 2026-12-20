@@ -1,0 +1,325 @@
+{
+  "caveat": "planted fixture; conversion is partly activity-driven by construction; not a value claim",
+  "environment": {
+    "numpy": "2.5.5",
+    "platform": "Linux-6.18.44-fc-v2771-x86_64-with-glibc2.39",
+    "python": "3.12.13",
+    "scipy": "1.16.3"
+  },
+  "epochs": 40,
+  "experiment": "E3_icp_dry_run",
+  "fixture": {
+    "digest": "sha256:299ff1550bf0cbaada48d025bb7d2f957958963cf1866b915928100c232ae27b",
+    "name": "synthetic_commerce"
+  },
+  "hyper": {
+    "dim": 12,
+    "lr": 0.05,
+    "margin": 1.0
+  },
+  "receipt_digest": "sha256:648900751b723212fb2aecd238ae8693ac37364dc9693b30b9fb4da0ef1c12fd",
+  "results": {
+    "I1_global": {
+      "loo_centroid_displacement": {
+        "argmax": "C1_00",
+        "argmax_is_outlier": true,
+        "max": 0.2952748343112579,
+        "median": 0.22201260471956769
+      },
+      "n_candidates": 45,
+      "n_pos": 9,
+      "n_seeds": 9,
+      "scorers": {
+        "activity": {
+          "auc": 0.8780864197530864,
+          "auc_ci95": [
+            0.7347148978246539,
+            0.9865038115038115
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {}
+        },
+        "kge_cosine": {
+          "auc": 0.41975308641975306,
+          "auc_ci95": [
+            0.2299598765432099,
+            0.6204626148705095
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {}
+        },
+        "kge_icp": {
+          "auc": 0.6265432098765432,
+          "auc_ci95": [
+            0.42513034759358287,
+            0.7995109301030352
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {}
+        },
+        "profile_cos": {
+          "auc": 0.5138888888888888,
+          "auc_ci95": [
+            0.3353463689712085,
+            0.6994126447876448
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {}
+        },
+        "transe_cosine": {
+          "auc": 0.41975308641975306,
+          "auc_ci95": [
+            0.22932330827067668,
+            0.6283119658119657
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {}
+        }
+      }
+    },
+    "I2_segment_0": {
+      "loo_centroid_displacement": {
+        "argmax": "C0_09",
+        "argmax_is_outlier": false,
+        "max": 0.586048758917781,
+        "median": 0.41800244221236943
+      },
+      "n_candidates": 51,
+      "n_pos": 3,
+      "n_seeds": 3,
+      "scorers": {
+        "activity": {
+          "auc": 0.6909722222222222,
+          "auc_ci95": [
+            0.4498979591836735,
+            0.9
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C0_00": 28.0
+          }
+        },
+        "kge_cosine": {
+          "auc": 0.5625,
+          "auc_ci95": [
+            0.10204081632653061,
+            0.92
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C0_00": 45.0
+          }
+        },
+        "kge_icp": {
+          "auc": 0.6875,
+          "auc_ci95": [
+            0.2647755102040817,
+            1.0
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C0_00": 37.0
+          }
+        },
+        "profile_cos": {
+          "auc": 0.8819444444444444,
+          "auc_ci95": [
+            0.7777777777777778,
+            0.9783071230342276
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C0_00": 11.0
+          }
+        },
+        "transe_cosine": {
+          "auc": 0.6111111111111112,
+          "auc_ci95": [
+            0.1061613475177305,
+            0.98
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C0_00": 45.0
+          }
+        }
+      }
+    },
+    "I2_segment_1": {
+      "loo_centroid_displacement": {
+        "argmax": "C1_01",
+        "argmax_is_outlier": false,
+        "max": 0.8071172499981558,
+        "median": 0.8004774614077349
+      },
+      "n_candidates": 51,
+      "n_pos": 3,
+      "n_seeds": 3,
+      "scorers": {
+        "activity": {
+          "auc": 0.625,
+          "auc_ci95": [
+            0.24085714285714285,
+            0.9489795918367347
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C1_00": 38.0
+          }
+        },
+        "kge_cosine": {
+          "auc": 0.7152777777777778,
+          "auc_ci95": [
+            0.4817142857142857,
+            0.8954454787234041
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C1_00": 26.0
+          }
+        },
+        "kge_icp": {
+          "auc": 0.6388888888888888,
+          "auc_ci95": [
+            0.12,
+            0.94
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C1_00": 44.0
+          }
+        },
+        "profile_cos": {
+          "auc": 0.7013888888888888,
+          "auc_ci95": [
+            0.36,
+            1.0
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C1_00": 32.0
+          }
+        },
+        "transe_cosine": {
+          "auc": 0.7777777777777778,
+          "auc_ci95": [
+            0.4379375,
+            0.9795918367346939
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C1_00": 29.0
+          }
+        }
+      }
+    },
+    "I2_segment_2": {
+      "loo_centroid_displacement": {
+        "argmax": "C2_09",
+        "argmax_is_outlier": false,
+        "max": 0.817924961513232,
+        "median": 0.8069036896487994
+      },
+      "n_candidates": 51,
+      "n_pos": 3,
+      "n_seeds": 3,
+      "scorers": {
+        "activity": {
+          "auc": 0.7916666666666666,
+          "auc_ci95": [
+            0.64,
+            0.9576684397163121
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C2_00": 4.0
+          }
+        },
+        "kge_cosine": {
+          "auc": 0.2847222222222222,
+          "auc_ci95": [
+            0.10153061224489796,
+            0.52
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C2_00": 41.0
+          }
+        },
+        "kge_icp": {
+          "auc": 0.3611111111111111,
+          "auc_ci95": [
+            0.02,
+            0.6547959183673469
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C2_00": 29.0
+          }
+        },
+        "profile_cos": {
+          "auc": 0.7222222222222222,
+          "auc_ci95": [
+            0.13625,
+            1.0
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C2_00": 43.0
+          }
+        },
+        "transe_cosine": {
+          "auc": 0.4722222222222222,
+          "auc_ci95": [
+            0.16,
+            0.8839583333333334
+          ],
+          "nonfinite": 0,
+          "outlier_ranks": {
+            "C2_00": 41.0
+          }
+        }
+      }
+    },
+    "I5_cold_start": {
+      "late_absent_from_train": [
+        "C0_18",
+        "C0_19",
+        "C1_18",
+        "C1_19",
+        "C2_18",
+        "C2_19"
+      ],
+      "platt_alpha": 1.0,
+      "platt_beta": 0.0,
+      "results": {
+        "C0_18": {
+          "finite": true,
+          "score": 0.0
+        },
+        "C0_19": {
+          "finite": true,
+          "score": 0.0
+        },
+        "C1_18": {
+          "finite": true,
+          "score": 0.0
+        },
+        "C1_19": {
+          "finite": true,
+          "score": 0.0
+        },
+        "C2_18": {
+          "finite": true,
+          "score": 0.0
+        },
+        "C2_19": {
+          "finite": true,
+          "score": 0.0
+        }
+      }
+    }
+  },
+  "schema": "l9.kge-qualification-receipt.v0-candidate",
+  "seed": 1
+}

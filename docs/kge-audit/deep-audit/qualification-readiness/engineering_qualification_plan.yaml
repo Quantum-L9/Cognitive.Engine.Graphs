@@ -1,0 +1,36 @@
+schema: l9.kge-engineering-qualification-plan.v0-candidate
+status: candidate
+subjects: [l9-meta-injector packet corpus, l9-constellation-topology graph]
+question: >
+  Can KGE link prediction over the engineering graph (repo -DEPENDS_ON-> repo,
+  file -CHANGES_WITH-> file, finding -AFFECTS-> component) predict future
+  edges better than the deterministic topology and Meta signals already present?
+repository_access: read-only for both; Topology session dependency is UNPROVEN this session (degraded)
+deterministic_comparators:
+  topology:
+    - impact.py assess_impact:130
+    - change_impact._relation_changes:235, project_change_impact:423
+    - bridge_gaps.project_bridge_gaps:572
+    - candidates.py (Candidate* objects are non-canonical; usable as baseline output only)
+  meta:
+    - corpus_pairs signals
+    - corpus_embeddings (existing embedding path; similarity is model_derived_candidate, corpus_embeddings.ts:21-24)
+  harness: W4-SCORE question set (37 questions, 11 answered correctly by the current path) - a ready external yardstick
+blocking_facts:
+  - shallow clones: Meta 96 commits back to 2026-12-05, Topology 122 back to 2026-12-09 -> too little history for temporal splits
+  - only one or two committed packet snapshots; Topology created_at is fixed at the epoch
+  - 16 DEPENDS_ON edges -> power far below the 300-query floor; repo-level link prediction cannot be qualified
+  - CEG is not a Meta packet subject
+data_path_options (need DEC-HIST):
+  H1: unshallow both clones read-only and recompile packets offline per historical commit (scratch only)
+  H2: read historical packet artifacts from GHCR tags
+recommended_relation: file co-change (dense; derivable from git history after H1) rather than repo DEPENDS_ON
+experiment_E7:
+  split: chronological by commit time, three cutoffs
+  arms: co-change frequency, Adamic-Adar on the co-change graph, change_impact projection, TransE, CompoundE3D
+  metric: filtered MRR / Hits@10 on future co-change pairs; W4-SCORE accuracy delta if a KGE signal is offered as a candidate
+  pass: same rule as mathematical_qualification_plan.yaml preregistration.success
+fixture_adapter_spec:
+  input: list of (commit_time, head_file, 'CHANGES_WITH', tail_file) derived read-only from git log --name-only
+  output: "qual_lib.TimedTriple sequence + RelationDomain(CHANGES_WITH = File->File)"
+  status: designed, not implemented - requires DEC-HIST for enough history to be meaningful

@@ -1,0 +1,8 @@
+schema: ceg_kge_recon.semantic_decisions.v1
+decisions:
+  - {id: USD-01, question: "Is KGE to be un-parked and completed, or retained parked with consumer gated/retired?", owner: operator (CEG-KGE-PARK holder), blocks: [WU-5, WU-6, WU-7, WU-9], evidence: "PARKED_SUBSYSTEMS.md; no producer exists"}
+  - {id: USD-02, question: "What should beam search optimize (held-out link-prediction MRR/hits on training relations?) and where does its selection land in the model?", owner: CEG CTO / MATH-CTO, blocks: [WU-5]}
+  - {id: USD-03, question: "What identity binds a model: tenant + ServedRevision sha256 + graph evidence_revision + config digest + seed? Freshness/invalidation rule?", owner: CEG CTO, blocks: [WU-8, WU-9]}
+  - {id: USD-04, question: "KGE score grain: per (query entity, relation, candidate) via alias/edge, or per node? Is a node-level kge_score ever meaningful?", owner: CEG scoring contract owner, blocks: [WU-9]}
+  - {id: USD-05, question: "When KGE_ENABLED=false, must a declared kge dimension refuse at spec admission, return 0.0 (as FEATURE_GATES.md:653 says), or read the property (current)?", owner: CEG CTO, blocks: [WU-1]}
+  - {id: USD-06, question: "Is SciPy a CEG dependency (optional provider) or must calibration avoid it?", owner: MATH-BUILD lane / Founder, blocks: [WU-10]}

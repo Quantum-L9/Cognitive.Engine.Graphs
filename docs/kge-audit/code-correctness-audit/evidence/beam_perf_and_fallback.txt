@@ -1,0 +1,14 @@
+Harness run (sandbox CPU). dim=256, 100 entities, beam_width=10, max_depth=1, threshold 0.0
+
+depth1_seconds 3.58 generated 52
+top3 [('rotation', {'angle': 15.0, 'axis_x': 0.0, 'axis_y': 0.0, 'axis_z': 1.0}, 0.7736), ('rotation', {'angle': 15.0, 'axis_x': 0.0, 'axis_y': 1.0, 'axis_z': 0.0}, 0.7733), ('rotation', {'angle': 15.0, 'axis_x': 1.0, 'axis_y': 0.0, 'axis_z': 0.0}, 0.7729)]
+untrained {'variants': [], 'audit_trail': [{'depth': 1, 'generated': 52, 'after_pruning': 0, 'beam_size': 0, 'top_score': 0.0}, {'depth': 2, 'generated': 0, 'after_pruning': 0, 'beam_size': 0, 'top_score': 0.0}, {'depth': 3, 'generated': 0, 'after_pruning': 0, 'beam_size': 0, 'top_score': 0.0}]}
+platt_inf 16.018845819452512 19.636221445905658
+platt_inverted -24.834097605511733 -62.2827744727572
+
+Notes:
+- depth1: 52 candidates scored in the time shown; depth 2 and 3 score up to 520 cascades each (not measured).
+- top3: the three smallest rotations offered win, as the identity-distance objective predicts (KGE-002).
+- untrained: all 52 depth-1 candidates pruned, variants empty, no status key (KGE-003).
+- platt_inf: an infinite validation distance is accepted and finite parameters are stored (KGE-023).
+- platt_inverted: unconstrained fit yields negative alpha (KGE-022).
