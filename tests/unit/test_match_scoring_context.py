@@ -469,7 +469,7 @@ class TestContradictsOutcome:
             ({"claimed_spec_digest": "sha256:" + "0" * 64}, "spec_digest_mismatch"),
             ({"claimed_evaluation_id": "e_" + "0" * 64}, "evaluation_id_mismatch"),
             ({"claimed_direction": "depot_to_window"}, "match_direction_mismatch"),
-            # The revision is named first: it is the reason that matters most to a reader of the log.
+            # The revision is named first: it is the reason that matters most to whoever reads the log line.
             (
                 {"claimed_spec_digest": "sha256:" + "0" * 64, "claimed_direction": "depot_to_window"},
                 "spec_digest_mismatch",
