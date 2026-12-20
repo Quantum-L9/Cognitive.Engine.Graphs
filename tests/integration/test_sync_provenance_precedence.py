@@ -97,45 +97,45 @@ async def _line(graph_driver: Any, line_id: str) -> tuple[Any, Any, Any]:
 
 @pytest.mark.asyncio
 async def test_enriched_never_overwrites_observed(design_pack_deps, graph_driver, precedence_on) -> None:
-    await _sync(_facility("f-1", tier="premium", tier_provenance="observed"))
-    await _sync(_facility("f-1", tier="economy", tier_provenance="enriched"))
-    assert await _tier(graph_driver, "f-1") == ("premium", "observed")
+    await _sync(_facility("res.partner:f-1", tier="premium", tier_provenance="observed"))
+    await _sync(_facility("res.partner:f-1", tier="economy", tier_provenance="enriched"))
+    assert await _tier(graph_driver, "res.partner:f-1") == ("premium", "observed")
 
 
 @pytest.mark.asyncio
 async def test_a_value_with_no_companion_counts_as_enriched(design_pack_deps, graph_driver, precedence_on) -> None:
-    await _sync(_facility("f-2", tier="premium", tier_provenance="observed"))
-    await _sync(_facility("f-2", tier="economy"))
-    assert await _tier(graph_driver, "f-2") == ("premium", "observed")
+    await _sync(_facility("res.partner:f-2", tier="premium", tier_provenance="observed"))
+    await _sync(_facility("res.partner:f-2", tier="economy"))
+    assert await _tier(graph_driver, "res.partner:f-2") == ("premium", "observed")
 
 
 @pytest.mark.asyncio
 async def test_observed_replaces_enriched(design_pack_deps, graph_driver, precedence_on) -> None:
-    await _sync(_facility("f-3", tier="economy", tier_provenance="enriched"))
-    assert await _tier(graph_driver, "f-3") == ("economy", "enriched")
-    await _sync(_facility("f-3", tier="premium", tier_provenance="observed"))
-    assert await _tier(graph_driver, "f-3") == ("premium", "observed")
+    await _sync(_facility("res.partner:f-3", tier="economy", tier_provenance="enriched"))
+    assert await _tier(graph_driver, "res.partner:f-3") == ("economy", "enriched")
+    await _sync(_facility("res.partner:f-3", tier="premium", tier_provenance="observed"))
+    assert await _tier(graph_driver, "res.partner:f-3") == ("premium", "observed")
 
 
 @pytest.mark.asyncio
 async def test_observed_replaces_observed_and_enriched_replaces_enriched(
     design_pack_deps, graph_driver, precedence_on
 ) -> None:
-    await _sync(_facility("f-4", tier="premium", tier_provenance="observed"))
-    await _sync(_facility("f-4", tier="standard", tier_provenance="observed"))
-    assert await _tier(graph_driver, "f-4") == ("standard", "observed")
-    await _sync(_facility("f-5", tier="economy", tier_provenance="enriched"))
-    await _sync(_facility("f-5", tier="standard", tier_provenance="enriched"))
-    assert await _tier(graph_driver, "f-5") == ("standard", "enriched")
+    await _sync(_facility("res.partner:f-4", tier="premium", tier_provenance="observed"))
+    await _sync(_facility("res.partner:f-4", tier="standard", tier_provenance="observed"))
+    assert await _tier(graph_driver, "res.partner:f-4") == ("standard", "observed")
+    await _sync(_facility("res.partner:f-5", tier="economy", tier_provenance="enriched"))
+    await _sync(_facility("res.partner:f-5", tier="standard", tier_provenance="enriched"))
+    assert await _tier(graph_driver, "res.partner:f-5") == ("standard", "enriched")
 
 
 @pytest.mark.asyncio
 async def test_a_null_never_clears(design_pack_deps, graph_driver, precedence_on) -> None:
-    await _sync(_facility("f-6", tier="premium", tier_provenance="enriched"))
-    await _sync(_facility("f-6", tier=None, tier_provenance="observed"))
-    assert await _tier(graph_driver, "f-6") == ("premium", "enriched")
-    await _sync(_facility("f-6"))
-    assert await _tier(graph_driver, "f-6") == ("premium", "enriched")
+    await _sync(_facility("res.partner:f-6", tier="premium", tier_provenance="enriched"))
+    await _sync(_facility("res.partner:f-6", tier=None, tier_provenance="observed"))
+    assert await _tier(graph_driver, "res.partner:f-6") == ("premium", "enriched")
+    await _sync(_facility("res.partner:f-6"))
+    assert await _tier(graph_driver, "res.partner:f-6") == ("premium", "enriched")
 
 
 @pytest.mark.asyncio
@@ -144,7 +144,7 @@ async def test_line_values_follow_the_item_provenance(design_pack_deps, graph_dr
         item: dict[str, Any] = {"code": "HDPE", "line_id": "f-7-1", "direction": direction, "form": form}
         if provenance is not None:
             item["provenance"] = provenance
-        return _facility("f-7", processed_polymers=[item])
+        return _facility("res.partner:f-7", processed_polymers=[item])
 
     await _sync(line("out", "FLAKE", "enriched"))
     assert await _line(graph_driver, "f-7-1") == ("out", "FLAKE", "enriched")
@@ -163,9 +163,9 @@ async def test_line_values_follow_the_item_provenance(design_pack_deps, graph_dr
 @pytest.mark.asyncio
 async def test_an_all_null_item_leaves_the_stored_provenance(design_pack_deps, graph_driver, precedence_on) -> None:
     item = {"code": "PP", "line_id": "f-9-1", "direction": "out", "form": "FLAKE", "provenance": "enriched"}
-    await _sync(_facility("f-9", processed_polymers=[item]))
+    await _sync(_facility("res.partner:f-9", processed_polymers=[item]))
     blank = {"code": "PP", "line_id": "f-9-1", "direction": None, "form": None, "provenance": "observed"}
-    await _sync(_facility("f-9", processed_polymers=[blank]))
+    await _sync(_facility("res.partner:f-9", processed_polymers=[blank]))
     assert await _line(graph_driver, "f-9-1") == ("out", "FLAKE", "enriched")
 
 
@@ -228,13 +228,16 @@ async def test_precedence_off_refuses_enriched_and_keeps_observed(design_pack_de
 
     assert settings.sync_provenance_precedence_enabled is False
     assert settings.sync_unlive_contract_refusal_enabled is True
-    await _sync(_facility("f-8", tier="premium", tier_provenance="observed"))
+    await _sync(_facility("res.partner:f-8", tier="premium", tier_provenance="observed"))
     with pytest.raises(TwoWriterContractNotLiveError, match="two_writer_contract_not_live: row 0"):
         await handle_sync(
             PLASTICOS,
-            {"entity_type": "facilities", "batch": [_facility("f-8", tier="economy", tier_provenance="enriched")]},
+            {
+                "entity_type": "facilities",
+                "batch": [_facility("res.partner:f-8", tier="economy", tier_provenance="enriched")],
+            },
         )
-    assert await _tier(graph_driver, "f-8") == ("premium", "observed")
+    assert await _tier(graph_driver, "res.partner:f-8") == ("premium", "observed")
 
 
 @pytest.mark.asyncio
@@ -244,6 +247,6 @@ async def test_precedence_off_and_refusal_off_keeps_last_write_wins(
     """Flag-off witness: with the refusal off as well, today's last write wins."""
     monkeypatch.setattr(settings, "sync_unlive_contract_refusal_enabled", False)
     assert settings.sync_provenance_precedence_enabled is False
-    await _sync(_facility("f-8", tier="premium", tier_provenance="observed"))
-    await _sync(_facility("f-8", tier="economy", tier_provenance="enriched"))
-    assert await _tier(graph_driver, "f-8") == ("economy", "enriched")
+    await _sync(_facility("res.partner:f-8", tier="premium", tier_provenance="observed"))
+    await _sync(_facility("res.partner:f-8", tier="economy", tier_provenance="enriched"))
+    assert await _tier(graph_driver, "res.partner:f-8") == ("economy", "enriched")
