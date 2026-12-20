@@ -18,6 +18,12 @@ them from CEG's own audited response to that match
 (``PacketStore.get_match_response``), so what an outcome is attributed to is
 what the engine served, not what a caller says it served.
 
+``contradicts_outcome`` and ``fingerprint_with_context`` are how the outcome
+writer applies one (``engine/handlers.py`` ``_recorded_scoring_context``,
+flag ``outcome_fingerprint_from_recorded_match_enabled``): a context that
+disagrees with what the outcome itself states is not used, and one that is
+used replaces the caller's scores with the recorded ones.
+
 Pure: no I/O, no settings, no domain spec. The caller supplies the id
 property (or properties) that identify a candidate node, resolved the way the
 outcome writer resolves them. Every unusable record yields ``None``: a
@@ -38,9 +44,9 @@ if TYPE_CHECKING:
 
     from engine.packet.packet_store import RecordedMatch
 
-# The shapes handle_match writes into a response's ``evaluation`` block
-# (engine/handlers.py ``_EVALUATION_ID_PATTERN`` / ``_SPEC_DIGEST_PATTERN``;
-# tests/unit/test_match_scoring_context.py keeps these equal to them).
+# The shapes handle_match writes into a response's ``evaluation`` block. The one
+# definition: engine/handlers.py compiles its ``_EVALUATION_ID_PATTERN`` /
+# ``_SPEC_DIGEST_PATTERN`` (OUTCOME-BIND) from these.
 EVALUATION_ID_PATTERN = r"^e_[0-9a-f]{64}$"
 SPEC_DIGEST_PATTERN = r"^sha256:[0-9a-f]{64}$"
 _EVALUATION_ID = re.compile(EVALUATION_ID_PATTERN)
@@ -223,3 +229,69 @@ def scoring_context_for_candidate(
         return _context(recorded, candidate_id, names)
     except _UnusableRecordError:
         return None
+
+
+# Where an outcome node's scoring context came from (node property
+# ``scoring_context_source``), and the reply word for each.
+SOURCE_RECORDED_MATCH = "ceg_recorded_match"
+SOURCE_CALLER = "caller"
+SOURCE_NONE = "none"
+REPLY_BY_SOURCE = {SOURCE_RECORDED_MATCH: "recorded", SOURCE_CALLER: "caller", SOURCE_NONE: "none"}
+
+
+def contradicts_outcome(
+    context: MatchScoringContext,
+    *,
+    recorded_direction: Any,
+    claimed_direction: Any,
+    claimed_spec_digest: Any,
+    claimed_evaluation_id: Any,
+) -> str | None:
+    """Why ``context`` must not be attached to an outcome that states these things, or None.
+
+    The outcome may name the evaluation it answers (``spec_digest``,
+    ``evaluation_id``) and the direction it was matched in
+    (``fingerprint.match_direction``). A stated value that differs from the
+    recorded match's is a contradiction: scoring context from one spec revision,
+    evaluation or direction is never mixed into an outcome that names another.
+    A value the outcome does not state, or the record does not hold, decides
+    nothing.
+    """
+    if (
+        isinstance(claimed_spec_digest, str)
+        and context.spec_digest is not None
+        and claimed_spec_digest != context.spec_digest
+    ):
+        return "spec_digest_mismatch"
+    if (
+        isinstance(claimed_evaluation_id, str)
+        and context.evaluation_id is not None
+        and claimed_evaluation_id != context.evaluation_id
+    ):
+        return "evaluation_id_mismatch"
+    if claimed_direction is not None and claimed_direction != recorded_direction:
+        return "match_direction_mismatch"
+    return None
+
+
+def fingerprint_with_context(fingerprint: dict[str, Any], context: MatchScoringContext) -> dict[str, Any]:
+    """The caller's fingerprint with CEG's own record in place of its scoring claims.
+
+    The record is authoritative for ``dimension_scores``, ``active_dimensions``
+    and ``candidate_count``: they replace whatever the caller sent. A record
+    without per-dimension scores removes the caller's, because the match served
+    none. ``dimension_weights`` is replaced only when the match recorded the
+    effective weights; otherwise the caller's value, normally absent, stays.
+    Every other key (``gates_passed``, ``match_direction``, ``was_selected``)
+    is the caller's, unchanged. The input is not modified.
+    """
+    merged = dict(fingerprint)
+    merged["active_dimensions"] = list(context.active_dimensions)
+    merged["candidate_count"] = context.candidate_count
+    if context.dimension_scores:
+        merged["dimension_scores"] = dict(context.dimension_scores)
+    else:
+        merged.pop("dimension_scores", None)
+    if context.weights_recorded:
+        merged["dimension_weights"] = dict(context.dimension_weights)
+    return merged

@@ -74,6 +74,7 @@ response, which overlaps it but is not the same object:
 | `contract_version`, `domain`, `domain_spec_version`, `model_version` | required | not emitted |
 | `status` (`"success"`), `match_direction`, `scoring_meta`, `pareto` | optional, declared for the runtime | emitted (`pareto` when non-empty) |
 | `evaluation`, `match_id` | optional | emitted under `match_evaluation_coordinates_enabled` / `outcome_evaluation_binding_enabled` |
+| `query_evidence_gaps`, row `evidence_gaps` | optional | emitted under `match_evidence_gap_fields_enabled`: request fields that resolved to null once per match, candidate fields per row |
 | row `entity_ref` | required | emitted only when the candidate stores one |
 | row `candidate`, `dimension_scores`, `dimension_known`, `absent_sources`, `confidence_detail` | optional, declared for the runtime | emitted |
 

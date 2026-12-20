@@ -194,6 +194,34 @@ keys are ignored and the write is byte-identical.
 }
 ```
 
+Scoring context from the recorded match (`OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED`,
+default off; WP3): the payload is unchanged, and a caller need send no `fingerprint` scores.
+`match_id` is the key: it is the `query_id` of the match, which CEG finds in its own stored
+response (`PacketStore.get_match_response`). `match_packet_id` is not: the wire packet id a
+consumer holds is never a stored row. When the cited `candidate_id` was recommended in that
+match, the outcome is written with the recorded `dimension_scores`, `active_dimensions` and
+`candidate_count` in place of the caller's, and the recorded `dimension_weights` only when the
+match recorded its effective weights (`MATCH_EVALUATION_COORDINATES_ENABLED` at match time).
+`gates_passed`, `match_direction` and `was_selected` stay the caller's. A payload `spec_digest`
+or `evaluation_id`, or a `fingerprint.match_direction`, that differs from the recorded match's
+takes nothing from the record. Nothing resolved (no stored match, candidate not recommended, a
+contradiction): the caller's fingerprint is written as before. The node also stores
+`scoring_context_source` (`ceg_recorded_match` | `caller` | `none`),
+`scoring_context_weights_recorded`, `scoring_context_candidate_rank` and
+`scoring_context_match_packet_id`, and the response adds `scoring_context`. A malformed
+fingerprint is still a `ValidationError`, before any store read. A keyed replay reads no store.
+The sync `outcome` path does not take the record. Flag off: byte-identical. Prerequisites and
+residual assumptions: FEATURE_GATES "Outcome fingerprint from the recorded match".
+
+```python
+# RIGHT: the outcome as a consumer reports it; CEG attaches what it served for depot-1
+{"match_id": "q_0123456789ab", "candidate_id": "depot-1", "outcome": "success", "outcome_id": "deal-77"}
+# response, flag on and the match resolved
+{"status": "recorded", "outcome_id": "deal-77", "scoring_context": "recorded"}
+# WRONG: relying on match_packet_id to find the match; it names no stored row
+{"match_packet_id": "<wire packet id>", "candidate_id": "depot-1", "outcome": "success"}
+```
+
 Response (`OUTCOME_UNATTACHED_SIGNAL_ENABLED`, default off): the outcome is linked with
 `RESULTED_IN` from the candidate whose declared id equals `candidate_id`. When the causal gate
 allows that edge but no candidate matches, the outcome is still recorded and the response adds

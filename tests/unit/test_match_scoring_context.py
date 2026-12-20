@@ -24,6 +24,10 @@ Coverage:
   - Rank and count are over the recommended rows
   - The returned shapes are the ones the outcome node writer accepts
   - The evaluation id and spec digest shapes are handle_match's own
+  - contradicts_outcome: an outcome naming another spec revision, evaluation or
+    direction takes nothing; an unstated or unrecorded value decides nothing
+  - fingerprint_with_context: the record replaces the caller's scores,
+    dimensions and count, the weights only when recorded; other keys stay
 """
 
 from __future__ import annotations
@@ -31,7 +35,7 @@ from __future__ import annotations
 import copy
 import json
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -414,8 +418,9 @@ class TestEvaluationShapesAreHandleMatchsOwn:
     def test_patterns_equal_the_outcome_binding_patterns(self) -> None:
         from engine.handlers import _EVALUATION_ID_PATTERN, _SPEC_DIGEST_PATTERN
 
-        assert _EVALUATION_ID_PATTERN.pattern == msc.EVALUATION_ID_PATTERN
-        assert _SPEC_DIGEST_PATTERN.pattern == msc.SPEC_DIGEST_PATTERN
+        # One definition since WP3 phase B (handlers compiles these); the shapes stay pinned here.
+        assert _EVALUATION_ID_PATTERN.pattern == msc.EVALUATION_ID_PATTERN == r"^e_[0-9a-f]{64}$"
+        assert _SPEC_DIGEST_PATTERN.pattern == msc.SPEC_DIGEST_PATTERN == r"^sha256:[0-9a-f]{64}$"
 
     def test_a_minted_evaluation_block_is_accepted(self) -> None:
         from engine.handlers import _match_evaluation_coordinates
@@ -432,3 +437,104 @@ class TestEvaluationShapesAreHandleMatchsOwn:
         assert context is not None
         assert context.spec_digest == "sha256:" + "c" * 64
         assert context.evaluation_id == body["evaluation"]["evaluation_id"]
+
+
+def _guard(context: MatchScoringContext, **claims: Any) -> str | None:
+    stated = {"claimed_direction": None, "claimed_spec_digest": None, "claimed_evaluation_id": None, **claims}
+    return msc.contradicts_outcome(context, recorded_direction="window_to_depot", **stated)
+
+
+class TestContradictsOutcome:
+    """An outcome that states another revision, evaluation or direction takes nothing from the record."""
+
+    def test_an_outcome_that_states_nothing_contradicts_nothing(self) -> None:
+        context = _context(_body())
+        assert context is not None
+        assert _guard(context) is None
+
+    def test_agreeing_claims_contradict_nothing(self) -> None:
+        context = _context(_body())
+        assert context is not None
+        agreed = _guard(
+            context,
+            claimed_direction="window_to_depot",
+            claimed_spec_digest=SPEC_DIGEST,
+            claimed_evaluation_id=EVALUATION_ID,
+        )
+        assert agreed is None
+
+    @pytest.mark.parametrize(
+        ("claims", "reason"),
+        [
+            ({"claimed_spec_digest": "sha256:" + "0" * 64}, "spec_digest_mismatch"),
+            ({"claimed_evaluation_id": "e_" + "0" * 64}, "evaluation_id_mismatch"),
+            ({"claimed_direction": "depot_to_window"}, "match_direction_mismatch"),
+            # The revision is named first: it is the reason that matters most to a reader of the log.
+            (
+                {"claimed_spec_digest": "sha256:" + "0" * 64, "claimed_direction": "depot_to_window"},
+                "spec_digest_mismatch",
+            ),
+        ],
+    )
+    def test_a_differing_claim_is_a_contradiction(self, claims: dict[str, Any], reason: str) -> None:
+        context = _context(_body())
+        assert context is not None
+        assert _guard(context, **claims) == reason
+
+    def test_a_record_without_evaluation_coordinates_cannot_contradict_a_binding(self) -> None:
+        context = _context(_body(evaluation=False))
+        assert context is not None
+        assert context.spec_digest is None
+        assert _guard(context, claimed_spec_digest=SPEC_DIGEST, claimed_evaluation_id=EVALUATION_ID) is None
+
+    def test_a_claim_that_is_not_a_string_decides_nothing(self) -> None:
+        context = _context(_body())
+        assert context is not None
+        assert _guard(context, claimed_spec_digest=7, claimed_evaluation_id=["e_"]) is None
+
+
+class TestFingerprintWithContext:
+    """The record replaces the caller's scoring claims; every other key is the caller's."""
+
+    CALLER: ClassVar[dict[str, Any]] = {
+        "dimension_scores": {"invented": 1.0},
+        "active_dimensions": ["invented"],
+        "candidate_count": 99,
+        "dimension_weights": {"invented": 1.0},
+        "gates_passed": ["g1"],
+        "match_direction": "window_to_depot",
+        "was_selected": True,
+    }
+
+    def test_the_record_is_authoritative_for_scores_dimensions_and_count(self) -> None:
+        context = _context(_body())
+        assert context is not None
+        merged = msc.fingerprint_with_context(self.CALLER, context)
+        assert merged == {
+            "dimension_scores": {"geo": 0.5, "capacity": 1.0},
+            "active_dimensions": ["capacity", "geo"],
+            "candidate_count": 3,
+            "dimension_weights": {"geo": 0.6, "capacity": 0.4},
+            "gates_passed": ["g1"],
+            "match_direction": "window_to_depot",
+            "was_selected": True,
+        }
+        assert self.CALLER["candidate_count"] == 99  # input untouched
+
+    def test_unrecorded_weights_leave_the_callers_value(self) -> None:
+        context = _context(_body(evaluation=False))
+        assert context is not None
+        assert msc.fingerprint_with_context(self.CALLER, context)["dimension_weights"] == {"invented": 1.0}
+        assert "dimension_weights" not in msc.fingerprint_with_context({}, context)
+
+    def test_a_record_without_scores_removes_the_callers(self) -> None:
+        body = _body()
+        del body["candidates"][1]["dimension_scores"]
+        context = _context(body)
+        assert context is not None
+        merged = msc.fingerprint_with_context(self.CALLER, context)
+        assert "dimension_scores" not in merged
+        assert merged["active_dimensions"] == ["capacity", "geo"]
+
+    def test_reply_words_cover_every_source(self) -> None:
+        assert msc.REPLY_BY_SOURCE == {"ceg_recorded_match": "recorded", "caller": "caller", "none": "none"}

@@ -24,7 +24,7 @@ import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 from neo4j.exceptions import ConstraintError
 
@@ -46,9 +46,16 @@ from engine.auth.capabilities import (
 from engine.compliance.engine import ComplianceEngine
 from engine.config.loader import DomainPackLoader, ServedRevision
 from engine.config.schema import DomainSpec, SyncEndpointSpec, SyncStrategy
+from engine.feedback.match_scoring_context import EVALUATION_ID_PATTERN, SPEC_DIGEST_PATTERN
 from engine.gates.compiler import GateCompiler
 from engine.gds.scheduler import GDSScheduler
 from engine.graph.driver import ExpectedWriteOutcome, GraphDriver
+from engine.health.evidence_gaps import (
+    EvidenceGapPlan,
+    build_evidence_gap_plan,
+    query_evidence_gaps,
+    row_evidence_gaps,
+)
 from engine.scoring.assembler import ScoringAssembler
 from engine.scoring.evidence_priority import (
     EvidenceBinding,
@@ -1335,8 +1342,14 @@ def _gate_exclusion_row(
     normalized: bool,
     blocking: dict[int, Any],
     blocking_limit: int,
+    evidence_gap_plan: EvidenceGapPlan | None = None,
 ) -> dict[str, Any]:
-    """One excluded candidate as an ineligible MatchCandidate-shaped row."""
+    """One excluded candidate as an ineligible MatchCandidate-shaped row.
+
+    WP2.1: with an ``evidence_gap_plan`` the row also lists its candidate-side ``evidence_gaps``,
+    judged on the full node the diagnostic read (field names only; the row still carries the
+    identity alone).
+    """
     full = dict(record["candidate"]) if record["candidate"] is not None else {}
     # A row the match filtered out carries its identity only, never its other properties.
     node = {id_property: full.get(id_property)}
@@ -1365,6 +1378,14 @@ def _gate_exclusion_row(
     entity_ref = _namespaced_entity_ref(node.get("entity_ref")) or _namespaced_entity_ref(node.get(id_property))
     if entity_ref is not None:
         row["entity_ref"] = entity_ref
+    if evidence_gap_plan is not None:
+        # Never scored: every dimension's stored properties are judged on the node (missing_dimensions=None).
+        row["evidence_gaps"] = row_evidence_gaps(
+            evidence_gap_plan,
+            full,
+            missing_dimensions=None,
+            failed_gates=[entry["gate_id"] for entry in failed_gates],
+        )
     return row
 
 
@@ -1381,6 +1402,7 @@ async def _gate_exclusion_rows(
     active_dimensions: list[str],
     normalized: bool,
     limit: int,
+    evidence_gap_plan: EvidenceGapPlan | None = None,
 ) -> list[dict[str, Any]]:
     """AG-04R GAP-3: candidates the gates excluded, as ineligible MatchCandidate-shaped rows.
 
@@ -1433,6 +1455,7 @@ async def _gate_exclusion_rows(
             normalized=normalized,
             blocking=blocking,
             blocking_limit=blocking_limit,
+            evidence_gap_plan=evidence_gap_plan,
         )
         for record in records
     ]
@@ -1511,6 +1534,25 @@ def _apply_explanation_catalog(candidates: list[Any], domain_spec: DomainSpec) -
         contributions = row.get("feature_contributions")
         if isinstance(contributions, list):
             row["feature_contributions"] = order_feature_contributions(contributions, catalog)
+
+
+def _attach_evidence_gaps(candidates: list[Any], plan: EvidenceGapPlan) -> None:
+    """WP2.1 (``match_evidence_gap_fields_enabled``): list, on each ranked row, the candidate fields whose value is missing.
+
+    Reads the row's ``missing_evidence`` (the dimension names the consumer contract already reports) and
+    its candidate node; ``engine.health.evidence_gaps.row_evidence_gaps`` decides the entries. Only adds
+    the key: which rows pass, their scores, order and every other field are untouched. The request side
+    is not a row's: ``handle_match`` reports it once, as ``query_evidence_gaps``.
+    """
+    for row in candidates:
+        if not isinstance(row, dict):
+            continue
+        node = row.get("candidate")
+        missing = [name for name in row.get("missing_evidence") or [] if isinstance(name, str)]
+        # A row without a readable node judges no candidate property: unread is not missing.
+        row["evidence_gaps"] = row_evidence_gaps(
+            plan, node if isinstance(node, dict) else None, missing_dimensions=missing
+        )
 
 
 def _attach_null_passed_gates(candidates: list[Any], props_by_gate: dict[str, tuple[str, ...]]) -> None:
@@ -2605,6 +2647,22 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             effective_weights=scoring_assembler.last_effective_weights,
             dimension_evidence=dimension_evidence,
         )
+    evidence_gap_plan: EvidenceGapPlan | None = None
+    if _w2_settings.match_consumer_contract_enabled and _w2_settings.match_evidence_gap_fields_enabled:
+        # WP2.1: resolved once from the compilers that built this match; the excluded rows below reuse it.
+        # The priority weighs each dimension by the coefficient this match's score expression applied
+        # (request override, learned adjustment), whether or not evaluation coordinates report it.
+        evidence_gap_plan = build_evidence_gap_plan(
+            domain_spec,
+            scoring_assembler,
+            gate_compiler,
+            candidate_label=candidate_labels[0],
+            match_direction=match_direction,
+            active_dimensions=scoring_assembler.last_active_dimension_names,
+            resolved_query=resolved_query,
+            effective_weights=applied_weights,
+        )
+        _attach_evidence_gaps(candidates_out, evidence_gap_plan)
     if (
         candidates_out
         and _w2_settings.match_consumer_contract_enabled
@@ -2637,6 +2695,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 active_dimensions=list(scoring_assembler.last_active_dimension_names),
                 normalized=bool(scoring_meta["normalization_applied"]),
                 limit=int(_w2_settings.match_gate_exclusion_diagnostics_limit),
+                evidence_gap_plan=evidence_gap_plan,
             )
         # broad-except retained (#642): any diagnostics failure is logged and becomes ExecutionError (failure contract)
         except Exception as exc:
@@ -2676,6 +2735,9 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         "execution_time_ms": round(execution_time_ms, 2),
         "scoring_meta": scoring_meta,
     }
+    if evidence_gap_plan is not None:
+        # WP2.1: the request fields that resolved to null, once for the match (rows carry the candidate side).
+        response["query_evidence_gaps"] = query_evidence_gaps(evidence_gap_plan)
     if settings.outcome_evaluation_binding_enabled:
         # OUTCOME-BIND (PREREG F4): the id a caller passes back to `outcomes` as `match_id`.
         response["match_id"] = response["query_id"]
@@ -4924,6 +4986,7 @@ def _build_outcome_write(
     create_resulted_in: bool,
     keyed: bool = False,
     binding: dict[str, str] | None = None,
+    scoring_context: dict[str, Any] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """The one outcome-record writer (handle_outcomes; sync ``outcome`` under RU-006).
 
@@ -4933,6 +4996,8 @@ def _build_outcome_write(
     ``dimension_scores`` (JSON) and ``was_selected`` for score_feedback and
     discover_weights. Raises ValueError for a malformed fingerprint. OUTCOME-BIND:
     ``binding`` (``evaluation_id``, ``spec_digest``) is stored on the node when given.
+    WP3: ``scoring_context`` (the ``_SCORING_CONTEXT_FIELDS`` values) is stored when given;
+    without it neither form of the write names those properties.
     """
     from engine.config.settings import settings as _outcome_settings
     from engine.models.outcomes import encode_outcome_map
@@ -4969,6 +5034,7 @@ def _build_outcome_write(
         candidate_count: $candidate_count"""
         f"{feedback_props}"
         f"{_binding_props(binding)}"
+        f"{_scoring_context_props(scoring_context)}"
         """
     })
     WITH o
@@ -4981,7 +5047,9 @@ def _build_outcome_write(
     )
 
     if keyed:
-        cypher = _keyed_outcome_write_cypher(outcome_label, unified, binding=binding is not None)
+        cypher = _keyed_outcome_write_cypher(
+            outcome_label, unified, binding=binding is not None, scoring_context=scoring_context is not None
+        )
 
     # RU-005 / CEG-COR-056: one decodable encoding (JSON) for the map-valued
     # fingerprint field; off restores the Python repr writer.
@@ -5020,12 +5088,23 @@ def _build_outcome_write(
         parameters["dimension_scores"], parameters["was_selected"] = feedback_fields
     if binding is not None:
         parameters.update({name: binding[name] for name in _OUTCOME_BINDING_FIELDS})
+    if scoring_context is not None:
+        parameters.update({name: scoring_context[name] for name in _SCORING_CONTEXT_FIELDS})
     return cypher, parameters
 
 
 _OUTCOME_BINDING_FIELDS = ("evaluation_id", "spec_digest")
-_EVALUATION_ID_PATTERN = re.compile(r"^e_[0-9a-f]{64}$")
-_SPEC_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+_EVALUATION_ID_PATTERN = re.compile(EVALUATION_ID_PATTERN)
+_SPEC_DIGEST_PATTERN = re.compile(SPEC_DIGEST_PATTERN)
+# WP3: where an outcome's scoring context came from, stored with the outcome only under
+# ``outcome_fingerprint_from_recorded_match_enabled`` (both writer forms).
+_SCORING_CONTEXT_SOURCE_FIELD = "scoring_context_source"
+_SCORING_CONTEXT_FIELDS = (
+    _SCORING_CONTEXT_SOURCE_FIELD,  # ceg_recorded_match | caller | none
+    "scoring_context_weights_recorded",  # whether the match recorded its effective weights
+    "scoring_context_candidate_rank",  # 1-based rank among the recommended rows served
+    "scoring_context_match_packet_id",  # packet_store row of CEG's own response
+)
 
 
 def _binding_props(binding: dict[str, str] | None) -> str:
@@ -5033,6 +5112,13 @@ def _binding_props(binding: dict[str, str] | None) -> str:
     if binding is None:
         return ""
     return "".join(f",\n        {sanitize_label(name)}: ${sanitize_label(name)}" for name in _OUTCOME_BINDING_FIELDS)
+
+
+def _scoring_context_props(scoring_context: dict[str, Any] | None) -> str:
+    """WP3: the CREATE-map entries for the scoring-context provenance; empty without one."""
+    if scoring_context is None:
+        return ""
+    return "".join(f",\n        {sanitize_label(name)}: ${sanitize_label(name)}" for name in _SCORING_CONTEXT_FIELDS)
 
 
 def _outcome_binding_request(payload: dict[str, Any], tenant: str) -> dict[str, str] | None:
@@ -5060,6 +5146,165 @@ def _outcome_binding_request(payload: dict[str, Any], tenant: str) -> dict[str, 
     return {"evaluation_id": evaluation_id, "spec_digest": spec_digest}
 
 
+class _OutcomeScoring(NamedTuple):
+    """WP3: the fingerprint an outcome is written with and where its scoring context came from."""
+
+    fingerprint: Any
+    provenance: dict[str, Any]  # the _SCORING_CONTEXT_FIELDS values stored on the node
+    match_packet_id: str | None  # packet_store row of the recorded match; None when nothing resolved
+
+
+def _scoring_provenance(source: str, context: Any = None) -> dict[str, Any]:
+    """The ``_SCORING_CONTEXT_FIELDS`` values; the three details are null unless a record resolved."""
+    weights, rank, packet = _SCORING_CONTEXT_FIELDS[1:]
+    return {
+        _SCORING_CONTEXT_SOURCE_FIELD: source,
+        weights: None if context is None else context.weights_recorded,
+        rank: None if context is None else context.candidate_rank,
+        packet: None if context is None else context.match_packet_id,
+    }
+
+
+async def _outcome_already_recorded(
+    graph_driver: GraphDriver, domain_spec: DomainSpec, tenant: str, outcome_id: str
+) -> bool:
+    """WP3: whether a keyed outcome exists already, so its replay reads no recorded match.
+
+    A read by the key the keyed writer MERGEs on. A first write that loses a race to another
+    writer of the same key after this answers False reads the store once and then writes nothing.
+    """
+    label = sanitize_label(_outcome_label(domain_spec, tenant, "outcomes", "an outcome write"))
+    cypher = f"MATCH (o:{label} {{outcome_id: $outcome_id}}) RETURN count(o) > 0 AS recorded"
+    try:
+        rows = await graph_driver.execute_query(
+            cypher=cypher, parameters={"outcome_id": outcome_id}, database=domain_spec.domain.id
+        )
+    except GraphDriver.query_failures() as exc:
+        raise ExecutionError(
+            "Outcome write could not check for a prior recording; nothing written",
+            action="outcomes",
+            tenant=tenant,
+            detail=str(exc),
+        ) from exc
+    return bool(rows and rows[0].get("recorded"))
+
+
+async def _outcome_scoring_from_recorded_match(
+    graph_driver: GraphDriver,
+    domain_spec: DomainSpec,
+    tenant: str,
+    payload: dict[str, Any],
+    fingerprint: Any,
+    *,
+    outcome_id: str,
+    keyed: bool,
+) -> _OutcomeScoring:
+    """WP3: the fingerprint to write, with CEG's own record of the cited match in place of caller scores.
+
+    Reads ``PacketStore.get_match_response(tenant, match_id)`` and takes the context of
+    ``candidate_id`` from it, found by the id property of each candidate label of the
+    recorded ``match_direction`` (as ``handle_match`` identified its rows). Resolved, the
+    record replaces the caller's ``dimension_scores``, ``active_dimensions`` and
+    ``candidate_count``, and its ``dimension_weights`` when the match recorded them
+    (``fingerprint_with_context``). Nothing is taken from the record, and the caller's
+    fingerprint is written as before, when the store has no usable record, the recorded
+    direction names no candidate label of the served spec, the candidate was not
+    recommended in that match, or the payload's ``spec_digest`` / ``evaluation_id`` /
+    ``fingerprint.match_direction`` contradicts the record. The caller's fingerprint is
+    validated first, so a request the writer refuses reads no store, and a keyed replay
+    reads none either. Logs ids and a reason, never a body.
+    """
+    from engine.config.settings import settings as _context_settings
+    from engine.feedback.match_scoring_context import (
+        SOURCE_CALLER,
+        SOURCE_NONE,
+        SOURCE_RECORDED_MATCH,
+        contradicts_outcome,
+        fingerprint_with_context,
+        scoring_context_for_candidate,
+    )
+    from engine.packet.packet_store import get_packet_store as _get_match_store
+
+    if not isinstance(fingerprint, dict):
+        # Not a map: the writer refuses it (or fails on it) exactly as before.
+        return _OutcomeScoring(fingerprint, _scoring_provenance(SOURCE_NONE), None)
+    caller_source = SOURCE_NONE if fingerprint.get("dimension_scores") is None else SOURCE_CALLER
+    unresolved = _OutcomeScoring(fingerprint, _scoring_provenance(caller_source), None)
+    if _context_settings.outcome_schema_unified:
+        try:
+            _outcome_feedback_fields(fingerprint)
+        except ValueError as exc:
+            raise ValidationError(str(exc), action="outcomes", tenant=tenant) from exc
+    if keyed and await _outcome_already_recorded(graph_driver, domain_spec, tenant, outcome_id):
+        return unresolved
+
+    recorded = await _get_match_store().get_match_response(tenant, payload["match_id"])
+    context = None
+    if recorded is None:
+        reason: str | None = "no_recorded_match"  # the store logged which case
+    else:
+        direction = recorded.data.get("match_direction")
+        labels = [
+            c.label
+            for c in domain_spec.matchentities.candidate
+            if isinstance(direction, str) and c.matchdirection == direction
+        ]
+        id_properties = list(dict.fromkeys(_candidate_id_property(domain_spec, label) for label in labels))
+        context = scoring_context_for_candidate(recorded, payload["candidate_id"], id_properties=id_properties)
+        if not labels:
+            reason = "recorded_direction_not_declared"
+        elif context is None:
+            reason = "candidate_not_recommended"
+        else:
+            reason = contradicts_outcome(
+                context,
+                recorded_direction=direction,
+                claimed_direction=fingerprint.get("match_direction"),
+                claimed_spec_digest=payload.get("spec_digest"),
+                claimed_evaluation_id=payload.get("evaluation_id"),
+            )
+    if context is None or reason is not None:
+        logger.info(
+            "Outcome scoring context not taken from a recorded match: reason=%s tenant=%s outcome_id=%s source=%s",
+            reason,
+            tenant,
+            outcome_id,
+            caller_source,
+        )
+        return unresolved
+    logger.info(
+        "Outcome scoring context taken from the recorded match: tenant=%s outcome_id=%s "
+        "match_packet_id=%s candidate_rank=%s weights_recorded=%s",
+        tenant,
+        outcome_id,
+        context.match_packet_id,
+        context.candidate_rank,
+        context.weights_recorded,
+    )
+    return _OutcomeScoring(
+        fingerprint_with_context(fingerprint, context),
+        _scoring_provenance(SOURCE_RECORDED_MATCH, context),
+        context.match_packet_id,
+    )
+
+
+def _scoring_context_reply(scoring: _OutcomeScoring, rows: list[dict[str, Any]], *, replayed: bool) -> str:
+    """WP3: the reply's ``scoring_context``: recorded | caller | none.
+
+    A replay wrote nothing, so it reports what the stored outcome says. An outcome stored
+    before the flag has no source; its scores, if it has any, can only be the caller's.
+    """
+    from engine.feedback.match_scoring_context import REPLY_BY_SOURCE, SOURCE_CALLER, SOURCE_NONE
+
+    source = scoring.provenance[_SCORING_CONTEXT_SOURCE_FIELD]
+    if replayed:
+        row = rows[0] if rows else {}
+        source = row.get(f"stored_{_SCORING_CONTEXT_SOURCE_FIELD}")
+        if source not in REPLY_BY_SOURCE:
+            source = SOURCE_CALLER if row.get("stored_dimension_scores_present") else SOURCE_NONE
+    return REPLY_BY_SOURCE[source]
+
+
 _OUTCOME_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:\-]{0,127}$")
 _OUTCOME_STORED_FIELDS = ("match_id", "candidate_id", "outcome", "tenant")
 # What the keyed writer returns for the replay check: the identity plus the direction (CEG-15).
@@ -5073,6 +5318,7 @@ _PREFERENCE_RESERVED_OUTCOME_FIELDS = frozenset(
     (
         *_OUTCOME_STORED_FIELDS,
         *_OUTCOME_BINDING_FIELDS,
+        *_SCORING_CONTEXT_FIELDS,
         _RESULTED_IN_PERMITTED_FIELD,
         _RESULTED_IN_EDGES_FIELD,
         "outcome_id",
@@ -5123,14 +5369,18 @@ def _outcome_id_constraint_query(outcome_label: str) -> str:
     return f"CREATE CONSTRAINT ceg_outcome_id_{label} IF NOT EXISTS FOR (o:{label}) REQUIRE o.outcome_id IS UNIQUE"
 
 
-def _keyed_outcome_write_cypher(outcome_label: str, unified: bool, binding: bool = False) -> str:
+def _keyed_outcome_write_cypher(
+    outcome_label: str, unified: bool, binding: bool = False, scoring_context: bool = False
+) -> str:
     """MERGE form of the outcome write for a caller-supplied outcome_id.
 
     The node is created once; a replay matches it and changes nothing.
     ``created`` is true only for the transaction whose per-request token was
     written ON CREATE (the token is removed before commit). RESULTED_IN is only
     created with the node. The stored identity fields are returned so the
-    handler can refuse a replay whose content differs.
+    handler can refuse a replay whose content differs. WP3: with ``scoring_context`` the
+    provenance is set with the node and the stored source is returned, so a replay reports
+    where the first write's scores came from.
     """
     label = sanitize_label(outcome_label)
     fields = [
@@ -5150,10 +5400,15 @@ def _keyed_outcome_write_cypher(outcome_label: str, unified: bool, binding: bool
         fields += ["dimension_scores", "was_selected"]
     if binding:
         fields += list(_OUTCOME_BINDING_FIELDS)
+    if scoring_context:
+        fields += list(_SCORING_CONTEXT_FIELDS)
     # Property and parameter names are code constants; sanitize_label keeps them identifiers (C-009).
     assignments = ",\n        ".join(f"o.{sanitize_label(name)} = ${sanitize_label(name)}" for name in fields)
     replay_fields = (*_OUTCOME_REPLAY_FIELDS, *_OUTCOME_BINDING_FIELDS) if binding else _OUTCOME_REPLAY_FIELDS
     stored = ", ".join(f"o.{sanitize_label(name)} AS stored_{sanitize_label(name)}" for name in replay_fields)
+    if scoring_context:
+        source = sanitize_label(_SCORING_CONTEXT_SOURCE_FIELD)
+        stored += f", o.{source} AS stored_{source}, o.dimension_scores IS NOT NULL AS stored_dimension_scores_present"
     return f"""
     MERGE (o:{label} {{outcome_id: $outcome_id}})
     ON CREATE SET
@@ -5614,6 +5869,13 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
     preference_plan = _preference_history_plan(
         domain_spec, tenant, payload, _outcome_label(domain_spec, tenant, "outcomes", "an outcome write")
     )
+    # WP3: the scoring context CEG itself served for this candidate replaces the caller's.
+    scoring: _OutcomeScoring | None = None
+    if _idempotency_settings.outcome_fingerprint_from_recorded_match_enabled:
+        scoring = await _outcome_scoring_from_recorded_match(
+            graph_driver, domain_spec, tenant, payload, fingerprint, outcome_id=outcome_id, keyed=keyed
+        )
+        fingerprint = scoring.fingerprint
     try:
         cypher, parameters = _build_outcome_write(
             domain_spec,
@@ -5627,6 +5889,7 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
             create_resulted_in=create_resulted_in,
             keyed=keyed,
             binding=binding,
+            scoring_context=None if scoring is None else scoring.provenance,
         )
     except ValueError as exc:
         raise ValidationError(str(exc), action="outcomes", tenant=tenant) from exc
@@ -5724,6 +5987,8 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
         write_rows, create_resulted_in, replayed=replayed
     ):
         response["outcome_not_attached"] = True
+    if scoring is not None:
+        response["scoring_context"] = _scoring_context_reply(scoring, write_rows, replayed=replayed)
 
     # Feedback loop: propagate outcome to signal weights and score adjustments
     # (FEEDBACK-01: same predicate as every other feedback site).
@@ -5749,6 +6014,9 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
 
     if _outcome_settings.outcome_persistence_enabled and not replayed:
         _match_packet_id = payload.get("match_packet_id")
+        if scoring is not None and scoring.match_packet_id is not None:
+            # WP3: the row CEG stored for the match, which the consumer's wire packet id never names.
+            _match_packet_id = scoring.match_packet_id
         if _match_packet_id:
             from engine.packet.packet_store import get_packet_store as _get_store
 

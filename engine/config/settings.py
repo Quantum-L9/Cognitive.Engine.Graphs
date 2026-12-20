@@ -638,6 +638,17 @@ class Settings(BaseSettings):
     # property the gate tests is null. Off: no such key; which candidates pass,
     # their scores and order never depend on it. FEATURE_GATES "Null-pass gate marker".
     match_null_pass_gate_marker_enabled: bool = False
+    # WP2.1: each match row lists, in `evidence_gaps`, the stored candidate fields whose value is
+    # missing behind its `missing_evidence` dimensions and its gates: {field, owner (candidate),
+    # node_label, source (dimension | gate), source_ids, gate_critical, priority_score,
+    # researchable}. The response lists once, in `query_evidence_gaps`, the declared request
+    # fields a gate null-checks that resolved to null (same shape, owner `query`). The fields come
+    # from the scoring and gate compilers' own resolution; the priority is health's formula over
+    # the weights this match applied. A present value is never listed, and a source that is not a
+    # plain stored property (traversal alias, community, customcypher) is `researchable: false`.
+    # Rows the gate-exclusion diagnostics append carry it too. Needs the match consumer contract.
+    # Off: neither key, response byte-identical. FEATURE_GATES "Match evidence gap fields".
+    match_evidence_gap_fields_enabled: bool = False
     # GR-KNOWN (F-S4-2): each match row reports `known_weight_fraction`, the share of the effective
     # score weight whose dimensions are known for that row (sum of |weight| over known dimensions /
     # sum over all weighted dimensions, in [0, 1]), computed in the match Cypher from the projected
@@ -670,6 +681,22 @@ class Settings(BaseSettings):
     # (OutcomeEvaluationMismatchError). No pair, no binding. Off: both handlers are
     # byte-identical and the keys are ignored. FEATURE_GATES "Outcome evaluation binding".
     outcome_evaluation_binding_enabled: bool = False
+    # WP3 (closed-loop): `outcomes` attaches the scoring context CEG itself served. With the
+    # flag on, the handler reads CEG's own audited response to the match the outcome cites
+    # (`PacketStore.get_match_response(tenant, match_id)`) and, when the cited candidate was
+    # recommended in it, stores that row's `dimension_scores`, `active_dimensions` and
+    # `candidate_count` on the outcome node in place of whatever the caller's fingerprint held
+    # for them, and the effective `dimension_weights` only when the match recorded them. A
+    # payload spec_digest / evaluation_id / fingerprint.match_direction that contradicts the
+    # record attaches nothing. The node also stores where the scores came from
+    # (`scoring_context_source`: ceg_recorded_match | caller | none, with
+    # `scoring_context_weights_recorded`, `scoring_context_candidate_rank`,
+    # `scoring_context_match_packet_id`), the reply adds `scoring_context`
+    # (recorded | caller | none), and the PacketStore outcome linkage uses the resolved row.
+    # A keyed replay reads no store. Needs the match stored (PACKET_STORE_ENABLED + DSN at
+    # match time, packet_store.sql re-applied). Off: byte-identical, no store read.
+    # FEATURE_GATES "Outcome fingerprint from the recorded match".
+    outcome_fingerprint_from_recorded_match_enabled: bool = False
     # OUTCOME-UNATTACHED: both outcome writes also return `resulted_in_edges` (the
     # candidate-to-outcome edges the creating write made), and `outcomes` adds
     # `outcome_not_attached: true` when the causal gate allowed the edge but the

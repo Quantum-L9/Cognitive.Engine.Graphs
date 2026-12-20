@@ -432,6 +432,97 @@ Off, both handlers are byte-identical and the two keys are ignored. Witness:
 `tests/unit/test_outcome_evaluation_binding.py` (goldens taken before the change) and
 `tests/integration/test_outcome_evaluation_binding_real_graph.py`.
 
+### Outcome fingerprint from the recorded match (WP3, `OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED`, default off)
+
+| Feature | Flag | Default | Compose | Status |
+|---|---|---|---|---|
+| Outcome fingerprint from the recorded match (WP3) | `OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED` (`outcome_fingerprint_from_recorded_match_enabled`) | `False` | unset | inactive; on, `outcomes` writes the outcome with the scores CEG itself recorded for the cited match and candidate. Off: byte-identical, no store read |
+
+`outcome_fingerprint_from_recorded_match_enabled` is `False` by default. A consumer reports an
+outcome with `match_id`, `candidate_id` and `outcome`, and no scores. The outcome node then holds
+no `dimension_scores`, so weight learning has nothing to read. The packet id a consumer holds
+(`match_packet_id`) is the id of the wire packet, which is never a `packet_store` row, so it cannot
+find the match. `match_id` can: it is the `query_id` in the body of CEG's own stored response.
+
+With the flag on, `handle_outcomes`:
+
+1. Validates the caller's fingerprint as before. A request the writer refuses reads no store.
+2. Reads `PacketStore.get_match_response(tenant, match_id)`.
+3. Finds the cited candidate among the recommended rows, by the id property of each candidate
+   label of the recorded `match_direction` (the property `handle_match` identified its rows by).
+4. Resolved, writes the outcome with the record in place of the caller's claims:
+
+   | Fingerprint key | Value written |
+   |---|---|
+   | `dimension_scores` | the recorded row's. A record without per-dimension scores removes the caller's |
+   | `active_dimensions` | the recorded dimensions |
+   | `candidate_count` | the recorded `total_candidates` (the number of recommended rows when the body holds no usable count) |
+   | `dimension_weights` | the recorded `scoring_meta.weights_used`, only when the match recorded its effective weights (below). Otherwise the caller's value, normally absent, is left |
+   | `gates_passed`, `match_direction`, `was_selected` | the caller's, unchanged. The recorded direction is not written to the node |
+
+5. Takes nothing from the record, and writes the caller's fingerprint exactly as today, when:
+   - the store has no usable record (store off, no row, two rows, a malformed body, a store error);
+   - the recorded direction names no candidate label of the served spec;
+   - the candidate was not recommended in that match (absent, gate-excluded, abstained, served twice);
+   - the payload's `spec_digest` or `evaluation_id` differs from the recorded match's, or
+     `fingerprint.match_direction` differs from the recorded direction. Scoring context from one
+     spec revision, evaluation or direction is never mixed into an outcome that names another.
+     The comparison reads the payload keys whether or not "Outcome evaluation binding" is on.
+6. Stores where the scores came from, in both writer forms, through `$` parameters. All four are
+   reserved outcome properties:
+
+   | Node property | Value |
+   |---|---|
+   | `scoring_context_source` | `ceg_recorded_match`; `caller` when nothing resolved and the caller sent `dimension_scores`; `none` otherwise |
+   | `scoring_context_weights_recorded` | whether the match recorded its effective weights. Null unless resolved |
+   | `scoring_context_candidate_rank` | 1-based rank among the recommended rows served. Null unless resolved |
+   | `scoring_context_match_packet_id` | the `packet_store` row of CEG's response. Null unless resolved |
+
+7. Adds `scoring_context` to the reply: `recorded`, `caller` or `none`.
+8. Under `OUTCOME_PERSISTENCE_ENABLED` (§10), links the outcome to the resolved row
+   (`record_outcome`), so the update hits without a caller `match_packet_id`. Nothing resolved:
+   the caller's `match_packet_id` is used as before.
+
+A keyed replay (`outcome_id` already recorded) reads no store. One graph read by `outcome_id`
+precedes the store read; a failure of that read raises `ExecutionError` and writes nothing. The
+replay's reply reports the stored `scoring_context_source`. An outcome stored before the flag has
+none: it reports `caller` when it holds `dimension_scores`, else `none`. The sync `outcome` path
+does not take the record.
+
+**Prerequisites.** Each one missing means nothing resolves, and the outcome is written as today.
+
+- `PACKET_STORE_ENABLED=true` and `PACKET_STORE_DSN` at match time, so the match response is
+  stored (§7), and at outcome time, so it can be read. With the store off, every outcome under this
+  flag logs one `store_disabled` warning.
+- `engine/packet/packet_store.sql` re-applied: it adds the `match_query_id` column, its insert
+  trigger and `idx_ps_match_query`. A database without the column answers no record.
+- Match responses stored before the DDL was re-applied have a null `match_query_id` and are not
+  found, unless an operator runs the backfill documented beside the column in
+  `packet_store.sql`.
+- Effective weights are recorded only when `MATCH_EVALUATION_COORDINATES_ENABLED` was on at
+  match time. Without it `scoring_meta.weights_used` is the request's weights, which are not
+  taken; scores, dimensions and count still are.
+- `MATCH_DIMENSION_PROJECTION` on at match time (ships `True`), or the record has no
+  per-dimension scores.
+
+**Residual assumptions.**
+
+- The tenant stored on the match row (`actor_tenant`) is assumed equal to the tenant
+  `handle_outcomes` receives. This is unverified for Gate-routed packets. If they differ, the
+  lookup finds no row and nothing resolves; it never returns another tenant's row.
+- The stored response is the redacted one. A pack whose `compliance.pii` transforms the
+  candidate's id property stores a value `candidate_id` does not equal, so nothing resolves.
+- An outcome without an evaluation binding is not checked against the served revision: scores
+  recorded under an earlier spec revision are attached, with that revision's dimension names.
+
+Off, `outcomes` is byte-identical: the same Cypher, parameters and reply, and no store or graph
+read is added. Outcomes written while the flag was on keep the four properties; no reader depends
+on them with the flag off. `apply_weight_proposal`, `score_feedback` and the signal-weight learner
+are unchanged. Witness: `tests/unit/test_outcome_recorded_match_fingerprint.py` (flag-off goldens
+taken before OUTCOME-BIND), `tests/unit/test_match_scoring_context.py`, and
+`tests/integration/test_outcome_recorded_match_fingerprint.py` (real Neo4j and PostgreSQL: a real
+match stored through `PacketStore.persist`, then an outcome with no fingerprint).
+
 ### Outcome unattached signal (OUTCOME-UNATTACHED, `OUTCOME_UNATTACHED_SIGNAL_ENABLED`, default off)
 
 `outcome_unattached_signal_enabled` is `False` by default. `outcomes` records the outcome node and
@@ -4344,6 +4435,113 @@ community and is not in the nodeSimilarity projection until reinstated).
 
 Tests: `tests/unit/test_m2_relationship_withdrawal_contract.py`,
 `tests/integration/m2_relationship_withdrawal/test_withdrawal_real_graph.py`.
+
+## Match evidence gap fields (WP2.1, `MATCH_EVIDENCE_GAP_FIELDS_ENABLED`, default off)
+
+| Feature | Flag | Default | Local `.env` | State |
+|---|---|---|---|---|
+| Match Evidence Gap Fields (WP2.1) | `MATCH_EVIDENCE_GAP_FIELDS_ENABLED` (`match_evidence_gap_fields_enabled`) | `False` | unset | inactive; on, each match row lists in `evidence_gaps` the stored candidate fields whose value is missing behind its `missing_evidence` dimensions and its gates, and the response lists once in `query_evidence_gaps` the request fields that resolved to null. Off: neither key, response byte-identical |
+
+A match row's `missing_evidence` names scoring dimensions. A consumer that wants to research the
+missing facts needs the stored fields behind them, and must not rebuild the scoring model to find
+them. With the flag on:
+
+| Key | Where | Holds |
+|---|---|---|
+| `evidence_gaps` | every row of `candidates` | the candidate fields missing for that row (`owner` `candidate`); `[]` when none |
+| `query_evidence_gaps` | the response, beside `candidates` | the request fields that resolved to null (`owner` `query`), once for the match; `[]` when none |
+
+Both lists are ordered by `priority_score`, highest first, then by `field` (an entry with no field last).
+A request-side entry is a fact of the request, the same for every candidate, so no row repeats it.
+Each entry, at either level:
+
+| Key | Value |
+|---|---|
+| `field` | The property as the DomainSpec declares it. Null when a missing dimension has no stored candidate property at all (rows only). |
+| `owner` | `candidate` in a row's `evidence_gaps`; `query` in `query_evidence_gaps`. |
+| `node_label` | The label of that node: the direction's candidate label, or its query entity label. |
+| `source` | `gate` when a gate reads the field, else `dimension`. |
+| `source_ids` | The gate ids, then the scoring dimension names, that read the field. |
+| `gate_critical` | `true` when a gate reads the field. |
+| `priority_score` | `gap_priority_score` (`engine/health/gap_prioritizer.py`), the arithmetic health ranks its enrichment targets with, over the weights this match applied (see Priority). Never negative. |
+| `researchable` | `false` when the source is not a plain stored property an outside researcher could find. |
+
+What is listed:
+- **A missing dimension.** For each dimension in the row's `missing_evidence`, each stored candidate
+  property its score reads that is null on the returned candidate. The properties come from
+  `ScoringAssembler.dimension_source`, the resolution `absent_sources` is compiled from, with
+  geodecay's longitude and weightedrate's confidence. A missing dimension whose stored properties are
+  all present (an unusable value, or a missing required evidence reference) lists nothing.
+- **A gate that passed on a null.** Each candidate property a PASS gate let through as null
+  (`GateCompiler.last_null_pass_candidate_props`, the record `null_passed_gates` reads).
+- **A gate that failed on a null.** On a row the gate-exclusion diagnostics append
+  (`MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`), each null candidate property of a failed top-level
+  gate whose null behaviour is FAIL (`GateCompiler.last_null_fail_candidate_props`). A null operand
+  is by itself enough for such a gate to fail. A gate that failed on a known value lists nothing.
+- **A null request field.** Each declared `queryschema` field that a gate of the direction
+  null-checks (`GateCompiler.last_null_checked_params`) and that resolved to null, with owner
+  `query`. Listed in the response's `query_evidence_gaps`, never on a row.
+
+One entry per field in each list: the gates and dimensions reading one field are merged in
+`source_ids`. A present value is never listed. An entry carries field names only, never a value. A
+row that carries no readable candidate node judges no candidate property (an unread property is not
+a missing one) and lists nothing.
+
+`researchable` is `false` when:
+- the dimension's computation produces its source inside the graph: `traversalalias`, `kge`,
+  `variantdiscovery`, `ensembleconfidence`, `communitymatch`, `preference_attention`, `customcypher`,
+  `community_bridge`. A gate reading the same property as a plain value makes it researchable again;
+- the property is not declared on that node in the ontology, is declared `managedby` `gds`,
+  `computed` or `customaggregation`, or is the `writeproperty` of a GDS job;
+- `field` is null.
+
+A missing relationship or community score is therefore never a research request.
+
+Priority. `priority_score` is `1000` if gate-critical, plus `50` times the summed weight of the
+dimensions reading the field, plus the freshness term `10` (a missing value has no age). The inference
+unlock term is 0: health has no inference-rule descriptors either.
+
+A dimension's weight is the one this match applied, not the spec default: the magnitude of the
+coefficient the score expression multiplies the dimension by (`ScoringAssembler.last_effective_weights`,
+the number `scoring_meta.weights_used` reports under `MATCH_EVALUATION_COORDINATES_ENABLED`; the
+priority uses it whether or not that flag is on).
+- A request weight replaces the spec `defaultweight`. A dimension the spec leaves at 0 and the request
+  weights 0.5 adds `25` to its field, and one the request sets to 0 adds nothing.
+- A learned multiplier is included as the scorer applies it, after its renormalisation
+  (`learned_weight_renormalization`).
+- A learned penalty makes the coefficient `-penalty_factor`. Its magnitude counts: the field still
+  moves the score by that much. `known_weight_fraction` weighs a dimension the same way.
+- A dimension projected without a score term (0 weight, read by decision arbitration) adds nothing.
+- A dimension with no applied coefficient falls back to its spec `defaultweight`.
+
+Health's own numbers are unchanged: its callers of `gap_priority_score` still pass the per-field
+weight of the field map (`tests/unit/test_health_api.py`, `tests/unit/test_health_engine.py`).
+
+Not listed, because the data cannot tell a missing value from a present one that fails:
+- a FAIL subgate inside a composite gate, on an excluded row;
+- a traversal or exclusion gate, whose failure is a missing or blocking path, not a field;
+- on an excluded row, a dimension with no stored candidate property (the row was never scored);
+- a request parameter read only by a scoring dimension, and a derived parameter.
+
+Rows and dependencies. Both keys need `MATCH_CONSUMER_CONTRACT_ENABLED` (ships `True`), which
+writes `missing_evidence`; without it neither key is emitted. Rows the gate-exclusion diagnostics
+append carry `evidence_gaps` too: they were never scored, so every active dimension's stored
+properties are judged on the node the diagnostic read. The flag adds no query and changes no Cypher.
+Which candidates pass, their scores, order and every other field are unchanged.
+
+Health's field mapping. Health credits a dimension's weight to its declared `candidateprop`
+(`engine/health/domain_field_mapper.py` `dimension_scoring_field`); the scoring compiler resolves
+the property it reads. The two differ for a compiler-default property, a `customcypher` dimension
+that also declares `candidateprop`, and geodecay's longitude. `health-assess` output is unchanged
+by this flag; the differences across the fixture packs are pinned in
+`tests/unit/test_evidence_gap_field_mapping.py`.
+
+Rollback: set the flag to `False`. Nothing is stored.
+
+Witness: `tests/unit/test_match_evidence_gap_fields.py` (flag off is byte-identical to main
+`a10544c`; the entries on ranked and excluded rows and on the response; the priority under a
+request weight, a learned multiplier and a learned penalty) and
+`tests/unit/test_evidence_gap_field_mapping.py`.
 
 ## Served spec identity (SERVED-SPEC-ID, CEG #400 F4, 2026-12-05)
 
