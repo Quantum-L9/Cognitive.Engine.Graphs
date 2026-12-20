@@ -335,14 +335,14 @@ parameter it adds ships off.
 | CEG | #812 → #813 → #814 → #815 | WP3 outcome lineage: CEG resolves its own recorded match |
 | CEG | #817 → #818 | WP4 value-based weight learning |
 | CEG | #823 → #824 → #825 → #826 | WP5 weight admission and revert |
-| CEG | `claude/closed-loop-wp6a-ceg` → `claude/closed-loop-wp6b-ceg` → `claude/closed-loop-wp6-ceg` | WP6: fixture, benchmark and witness, this report |
+| CEG | #827 → #828 → the PR of `claude/closed-loop-wp6-ceg` | WP6: fixture; benchmark and witness; this report |
 | Odoo | #822 → #824 → #823 → #825 → #826 | WP1 (pre-existing connect-intel work), into `Staging` |
 | Odoo | #828 | WP2.3 rematch after acknowledged evidence |
 | Odoo | #829 | Graph-sync drain re-check (existing defect, reproduce-then-fix) |
 | Odoo | #830 | WP2.2 a match-driven enrichment run asks only for the fields CEG named |
 | Odoo | #831 | WP2.4 the sweep sends CEG's fields as `focus_fields` |
 
-The CEG stack runs from #810 to the WP6 branches, each PR based on the one before it, and
+The CEG stack runs from #810 to this report's PR, each PR based on the one before it, and
 `Analyze (central Core)` runs on each only once its base is `main`. The Odoo PRs each target
 `Staging` and contain the ones before them. Merge each stack bottom-up. Within a repository the
 order above is the order; across repositories nothing in the code depends on another repository's
