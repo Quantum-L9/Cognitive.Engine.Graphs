@@ -110,7 +110,9 @@ async def extract_graph_triples(
     for edge in sorted(spec.ontology.edges, key=lambda e: (e.type, e.from_, e.to)):
         if selected and edge.type not in selected:
             continue
-        head_label, tail_label, relation = map(sanitize_label, (edge.from_, edge.to, edge.type))
+        head_label = sanitize_label(edge.from_)
+        tail_label = sanitize_label(edge.to)
+        relation = sanitize_label(edge.type)
         head_prop = sanitize_label(node_id_property(spec, edge.from_))
         tail_prop = sanitize_label(node_id_property(spec, edge.to))
         pattern = f"(h:{head_label})-[r:{relation}]->(t:{tail_label})"
@@ -330,6 +332,8 @@ async def verify_score_writeback(
             {"candidate": str(row["candidate"]), "score": float(row["score"])}
         )
     for (label, relation), batch in sorted(grouped.items()):
+        label = sanitize_label(label)
+        relation = sanitize_label(relation)
         id_prop = sanitize_label(node_id_property(spec, label))
         score_prop = sanitize_label("kge_score_" + relation)
         node = f"(n:{label} {{{id_prop}: row.candidate}})"
@@ -368,6 +372,8 @@ async def cleanup_lifecycle_writes(
         raise KGERuntimeError("KGE cleanup refused: tenant/domain mismatch")
     grouped = {(sanitize_label(str(row["candidate_label"])), sanitize_label(str(row["relation"]))) for row in scores}
     for label, relation in sorted(grouped):
+        label = sanitize_label(label)
+        relation = sanitize_label(relation)
         score_prop = sanitize_label("kge_score_" + relation)
         node = f"(n:{label})"
         removal = f"n.{score_prop}"
