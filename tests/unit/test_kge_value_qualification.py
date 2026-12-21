@@ -36,23 +36,23 @@ def manifest(experiment: str = "quantum_match") -> ValueExperimentManifest:
 
 
 def candidate(
-    query: str, item: str, rank: int, score: float, success: bool | None, cost: float = 1.0
+    query: str, item: str, rank: int, score: float, success: bool | None, *, cost: float = 1.0
 ) -> ValueCandidate:
     return ValueCandidate(query, item, rank, score, success, cost)
 
 
 def test_quantum_match_reports_incremental_success_and_utility() -> None:
     baseline = [
-        candidate("q1", "a", 1, 0.9, False, 2.0),
-        candidate("q1", "b", 2, 0.8, True, 2.0),
-        candidate("q2", "c", 1, 0.7, False, 1.0),
-        candidate("q2", "d", 2, 0.6, False, 1.0),
+        candidate("q1", "a", 1, 0.9, False, cost=2.0),
+        candidate("q1", "b", 2, 0.8, True, cost=2.0),
+        candidate("q2", "c", 1, 0.7, False, cost=1.0),
+        candidate("q2", "d", 2, 0.6, False, cost=1.0),
     ]
     compound = [
-        candidate("q1", "b", 1, 0.95, True, 2.0),
-        candidate("q1", "a", 2, 0.7, False, 2.0),
-        candidate("q2", "d", 1, 0.9, False, 1.0),
-        candidate("q2", "c", 2, 0.5, False, 1.0),
+        candidate("q1", "b", 1, 0.95, True, cost=2.0),
+        candidate("q1", "a", 2, 0.7, False, cost=2.0),
+        candidate("q2", "d", 1, 0.9, False, cost=1.0),
+        candidate("q2", "c", 2, 0.5, False, cost=1.0),
     ]
     result = evaluate_value_matrix(
         manifest(),

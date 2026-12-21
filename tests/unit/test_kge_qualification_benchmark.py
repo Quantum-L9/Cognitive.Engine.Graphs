@@ -62,10 +62,10 @@ def test_temporal_materializer_has_disjoint_chronological_splits_and_manifest_ca
 
 
 def test_temporal_materializer_rejects_tenant_and_candidate_leakage(manifest: TemporalBenchmarkManifest) -> None:
-    bad_tenant = events() + [TemporalTriple("bad", "other", "2025-01-01T00:00:00+00:00", "a", "R", "b")]
+    bad_tenant = [*events(), TemporalTriple("bad", "other", "2025-01-01T00:00:00+00:00", "a", "R", "b")]
     with pytest.raises(ValueError, match="authorized tenant"):
         materialize_temporal_splits(bad_tenant, manifest)
-    bad_entity = events() + [TemporalTriple("bad", "tenant-a", "2025-01-01T00:00:00+00:00", "a", "R", "future")]
+    bad_entity = [*events(), TemporalTriple("bad", "tenant-a", "2025-01-01T00:00:00+00:00", "a", "R", "future")]
     with pytest.raises(ValueError, match="candidate universe"):
         materialize_temporal_splits(bad_entity, manifest)
 

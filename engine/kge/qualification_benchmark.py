@@ -224,7 +224,12 @@ class TransEBaseline:
                 total += loss
                 if loss:
                     self._update(
-                        item.head, item.relation, item.tail, negative_tail, positive_distance, negative_distance
+                        item.head,
+                        item.relation,
+                        item.tail,
+                        negative_tail,
+                        positive_distance=positive_distance,
+                        negative_distance=negative_distance,
                     )
             self.loss_curve.append(round(total / len(ordered), 10))
         return self
@@ -250,6 +255,7 @@ class TransEBaseline:
         relation: str,
         positive_tail: str,
         negative_tail: str,
+        *,
         positive_distance: float,
         negative_distance: float,
     ) -> None:
