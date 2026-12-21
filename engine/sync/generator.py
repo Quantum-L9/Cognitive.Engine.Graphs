@@ -1514,8 +1514,14 @@ def ref_namespace_defects(domain_spec: DomainSpec, spec: SyncEndpointSpec, batch
     A node endpoint with a ``refnamespace`` writes only ids in it; a relationship
     endpoint's ``from_id``/``to_id`` must be in its labels' namespaces. Labels
     without a declaration are unconstrained. Non-mapping rows are left to the
-    row validators that already refuse them.
+    row validators that already refuse them, and so is a missing (absent or null)
+    node id while ``sync_row_type_validation_enabled`` runs the typed-row check.
+    A relationship row's missing id stays refused here: that check skips
+    relationship endpoints, and a withdrawal without one would be refused alone.
     """
+    from engine.config.settings import settings
+
+    typed_row_check = bool(spec.targetnode) and not spec.targetedge and settings.sync_row_type_validation_enabled
     checks: list[tuple[str, str]] = []
     if spec.targetnode and spec.refnamespace and spec.idproperty:
         checks.append((spec.idproperty, spec.refnamespace))
@@ -1529,6 +1535,8 @@ def ref_namespace_defects(domain_spec: DomainSpec, spec: SyncEndpointSpec, batch
         if not isinstance(row, dict):
             continue
         for key, namespace in checks:
+            if typed_row_check and row.get(key) is None:
+                continue
             defect = _ref_defect(row.get(key), namespace)
             if defect is not None:
                 defects.append(f"row {index}: {key} {defect}")
