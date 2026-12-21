@@ -2965,6 +2965,7 @@ async def _match_exclusion_diagnostics(
     ctx: dict[str, Any],
     scoring_meta: dict[str, Any],
     tenant: str,
+    *,
     evidence_gap_plan: EvidenceGapPlan | None = None,
 ) -> list[Any]:
     """Append gate-exclusion diagnostic rows that are not already ranked."""
@@ -3156,7 +3157,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         ctx,
         scoring_meta,
         tenant,
-        evidence_gap_plan,
+        evidence_gap_plan=evidence_gap_plan,
     )
     if _w2_settings.match_explanation_catalog_enabled:
         _apply_explanation_catalog(candidates_out, ctx["domain_spec"])
