@@ -30,6 +30,7 @@ from engine.graph.driver import GraphDriver
 from engine.kge.compound_e3d import CompoundE3D, CompoundE3DConfig
 from engine.kge.transformations import transformation_from_dict
 from engine.utils.security import sanitize_label
+from engine.utils.withdrawn_edges import live_edge, withdrawn_edges_excluded
 
 
 class KGERuntimeError(RuntimeError):
@@ -102,10 +103,15 @@ def extract_triples(rows_by_edge: list[tuple[dict[str, Any], list[dict[str, Any]
 async def extract_graph_triples(
     graph_driver: GraphDriver, tenant: str, domain_id: str, spec: DomainSpec
 ) -> tuple[KGETriple, ...]:
-    """Read only declared ontology edges, filtered to one tenant database."""
+    """Read only declared ontology edges, filtered to one tenant database.
+
+    An edge its source withdrew is not training evidence, so it is skipped when
+    withdrawn-edge exclusion is on.
+    """
     if tenant != domain_id:
         raise KGERuntimeError(f"KGE extraction refused: tenant {tenant!r} does not match domain {domain_id!r}")
     selected = set(spec.kge.trainingrelations if spec.kge else ())
+    live = f"AND {live_edge('r')} " if withdrawn_edges_excluded() else ""
     requests: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
     for edge in sorted(spec.ontology.edges, key=lambda e: (e.type, e.from_, e.to)):
         if selected and edge.type not in selected:
@@ -122,8 +128,7 @@ async def extract_graph_triples(
         )
         cypher = (
             "MATCH " + pattern + " "
-            "WHERE h._tenant = $tenant AND t._tenant = $tenant AND r._tenant = $tenant "
-            "RETURN " + returning
+            "WHERE h._tenant = $tenant AND t._tenant = $tenant AND r._tenant = $tenant " + live + "RETURN " + returning
         )
         rows = await graph_driver.execute_read(
             cypher,

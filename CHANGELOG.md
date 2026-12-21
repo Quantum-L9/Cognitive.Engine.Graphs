@@ -29,6 +29,11 @@ loses every Gate-routed match.
   written only when the parent is stored; `packet_store.parent_ids` keeps the parent id.
   Before, `lineage_graph_parent_id_fkey` rolled the pair back, so outcomes recorded
   `scoring_context: none`. No schema, flag or activation change.
+- Sync: with typed-row validation on (the default), a node row without an id is refused as
+  `SyncRowRejectedError` instead of a namespace error (#846). It was refused before too.
+- KGE: the triple extraction for training skips withdrawn relationships when
+  `RELATIONSHIP_WITHDRAWAL_ENABLED` and `WITHDRAWN_EDGES_EXCLUDED_ENABLED` are both on. KGE
+  stays parked, so nothing that runs today changes.
 
 
 ## [2.5.1] - 2026-12-21 — Post-convergence maintenance release
