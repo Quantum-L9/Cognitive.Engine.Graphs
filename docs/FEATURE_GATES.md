@@ -4596,8 +4596,10 @@ limit is `JOINT_SELECTION_TIME_LIMIT_SECONDS` (`joint_selection_time_limit_secon
 `1.0`, at most `30`).
 
 **Dependency**: SciPy, from the optional `solver` extra (`pyproject.toml`
-`[project.optional-dependencies]`). No install profile installs it. SciPy is imported only inside a solve in
-`engine/scoring/joint_selection.py`, so the engine imports and runs without it.
+`[project.optional-dependencies]`). The `full` profile (`make setup`, CI, the devcontainer) installs it. The
+`runtime` profile, which every image installs, does not. SciPy is imported only inside a solve in
+`engine/scoring/joint_selection.py`, so the engine imports and runs without it. Under CI, the MILP tests fail
+rather than skip when SciPy is missing.
 
 With the flag on, and the SI-06 pre-cut not active (the pre-cut takes precedence when both are on):
 - `handle_match` binds the bounded pool (`precut_pool_limit(top_n)`).
@@ -4613,6 +4615,25 @@ the checker rejects the result or the input is invalid, the response is the quer
 `solver_error`, `checker_rejected`, `invalid_input` or `empty_input`.
 
 The response schema is unchanged. The record goes to the log only.
+
+Constraints (PR-2) are read from candidate node properties. All of them are empty by default, which means
+score-only:
+- `JOINT_SELECTION_BUDGETS` maps a node property to its limit, as env JSON, e.g. `{"cost_credits": 10}`.
+- `JOINT_SELECTION_EXCLUSION_PROPERTY`: candidates sharing a non-empty value pick at most one.
+- `JOINT_SELECTION_PREREQUISITE_PROPERTY`: the value names the id of the candidate required.
+
+A missing, non-finite or negative cost, or a prerequisite outside the gate-admitted pool, is unknown evidence. That
+candidate is held out and listed in the record's `unknown_evidence`; it is never priced as zero.
+
+The record also carries:
+- the default cut's objective, resource use and feasibility;
+- the decision delta (`added`, `removed`);
+- the latency.
+
+The time limit bounds the whole selection, including tie enumeration and the frontier. Selection runs only over the
+pool the Cypher gate admitted. It never re-filters eligibility in Python and never widens the fetch.
+
+Benchmark: `docs/benchmarks/joint-selection-2026-12-17.md`.
 
 Rollback: set `JOINT_SELECTION_ENABLED=false` (the default). The query then binds `$top_n = top_n`, as before.
 

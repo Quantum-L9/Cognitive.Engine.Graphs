@@ -2695,6 +2695,9 @@ def _match_apply_joint(results: list[Any], ctx: dict[str, Any]) -> list[Any]:
         id_key=_candidate_id_property(ctx["domain_spec"], ctx["candidate_labels"][0]),
         top_n=ctx["top_n"],
         time_limit=_match_settings.joint_selection_time_limit_seconds,
+        budgets=_match_settings.joint_selection_budgets,
+        exclusion_property=_match_settings.joint_selection_exclusion_property,
+        prerequisite_property=_match_settings.joint_selection_prerequisite_property,
     )
     return selected
 

@@ -310,6 +310,32 @@ class _Model:
         }
 
 
+def _enumerate_ties(
+    p: Problem, m: _Model, order: list[str], *, first: list[str], best: float, deadline: float, max_optima: int
+) -> dict[str, Any]:
+    """Every optimum within the tie tolerance, by no-good cuts plus an objective floor,
+    inside the remaining deadline. Each is re-priced by the independent checker."""
+    optima = {tuple(first): best}
+    cuts: list[tuple[dict[int, float], float, float]] = []
+    last = set(first)
+    while len(optima) < max_optima:
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            return {"optima": optima, "best": best, "complete": False}
+        cuts.append(({k: (1 if order[k] in last else -1) for k in range(len(order))}, -np.inf, len(last) - 1))
+        floor = ({k: -m.c[k] for k in range(m.nv) if m.c[k]}, best - TIE_REL_TOL * max(1.0, abs(best)), np.inf)
+        nxt = m.run([floor, *cuts], remaining)
+        if nxt["status"] != "optimal":
+            return {"optima": optima, "best": best, "complete": nxt["status"] == "infeasible"}
+        v = check(p, nxt["selection"])
+        if not v["feasible"]:
+            return {"rejected": v}
+        optima[tuple(nxt["selection"])] = v["objective"]
+        best = max(best, v["objective"])
+        last = set(nxt["selection"])
+    return {"optima": optima, "best": best, "complete": False}
+
+
 def solve(p: Problem, *, time_limit: float = 1.0, max_optima: int = 16, ablate_lower: bool = False) -> dict[str, Any]:
     """Solve, verify and enumerate ties. Returns a result dict with ``status`` and, on
     success, ``selection`` (first optimum in canonical id order) and ``optima``."""
@@ -323,39 +349,25 @@ def solve(p: Problem, *, time_limit: float = 1.0, max_optima: int = 16, ablate_l
         _load_milp()
     except ImportError:
         return {"status": "scipy_absent", "selection": None}
-    model = _Model(p, order, ablate_lower=ablate_lower)
-    first = model.run([], time_limit)
+    m = _Model(p, order, ablate_lower=ablate_lower)
+    # one wall-clock budget for the whole selection: tie enumeration and the
+    # frontier only spend what the first solve left
+    deadline = time.perf_counter() + time_limit
+    first = m.run([], time_limit)
     out: dict[str, Any] = {"solver": {k: v for k, v in first.items() if k != "selection"}}
     if first["status"] != "optimal":
         return {**out, "status": first["status"], "selection": None}
-    checked = check(p, first["selection"])
-    incumbent = first["objective_incumbent"]
-    mismatch = incumbent is None or abs(checked["objective"] - incumbent) > OBJ_ABS_TOL * max(
-        1.0, abs(incumbent or 0.0)
+    chk = check(p, first["selection"])
+    inc = first["objective_incumbent"]
+    if not chk["feasible"] or inc is None or abs(chk["objective"] - inc) > OBJ_ABS_TOL * max(1.0, abs(inc)):
+        return {**out, "status": "checker_rejected", "selection": None, "check": chk}
+    ties = _enumerate_ties(
+        p, m, order, first=first["selection"], best=chk["objective"], deadline=deadline, max_optima=max_optima
     )
-    if not checked["feasible"] or mismatch:
-        return {**out, "status": "checker_rejected", "selection": None, "check": checked}
-    optima, best = {tuple(first["selection"]): checked["objective"]}, checked["objective"]
+    if "rejected" in ties:
+        return {**out, "status": "checker_rejected", "selection": None, "check": ties["rejected"]}
+    optima, best, complete = ties["optima"], ties["best"], ties["complete"]
     idx = {cid: k for k, cid in enumerate(order)}
-    cuts: list[tuple[dict[int, float], float, float]] = []
-    last = set(first["selection"])
-    while len(optima) < max_optima:
-        # no-good cut on the last optimum found, plus an objective floor at the tie tolerance
-        cuts.append(({k: (1 if order[k] in last else -1) for k in range(len(order))}, -np.inf, len(last) - 1))
-        floor = (
-            {k: -model.c[k] for k in range(model.nv) if model.c[k]},
-            best - TIE_REL_TOL * max(1.0, abs(best)),
-            np.inf,
-        )
-        nxt = model.run([floor, *cuts], time_limit)
-        if nxt["status"] != "optimal":
-            break
-        verified = check(p, nxt["selection"])
-        if not verified["feasible"]:
-            return {**out, "status": "checker_rejected", "selection": None, "check": verified}
-        optima[tuple(nxt["selection"])] = verified["objective"]
-        best = max(best, verified["objective"])
-        last = set(nxt["selection"])
     tol = TIE_REL_TOL * max(1.0, abs(best))
     ranked = sorted((list(s) for s, v in optima.items() if v >= best - tol), key=lambda s: [idx[x] for x in s])
     return {
@@ -363,51 +375,49 @@ def solve(p: Problem, *, time_limit: float = 1.0, max_optima: int = 16, ablate_l
         "status": "optimal",
         "selection": ranked[0],
         "optima": ranked,
+        "optima_complete": complete,
         "objective": best,
         "check": check(p, ranked[0]),
-        "frontier": _frontier(p, order, best, time_limit),
+        "frontier": _frontier(p, order, best, deadline),
     }
 
 
-def _classify_unknown(threshold: float | None, interval: Interval, status: str) -> str:
-    if threshold is None:
+def _classify(t: float | None, iv: Interval, status: str) -> str:
+    """Where an unknown utility's interval sits against its flip threshold ``t``."""
+    if t is None:
         return "never_selectable" if status == "infeasible" else "not_evaluated"
-    if interval.lo is None and interval.hi is None:
+    if iv.lo is None and iv.hi is None:
         return "threshold_only"
-    if interval.hi is not None and interval.hi < threshold:
+    if iv.hi is not None and iv.hi < t:
         return "known_only_robust"
-    if interval.hi is not None and interval.hi == threshold:
+    if iv.hi is not None and iv.hi == t:
         return "known_only_robust_tie_at_upper"
-    if interval.lo is not None and interval.lo > threshold:
+    if iv.lo is not None and iv.lo > t:
         return "flip_robust"
     return "conditional"
 
 
-def _frontier(p: Problem, order: list[str], v0: float, time_limit: float) -> list[dict[str, Any]]:
+def _with_zero_utility(p: Problem, cid: str) -> Problem:
+    cands = [x.model_copy(update={"utility": 0.0}) if x.id == cid else x for x in p.candidates]
+    return p.model_copy(update={"candidates": cands})
+
+
+def _frontier(p: Problem, order: list[str], v0: float, deadline: float) -> list[dict[str, Any]]:
     """Per unknown utility: flip threshold V - B (B = best with it forced in at utility 0)."""
     rows = []
-    for candidate in p.candidates:
-        if candidate.utility is not None or candidate.eligible is False or candidate.id in p.forced:
+    for c in p.candidates:
+        if c.utility is not None or c.eligible is False or c.id in p.forced:
             continue
-        zero = p.model_copy(
-            update={
-                "candidates": [
-                    item.model_copy(update={"utility": 0.0}) if item.id == candidate.id else item
-                    for item in p.candidates
-                ]
-            }
-        )
-        result = _Model(zero, order, force=candidate.id).run([], time_limit)
-        best = check(zero, result["selection"])["objective"] if result["status"] == "optimal" else None
-        threshold = None if best is None else v0 - best
-        interval = candidate.utility_interval or Interval()
-        rows.append(
-            {
-                "id": candidate.id,
-                "flip_threshold": threshold,
-                "classification": _classify_unknown(threshold, interval, result["status"]),
-            }
-        )
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            rows.append({"id": c.id, "flip_threshold": None, "classification": "not_evaluated_deadline"})
+            continue
+        zero = _with_zero_utility(p, c.id)
+        r = _Model(zero, order, force=c.id).run([], remaining)
+        b = check(zero, r["selection"])["objective"] if r["status"] == "optimal" else None
+        t = None if b is None else v0 - b
+        cls = _classify(t, c.utility_interval or Interval(), r["status"])
+        rows.append({"id": c.id, "flip_threshold": t, "classification": cls})
     return rows
 
 
@@ -435,67 +445,152 @@ def select_or_fallback(
     return list(default_selection), {"method": "default", "fallback_reason": str(_REASON[res["status"]]), **res}
 
 
-def _utility_from_score(score: Any) -> float | None:
-    if score is None:
-        return None
-    if isinstance(score, bool) or not isinstance(score, int | float):
-        raise JointSelectionInputError("NON_NUMERIC_SCORE", type(score).__name__)
-    value = float(score)
-    _finite(value, "score")
-    return value
+def _number(value: Any) -> tuple[float | None, str | None]:
+    """A node property as known evidence, or the reason it is unknown (never zero)."""
+    if value is None:
+        return None, "missing"
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None, "not_a_number"
+    if not math.isfinite(value):
+        return None, "non_finite"
+    if value < 0:
+        return None, "negative"
+    return float(value), None
 
 
-def _rows_fallback(
-    rows: list[dict[str, Any]], ids: list[str], top_n: int, reason: str
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    kept = list(rows[:top_n])
-    record = {
-        "method": "default",
-        "fallback_reason": reason,
-        "status": reason,
-        "pool_size": len(rows),
-        "top_n": top_n,
-        "selected_ids": ids[:top_n],
-        "default_ids": ids[:top_n],
-        "objective": None,
-        "solver": {"elapsed_s": None, "nodes": None, "gap": None, "message": None},
-    }
-    logger.info("joint_selection %s", record)
-    return kept, record
+def _node_costs(
+    cid: str, node: dict[str, Any], budgets: dict[str, float], unknown: list[dict[str, str]]
+) -> tuple[dict[str, float], bool]:
+    """Costs for each budget property; False when any is unknown evidence (listed)."""
+    cost: dict[str, float] = {}
+    known = True
+    for prop in sorted(budgets):
+        value, why = _number(node.get(prop))
+        cost[prop] = 0.0 if value is None else value  # placeholder only: the candidate is then held out
+        if why:
+            known = False
+            unknown.append({"id": cid, "property": prop, "reason": why})
+    return cost, known
+
+
+def _node_prerequisite(
+    cid: str,
+    node: dict[str, Any],
+    prop: str,
+    *,
+    in_pool: set[str],
+    unknown: list[dict[str, str]],
+    prereqs: list[tuple[str, str]],
+) -> bool:
+    """Record ``(cid, required)``; False when the requirement cannot be resolved in the pool."""
+    if not prop or node.get(prop) in (None, ""):
+        return True
+    req = str(node[prop])
+    if req in in_pool and req != cid:
+        prereqs.append((cid, req))
+        return True
+    reason = "prerequisite_self" if req == cid else "prerequisite_outside_pool"
+    unknown.append({"id": cid, "property": prop, "reason": reason})
+    return False
+
+
+def problem_from_pool(
+    rows: list[dict[str, Any]],
+    *,
+    id_key: str,
+    top_n: int,
+    budgets: dict[str, float] | None = None,
+    exclusion_property: str = "",
+    prerequisite_property: str = "",
+) -> tuple[Problem, list[str], list[dict[str, str]]]:
+    """Build the problem from the gate-admitted pool and candidate node properties.
+
+    ``budgets`` maps a node property to its limit; ``exclusion_property`` makes
+    candidates sharing a non-empty value mutually exclusive;
+    ``prerequisite_property`` names the candidate id a candidate requires. A
+    missing / non-finite / negative cost, or a prerequisite outside the pool, is
+    unknown evidence: that candidate is held out (known-only) and listed.
+    """
+    budgets = budgets or {}
+    nodes = [r.get("candidate") or {} for r in rows]
+    ids = [str(n.get(id_key, k)) for k, n in enumerate(nodes)]
+    in_pool = set(ids)
+    unknown: list[dict[str, str]] = []
+    cands: list[Candidate] = []
+    groups: dict[str, list[str]] = {}
+    prereqs: list[tuple[str, str]] = []
+    for cid, node, row in zip(ids, nodes, rows, strict=True):
+        cost, cost_known = _node_costs(cid, node, budgets, unknown)
+        if exclusion_property and node.get(exclusion_property) not in (None, ""):
+            groups.setdefault(str(node[exclusion_property]), []).append(cid)
+        prereq_known = _node_prerequisite(
+            cid, node, prerequisite_property, in_pool=in_pool, unknown=unknown, prereqs=prereqs
+        )
+        eligible: bool | None = True if cost_known and prereq_known else None
+        score = row.get("score")
+        cands.append(Candidate(id=cid, utility=None if score is None else float(score), eligible=eligible, cost=cost))
+    problem = Problem(
+        candidates=cands,
+        budgets=dict(budgets),
+        max_selected=top_n,
+        exclusions=[sorted(g) for g in groups.values() if len(g) > 1],
+        prerequisites=prereqs,
+    )
+    return problem, ids, unknown
 
 
 def select_rows(
-    rows: list[dict[str, Any]], *, id_key: str, top_n: int, time_limit: float
+    rows: list[dict[str, Any]],
+    *,
+    id_key: str,
+    top_n: int,
+    time_limit: float,
+    budgets: dict[str, float] | None = None,
+    exclusion_property: str = "",
+    prerequisite_property: str = "",
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """handle_match seam: ``rows`` is the bounded pool in the query's own order.
 
     Utility is the row's composite ``score`` (a None score is missing evidence,
-    held out), cardinality is ``top_n``. The default is the query's own cut,
-    ``rows[:top_n]``; the kept rows stay in pool order. The match response
-    schema is unchanged: the record goes to the log only.
+    held out), cardinality is ``top_n``; constraints come from the operator's
+    node-property settings (all empty: score-only). The default is the query's
+    own cut, ``rows[:top_n]``; the kept rows stay in pool order. The match
+    response schema is unchanged: the record goes to the log only.
     """
-    ids = [str((r.get("candidate") or {}).get(id_key, k)) for k, r in enumerate(rows)]
-    try:
-        problem = Problem(
-            candidates=[
-                Candidate(id=i, utility=_utility_from_score(r.get("score"))) for i, r in zip(ids, rows, strict=True)
-            ],
-            max_selected=top_n,
-        )
-    except (JointSelectionInputError, TypeError, ValueError):
-        return _rows_fallback(rows, ids, top_n, str(FallbackReason.INVALID_INPUT))
-    chosen, rec = select_or_fallback(problem, ids[:top_n], time_limit=time_limit)
+    t0 = time.perf_counter()
+    problem, ids, unknown = problem_from_pool(
+        rows,
+        id_key=id_key,
+        top_n=top_n,
+        budgets=budgets,
+        exclusion_property=exclusion_property,
+        prerequisite_property=prerequisite_property,
+    )
+    default_ids = ids[:top_n]
+    chosen, rec = select_or_fallback(problem, default_ids, time_limit=time_limit)
     keep = set(chosen)
     kept = [r for i, r in zip(ids, rows, strict=True) if i in keep][:top_n]
+    selected = [i for i in ids if i in keep][:top_n]
+    sel_chk, def_chk = check(problem, selected), check(problem, default_ids)
     record = {
         "method": rec["method"],
         "fallback_reason": rec["fallback_reason"],
         "status": rec["status"],
         "pool_size": len(rows),
         "top_n": top_n,
-        "selected_ids": [i for i in ids if i in keep][:top_n],
-        "default_ids": ids[:top_n],
-        "objective": check(problem, list(keep))["objective"],
+        "selected_ids": selected,
+        "default_ids": default_ids,
+        "objective": sel_chk["objective"],
+        "resource_use": sel_chk["resource_use"],
+        "default_objective": def_chk["objective"],
+        "default_resource_use": def_chk["resource_use"],
+        "default_feasible": def_chk["feasible"],
+        "decision_delta": {
+            "added": sorted(set(selected) - set(default_ids)),
+            "removed": sorted(set(default_ids) - set(selected)),
+        },
+        "unknown_evidence": unknown,
+        "latency_s": time.perf_counter() - t0,
         "solver": {k: rec.get("solver", {}).get(k) for k in ("elapsed_s", "nodes", "gap", "message")},
     }
     logger.info("joint_selection %s", record)
