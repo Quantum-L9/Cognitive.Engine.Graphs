@@ -78,6 +78,24 @@ jobs:
             exit 2
           }
 
+      # github.workflow_sha is the caller's revision on workflow_call.
+      # job.workflow_sha is the commit of this reusable workflow file.
+      - name: Bind ceg_revision to the called workflow SHA
+        env:
+          CEG_REVISION: ${{ inputs.ceg_revision }}
+          JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$JOB_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "called workflow SHA is not an exact commit: '$JOB_WORKFLOW_SHA'" >&2
+            exit 2
+          }
+          [[ "$CEG_REVISION" == "$JOB_WORKFLOW_SHA" ]] || {
+            echo "ceg_revision $CEG_REVISION differs from called workflow SHA $JOB_WORKFLOW_SHA" >&2
+            exit 2
+          }
+
       - name: Checkout exact CEG revision
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:

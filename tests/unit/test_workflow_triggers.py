@@ -219,6 +219,26 @@ def test_workflow_call_only_is_not_a_local_check_owner() -> None:
     assert _runs(called, "tools/contract_scanner.py")
 
 
+ACCEPTANCE_PRODUCERS = ("accept-eie-ceg.yml", "accept-gate-seam.yml")
+WORKFLOW_SHA_BIND_STEP = "Bind ceg_revision to the called workflow SHA"
+
+
+def test_acceptance_producers_bind_ceg_revision_to_called_workflow_sha() -> None:
+    """A caller must not load workflow YAML from commit A and qualify CEG at commit B."""
+    for name in ACCEPTANCE_PRODUCERS:
+        text = (WORKFLOWS / name).read_text()
+        document = yaml.safe_load(text)
+        steps = document["jobs"]["accept"]["steps"]
+        names = [step.get("name") for step in steps]
+        bind = next(step for step in steps if step.get("name") == WORKFLOW_SHA_BIND_STEP)
+        env = bind["env"]
+        assert env["CEG_REVISION"] == "${{ inputs.ceg_revision }}"
+        assert env["JOB_WORKFLOW_SHA"] == "${{ job.workflow_sha }}"
+        assert "${{ github.workflow_sha }}" not in text
+        assert '"$CEG_REVISION" == "$JOB_WORKFLOW_SHA"' in bind["run"]
+        assert names.index(WORKFLOW_SHA_BIND_STEP) < names.index("Checkout exact CEG revision")
+
+
 def test_each_local_check_has_one_workflow_owner() -> None:
     """ruff and mypy once ran in seven places per PR; each local check now has one owner."""
     workflows = [
