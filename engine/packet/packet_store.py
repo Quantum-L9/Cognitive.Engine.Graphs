@@ -54,6 +54,7 @@ from typing import TYPE_CHECKING, Any
 from pydantic import BaseModel, ConfigDict
 
 from engine.config.settings import settings
+from engine.packet.actor_context import current_packet_actor
 
 if TYPE_CHECKING:
     from constellation_node_sdk import TransportPacket
@@ -136,6 +137,15 @@ _UPDATE_OUTCOME_SQL = """
     WHERE packet_id = $2::uuid
       AND actor_tenant = $3
 """
+# The same update for a Gate-routed request whose packet actor is not its
+# organization: the row is the actor's, and must also be the organization's.
+_UPDATE_OUTCOME_FOR_ACTOR_SQL = """
+    UPDATE packet_store
+    SET outcome_jsonb = $1
+    WHERE packet_id = $2::uuid
+      AND actor_tenant = $3
+      AND org_id = $4
+"""
 
 # The query id handle_match mints: ``f"q_{uuid.uuid4().hex[:12]}"``. Nothing else
 # is looked up, and packet_store.sql's insert trigger stores nothing else in
@@ -158,6 +168,35 @@ _SELECT_MATCH_RESPONSE_SQL = """
       AND packet_type = 'response'
     LIMIT 2
 """
+# Gate-routed form (see _UPDATE_OUTCOME_FOR_ACTOR_SQL): still plain column equalities.
+_SELECT_MATCH_RESPONSE_FOR_ACTOR_SQL = """
+    SELECT packet_id, created_at, envelope->'payload'->'data' AS match_data
+    FROM packet_store
+    WHERE actor_tenant = $1
+      AND match_query_id = $2
+      AND org_id = $3
+      AND action = 'match'
+      AND packet_type = 'response'
+    LIMIT 2
+"""
+
+
+def _actor_scope(tenant: str) -> str | None:
+    """The ingress actor to key this request's own rows by, or None to key by ``tenant``.
+
+    The SDK passes a handler ``tenant`` = the packet's ``org_id``; ``persist`` stores
+    the packet under ``actor_tenant`` = its ``actor``. With
+    ``outcome_fingerprint_from_recorded_match_enabled`` and a bound actor that differs
+    from ``tenant``, rows are keyed by ``actor_tenant = actor AND org_id = tenant``.
+    Flag off, no actor bound (reconstructed request), or actor equal to ``tenant``:
+    None, and the key is ``tenant`` exactly as before.
+    """
+    if not settings.outcome_fingerprint_from_recorded_match_enabled:
+        return None
+    actor = current_packet_actor()
+    if actor is None or actor == tenant:
+        return None
+    return actor
 
 
 # ── Pool Management ──────────────────────────────────────────
@@ -530,25 +569,21 @@ class PacketStore:
             "feedback": feedback_metadata,
         }
 
+        actor = _actor_scope(tenant)
+        if actor is None:
+            session_tenant, sql, args = tenant, _UPDATE_OUTCOME_SQL, (match_packet_id, tenant)
+        else:
+            session_tenant, sql, args = actor, _UPDATE_OUTCOME_FOR_ACTOR_SQL, (match_packet_id, actor, tenant)
+
         try:
             pool = await _pool_manager.get_pool()
             async with pool.acquire() as conn:
                 if settings.packet_store_rls_tenant_session_enabled:
                     async with conn.transaction():
-                        await _set_session_tenant(conn, tenant)
-                        result = await conn.execute(
-                            _UPDATE_OUTCOME_SQL,
-                            json.dumps(outcome_payload),
-                            match_packet_id,
-                            tenant,
-                        )
+                        await _set_session_tenant(conn, session_tenant)
+                        result = await conn.execute(sql, json.dumps(outcome_payload), *args)
                 else:
-                    result = await conn.execute(
-                        _UPDATE_OUTCOME_SQL,
-                        json.dumps(outcome_payload),
-                        match_packet_id,
-                        tenant,
-                    )
+                    result = await conn.execute(sql, json.dumps(outcome_payload), *args)
             rows_affected = int(result.split()[-1]) if result else 0
             if rows_affected == 1:
                 logger.info(
@@ -610,15 +645,21 @@ class PacketStore:
             _log_no_recorded_match("invalid_query_id", tenant)
             return None
 
+        actor = _actor_scope(tenant)
+        if actor is None:
+            session_tenant, sql, args = tenant, _SELECT_MATCH_RESPONSE_SQL, (tenant, query_id)
+        else:
+            session_tenant, sql, args = actor, _SELECT_MATCH_RESPONSE_FOR_ACTOR_SQL, (actor, query_id, tenant)
+
         try:
             pool = await _pool_manager.get_pool()
             async with pool.acquire() as conn:
                 if settings.packet_store_rls_tenant_session_enabled:
                     async with conn.transaction():
-                        await _set_session_tenant(conn, tenant)
-                        rows = await conn.fetch(_SELECT_MATCH_RESPONSE_SQL, tenant, query_id)
+                        await _set_session_tenant(conn, session_tenant)
+                        rows = await conn.fetch(sql, *args)
                 else:
-                    rows = await conn.fetch(_SELECT_MATCH_RESPONSE_SQL, tenant, query_id)
+                    rows = await conn.fetch(sql, *args)
         except _store_read_errors() as exc:
             _log_no_recorded_match("store_error", tenant, query_id, error_class=type(exc).__name__)
             return None

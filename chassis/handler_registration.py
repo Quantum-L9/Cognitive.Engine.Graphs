@@ -36,6 +36,7 @@ from constellation_node_sdk import register_handler
 from engine import __version__
 from engine.config.settings import settings
 from engine.handlers import ACTION_HANDLERS
+from engine.packet.actor_context import packet_actor
 from engine.packet.chassis_contract import deflate_egress, inflate_ingress
 from engine.packet.packet_store import get_packet_store
 from engine.sync.writer_context import writer_node
@@ -129,7 +130,9 @@ def _with_packet_audit(
         async def wrapped(tenant: str, payload: dict[str, Any], packet: TransportPacket) -> dict[str, Any]:
             # A1 (two-writer contract): the SDK-verified packet names the writer node
             # Gate attested; the engine reads it through its own context accessor.
-            with writer_node(packet.provenance.original_source_node):
+            # The packet's actor is the actor_tenant its audit row is stored under; the
+            # store scopes a read of this request's own rows by it (engine/packet/actor_context.py).
+            with writer_node(packet.provenance.original_source_node), packet_actor(packet.tenant.actor):
                 return await audited(tenant, payload, packet)
 
         wrapped.__name__ = f"{action}_with_packet_audit"
