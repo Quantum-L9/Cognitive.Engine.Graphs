@@ -4363,7 +4363,8 @@ Health's field mapping. Health credits a dimension's weight to its declared `can
 the property it reads. The two differ for a compiler-default property, a `customcypher` dimension
 that also declares `candidateprop`, and geodecay's longitude. `health-assess` output is unchanged
 by this flag; the differences across the fixture packs are pinned in
-`tests/unit/test_evidence_gap_field_mapping.py`.
+`tests/unit/test_evidence_gap_field_mapping.py`. `HEALTH_COMPILER_FIELD_ALIGNMENT_ENABLED` (next
+section) removes them.
 
 Rollback: set the flag to `False`. Nothing is stored.
 
@@ -4371,6 +4372,60 @@ Witness: `tests/unit/test_match_evidence_gap_fields.py` (flag off is byte-identi
 `a10544c`; the entries on ranked and excluded rows and on the response; the priority under a
 request weight, a learned multiplier and a learned penalty) and
 `tests/unit/test_evidence_gap_field_mapping.py`.
+
+## Health compiler field alignment (WP2.1, `HEALTH_COMPILER_FIELD_ALIGNMENT_ENABLED`, default off)
+
+| Feature | Flag | Default | Local `.env` | State |
+|---|---|---|---|---|
+| Health Compiler Field Alignment (WP2.1) | `HEALTH_COMPILER_FIELD_ALIGNMENT_ENABLED` (`health_compiler_field_alignment_enabled`) | `False` | unset | inactive; on, health credits a scoring dimension's weight to the stored candidate properties the scoring compiler reads for it. Off: to its declared `candidateprop` only, `health-assess` output byte-identical |
+
+The enrichment sweep researches what `health-assess` names. Health credits a scoring dimension's
+weight to its declared `candidateprop`. The scoring compiler does not always read that property, so
+a field a match needs can carry no weight in health, and a field the match never reads can carry
+one. With the flag on, health uses the compiler's own resolution
+(`ScoringAssembler.dimension_source`, the one a match row's `evidence_gaps` uses):
+
+| Dimension | Off (declared `candidateprop`) | On (what the compiler reads on the candidate) |
+|---|---|---|
+| `geodecay` | the latitude | the latitude and the longitude (`candidateprop_lon`) |
+| `weightedrate` | the rate | the rate and the confidence property |
+| no `candidateprop` declared | nothing | the compiler's default property for the computation |
+| `customcypher` that also declares `candidateprop` | that property | nothing: the expression is not a stored candidate property |
+| a traversal-alias source | the declared `candidateprop` | nothing: the property is on the alias node, not the candidate |
+| any other dimension | its `candidateprop` | the same property |
+
+Health reports the properties a node declares in the ontology. A property the compiler reads but no
+node declares (a default property, a confidence) gains nothing.
+
+What moves with the flag, all of it derived from a field's `scoring_weight`:
+- `field_health[].scoring_weight` and `impact_tier`;
+- `enrichment_targets[].priority_score`, their order and `estimated_tokens`;
+- `scoring_dimension_coverage`, and with it `readiness_score`, `grade` and `next_enrichment_priority`.
+  An entity that stores a latitude and no longitude was fully covered on that dimension and is not
+  any more.
+
+What does not move:
+- which fields are gate-critical, `critical_gaps` and `gate_completeness`;
+- which fields are named in `enrichment_targets`. Every unpopulated declared property is named
+  under either rule. A field that gains weight moves up the list. It does not newly appear.
+
+Not changed by the flag, and still different from a match's `evidence_gaps`:
+- Health keeps one weight per property name: a later dimension naming the same property replaces
+  the weight, never adds to it, and the dimension's match direction and the node label are not
+  considered. A match sums the dimensions of its own direction.
+- Health uses the spec `defaultweight`. A match uses the weights it applied.
+- A property read through an alias on a related node is credited on no node.
+
+Measured over every node of the fixture packs
+(`tests/unit/test_evidence_gap_field_mapping.py`): seven field weights move. A geodecay longitude
+gains its dimension's weight in three packs. One alias-read `customcypher` property loses its weight.
+
+Rollback: set the flag to `False`. Nothing is stored.
+
+Witness: `tests/unit/test_evidence_gap_field_mapping.py` (off, the 11 known differences from the
+compiler; on, none, over all 60 fixture dimensions) and
+`tests/unit/test_health_compiler_field_alignment.py` (flag off is byte-identical to main `a10544c`;
+on, only weight-derived keys move).
 
 ## Served spec identity (SERVED-SPEC-ID, CEG #400 F4, 2026-12-05)
 

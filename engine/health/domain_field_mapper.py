@@ -17,10 +17,12 @@ and domain-level gates/scoring configuration.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from engine.config.schema import DomainSpec, NodeSpec, ScoringDimensionSpec
+from engine.scoring.assembler import ScoringAssembler
 
 logger = logging.getLogger(__name__)
 
@@ -75,8 +77,41 @@ def dimension_scoring_field(dim: ScoringDimensionSpec) -> str:
     differ for a compiler-default property, a ``customcypher`` dimension that also declares
     ``candidateprop``, and a secondary property (geodecay's longitude). The known
     differences are pinned in ``tests/unit/test_evidence_gap_field_mapping.py``.
+    ``scoring_field_resolver`` applies this rule unless
+    ``health_compiler_field_alignment_enabled`` replaces it with the compiler's resolution.
     """
     return dim.candidateprop or ""
+
+
+def scoring_field_resolver(domain_spec: DomainSpec) -> Callable[[ScoringDimensionSpec], tuple[str, ...]]:
+    """The rule in force for which properties a scoring dimension's weight is credited to.
+
+    ``health_compiler_field_alignment_enabled`` off: the declared ``candidateprop`` alone
+    (``dimension_scoring_field``), health's rule since it was written.
+
+    On: every stored candidate property the scoring compiler reads for the dimension
+    (``ScoringAssembler.dimension_source``, the resolution the match response's
+    ``evidence_gaps`` uses), so health names the fields a match needs: geodecay's longitude
+    and weightedrate's confidence beside the primary property, the compiler's default
+    property when no ``candidateprop`` is declared, and nothing for a dimension whose source
+    is not on the candidate (``customcypher``, a traversal alias).
+    """
+    from engine.config.settings import settings
+
+    if not settings.health_compiler_field_alignment_enabled:
+
+        def declared(dim: ScoringDimensionSpec) -> tuple[str, ...]:
+            name = dimension_scoring_field(dim)
+            return (name,) if name else ()
+
+        return declared
+
+    assembler = ScoringAssembler(domain_spec)
+
+    def compiled(dim: ScoringDimensionSpec) -> tuple[str, ...]:
+        return assembler.dimension_source(dim).candidate_properties
+
+    return compiled
 
 
 def build_field_map(domain_spec: DomainSpec, node_label: str) -> DomainFieldMap:
@@ -99,12 +134,14 @@ def build_field_map(domain_spec: DomainSpec, node_label: str) -> DomainFieldMap:
             if isinstance(prop, str) and prop:
                 gate_critical_fields.add(prop)
 
-    # Collect scoring weights from domain scoring dimensions
+    # Collect scoring weights from domain scoring dimensions. Which properties a dimension
+    # credits is scoring_field_resolver's rule; a later dimension naming the same property
+    # replaces the weight (never summed), under either rule.
     scoring_weights: dict[str, float] = {}
     if domain_spec.scoring and domain_spec.scoring.dimensions:
+        credited_fields = scoring_field_resolver(domain_spec)
         for dim in domain_spec.scoring.dimensions:
-            prop_name = dimension_scoring_field(dim)
-            if prop_name:
+            for prop_name in credited_fields(dim):
                 scoring_weights[prop_name] = dim.defaultweight
 
     field_map = DomainFieldMap(

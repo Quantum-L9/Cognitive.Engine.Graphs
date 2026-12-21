@@ -72,6 +72,11 @@ for the match. Each entry's `priority_score` uses the weights the match applied.
 `MATCH_CONSUMER_CONTRACT_ENABLED` (ships `True`), adds no query, and is not part of this profile's real-Neo4j
 witness (FEATURE_GATES "Match evidence gap fields").
 
+Out of the profile, and not a `match` flag: `HEALTH_COMPILER_FIELD_ALIGNMENT_ENABLED` (default `False`). It
+makes `health-assess` credit a scoring dimension's weight to the candidate properties the scoring compiler
+reads, the same fields `evidence_gaps` names. It changes per-field weights, target priorities and the
+readiness score; it changes no `match` response (FEATURE_GATES "Health compiler field alignment").
+
 A flag whose pack declaration is absent is inert for that pack, and its output for that pack is byte-identical
 to the flag being off. For example, #8 on a pack without `explanations`, or #5 with no dimension declaring
 `evidence_edges`.
