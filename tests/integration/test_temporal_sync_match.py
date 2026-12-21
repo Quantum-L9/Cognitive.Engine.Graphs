@@ -83,6 +83,8 @@ def _variant_spec() -> DomainSpec:
             "path": f"/v1/sync/{ACTIVITY}",
             "targetnode": "Facility",
             "idproperty": "facility_id",
+            # Every endpoint of a namespaced label declares the pack's namespace.
+            "refnamespace": "res.partner",
             "batchstrategy": "UNWINDMATCHSET",
             "fieldsupdated": ["last_transaction_date"],
         }
@@ -163,13 +165,13 @@ async def test_synced_datetime_is_native_and_the_buyer_match_scores_it(
     from engine.handlers import handle_match, handle_sync
 
     _pin_declared_signals(monkeypatch, declared_signals)
-    input_row = _facility("dated", 30)  # one clock read: the expected value is exactly what was synced
+    input_row = _facility("res.partner:dated", 30)  # one clock read: the expected value is exactly what was synced
     synced = await handle_sync(PLASTICOS, {"entity_type": "facilities", "batch": [input_row]})
     assert synced["status"] == "success"
-    assert await _stored_type(graph_driver, "dated", "last_transaction_date") == "ZONED DATETIME NOT NULL"
+    assert await _stored_type(graph_driver, "res.partner:dated", "last_transaction_date") == "ZONED DATETIME NOT NULL"
 
     result = await handle_match(PLASTICOS, _match_payload())
-    row = _by_id(result)["dated"]
+    row = _by_id(result)["res.partner:dated"]
     assert row["dimension_scores"]["recency"] == pytest.approx(
         _recency(30, declared_signals=declared_signals), abs=1e-6
     )
@@ -178,7 +180,7 @@ async def test_synced_datetime_is_native_and_the_buyer_match_scores_it(
     envelope = await execute_action("match", _match_payload(), PLASTICOS, "trace-temporal-1")
     assert envelope["status"] == "success"
     wire = json.loads(json.dumps(envelope["data"]))
-    dated = _by_id(wire)["dated"]
+    dated = _by_id(wire)["res.partner:dated"]
     assert datetime.fromisoformat(dated["candidate"]["last_transaction_date"]) == datetime.fromisoformat(
         input_row["last_transaction_date"]
     )
@@ -188,12 +190,12 @@ async def test_synced_datetime_is_native_and_the_buyer_match_scores_it(
 async def test_a_naive_datetime_is_refused_and_nothing_is_written(design_pack_deps, graph_driver):
     from engine.handlers import SyncRowRejectedError, handle_sync
 
-    row = _facility("naive", None)
+    row = _facility("res.partner:naive", None)
     row["last_transaction_date"] = "2026-11-20T12:00:00"
     with pytest.raises(SyncRowRejectedError, match="timezone-naive"):
         await handle_sync(PLASTICOS, {"entity_type": "facilities", "batch": [row]})
     rows = await graph_driver.execute_query(
-        "MATCH (f:Facility {facility_id: 'naive'}) RETURN count(f) AS n", database=PLASTICOS
+        "MATCH (f:Facility {facility_id: 'res.partner:naive'}) RETURN count(f) AS n", database=PLASTICOS
     )
     assert rows[0]["n"] == 0
 
@@ -208,31 +210,33 @@ async def test_freshness_gate_and_matchset_updated_at_survive_egress(
 
     _pin_declared_signals(monkeypatch, declared_signals)
 
-    batch = [_facility("fresh", 10), _facility("stale", 200)]
+    batch = [_facility("res.partner:fresh", 10), _facility("res.partner:stale", 200)]
     assert (await handle_sync(PLASTICOS, {"entity_type": "facilities", "batch": batch}))["status"] == "success"
 
     before = _by_id(await handle_match(PLASTICOS, _match_payload()))
-    assert set(before) == {"fresh"}  # 200 days > maxagedays 90: excluded; 10 days admitted
+    assert set(before) == {"res.partner:fresh"}  # 200 days > maxagedays 90: excluded; 10 days admitted
 
     # UNWINDMATCHSET with fieldsupdated: SET n.last_transaction_date = ..., n.updated_at = datetime().
     update = await handle_sync(
         PLASTICOS,
-        {"entity_type": ACTIVITY, "batch": [{"facility_id": "stale", "last_transaction_date": _iso(5)}]},
+        {"entity_type": ACTIVITY, "batch": [{"facility_id": "res.partner:stale", "last_transaction_date": _iso(5)}]},
     )
     assert update["synced_count"] == 1
-    assert await _stored_type(graph_driver, "stale", "last_transaction_date") == "ZONED DATETIME NOT NULL"
-    assert await _stored_type(graph_driver, "stale", "updated_at") == "ZONED DATETIME NOT NULL"
+    assert await _stored_type(graph_driver, "res.partner:stale", "last_transaction_date") == "ZONED DATETIME NOT NULL"
+    assert await _stored_type(graph_driver, "res.partner:stale", "updated_at") == "ZONED DATETIME NOT NULL"
 
     after = _by_id(await handle_match(PLASTICOS, _match_payload()))
-    assert set(after) == {"fresh", "stale"}
-    assert after["stale"]["dimension_scores"]["recency"] == pytest.approx(
+    assert set(after) == {"res.partner:fresh", "res.partner:stale"}
+    assert after["res.partner:stale"]["dimension_scores"]["recency"] == pytest.approx(
         _recency(5, declared_signals=declared_signals), abs=1e-6
     )
 
     envelope = await execute_action("match", _match_payload(), PLASTICOS, "trace-temporal-2")
     assert envelope["status"] == "success"
     wire = _by_id(json.loads(json.dumps(envelope["data"])))
-    assert set(wire) == {"fresh", "stale"}
+    assert set(wire) == {"res.partner:fresh", "res.partner:stale"}
     # RETURN candidate carries every stored property, the stamped updated_at included.
-    stamped = datetime.fromisoformat(wire["stale"]["candidate"]["updated_at"])  # ISO-8601, not a driver object
+    stamped = datetime.fromisoformat(
+        wire["res.partner:stale"]["candidate"]["updated_at"]
+    )  # ISO-8601, not a driver object
     assert stamped.tzinfo is not None
