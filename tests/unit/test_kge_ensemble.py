@@ -28,6 +28,7 @@ from engine.kge.ensemble import (
     VariantScore,
     WeightedDistributionScore,
 )
+from engine.kge.errors import KGEConfigurationError
 
 # ============================================================================
 # FIXTURES
@@ -296,8 +297,12 @@ class TestEnsembleController:
             assert result.final_score == 0.8
             assert result.fusion_strategy == "identity"
 
-    def test_predict_fallback_all_below_threshold(self) -> None:
-        """predict uses all scores when all below confidence threshold."""
+    def test_predict_refuses_when_all_below_threshold(self) -> None:
+        """predict refuses, and audits the refusal, when every score is below the threshold.
+
+        0c12de5 replaced the old fallback (fuse all scores anyway) with a fail-closed
+        refusal recorded in the audit log (KGE-020).
+        """
         ctrl = EnsembleController()
         with patch("engine.kge.ensemble.settings") as mock_settings:
             mock_settings.kge_enabled = True
@@ -306,8 +311,12 @@ class TestEnsembleController:
                 VariantScore("v1", "r", score=0.7, confidence=0.5),
                 VariantScore("v2", "r", score=0.8, confidence=0.6),
             ]
-            result = ctrl.predict(scores)
-            assert 0.0 <= result.final_score <= 1.0
+            with pytest.raises(KGEConfigurationError, match="All 2 scores are below confidence threshold 0.99"):
+                ctrl.predict(scores)
+        (entry,) = ctrl.get_audit_log()
+        assert entry["strategy"] == "rejected_below_threshold"
+        assert entry["final_score"] is None
+        assert [c["id"] for c in entry["component_scores"]] == ["v1", "v2"]
 
     def test_audit_log_appended(self) -> None:
         """predict appends an entry to the audit trail."""

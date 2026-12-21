@@ -27,6 +27,7 @@ from engine.kge.beam_search import (
     PruneStrategy,
 )
 from engine.kge.compound_e3d import CompoundE3D, CompoundE3DConfig
+from engine.kge.errors import KGEDisabledError
 from engine.kge.transformations import Scale
 
 
@@ -146,17 +147,17 @@ class TestBeamSearchConfig:
 class TestBeamSearchEngine:
     """Test BeamSearchEngine execution."""
 
-    def test_search_skips_when_kge_disabled(self, model: CompoundE3D) -> None:
-        """search() returns skipped when kge_enabled=False."""
+    def test_search_refuses_when_kge_disabled(self, model: CompoundE3D) -> None:
+        """search() fails closed when kge_enabled=False (0c12de5: refuse, never a silent skip)."""
         config = BeamSearchConfig(beam_width=3, max_depth=1)
         engine = BeamSearchEngine(model, config)
         with patch("engine.kge.beam_search.settings") as mock_settings:
             mock_settings.kge_enabled = False
-            result = engine.search()
-            assert result["status"] == "skipped"
-            assert result["variants"] == []
+            with pytest.raises(KGEDisabledError, match="kge_enabled is False"):
+                engine.search()
+        assert engine.search_history == []
 
-    def test_search_returns_variants(self, model: CompoundE3D) -> None:
+    def test_search_returns_variants(self) -> None:
         """search() returns variant dicts when kge_enabled=True."""
         config = BeamSearchConfig(
             beam_width=3,
@@ -164,7 +165,7 @@ class TestBeamSearchEngine:
             prune_strategy=PruneStrategy.SCORE_THRESHOLD,
             score_threshold=0.0,
         )
-        engine = BeamSearchEngine(model, config)
+        engine = BeamSearchEngine(_model_with_embeddings(), config)
         with patch("engine.kge.beam_search.settings") as mock_settings:
             mock_settings.kge_enabled = True
             result = engine.search()
@@ -173,19 +174,19 @@ class TestBeamSearchEngine:
             assert "depth_levels" in result
             assert "audit_trail" in result
 
-    def test_search_audit_trail_length(self, model: CompoundE3D) -> None:
+    def test_search_audit_trail_length(self) -> None:
         """Audit trail has one entry per depth level."""
         config = BeamSearchConfig(beam_width=3, max_depth=2, score_threshold=0.0)
-        engine = BeamSearchEngine(model, config)
+        engine = BeamSearchEngine(_model_with_embeddings(), config)
         with patch("engine.kge.beam_search.settings") as mock_settings:
             mock_settings.kge_enabled = True
             result = engine.search()
             assert len(result["audit_trail"]) == config.max_depth
 
-    def test_search_config_snapshot(self, model: CompoundE3D) -> None:
+    def test_search_config_snapshot(self) -> None:
         """search() includes config snapshot in result."""
         config = BeamSearchConfig(beam_width=5, max_depth=2, score_threshold=0.4)
-        engine = BeamSearchEngine(model, config)
+        engine = BeamSearchEngine(_model_with_embeddings(), config)
         with patch("engine.kge.beam_search.settings") as mock_settings:
             mock_settings.kge_enabled = True
             result = engine.search()
@@ -194,7 +195,7 @@ class TestBeamSearchEngine:
             assert sc["max_depth"] == 2
             assert sc["score_threshold"] == pytest.approx(0.4)
 
-    def test_pruned_candidates_logged(self, model: CompoundE3D) -> None:
+    def test_pruned_candidates_logged(self) -> None:
         """Pruned candidates are logged when log_pruned=True."""
         config = BeamSearchConfig(
             beam_width=2,
@@ -203,7 +204,7 @@ class TestBeamSearchEngine:
             score_threshold=0.5,
             log_pruned=True,
         )
-        engine = BeamSearchEngine(model, config)
+        engine = BeamSearchEngine(_model_with_embeddings(), config)
         with patch("engine.kge.beam_search.settings") as mock_settings:
             mock_settings.kge_enabled = True
             result = engine.search()
@@ -318,6 +319,13 @@ def _model_with_embeddings() -> CompoundE3D:
     model = CompoundE3D(CompoundE3DConfig(embedding_dim=6))
     rng = np.random.default_rng(3)
     model._entity_embeddings = {f"e{i}": rng.normal(size=6) for i in range(10)}
+    # _score_candidate multiplies every candidate by the model's score of one probe
+    # triple (first two entities, first relation; 0c12de5). Without a relation
+    # embedding that distance is infinite and every score falls to the 1e-12
+    # floor, so composed cascades become indistinguishable. The relation is the
+    # exact TransE fit of the probe (distance 0, factor 1), as a trained model's
+    # would be, so these tests see the composition and not the model's fit.
+    model._relation_embeddings = {"R": model._entity_embeddings["e1"] - model._entity_embeddings["e0"]}
     return model
 
 

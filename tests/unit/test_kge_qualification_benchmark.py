@@ -89,7 +89,7 @@ def test_transe_replay_is_deterministic_and_filtered_evaluation_is_available(
 def test_manifest_requires_authorization_and_strict_cutoff_order() -> None:
     with pytest.raises(ValueError, match="authorized manifest"):
         TemporalBenchmarkManifest(
-            tenant="t",
+            tenant="tenant-a",
             dataset_id="d",
             snapshot_id="s",
             train_cutoff="2025-01-01T00:00:00+00:00",
@@ -100,7 +100,7 @@ def test_manifest_requires_authorization_and_strict_cutoff_order() -> None:
         )
     with pytest.raises(ValueError, match="train_cutoff"):
         TemporalBenchmarkManifest(
-            tenant="t",
+            tenant="tenant-a",
             dataset_id="d",
             snapshot_id="s",
             train_cutoff="2025-01-02T00:00:00+00:00",
