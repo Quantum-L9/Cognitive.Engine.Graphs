@@ -62,9 +62,9 @@ jobs:
     if: >-
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository
-    uses: Quantum-L9/Constellation.Gate/.github/workflows/accept-node-seam.yml@ca5764669445d68cc32c452f1eb374f81e643e3c
+    uses: Quantum-L9/Constellation.Gate/.github/workflows/accept-node-seam.yml@11a482b3ddb5335af91e8ace8a4f920b619baabd
     with:
       # The same commit as the `uses:` ref (see the header).
-      gate_revision: ca5764669445d68cc32c452f1eb374f81e643e3c
+      gate_revision: 11a482b3ddb5335af91e8ace8a4f920b619baabd
     secrets:
       L9_GITHUB_READ_TOKEN: ${{ secrets.L9_GITHUB_READ_TOKEN }}
