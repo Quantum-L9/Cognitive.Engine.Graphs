@@ -33,7 +33,7 @@ write. Specs that declare none of the three keys are unaffected.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from engine.config.schema import DomainSpec, SyncEndpointSpec
@@ -73,7 +73,7 @@ def declared_ref_namespace(domain_spec: DomainSpec, label: str) -> str | None:
     return None
 
 
-def _validate_ref_namespaces(domain_spec: DomainSpec) -> None:
+def _collect_ref_namespaces(domain_spec: DomainSpec) -> dict[str, set[str | None]]:
     by_label: dict[str, set[str | None]] = {}
     for endpoint in _endpoints(domain_spec):
         if endpoint.refnamespace is not None and (endpoint.targetedge or not endpoint.targetnode):
@@ -81,7 +81,10 @@ def _validate_ref_namespaces(domain_spec: DomainSpec) -> None:
             raise ValueError(msg)
         if endpoint.targetnode:
             by_label.setdefault(endpoint.targetnode, set()).add(endpoint.refnamespace)
+    return by_label
 
+
+def _namespace_owners(by_label: dict[str, set[str | None]]) -> dict[str, str]:
     owners: dict[str, str] = {}
     for label, namespaces in sorted(by_label.items()):
         declared = {ns for ns in namespaces if ns is not None}
@@ -99,20 +102,29 @@ def _validate_ref_namespaces(domain_spec: DomainSpec) -> None:
             msg = f"refnamespace {namespace!r} is declared for both {owners[namespace]!r} and {label!r}"
             raise ValueError(msg)
         owners[namespace] = label
+    return owners
 
+
+def _assert_namespaced_writes(domain_spec: DomainSpec, owners: dict[str, str]) -> None:
     # A namespaced label is written only by its own node endpoints; a child or
     # taxonomy write would create ids outside the namespace.
+    namespaced = set(owners.values())
     for endpoint in _endpoints(domain_spec):
         indirect = [child.targetnode for child in endpoint.childsync or []] + [
             edge.targetlabel for edge in endpoint.taxonomyedges or []
         ]
         for label in indirect:
-            if label in owners.values():
+            if label in namespaced:
                 msg = (
                     f"Endpoint '{endpoint.path}': node {label!r} has a refnamespace and is written only "
                     "by its own node sync endpoint, not by childsync or taxonomyedges"
                 )
                 raise ValueError(msg)
+
+
+def _validate_ref_namespaces(domain_spec: DomainSpec) -> None:
+    owners = _namespace_owners(_collect_ref_namespaces(domain_spec))
+    _assert_namespaced_writes(domain_spec, owners)
 
 
 def _validate_observations(domain_spec: DomainSpec) -> None:
@@ -145,10 +157,9 @@ def _validate_observations(domain_spec: DomainSpec) -> None:
             owners[key] = endpoint.path
 
 
-def _validate_relevance(domain_spec: DomainSpec) -> None:
+def _validate_relevance_writers(domain_spec: DomainSpec, declared: list[Any]) -> None:
     from engine.sync.generator import resolve_relationship_declaration
 
-    declared = [edge for edge in domain_spec.ontology.edges if edge.evidencerelevance is not None]
     for edge in declared:
         writers = [
             endpoint
@@ -164,6 +175,8 @@ def _validate_relevance(domain_spec: DomainSpec) -> None:
         for endpoint in writers:
             resolve_relationship_declaration(domain_spec, endpoint)
 
+
+def _validate_relevance_consistency(domain_spec: DomainSpec, declared: list[Any]) -> None:
     # Scoring keys relevance by relationship type, so every signature of a type
     # that declares it must declare the same value.
     for edge_type in sorted({edge.type for edge in declared}):
@@ -172,6 +185,12 @@ def _validate_relevance(domain_spec: DomainSpec) -> None:
             listed = sorted("<none>" if value is None else str(value) for value in values)
             msg = f"Edge type {edge_type!r}: every signature declares the same evidencerelevance, found {listed}"
             raise ValueError(msg)
+
+
+def _validate_relevance(domain_spec: DomainSpec) -> None:
+    declared = [edge for edge in domain_spec.ontology.edges if edge.evidencerelevance is not None]
+    _validate_relevance_writers(domain_spec, declared)
+    _validate_relevance_consistency(domain_spec, declared)
 
 
 def validate_tenant_mapping(domain_spec: DomainSpec) -> None:

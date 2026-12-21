@@ -208,7 +208,7 @@ test-deep:	## Full plan once; missing Odoo mapper is NOT_RUN
 		exit 1; \
 	fi
 	@echo "deep plan: one pytest catalog; Codecov upload is deferred"
-	@PYTHONPATH="$${PYTHONPATH:-}:." CEG_REQUIRE_INTEGRATION=1 $(REPO_PY) -m pytest tests/ -p no:xdist --cov=engine --cov-report=xml:coverage.xml --cov-report=term-missing --timeout=300 --tb=short -v
+	@PYTHONPATH="$${PYTHONPATH:-}:." CEG_REQUIRE_INTEGRATION=1 $(REPO_PY) -m pytest tests/ -p no:xdist --cov=engine --cov=tools --cov-report=xml:coverage.xml --cov-report=term-missing --timeout=300 --tb=short -v
 
 # ── Release evaluation (CEG #440) ──────────────────────────
 # Measure-mode release evaluation: seeds tests/fixtures/eval/ into Neo4j and

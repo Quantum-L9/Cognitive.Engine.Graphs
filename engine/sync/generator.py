@@ -181,11 +181,11 @@ def _versioned_write(head: list[str], body: list[str], tail: str) -> list[str]:
     return [
         *head,
         "SET n._tenant = $tenant",
-        "WITH n, row",
-        "CALL {",
-        "  WITH n, row",
+        _WITH_N_ROW,
+        _CALL_BLOCK,
+        _WITH_N_ROW_INDENTED,
         f"  WITH n, row, coalesce(row.node.{version} < n.{version}, false) AS stale_write",
-        "  CALL {",
+        "  " + _CALL_BLOCK,
         "    WITH n, row, stale_write",
         "    WITH n, row, stale_write WHERE NOT stale_write",
         *(f"    {line}" for line in body),
@@ -409,6 +409,10 @@ def _projection(variable: str, entries: list[tuple[str, str]]) -> str:
 # and the declared-projection rows carry their node properties under ``node``.
 _UNWIND_BATCH = "UNWIND $batch AS row"
 _ROW_NODE = "row.node"
+_WITH_N_ROW = "WITH n, row"
+_WITH_N_ROW_INDENTED = "  WITH n, row"
+_CALL_BLOCK = "CALL {"
+_WITH_NODE_ROW = "WITH n, row, row.node AS node_row"
 
 
 class SyncGenerator:
@@ -423,6 +427,7 @@ class SyncGenerator:
         batch_data: list[dict[str, Any]],
     ) -> str:
         """Generate batch sync Cypher query."""
+        del batch_data  # compilation always binds $batch; callers still pass the rows
         if endpoint_spec.batchstrategy == SyncStrategy.UNWINDMERGE:
             return self._generate_unwind_merge(endpoint_spec)
         if endpoint_spec.batchstrategy == SyncStrategy.UNWINDMATCHSET:
@@ -520,7 +525,7 @@ class SyncGenerator:
         if precedence and contract.versioned:
             entries = [*_provenance_entries("node_row", "n", governed), _version_kept("node_row")]
             body = [
-                "WITH n, row, row.node AS node_row",
+                _WITH_NODE_ROW,
                 f"SET n += {_projection('node_row', entries)}, n._tenant = $tenant",
             ]
             head = [_UNWIND_BATCH, f"MERGE (n:{target} {{{id_property}: row.node.{id_property}}})"]
@@ -577,7 +582,7 @@ class SyncGenerator:
                 # One edge per element; an element naming no taxonomy node links nothing.
                 cypher_parts.extend(
                     [
-                        "WITH n, row",
+                        _WITH_N_ROW,
                         f"OPTIONAL MATCH (tax:{tax_label}) WHERE tax.{tax_id} IN coalesce({tax_source}.{tax_field}, [])",
                         "WITH n, row, collect(tax) AS taxonomy_nodes",
                         f"FOREACH (tax IN taxonomy_nodes | MERGE (n)-[:{edge_type}]->(tax))",
@@ -586,7 +591,7 @@ class SyncGenerator:
             else:
                 cypher_parts.extend(
                     [
-                        "WITH n, row",
+                        _WITH_N_ROW,
                         f"OPTIONAL MATCH (tax:{tax_label} {{{tax_id}: {tax_source}.{tax_field}}})",
                         "FOREACH (_ IN CASE WHEN tax IS NOT NULL THEN [1] ELSE [] END |",
                         f"  MERGE (n)-[:{edge_type}]->(tax)",
@@ -605,33 +610,15 @@ class SyncGenerator:
         child_edge = sanitize_label(child.edgetype)
         child_field = sanitize_label(projection.field)
         child_id = sanitize_label(projection.targetid)
-        if child.edgedirection == "parenttochild":
-            plain = f"(n)-[:{child_edge}]->(c)"
-            keyed_open = f"(n)-[rel:{child_edge} {{"
-            keyed_close = "}]->(c)"
-        elif child.edgedirection == "childtoparent":
-            plain = f"(n)<-[:{child_edge}]-(c)"
-            keyed_open = f"(n)<-[rel:{child_edge} {{"
-            keyed_close = "}]-(c)"
-        else:
-            msg = (
-                f"Endpoint '{endpoint_path}': childsync '{child.field}' edgedirection must be "
-                f"'parenttochild' or 'childtoparent', got {child.edgedirection!r}"
-            )
-            raise ValueError(msg)
+        plain, keyed_open, keyed_close = _declared_child_patterns(endpoint_path, child, child_edge)
         identity = child.edgeidentity
         use_lines = settings.buyer_line_identity_enabled and identity is not None and bool(projection.edge_keys)
         write = "ON CREATE SET" if projection.static else "SET"
-        precedence = settings.sync_provenance_precedence_enabled
-        edge_routed = frozenset(child.edgeproperties or []) & projection.edge_keys if use_lines else frozenset()
-        node_governed: frozenset[str] = frozenset()
-        if precedence and ITEM_PROVENANCE not in edge_routed:
-            node_governed = projection.governed_node - edge_routed
-        edge_governed = projection.governed_edge if precedence and use_lines else frozenset()
+        node_governed, edge_governed = _declared_child_governed(child, projection, use_lines=use_lines)
         node_entries = _item_provenance_entries("child_row", "c", node_governed)
         merge_node = f"  MERGE (c:{child_label} {{{child_id}: child_row.{child_id}}})"
         header = [
-            "WITH n, row",
+            _WITH_N_ROW,
             f"FOREACH (child_row IN coalesce(row.children.{child_field}, []) |",
             merge_node,
         ]
@@ -642,55 +629,21 @@ class SyncGenerator:
                 f"  MERGE {plain}",
                 ")",
             ]
-        names = [sanitize_label(name) for name in (child.edgeproperties or []) if name in projection.edge_keys]
-        identity_name = sanitize_label(identity)
-        # The child node's own id is not an edge override. Nulling it deletes the
-        # identity the MERGE just bound and the next sync creates a second node.
-        node_names = [name for name in names if name != sanitize_label(projection.targetid)]
-        overrides = ", ".join(
-            [f"{name}: null" for name in node_names] + [f"{_entry_key(key)}: {value}" for key, value in node_entries]
+        return _declared_keyed_child_clauses(
+            child,
+            projection,
+            child_edge=child_edge,
+            child_field=child_field,
+            child_id=child_id,
+            identity=identity,
+            write=write,
+            node_entries=node_entries,
+            edge_governed=edge_governed,
+            merge_node=merge_node,
+            plain=plain,
+            keyed_open=keyed_open,
+            keyed_close=keyed_close,
         )
-        # Governed line properties and the item provenance are written by the
-        # precedence expressions (values first: their test reads the stored
-        # provenance, which the last assignment then replaces).
-        edge_entries = _item_provenance_entries("child_row", "rel", edge_governed)
-        governed_edge_keys = {_entry_key(key) for key, _ in edge_entries}
-        rel_items = [f"rel.{name} = child_row.{name}" for name in names if name not in governed_edge_keys]
-        rel_items.extend(f"rel.{_entry_key(key)} = {value}" for key, value in edge_entries)
-        rel_set = ", ".join(rel_items)
-        keyed = f"{keyed_open}{identity_name}: child_row.{identity_name}{keyed_close}"
-        absent = f"child_row.{identity_name} IS NULL OR child_row.{identity_name} = ''"
-        lines_expr = f"coalesce(row.children.{child_field}, [])"
-        keyed_lines = f"[line IN {lines_expr} WHERE line.{identity_name} IS NOT NULL AND line.{identity_name} <> '']"
-        if child.edgedirection == "parenttochild":
-            stale_match = f"(n)-[stale:{child_edge}]->(stale_target)"
-        else:
-            stale_match = f"(n)<-[stale:{child_edge}]-(stale_target)"
-        supplied = f"row.children.{child_field} IS NOT NULL"
-        return [
-            "WITH n, row",
-            f"WITH n, row, {keyed_lines} AS keyed_lines",
-            f"OPTIONAL MATCH {stale_match}",
-            f"WHERE {supplied}",
-            f"  AND stale.{identity_name} IS NOT NULL",
-            (
-                f"  AND NOT any(line IN keyed_lines WHERE line.{identity_name} = stale.{identity_name} "
-                f"AND stale_target.{child_id} = line.{child_id})"
-            ),
-            "DELETE stale",
-            "WITH DISTINCT n, row",
-            f"FOREACH (child_row IN {lines_expr} |",
-            merge_node,
-            f"  {write} c += child_row{{.*, {overrides}}}, c._tenant = $tenant",
-            f"  FOREACH (missing IN CASE WHEN {absent} THEN [1] ELSE [] END |",
-            f"    MERGE {plain}",
-            "  )",
-            f"  FOREACH (present IN CASE WHEN {absent} THEN [] ELSE [1] END |",
-            f"    MERGE {keyed}",
-            f"    SET {rel_set}, rel._tenant = $tenant",
-            "  )",
-            ")",
-        ]
 
     # ── two writers (FROZEN two-writer contract v1, L5) ────────────────────────
 
@@ -725,13 +678,76 @@ class SyncGenerator:
         # absent observed version is seeded from the legacy shared one; the
         # enriched version starts absent (never stale).
         observed_watermark = f"coalesce(n.{observed_version}, n.{version})"
+        capture = contract.captures_extensions
+        body = self._writer_scoped_merge_body(
+            spec,
+            contract,
+            version=version,
+            writer=writer,
+            observed_version=observed_version,
+            enriched_version=enriched_version,
+            observed_watermark=observed_watermark,
+            capture=capture,
+        )
+        stats = ", ".join(f"lines_{stat}" for stat in _LINE_STATS)
+        stored_version = (
+            f"CASE row.{writer} WHEN $provenance_observed THEN {observed_watermark} ELSE n.{enriched_version} END"
+        )
+        stale_line, guarded, withdrawal_columns = _writer_scoped_guard(contract, governed, version, capture=capture)
+        # Rows apply in batch position: two rows for one node id resolve as two
+        # sequential writes, the later one judged against what the earlier stored.
+        return "\n".join(
+            [
+                "UNWIND range(0, size($batch) - 1) AS row_index",
+                "WITH row_index, $batch[row_index] AS row",
+                "ORDER BY row_index",
+                f"MERGE (n:{target} {{{id_property}: row.node.{id_property}}})",
+                "SET n._tenant = $tenant",
+                # Ordered again directly before the per-row CALL: an ORDER BY binds
+                # only the clause that follows it.
+                "WITH n, row, row_index",
+                "ORDER BY row_index",
+                _CALL_BLOCK,
+                _WITH_N_ROW_INDENTED,
+                f"  WITH n, row, {stored_version} AS stored_version",
+                stale_line,
+                "  " + _CALL_BLOCK,
+                *guarded,
+                *(f"    {line}" for line in body),
+                "  }",
+                f"  RETURN stale_write, stored_version, {stats}{withdrawal_columns}",
+                "}",
+                (
+                    f"RETURN {'row_index, ' if capture else ''}row.node.{id_property} AS id, "
+                    f"row.node.{version} AS incoming_version, stale_write, stored_version, {stats}{withdrawal_columns}"
+                ),
+            ]
+        )
+
+    def _writer_scoped_merge_body(
+        self,
+        spec: SyncEndpointSpec,
+        contract: SyncRowContract,
+        *,
+        version: str,
+        writer: str,
+        observed_version: str,
+        enriched_version: str,
+        observed_watermark: str,
+        capture: bool,
+    ) -> list[str]:
+        """Node write, taxonomy, childsync and line-count RETURN for a two-writer MERGE."""
+        governed = contract.governed
+        version = sanitize_label(version)
+        writer = sanitize_label(writer)
+        observed_version = sanitize_label(observed_version)
+        enriched_version = sanitize_label(enriched_version)
         # The shared version stays as stored: each writer's sequence lives in its own property.
         entries = [*_provenance_entries("node_row", "n", governed, fill_null=True), (version, f"n.{version}")]
-        capture = contract.captures_extensions
         if capture:
             entries.extend(_confidence_entries("node_row", "n", governed & contract.confidence_targets))
         body = [
-            "WITH n, row, row.node AS node_row",
+            _WITH_NODE_ROW,
             f"SET n += {_projection('node_row', entries)}, n._tenant = $tenant,",
             (
                 f"  n.{observed_version} = CASE WHEN row.{writer} = $provenance_observed "
@@ -749,6 +765,14 @@ class SyncGenerator:
         if promoted:
             body.extend(_promotion_clauses("n", promoted, governed, declared=frozenset(contract.properties)))
         body.extend(self._taxonomy_clauses(spec, contract, governed, promoted))
+        body.extend(self._writer_scoped_child_clauses(spec, contract, capture=capture))
+        return body
+
+    def _writer_scoped_child_clauses(
+        self, spec: SyncEndpointSpec, contract: SyncRowContract, *, capture: bool
+    ) -> list[str]:
+        """Unkeyed childsync blocks, keyed line blocks, and the line-count RETURN."""
+        body: list[str] = []
         keyed: list[tuple[ChildSyncSpec, ChildProjection]] = []
         for child, projection in zip(spec.childsync or [], contract.children, strict=True):
             if projection.keyed:
@@ -764,57 +788,7 @@ class SyncGenerator:
             for stat in _LINE_STATS
         )
         body.append(f"RETURN {totals}")
-        stats = ", ".join(f"lines_{stat}" for stat in _LINE_STATS)
-        stored_version = (
-            f"CASE row.{writer} WHEN $provenance_observed THEN {observed_watermark} ELSE n.{enriched_version} END"
-        )
-        stale_line = (
-            f"  WITH n, row, stored_version, coalesce(row.node.{version} < stored_version, false) AS stale_write"
-        )
-        guarded = ["    WITH n, row, stale_write", "    WITH n, row, stale_write WHERE NOT stale_write"]
-        withdrawal_columns = ""
-        if withdrawal_enabled():
-            # M2-L3 (contract v1 Half B): classify each listed field before anything is written, then
-            # remove only a stored enriched value; a stored observed one is reported, never removed.
-            stale_line, guarded, withdrawal_columns = _withdrawal_clauses(stale_line, governed, capture=capture)
-        marked = contract.marked if conflict_marker_enabled() else frozenset()
-        if marked:
-            # M2-L5B: the marker is judged against the stored enriched version, so the guarded unit carries it.
-            if not withdrawal_enabled():
-                guarded = [
-                    "    WITH n, row, stale_write, stored_version",
-                    "    WITH n, row, stale_write, stored_version WHERE NOT stale_write",
-                ]
-            guarded = [*guarded, _marker_clause(marked)]
-        # Rows apply in batch position: two rows for one node id resolve as two
-        # sequential writes, the later one judged against what the earlier stored.
-        return "\n".join(
-            [
-                "UNWIND range(0, size($batch) - 1) AS row_index",
-                "WITH row_index, $batch[row_index] AS row",
-                "ORDER BY row_index",
-                f"MERGE (n:{target} {{{id_property}: row.node.{id_property}}})",
-                "SET n._tenant = $tenant",
-                # Ordered again directly before the per-row CALL: an ORDER BY binds
-                # only the clause that follows it.
-                "WITH n, row, row_index",
-                "ORDER BY row_index",
-                "CALL {",
-                "  WITH n, row",
-                f"  WITH n, row, {stored_version} AS stored_version",
-                stale_line,
-                "  CALL {",
-                *guarded,
-                *(f"    {line}" for line in body),
-                "  }",
-                f"  RETURN stale_write, stored_version, {stats}{withdrawal_columns}",
-                "}",
-                (
-                    f"RETURN {'row_index, ' if capture else ''}row.node.{id_property} AS id, "
-                    f"row.node.{version} AS incoming_version, stale_write, stored_version, {stats}{withdrawal_columns}"
-                ),
-            ]
-        )
+        return body
 
     def _writer_scoped_line_clauses(
         self,
@@ -834,22 +808,9 @@ class SyncGenerator:
         identity = sanitize_label(projection.identity or "")
         marker = sanitize_label(ITEM_PROVENANCE)
         writer = sanitize_label(LINE_PROVENANCE)
-        if child.edgedirection == "parenttochild":
-            plain = f"(n)-[:{child_edge}]->(c)"
-            keyed = f"(n)-[rel:{child_edge} {{{identity}: child_row.{identity}}}]->(c)"
-            stale_match = f"(n)-[stale:{child_edge}]->(stale_target:{child_label})"
-            unkeyed_match = f"(n)-[unkeyed:{child_edge}]->(:{child_label})"
-        elif child.edgedirection == "childtoparent":
-            plain = f"(n)<-[:{child_edge}]-(c)"
-            keyed = f"(n)<-[rel:{child_edge} {{{identity}: child_row.{identity}}}]-(c)"
-            stale_match = f"(n)<-[stale:{child_edge}]-(stale_target:{child_label})"
-            unkeyed_match = f"(n)<-[unkeyed:{child_edge}]-(:{child_label})"
-        else:
-            msg = (
-                f"Endpoint '{endpoint_path}': childsync '{child.field}' edgedirection must be "
-                f"'parenttochild' or 'childtoparent', got {child.edgedirection!r}"
-            )
-            raise ValueError(msg)
+        plain, keyed, stale_match, unkeyed_match = _writer_line_patterns(
+            endpoint_path, child, child_edge, child_label, identity
+        )
         write = "ON CREATE SET" if projection.static else "SET"
         names = [sanitize_label(name) for name in (child.edgeproperties or []) if name in projection.edge_keys]
         node_names = [name for name in names if name != child_id]
@@ -858,36 +819,8 @@ class SyncGenerator:
         overrides = ", ".join(
             [*(f"{name}: null" for name in node_names), *([f"{extensions}: null"] if capture else [])]
         )
-        edge_entries = _item_provenance_entries("child_row", "rel", projection.governed_edge, two_writer=True)
-        if not edge_entries:
-            # No governed line value: the provenance still never moves from observed
-            # (or legacy) to enriched, so the other writer's delete cannot claim the line.
-            edge_entries = [(marker, _line_owner_kept("child_row", "rel"))]
-        governed_edge_keys = {_entry_key(key) for key, _ in edge_entries}
-        rel_items = [f"rel.{name} = child_row.{name}" for name in names if name not in governed_edge_keys]
-        if capture:
-            rel_items.extend(
-                _item_confidence_items("child_row", "rel", projection.governed_edge & projection.confidence_edge)
-            )
-        rel_items.extend(f"rel.{_entry_key(key)} = {value}" for key, value in edge_entries)
-        rel_set = ", ".join(rel_items)
-        line_extensions: list[str] = []
-        child_extensions: list[str] = []
-        if capture:
-            # A2: captured item keys and ungoverned edge confidences on the line edge.
-            line_extensions.append(f"      SET rel += child_row.{extensions}.rel")
-            if extension_promotion_enabled():
-                line_extensions.extend(
-                    _promotion_clauses(
-                        "rel",
-                        projection.promotion_edge,
-                        frozenset(),
-                        indent="      ",
-                        declared=frozenset(projection.edge_keys),
-                    )
-                )
-            if not projection.static:
-                child_extensions.append(f"    SET c += child_row.{extensions}.node")
+        rel_set = _writer_line_rel_set(names, projection, marker, capture=capture)
+        line_extensions, child_extensions = _writer_line_extension_clauses(projection, extensions, capture=capture)
         lines_expr = f"coalesce(row.children.{child_field}, [])"
         keyed_lines = f"[line IN {lines_expr} WHERE line.{identity} IS NOT NULL AND line.{identity} <> '']"
         absent_line = f"child_row.{identity} IS NULL OR child_row.{identity} = ''"
@@ -897,8 +830,8 @@ class SyncGenerator:
         stats = ", ".join(f"{stat} AS l{index}_{stat}" for stat in _LINE_STATS)
         return [
             f"WITH n, row{prior}",
-            "CALL {",
-            "  WITH n, row",
+            _CALL_BLOCK,
+            _WITH_N_ROW_INDENTED,
             f"  WITH n, row, {keyed_lines} AS keyed_lines",
             f"  OPTIONAL MATCH {stale_match}",
             f"  WHERE {supplied}",
@@ -957,86 +890,13 @@ class SyncGenerator:
 
         sanitized_target = sanitize_label(spec.targetnode)
         sanitized_id = sanitize_label(spec.idproperty)
-
-        # Stage 2 (CEG Stage 4 proof, P3): a childsync row carries its children
-        # as a list of maps under `field`. `SET n += row` copied that list onto
-        # the parent and Neo4j rejected the whole statement ("Property values
-        # can only be of primitive types or arrays thereof"), so childsync could
-        # never execute. Null-override the child fields in a map projection so
-        # the parent receives only its own properties.
-        child_fields = [sanitize_label(child.field) for child in spec.childsync or []]
-        if child_fields and settings.childsync_foreach_projection:
-            null_overrides = ", ".join(f"{field}: null" for field in child_fields)
-            set_clause = f"SET n += row{{.*, {null_overrides}}}, n._tenant = $tenant"
-        else:
-            set_clause = "SET n += row, n._tenant = $tenant"
-
         cypher_parts = [
             _UNWIND_BATCH,
             f"MERGE (n:{sanitized_target} {{{sanitized_id}: row.{sanitized_id}}})",
-            set_clause,
+            _legacy_merge_set_clause(spec),
         ]
-
-        if spec.taxonomyedges:
-            for tax_edge in spec.taxonomyedges:
-                sanitized_edge_type = sanitize_label(tax_edge.edgetype)
-                cypher_parts.extend(
-                    [
-                        "WITH n, row",
-                        f"OPTIONAL MATCH (tax:{sanitize_label(tax_edge.targetlabel)} {{{sanitize_label(tax_edge.targetid)}: row.{sanitize_label(tax_edge.field)}}})",
-                        "FOREACH (_ IN CASE WHEN tax IS NOT NULL THEN [1] ELSE [] END |",
-                        f"  MERGE (n)-[:{sanitized_edge_type}]->(tax)",
-                        ")",
-                    ]
-                )
-
-        if spec.childsync:
-            for child in spec.childsync:
-                sanitized_child_node = sanitize_label(child.targetnode)
-                sanitized_child_edge = sanitize_label(child.edgetype)
-                sanitized_child_field = sanitize_label(child.field)
-                sanitized_child_target_id = sanitize_label(child.targetid)
-                if not settings.childsync_foreach_projection:
-                    # Legacy path (C-21 rollback). Not executable on Neo4j 5:
-                    # the parent SET above still carries the child collection.
-                    direction = "->" if child.edgedirection == "parenttochild" else "<-"
-                    cypher_parts.extend(
-                        [
-                            "WITH n, row",
-                            f"UNWIND coalesce(row.{sanitized_child_field}, []) AS child_row",
-                            f"MERGE (c:{sanitized_child_node} {{{sanitized_child_target_id}: child_row.{sanitized_child_target_id}}})",
-                            "SET c += child_row, c._tenant = $tenant",
-                            f"MERGE (n)-[:{sanitized_child_edge}]{direction}(c)",
-                        ]
-                    )
-                    continue
-                # Stage 2 (P3): `(n)-[:T]<-(c)` is not Cypher; the reverse edge
-                # is `(n)<-[:T]-(c)`. An undeclared direction is refused rather
-                # than silently picking one.
-                if child.edgedirection == "parenttochild":
-                    edge_pattern = f"(n)-[:{sanitized_child_edge}]->(c)"
-                elif child.edgedirection == "childtoparent":
-                    edge_pattern = f"(n)<-[:{sanitized_child_edge}]-(c)"
-                else:
-                    msg = (
-                        f"Endpoint '{spec.path}': childsync '{child.field}' edgedirection must be "
-                        f"'parenttochild' or 'childtoparent', got {child.edgedirection!r}"
-                    )
-                    raise ValueError(msg)
-                # FOREACH keeps one output row per parent, so a parent with no
-                # children (or several childsync blocks) never truncates the
-                # statement the way UNWIND over an empty list does.
-                cypher_parts.extend(
-                    [
-                        "WITH n, row",
-                        f"FOREACH (child_row IN coalesce(row.{sanitized_child_field}, []) |",
-                        f"  MERGE (c:{sanitized_child_node} {{{sanitized_child_target_id}: child_row.{sanitized_child_target_id}}})",
-                        "  SET c += child_row, c._tenant = $tenant",
-                        f"  MERGE {edge_pattern}",
-                        ")",
-                    ]
-                )
-
+        cypher_parts.extend(_legacy_taxonomy_clauses(spec))
+        cypher_parts.extend(_legacy_childsync_clauses(spec))
         return "\n".join(cypher_parts)
 
     def _generate_unwind_match_set(self, spec: SyncEndpointSpec) -> str:
@@ -1048,50 +908,12 @@ class SyncGenerator:
         from engine.config.settings import settings
 
         self._require_declared_projection_for_provenance()
-        # Declared projection: rows are `project_batch` rows; read `row.node`.
-        row_source = "row"
-        governed: frozenset[str] = frozenset()
-        versioned = False
-        if settings.sync_declared_projection_enabled:
-            contract = self.row_contract(spec)  # refuses an endpoint whose fields are not declared
-            row_source = _ROW_NODE
-            if settings.sync_provenance_precedence_enabled:
-                governed = contract.governed
-                versioned = contract.versioned
-
+        row_source, governed, versioned = self._match_set_projection(spec)
         cypher_parts = [
             _UNWIND_BATCH,
             f"MATCH (n:{sanitize_label(spec.targetnode)} {{{sanitize_label(spec.idproperty)}: {row_source}.{sanitize_label(spec.idproperty)}}})",
         ]
-
-        if spec.fieldsupdated:
-            resolved = frozenset(field for field in spec.fieldsupdated if field in governed)
-            # A governed companion moves only with its value: never assigned on its own.
-            written = {sanitize_label(name) for name in resolved} | {_key(name, part="provenance") for name in governed}
-            if versioned:
-                written.add(sanitize_label(SYNC_VERSION))  # kept below, never nulled
-            set_clauses = [
-                f"n.{sanitize_label(field)} = {row_source}.{sanitize_label(field)}"
-                for field in spec.fieldsupdated
-                if sanitize_label(field) not in written
-            ]
-            set_clauses.extend(
-                f"n.{_entry_key(key)} = {value}" for key, value in _provenance_entries(row_source, "n", resolved)
-            )
-            if versioned:
-                key, value = _version_kept(row_source)
-                set_clauses.append(f"n.{_entry_key(key)} = {value}")
-            set_clauses.append("n._tenant = $tenant")
-            set_clauses.append("n.updated_at = datetime()")
-            cypher_parts.append("SET " + ",\n    ".join(set_clauses))
-        elif governed or versioned:
-            cypher_parts.append("WITH n, row, row.node AS node_row")
-            entries = _provenance_entries("node_row", "n", governed)
-            if versioned:
-                entries.append(_version_kept("node_row"))
-            cypher_parts.append(f"SET n += {_projection('node_row', entries)}, n._tenant = $tenant")
-        else:
-            cypher_parts.append(f"SET n += {row_source}, n._tenant = $tenant")
+        cypher_parts.extend(_match_set_write_clauses(spec, row_source, governed, versioned))
 
         if versioned:
             head, body = cypher_parts[:2], cypher_parts[2:]
@@ -1108,6 +930,330 @@ class SyncGenerator:
             cypher_parts.append("RETURN count(n) AS synced_count")
 
         return "\n".join(cypher_parts)
+
+    def _match_set_projection(self, spec: SyncEndpointSpec) -> tuple[str, frozenset[str], bool]:
+        """Row source and provenance flags for UNWINDMATCHSET."""
+        from engine.config.settings import settings
+
+        # Declared projection: rows are `project_batch` rows; read `row.node`.
+        row_source = "row"
+        governed: frozenset[str] = frozenset()
+        versioned = False
+        if settings.sync_declared_projection_enabled:
+            contract = self.row_contract(spec)  # refuses an endpoint whose fields are not declared
+            row_source = _ROW_NODE
+            if settings.sync_provenance_precedence_enabled:
+                governed = contract.governed
+                versioned = contract.versioned
+        return row_source, governed, versioned
+
+
+def _childsync_direction_error(endpoint_path: str, child: ChildSyncSpec) -> ValueError:
+    msg = (
+        f"Endpoint '{endpoint_path}': childsync '{child.field}' edgedirection must be "
+        f"'parenttochild' or 'childtoparent', got {child.edgedirection!r}"
+    )
+    return ValueError(msg)
+
+
+def _declared_child_patterns(endpoint_path: str, child: ChildSyncSpec, child_edge: str) -> tuple[str, str, str]:
+    child_edge = sanitize_label(child_edge)
+    if child.edgedirection == "parenttochild":
+        return f"(n)-[:{child_edge}]->(c)", f"(n)-[rel:{child_edge} {{", "}]->(c)"
+    if child.edgedirection == "childtoparent":
+        return f"(n)<-[:{child_edge}]-(c)", f"(n)<-[rel:{child_edge} {{", "}]-(c)"
+    raise _childsync_direction_error(endpoint_path, child)
+
+
+def _declared_child_governed(
+    child: ChildSyncSpec, projection: ChildProjection, *, use_lines: bool
+) -> tuple[frozenset[str], frozenset[str]]:
+    from engine.config.settings import settings
+
+    precedence = settings.sync_provenance_precedence_enabled
+    edge_routed = frozenset(child.edgeproperties or []) & projection.edge_keys if use_lines else frozenset()
+    node_governed: frozenset[str] = frozenset()
+    if precedence and ITEM_PROVENANCE not in edge_routed:
+        node_governed = projection.governed_node - edge_routed
+    edge_governed = projection.governed_edge if precedence and use_lines else frozenset()
+    return node_governed, edge_governed
+
+
+def _declared_keyed_child_clauses(
+    child: ChildSyncSpec,
+    projection: ChildProjection,
+    *,
+    child_edge: str,
+    child_field: str,
+    child_id: str,
+    identity: str,
+    write: str,
+    node_entries: list[tuple[str, str]],
+    edge_governed: frozenset[str],
+    merge_node: str,
+    plain: str,
+    keyed_open: str,
+    keyed_close: str,
+) -> list[str]:
+    names = [sanitize_label(name) for name in (child.edgeproperties or []) if name in projection.edge_keys]
+    identity_name = sanitize_label(identity)
+    child_edge = sanitize_label(child_edge)
+    child_field = sanitize_label(child_field)
+    child_id = sanitize_label(child_id)
+    # The child node's own id is not an edge override. Nulling it deletes the
+    # identity the MERGE just bound and the next sync creates a second node.
+    node_names = [name for name in names if name != sanitize_label(projection.targetid)]
+    overrides = ", ".join(
+        [f"{name}: null" for name in node_names] + [f"{_entry_key(key)}: {value}" for key, value in node_entries]
+    )
+    # Governed line properties and the item provenance are written by the
+    # precedence expressions (values first: their test reads the stored
+    # provenance, which the last assignment then replaces).
+    edge_entries = _item_provenance_entries("child_row", "rel", edge_governed)
+    governed_edge_keys = {_entry_key(key) for key, _ in edge_entries}
+    rel_items = [f"rel.{name} = child_row.{name}" for name in names if name not in governed_edge_keys]
+    rel_items.extend(f"rel.{_entry_key(key)} = {value}" for key, value in edge_entries)
+    rel_set = ", ".join(rel_items)
+    keyed = f"{keyed_open}{identity_name}: child_row.{identity_name}{keyed_close}"
+    absent = f"child_row.{identity_name} IS NULL OR child_row.{identity_name} = ''"
+    lines_expr = f"coalesce(row.children.{child_field}, [])"
+    keyed_lines = f"[line IN {lines_expr} WHERE line.{identity_name} IS NOT NULL AND line.{identity_name} <> '']"
+    if child.edgedirection == "parenttochild":
+        stale_match = f"(n)-[stale:{child_edge}]->(stale_target)"
+    else:
+        stale_match = f"(n)<-[stale:{child_edge}]-(stale_target)"
+    supplied = f"row.children.{child_field} IS NOT NULL"
+    return [
+        _WITH_N_ROW,
+        f"WITH n, row, {keyed_lines} AS keyed_lines",
+        f"OPTIONAL MATCH {stale_match}",
+        f"WHERE {supplied}",
+        f"  AND stale.{identity_name} IS NOT NULL",
+        (
+            f"  AND NOT any(line IN keyed_lines WHERE line.{identity_name} = stale.{identity_name} "
+            f"AND stale_target.{child_id} = line.{child_id})"
+        ),
+        "DELETE stale",
+        "WITH DISTINCT n, row",
+        f"FOREACH (child_row IN {lines_expr} |",
+        merge_node,
+        f"  {write} c += child_row{{.*, {overrides}}}, c._tenant = $tenant",
+        f"  FOREACH (missing IN CASE WHEN {absent} THEN [1] ELSE [] END |",
+        f"    MERGE {plain}",
+        "  )",
+        f"  FOREACH (present IN CASE WHEN {absent} THEN [] ELSE [1] END |",
+        f"    MERGE {keyed}",
+        f"    SET {rel_set}, rel._tenant = $tenant",
+        "  )",
+        ")",
+    ]
+
+
+def _writer_scoped_guard(
+    contract: SyncRowContract, governed: frozenset[str], version: str, *, capture: bool
+) -> tuple[str, list[str], str]:
+    version = sanitize_label(version)
+    stale_line = f"  WITH n, row, stored_version, coalesce(row.node.{version} < stored_version, false) AS stale_write"
+    guarded = ["    WITH n, row, stale_write", "    WITH n, row, stale_write WHERE NOT stale_write"]
+    withdrawal_columns = ""
+    if withdrawal_enabled():
+        # M2-L3 (contract v1 Half B): classify each listed field before anything is written, then
+        # remove only a stored enriched value; a stored observed one is reported, never removed.
+        stale_line, guarded, withdrawal_columns = _withdrawal_clauses(stale_line, governed, capture=capture)
+    marked = contract.marked if conflict_marker_enabled() else frozenset()
+    if marked:
+        # M2-L5B: the marker is judged against the stored enriched version, so the guarded unit carries it.
+        if not withdrawal_enabled():
+            guarded = [
+                "    WITH n, row, stale_write, stored_version",
+                "    WITH n, row, stale_write, stored_version WHERE NOT stale_write",
+            ]
+        guarded = [*guarded, _marker_clause(marked)]
+    return stale_line, guarded, withdrawal_columns
+
+
+def _writer_line_patterns(
+    endpoint_path: str, child: ChildSyncSpec, child_edge: str, child_label: str, identity: str
+) -> tuple[str, str, str, str]:
+    child_edge = sanitize_label(child_edge)
+    child_label = sanitize_label(child_label)
+    identity = sanitize_label(identity)
+    if child.edgedirection == "parenttochild":
+        return (
+            f"(n)-[:{child_edge}]->(c)",
+            f"(n)-[rel:{child_edge} {{{identity}: child_row.{identity}}}]->(c)",
+            f"(n)-[stale:{child_edge}]->(stale_target:{child_label})",
+            f"(n)-[unkeyed:{child_edge}]->(:{child_label})",
+        )
+    if child.edgedirection == "childtoparent":
+        return (
+            f"(n)<-[:{child_edge}]-(c)",
+            f"(n)<-[rel:{child_edge} {{{identity}: child_row.{identity}}}]-(c)",
+            f"(n)<-[stale:{child_edge}]-(stale_target:{child_label})",
+            f"(n)<-[unkeyed:{child_edge}]-(:{child_label})",
+        )
+    raise _childsync_direction_error(endpoint_path, child)
+
+
+def _writer_line_rel_set(names: list[str], projection: ChildProjection, marker: str, *, capture: bool) -> str:
+    edge_entries = _item_provenance_entries("child_row", "rel", projection.governed_edge, two_writer=True)
+    if not edge_entries:
+        # No governed line value: the provenance still never moves from observed
+        # (or legacy) to enriched, so the other writer's delete cannot claim the line.
+        edge_entries = [(marker, _line_owner_kept("child_row", "rel"))]
+    governed_edge_keys = {_entry_key(key) for key, _ in edge_entries}
+    rel_items = [f"rel.{name} = child_row.{name}" for name in names if name not in governed_edge_keys]
+    if capture:
+        rel_items.extend(
+            _item_confidence_items("child_row", "rel", projection.governed_edge & projection.confidence_edge)
+        )
+    rel_items.extend(f"rel.{_entry_key(key)} = {value}" for key, value in edge_entries)
+    return ", ".join(rel_items)
+
+
+def _writer_line_extension_clauses(
+    projection: ChildProjection, extensions: str, *, capture: bool
+) -> tuple[list[str], list[str]]:
+    line_extensions: list[str] = []
+    child_extensions: list[str] = []
+    if not capture:
+        return line_extensions, child_extensions
+    extensions = sanitize_label(extensions)
+    # A2: captured item keys and ungoverned edge confidences on the line edge.
+    line_extensions.append(f"      SET rel += child_row.{extensions}.rel")
+    if extension_promotion_enabled():
+        line_extensions.extend(
+            _promotion_clauses(
+                "rel",
+                projection.promotion_edge,
+                frozenset(),
+                indent="      ",
+                declared=frozenset(projection.edge_keys),
+            )
+        )
+    if not projection.static:
+        child_extensions.append(f"    SET c += child_row.{extensions}.node")
+    return line_extensions, child_extensions
+
+
+def _legacy_merge_set_clause(spec: SyncEndpointSpec) -> str:
+    from engine.config.settings import settings
+
+    # Stage 2 (CEG Stage 4 proof, P3): a childsync row carries its children
+    # as a list of maps under `field`. `SET n += row` copied that list onto
+    # the parent and Neo4j rejected the whole statement ("Property values
+    # can only be of primitive types or arrays thereof"), so childsync could
+    # never execute. Null-override the child fields in a map projection so
+    # the parent receives only its own properties.
+    child_fields = [sanitize_label(child.field) for child in spec.childsync or []]
+    if child_fields and settings.childsync_foreach_projection:
+        null_overrides = ", ".join(f"{field}: null" for field in child_fields)
+        return f"SET n += row{{.*, {null_overrides}}}, n._tenant = $tenant"
+    return "SET n += row, n._tenant = $tenant"
+
+
+def _legacy_taxonomy_clauses(spec: SyncEndpointSpec) -> list[str]:
+    cypher_parts: list[str] = []
+    for tax_edge in spec.taxonomyedges or []:
+        sanitized_edge_type = sanitize_label(tax_edge.edgetype)
+        cypher_parts.extend(
+            [
+                _WITH_N_ROW,
+                f"OPTIONAL MATCH (tax:{sanitize_label(tax_edge.targetlabel)} {{{sanitize_label(tax_edge.targetid)}: row.{sanitize_label(tax_edge.field)}}})",
+                "FOREACH (_ IN CASE WHEN tax IS NOT NULL THEN [1] ELSE [] END |",
+                f"  MERGE (n)-[:{sanitized_edge_type}]->(tax)",
+                ")",
+            ]
+        )
+    return cypher_parts
+
+
+def _legacy_childsync_clauses(spec: SyncEndpointSpec) -> list[str]:
+    from engine.config.settings import settings
+
+    cypher_parts: list[str] = []
+    for child in spec.childsync or []:
+        sanitized_child_node = sanitize_label(child.targetnode)
+        sanitized_child_edge = sanitize_label(child.edgetype)
+        sanitized_child_field = sanitize_label(child.field)
+        sanitized_child_target_id = sanitize_label(child.targetid)
+        if not settings.childsync_foreach_projection:
+            # Legacy path (C-21 rollback). Not executable on Neo4j 5:
+            # the parent SET above still carries the child collection.
+            direction = "->" if child.edgedirection == "parenttochild" else "<-"
+            cypher_parts.extend(
+                [
+                    _WITH_N_ROW,
+                    f"UNWIND coalesce(row.{sanitized_child_field}, []) AS child_row",
+                    f"MERGE (c:{sanitized_child_node} {{{sanitized_child_target_id}: child_row.{sanitized_child_target_id}}})",
+                    "SET c += child_row, c._tenant = $tenant",
+                    f"MERGE (n)-[:{sanitized_child_edge}]{direction}(c)",
+                ]
+            )
+            continue
+        # Stage 2 (P3): `(n)-[:T]<-(c)` is not Cypher; the reverse edge
+        # is `(n)<-[:T]-(c)`. An undeclared direction is refused rather
+        # than silently picking one.
+        if child.edgedirection == "parenttochild":
+            edge_pattern = f"(n)-[:{sanitized_child_edge}]->(c)"
+        elif child.edgedirection == "childtoparent":
+            edge_pattern = f"(n)<-[:{sanitized_child_edge}]-(c)"
+        else:
+            raise _childsync_direction_error(spec.path, child)
+        # FOREACH keeps one output row per parent, so a parent with no
+        # children (or several childsync blocks) never truncates the
+        # statement the way UNWIND over an empty list does.
+        cypher_parts.extend(
+            [
+                _WITH_N_ROW,
+                f"FOREACH (child_row IN coalesce(row.{sanitized_child_field}, []) |",
+                f"  MERGE (c:{sanitized_child_node} {{{sanitized_child_target_id}: child_row.{sanitized_child_target_id}}})",
+                "  SET c += child_row, c._tenant = $tenant",
+                f"  MERGE {edge_pattern}",
+                ")",
+            ]
+        )
+    return cypher_parts
+
+
+def _match_set_field_set_clauses(
+    spec: SyncEndpointSpec, row_source: str, governed: frozenset[str], versioned: bool
+) -> list[str]:
+    resolved = frozenset(field for field in spec.fieldsupdated or [] if field in governed)
+    # A governed companion moves only with its value: never assigned on its own.
+    written = {sanitize_label(name) for name in resolved} | {_key(name, part="provenance") for name in governed}
+    if versioned:
+        written.add(sanitize_label(SYNC_VERSION))  # kept below, never nulled
+    set_clauses = [
+        f"n.{sanitize_label(field)} = {row_source}.{sanitize_label(field)}"
+        for field in spec.fieldsupdated or []
+        if sanitize_label(field) not in written
+    ]
+    set_clauses.extend(
+        f"n.{_entry_key(key)} = {value}" for key, value in _provenance_entries(row_source, "n", resolved)
+    )
+    if versioned:
+        key, value = _version_kept(row_source)
+        set_clauses.append(f"n.{_entry_key(key)} = {value}")
+    set_clauses.append("n._tenant = $tenant")
+    set_clauses.append("n.updated_at = datetime()")
+    return ["SET " + ",\n    ".join(set_clauses)]
+
+
+def _match_set_write_clauses(
+    spec: SyncEndpointSpec, row_source: str, governed: frozenset[str], versioned: bool
+) -> list[str]:
+    if spec.fieldsupdated:
+        return _match_set_field_set_clauses(spec, row_source, governed, versioned)
+    if governed or versioned:
+        entries = _provenance_entries("node_row", "n", governed)
+        if versioned:
+            entries.append(_version_kept("node_row"))
+        return [
+            _WITH_NODE_ROW,
+            f"SET n += {_projection('node_row', entries)}, n._tenant = $tenant",
+        ]
+    return [f"SET n += {row_source}, n._tenant = $tenant"]
 
 
 # ── Relationship evidence sync (QM.POC0.CEG.GRAPH_EVIDENCE.002A) ──────────────
@@ -1417,28 +1563,34 @@ def observed_association_defects(spec: SyncEndpointSpec, batch: list[Any], *, re
     for index, row in enumerate(batch):
         if not isinstance(row, dict):
             continue
-        observed = row.get("assertion_status") == "observed"
-        if OBSERVED_ASSOCIATION_KEY not in row:
-            if require and observed and declared:
-                defects.append(
-                    f"row {index}: {OBSERVED_ASSOCIATION_KEY} is required on an observed row for an "
-                    "endpoint that declares observedfrom"
-                )
-            continue
-        if not observed:
-            defects.append(f"row {index}: {OBSERVED_ASSOCIATION_KEY} is accepted only with assertion_status observed")
-            continue
-        key = _row_association(row[OBSERVED_ASSOCIATION_KEY])
-        if key is None:
-            defects.append(
-                f"row {index}: {OBSERVED_ASSOCIATION_KEY} must be an object with exactly provider, "
-                "fromobjecttype, toobjecttype, associationcategory and associationtypeid"
-            )
-        elif key not in declared:
-            defects.append(
-                f"row {index}: {OBSERVED_ASSOCIATION_KEY} {key} is not declared by this endpoint's observedfrom"
-            )
+        defect = _observed_association_row_defect(index, row, declared, require=require)
+        if defect is not None:
+            defects.append(defect)
     return defects
+
+
+def _observed_association_row_defect(
+    index: int, row: dict[str, Any], declared: set[tuple[str, str, str, str, int]], *, require: bool
+) -> str | None:
+    observed = row.get("assertion_status") == "observed"
+    if OBSERVED_ASSOCIATION_KEY not in row:
+        if require and observed and declared:
+            return (
+                f"row {index}: {OBSERVED_ASSOCIATION_KEY} is required on an observed row for an "
+                "endpoint that declares observedfrom"
+            )
+        return None
+    if not observed:
+        return f"row {index}: {OBSERVED_ASSOCIATION_KEY} is accepted only with assertion_status observed"
+    key = _row_association(row[OBSERVED_ASSOCIATION_KEY])
+    if key is None:
+        return (
+            f"row {index}: {OBSERVED_ASSOCIATION_KEY} must be an object with exactly provider, "
+            "fromobjecttype, toobjecttype, associationcategory and associationtypeid"
+        )
+    if key not in declared:
+        return f"row {index}: {OBSERVED_ASSOCIATION_KEY} {key} is not declared by this endpoint's observedfrom"
+    return None
 
 
 # The tenant filter every relationship-evidence statement applies to the matched edge.

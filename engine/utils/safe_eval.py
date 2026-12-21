@@ -118,49 +118,74 @@ def _eval_node(node: ast.AST, ctx: dict[str, Any], depth: int = 0) -> Any:
         msg = f"Expression too deeply nested (max depth {_MAX_EVAL_DEPTH})"
         raise ValueError(msg)
     if isinstance(node, ast.Constant):
-        if not isinstance(node.value, (int, float)):
-            msg = f"Only numeric constants allowed, got {type(node.value).__name__}"
-            raise ValueError(msg)
-        return node.value
+        return _eval_constant(node)
     if isinstance(node, ast.Name):
-        if node.id in _SAFE_FUNCS:
-            return _SAFE_FUNCS[node.id]
-        if node.id not in ctx:
-            msg = f"Unknown variable: {node.id!r}"
-            raise ValueError(msg)
-        return ctx[node.id]
+        return _eval_name(node, ctx)
     if isinstance(node, ast.BinOp):
-        bin_op_type = type(node.op)
-        if bin_op_type not in _SAFE_BINARY_OPS:
-            msg = f"Unsupported operator: {bin_op_type.__name__}"
-            raise ValueError(msg)
-        if isinstance(node.op, ast.Pow):
-            base = _check_magnitude(_eval_node(node.left, ctx, depth + 1))
-            exp = _check_magnitude(_eval_node(node.right, ctx, depth + 1))
-            if abs(exp) > _MAX_POW_EXPONENT:
-                msg = f"Exponent too large: {exp} (max {_MAX_POW_EXPONENT})"
-                raise ValueError(msg)
-            return _guarded_pow(base, exp)
-        bin_op_func = _SAFE_BINARY_OPS[bin_op_type]
-        left = _check_magnitude(_eval_node(node.left, ctx, depth + 1))
-        right = _check_magnitude(_eval_node(node.right, ctx, depth + 1))
-        result = _check_magnitude(bin_op_func(left, right))
-        if isinstance(result, float) and math.isinf(result) and not _is_inf(left) and not _is_inf(right):
-            # Float arithmetic overflows to inf silently; surface it (RU-070).
-            msg = "Numeric overflow in expression: float result is infinite"
-            raise ValueError(msg)
-        return result
+        return _eval_binop(node, ctx, depth)
     if isinstance(node, ast.UnaryOp):
-        unary_op_type = type(node.op)
-        if unary_op_type not in _SAFE_UNARY_OPS:
-            msg = f"Unsupported unary operator: {unary_op_type.__name__}"
-            raise ValueError(msg)
-        unary_op_func = _SAFE_UNARY_OPS[unary_op_type]
-        return unary_op_func(_eval_node(node.operand, ctx, depth + 1))
+        return _eval_unary(node, ctx, depth)
     if isinstance(node, ast.Call):
         return _eval_call(node, ctx, depth)
     msg = f"Disallowed expression node: {type(node).__name__}"
     raise ValueError(msg)
+
+
+def _eval_constant(node: ast.Constant) -> int | float:
+    """A numeric constant; any other constant type is refused."""
+    if not isinstance(node.value, (int, float)):
+        msg = f"Only numeric constants allowed, got {type(node.value).__name__}"
+        raise ValueError(msg)
+    return node.value
+
+
+def _eval_name(node: ast.Name, ctx: dict[str, Any]) -> Any:
+    """A whitelisted function or a context variable."""
+    if node.id in _SAFE_FUNCS:
+        return _SAFE_FUNCS[node.id]
+    if node.id not in ctx:
+        msg = f"Unknown variable: {node.id!r}"
+        raise ValueError(msg)
+    return ctx[node.id]
+
+
+def _eval_binop(node: ast.BinOp, ctx: dict[str, Any], depth: int) -> Any:
+    """A binary arithmetic operation, including guarded exponentiation."""
+    bin_op_type = type(node.op)
+    if bin_op_type not in _SAFE_BINARY_OPS:
+        msg = f"Unsupported operator: {bin_op_type.__name__}"
+        raise ValueError(msg)
+    if isinstance(node.op, ast.Pow):
+        return _eval_pow(node, ctx, depth)
+    bin_op_func = _SAFE_BINARY_OPS[bin_op_type]
+    left = _check_magnitude(_eval_node(node.left, ctx, depth + 1))
+    right = _check_magnitude(_eval_node(node.right, ctx, depth + 1))
+    result = _check_magnitude(bin_op_func(left, right))
+    if isinstance(result, float) and math.isinf(result) and not _is_inf(left) and not _is_inf(right):
+        # Float arithmetic overflows to inf silently; surface it (RU-070).
+        msg = "Numeric overflow in expression: float result is infinite"
+        raise ValueError(msg)
+    return result
+
+
+def _eval_pow(node: ast.BinOp, ctx: dict[str, Any], depth: int) -> Any:
+    """Exponentiation with magnitude and exponent bounds."""
+    base = _check_magnitude(_eval_node(node.left, ctx, depth + 1))
+    exp = _check_magnitude(_eval_node(node.right, ctx, depth + 1))
+    if abs(exp) > _MAX_POW_EXPONENT:
+        msg = f"Exponent too large: {exp} (max {_MAX_POW_EXPONENT})"
+        raise ValueError(msg)
+    return _guarded_pow(base, exp)
+
+
+def _eval_unary(node: ast.UnaryOp, ctx: dict[str, Any], depth: int) -> Any:
+    """A unary arithmetic operation."""
+    unary_op_type = type(node.op)
+    if unary_op_type not in _SAFE_UNARY_OPS:
+        msg = f"Unsupported unary operator: {unary_op_type.__name__}"
+        raise ValueError(msg)
+    unary_op_func = _SAFE_UNARY_OPS[unary_op_type]
+    return unary_op_func(_eval_node(node.operand, ctx, depth + 1))
 
 
 def _eval_call(node: ast.Call, ctx: dict[str, Any], depth: int) -> Any:

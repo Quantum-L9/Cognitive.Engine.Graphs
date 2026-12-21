@@ -49,6 +49,7 @@ OBJ_ABS_TOL = 1e-6  # HiGHS default absolute MIP gap; milp exposes only mip_rel_
 TIE_REL_TOL = 1e-9
 _HIGHS_INFEASIBLE = "HiGHS Status 8"  # true infeasibility (SciPy 1.18.1 also maps "Model error" to status 2)
 _HIGHS_SOLUTION_LIMIT = "HiGHS Status 16"  # node limit (SciPy 1.18.1 reports status 4, not 1)
+_INTEGRAL_TOL = 1e-6
 
 
 class FallbackReason(StrEnum):
@@ -108,29 +109,31 @@ def _finite(value: float | None, where: str) -> None:
         raise JointSelectionInputError("NON_FINITE", where)
 
 
-def validate(p: Problem) -> list[str]:
-    """Reject bad input before any solve. Returns the canonical (sorted) id order."""
-    ids = [c.id for c in p.candidates]
-    if len(set(ids)) != len(ids):
-        raise JointSelectionInputError("DUPLICATE_ID", "candidate ids repeat")
-    known = set(ids)
+def _validate_budgets(p: Problem) -> None:
     for name, limit in p.budgets.items():
         _finite(limit, f"budget {name}")
         if limit < 0:
             raise JointSelectionInputError("NEGATIVE_BUDGET", name)
-    for c in p.candidates:
-        _finite(c.utility, f"{c.id}.utility")
-        if c.utility_interval is not None:
-            _finite(c.utility_interval.lo, f"{c.id}.interval")
-            _finite(c.utility_interval.hi, f"{c.id}.interval")
-        if set(c.cost) - set(p.budgets):
-            raise JointSelectionInputError("DANGLING_REFERENCE", f"{c.id}.cost names no budget")
-        for name in p.budgets:
-            if name not in c.cost:
-                raise JointSelectionInputError("MISSING_COST", f"{c.id} has no {name} cost")
-            _finite(c.cost[name], f"{c.id}.cost.{name}")
-            if c.cost[name] < 0:
-                raise JointSelectionInputError("NEGATIVE_COST", f"{c.id}.{name}")
+
+
+def _validate_candidate(c: Candidate, budgets: dict[str, float], forced: set[str]) -> None:
+    _finite(c.utility, f"{c.id}.utility")
+    if c.utility_interval is not None:
+        _finite(c.utility_interval.lo, f"{c.id}.interval")
+        _finite(c.utility_interval.hi, f"{c.id}.interval")
+    if c.id in forced and (c.utility is None or c.eligible is None):
+        raise JointSelectionInputError("MISSING_FORCED_EVIDENCE", c.id)
+    if set(c.cost) - set(budgets):
+        raise JointSelectionInputError("DANGLING_REFERENCE", f"{c.id}.cost names no budget")
+    for name in budgets:
+        if name not in c.cost:
+            raise JointSelectionInputError("MISSING_COST", f"{c.id} has no {name} cost")
+        _finite(c.cost[name], f"{c.id}.cost.{name}")
+        if c.cost[name] < 0:
+            raise JointSelectionInputError("NEGATIVE_COST", f"{c.id}.{name}")
+
+
+def _validate_interactions(p: Problem, known: set[str]) -> None:
     pairs: dict[frozenset[str], float | None] = {}
     for q in p.interactions:
         _finite(q.value, f"J({q.a},{q.b})")
@@ -143,11 +146,28 @@ def validate(p: Problem) -> list[str]:
             code = "DUPLICATE_PAIR" if pairs[key] == q.value else "DUPLICATE_PAIR_CONTRADICTORY"
             raise JointSelectionInputError(code, f"J({q.a},{q.b})")
         pairs[key] = q.value
+
+
+def _validate_refs(p: Problem, known: set[str]) -> None:
     refs = [x for g in p.exclusions for x in g] + [x for t in p.prerequisites for x in t] + p.forced
     if dangling := [x for x in refs if x not in known]:
         raise JointSelectionInputError("DANGLING_REFERENCE", f"{sorted(set(dangling))}")
     if any(len(set(g)) != len(g) or len(g) < 2 for g in p.exclusions) or len(set(p.forced)) != len(p.forced):
         raise JointSelectionInputError("DUPLICATE_REFERENCE", "exclusion group or forced list")
+
+
+def validate(p: Problem) -> list[str]:
+    """Reject bad input before any solve. Returns the canonical (sorted) id order."""
+    ids = [c.id for c in p.candidates]
+    if len(set(ids)) != len(ids):
+        raise JointSelectionInputError("DUPLICATE_ID", "candidate ids repeat")
+    known = set(ids)
+    forced = set(p.forced)
+    _validate_budgets(p)
+    for c in p.candidates:
+        _validate_candidate(c, p.budgets, forced)
+    _validate_interactions(p, known)
+    _validate_refs(p, known)
     if p.max_selected is not None and p.min_selected > p.max_selected:
         raise JointSelectionInputError("BAD_CARDINALITY", "min_selected > max_selected")
     return sorted(ids)
@@ -178,6 +198,30 @@ def _load_milp() -> tuple[Any, Any, Any]:
     return opt.milp, opt.Bounds, opt.LinearConstraint
 
 
+def _constraint_matrix(rows: list[tuple[dict[int, float], float, float]], nv: int) -> np.ndarray:
+    matrix = np.zeros((len(rows), nv))
+    for r, (coef, _, _) in enumerate(rows):
+        for col, value in coef.items():
+            matrix[r, col] = value
+    return matrix
+
+
+def _map_milp_status(status_code: int, message: str) -> str:
+    if status_code == 0:
+        return "optimal"
+    if status_code == 1 or (status_code == 4 and _HIGHS_SOLUTION_LIMIT in message):
+        return "limit"
+    if status_code == 2 and _HIGHS_INFEASIBLE in message:
+        return "infeasible"
+    return "error"
+
+
+def _integral_solution(x: np.ndarray | None) -> bool:
+    if x is None or not np.all(np.isfinite(x)):
+        return False
+    return not bool(np.any(np.abs(x - np.rint(x)) > _INTEGRAL_TOL))
+
+
 class _Model:
     """Known-only model: unknown utility/eligibility fixed out unless forced; unknown-J pair not co-selected."""
 
@@ -189,7 +233,11 @@ class _Model:
         out = {c.id for c in p.candidates if c.eligible is False}
         out |= {c.id for c in p.candidates if (c.eligible is None or c.utility is None) and c.id not in forced}
         n = len(order)
-        self.u = np.array([by_id[cid].utility or 0.0 for cid in order])
+        utilities: list[float] = []
+        for cid in order:
+            utility = by_id[cid].utility
+            utilities.append(0.0 if utility is None else utility)
+        self.u = np.array(utilities)
         self.ys = sorted(
             (idx[q.a], idx[q.b], q.value) if idx[q.a] < idx[q.b] else (idx[q.b], idx[q.a], q.value)
             for q in p.interactions
@@ -219,42 +267,34 @@ class _Model:
     def run(self, extra: list[tuple[dict[int, float], float, float]], time_limit: float) -> dict[str, Any]:
         milp, bounds, linear = _load_milp()
         rows = self.rows + extra
-        a = np.zeros((len(rows), self.nv))
-        for r, (coef, _, _) in enumerate(rows):
-            for col, v in coef.items():
-                a[r, col] = v
-        t0 = time.perf_counter()
+        started = time.perf_counter()
         res = milp(
             c=self.c,
             integrality=np.ones(self.nv),
             bounds=bounds(np.zeros(self.nv), np.ones(self.nv)),
-            constraints=linear(a, [lo for _, lo, _ in rows], [hi for _, _, hi in rows]),
+            constraints=linear(
+                _constraint_matrix(rows, self.nv),
+                [lo for _, lo, _ in rows],
+                [hi for _, _, hi in rows],
+            ),
             options={"presolve": True, "mip_rel_gap": 0.0, "time_limit": time_limit},
         )
-        msg = str(res.message)
+        message = str(res.message)
         x = None if res.x is None else np.asarray(res.x, dtype=float)
-        if res.status == 0:
-            status = "optimal"
-        elif res.status == 1 or (res.status == 4 and _HIGHS_SOLUTION_LIMIT in msg):
-            status = "limit"
-        elif res.status == 2 and _HIGHS_INFEASIBLE in msg:
-            status = "infeasible"
-        else:
+        status = _map_milp_status(int(res.status), message)
+        if status == "optimal" and not _integral_solution(x):
             status = "error"
-        if status == "optimal" and (x is None or not np.all(np.isfinite(x)) or np.any(np.abs(x - np.rint(x)) > 1e-6)):
-            status = "error"
-        sel = [self.order[k] for k in range(len(self.order)) if x is not None and x[k] > 0.5]
+        selected = [self.order[k] for k in range(len(self.order)) if x is not None and x[k] > 0.5]
+        dual = getattr(res, "mip_dual_bound", None)
         return {
             "status": status,
-            "selection": sel if status == "optimal" else None,
-            "message": msg,
-            "elapsed_s": time.perf_counter() - t0,
+            "selection": selected if status == "optimal" else None,
+            "message": message,
+            "elapsed_s": time.perf_counter() - started,
             "nodes": getattr(res, "mip_node_count", None),
             "gap": getattr(res, "mip_gap", None),
             "objective_incumbent": None if res.fun is None else -float(res.fun),
-            "objective_upper_bound": None
-            if getattr(res, "mip_dual_bound", None) is None
-            else -float(res.mip_dual_bound),
+            "objective_upper_bound": None if dual is None else -float(dual),
         }
 
 

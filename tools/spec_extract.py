@@ -498,19 +498,31 @@ def _string_constants_and_dict(module: ast.Module, dict_name: str) -> tuple[dict
     constants: dict[str, str] = {}
     table: ast.Dict | None = None
     for node in module.body:
-        value: ast.expr | None
-        if isinstance(node, ast.Assign):
-            targets, value = list(node.targets), node.value
-        elif isinstance(node, ast.AnnAssign):
-            targets, value = [node.target], node.value
-        else:
-            continue
-        for target in (t for t in targets if isinstance(t, ast.Name)):
-            if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                constants[target.id] = value.value
-            if target.id == dict_name and isinstance(value, ast.Dict):
-                table = value
+        table = _record_module_assignment(node, dict_name, constants, table)
     return constants, table
+
+
+def _assignment_targets_and_value(node: ast.AST) -> tuple[list[ast.expr], ast.expr | None] | None:
+    if isinstance(node, ast.Assign):
+        return list(node.targets), node.value
+    if isinstance(node, ast.AnnAssign):
+        return [node.target], node.value
+    return None
+
+
+def _record_module_assignment(
+    node: ast.AST, dict_name: str, constants: dict[str, str], table: ast.Dict | None
+) -> ast.Dict | None:
+    parsed = _assignment_targets_and_value(node)
+    if parsed is None:
+        return table
+    targets, value = parsed
+    for target in (t for t in targets if isinstance(t, ast.Name)):
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            constants[target.id] = value.value
+        if target.id == dict_name and isinstance(value, ast.Dict):
+            table = value
+    return table
 
 
 def _dict_key_string(key: ast.expr | None, constants: dict[str, str]) -> str | None:
@@ -798,18 +810,29 @@ def _token_implementation(feature: SpecFeature, all_files: dict[str, str]) -> Im
             for fpath, content in all_files.items()
             if any(matches_search_file(fpath, glob_pat) for glob_pat in feature.search_files)
         }
-    lines: list[str] = []
-    for fpath, content in sorted(scope.items()):
-        lowered = content.lower()
-        for token in feature.search_tokens:
-            needle = token.lower()
-            if needle in lowered:
-                lines.extend(f"{fpath}:{i}" for i, line in enumerate(content.splitlines(), 1) if needle in line.lower())
-                break
+    lines = _token_hits(scope, feature.search_tokens)
     if not lines:
         return None
     patterns = tuple(re.compile(re.escape(t), re.IGNORECASE) for t in feature.search_tokens)
     return Implementation(lines=tuple(lines), test_patterns=patterns)
+
+
+def _token_hits(scope: dict[str, str], tokens: list[str] | tuple[str, ...]) -> list[str]:
+    lines: list[str] = []
+    for fpath, content in sorted(scope.items()):
+        hit = _first_token_lines(fpath, content, tokens)
+        if hit:
+            lines.extend(hit)
+    return lines
+
+
+def _first_token_lines(fpath: str, content: str, tokens: list[str] | tuple[str, ...]) -> list[str]:
+    lowered = content.lower()
+    for token in tokens:
+        needle = token.lower()
+        if needle in lowered:
+            return [f"{fpath}:{i}" for i, line in enumerate(content.splitlines(), 1) if needle in line.lower()]
+    return []
 
 
 def _executable_source(source: str) -> str:
@@ -875,24 +898,33 @@ def scan_codebase(root: Path, features: list[SpecFeature]) -> None:
     }
 
     for feature in features:
-        probe = PROBES.get(feature.category) if not feature.search_tokens else None
-        implementation = probe(index, feature) if probe else _token_implementation(feature, all_files)
+        _assign_feature_status(feature, index, all_files, test_sources)
 
-        if implementation is None:
-            feature.evidence_files = []
-            feature.evidence_lines = []
-            feature.test_files = []
-            feature.status = Status.MISSING.value
-            continue
 
-        feature.evidence_files = sorted({line.rsplit(":", 1)[0] for line in implementation.lines})
-        feature.evidence_lines = list(implementation.lines[:10])
-        feature.test_files = sorted(
-            fpath
-            for fpath, content in test_sources.items()
-            if any(pattern.search(content) for pattern in implementation.test_patterns)
-        )
-        feature.status = Status.IMPLEMENTED.value if feature.test_files else Status.PARTIAL.value
+def _assign_feature_status(
+    feature: SpecFeature,
+    index: EngineIndex,
+    all_files: dict[str, str],
+    test_sources: dict[str, str],
+) -> None:
+    probe = PROBES.get(feature.category) if not feature.search_tokens else None
+    implementation = probe(index, feature) if probe else _token_implementation(feature, all_files)
+
+    if implementation is None:
+        feature.evidence_files = []
+        feature.evidence_lines = []
+        feature.test_files = []
+        feature.status = Status.MISSING.value
+        return
+
+    feature.evidence_files = sorted({line.rsplit(":", 1)[0] for line in implementation.lines})
+    feature.evidence_lines = list(implementation.lines[:10])
+    feature.test_files = sorted(
+        fpath
+        for fpath, content in test_sources.items()
+        if any(pattern.search(content) for pattern in implementation.test_patterns)
+    )
+    feature.status = Status.IMPLEMENTED.value if feature.test_files else Status.PARTIAL.value
 
 
 def _artifact_file(out_dir: Path, name: str, root: Path) -> Path:
@@ -924,10 +956,10 @@ def _biome_json(value: object, *, width: int = 100) -> str:
         if isinstance(node, list):
             inner = ",\n".join(pad + emit(item, (level + 1) * 2, level + 1) for item in node)
             return "[\n" + inner + "\n" + close + "]"
-        rows = []
-        for key, item in node.items():
-            prefix = f"{json.dumps(key)}: "
-            rows.append(pad + prefix + emit(item, (level + 1) * 2 + len(prefix), level + 1))
+        rows = [
+            pad + f"{json.dumps(key)}: " + emit(item, (level + 1) * 2 + len(f"{json.dumps(key)}: "), level + 1)
+            for key, item in node.items()
+        ]
         return "{\n" + ",\n".join(rows) + "\n" + close + "}"
 
     return emit(value, 0, 0) + "\n"
@@ -963,24 +995,23 @@ def write_coverage_matrix(out_dir: Path, features: list[SpecFeature], root: Path
 
 def write_coverage_report(out_dir: Path, features: list[SpecFeature], matrix: dict, root: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    lines: list[str] = []
-    lines.append("# L9 Spec Coverage Report")
-    lines.append(f"\n- Generated: {datetime.now(UTC).isoformat()}")
-    lines.append(f"- Template tag: `{L9_TEMPLATE_TAG}`")
-    lines.append(f"- Status: {STATUS_DEFINITIONS}")
-    lines.append("")
+    lines: list[str] = [
+        "# L9 Spec Coverage Report",
+        f"\n- Generated: {datetime.now(UTC).isoformat()}",
+        f"- Template tag: `{L9_TEMPLATE_TAG}`",
+        f"- Status: {STATUS_DEFINITIONS}",
+        "",
+        "## Summary",
+        "",
+        "| Category | Implemented | Partial | Missing | Total |",
+        "|----------|-------------|---------|---------|-------|",
+    ]
 
-    lines.append("## Summary")
-    lines.append("")
-    lines.append("| Category | Implemented | Partial | Missing | Total |")
-    lines.append("|----------|-------------|---------|---------|-------|")
-
-    matrix_path = _artifact_file(out_dir, COVERAGE_MATRIX_JSON, root)
-    cats = json.loads(matrix_path.read_text())["categories"]
+    cats = matrix["categories"]
     for cat, data in cats.items():
         lines.append(f"| {cat} | {data['IMPLEMENTED']} | {data['PARTIAL']} | {data['MISSING']} | {data['total']} |")
 
-    totals = json.loads(matrix_path.read_text())["totals"]
+    totals = matrix["totals"]
     lines.append(
         f"| **TOTAL** | **{totals['IMPLEMENTED']}** | **{totals['PARTIAL']}** | **{totals['MISSING']}** | **{totals['total']}** |"
     )
@@ -996,20 +1027,27 @@ def write_coverage_report(out_dir: Path, features: list[SpecFeature], matrix: di
         lines.append("")
 
         for f in filtered:
-            lines.append(f"### {f.category} → `{f.name}`")
-            lines.append(f"- Spec ref: `{f.spec_reference}`")
-            if f.evidence_lines:
-                lines.append(f"- Implementation: {', '.join(f.evidence_lines[:5])}")
-            else:
-                lines.append("- **No implementation found**")
-            if f.test_files:
-                lines.append(f"- Tests: {', '.join(f'`{t}`' for t in f.test_files[:5])}")
-            elif f.evidence_lines:
-                lines.append("- **No test references it**")
-            lines.append("")
+            lines.extend(_feature_report_lines(f))
 
     _artifact_file(out_dir, "coverage_report.md", root)
     write_text_no_follow(out_dir, "coverage_report.md", "\n".join(lines))
+
+
+def _feature_report_lines(feature: SpecFeature) -> list[str]:
+    lines = [
+        f"### {feature.category} → `{feature.name}`",
+        f"- Spec ref: `{feature.spec_reference}`",
+    ]
+    if feature.evidence_lines:
+        lines.append(f"- Implementation: {', '.join(feature.evidence_lines[:5])}")
+    else:
+        lines.append("- **No implementation found**")
+    if feature.test_files:
+        lines.append(f"- Tests: {', '.join(f'`{t}`' for t in feature.test_files[:5])}")
+    elif feature.evidence_lines:
+        lines.append("- **No test references it**")
+    lines.append("")
+    return lines
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1030,28 +1068,9 @@ def main(argv: list[str] | None = None) -> int:
     except PathPolicyError as exc:
         parser.error(str(exc))
 
-    spec_path: Path | None = None
-    if args.spec:
-        try:
-            spec_path = resolve_existing_file_under_root(args.spec, root, option="--spec")
-        except PathPolicyError as exc:
-            parser.error(str(exc))
-        except OSError as exc:
-            print(f"ERROR: {exc}", file=sys.stderr)
-            return 1
-    if spec_path is None:
-        candidates = spec_candidates(root)
-        if candidates:
-            try:
-                spec_path = resolve_existing_file_under_root(candidates[0], root, option="auto-detected spec")
-            except PathPolicyError as exc:
-                parser.error(str(exc))
-            except OSError as exc:
-                print(f"ERROR: {exc}", file=sys.stderr)
-                return 1
-        else:
-            print("ERROR: No spec YAML found. Use --spec path/to/spec.yaml", file=sys.stderr)
-            return 2
+    spec_path = _resolve_spec_path(parser, args.spec, root)
+    if isinstance(spec_path, int):
+        return spec_path
 
     print(f"Loading spec: {spec_path}")
     try:
@@ -1092,13 +1111,37 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Matrix: {out_dir / 'coverage_matrix.json'}")
     print(f"Checklist: {out_dir / 'spec_checklist.json'}")
 
-    if args.fail_on == "MISSING" and totals["MISSING"] > 0:
+    return _fail_on_status(args.fail_on, totals)
+
+
+def _resolve_one_spec(parser: argparse.ArgumentParser, raw: str | Path, root: Path, option: str) -> Path | int:
+    try:
+        return resolve_existing_file_under_root(raw, root, option=option)
+    except PathPolicyError as exc:
+        parser.error(str(exc))
+    except OSError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    return 1
+
+
+def _resolve_spec_path(parser: argparse.ArgumentParser, spec: str | None, root: Path) -> Path | int:
+    if spec:
+        return _resolve_one_spec(parser, spec, root, "--spec")
+    candidates = spec_candidates(root)
+    if candidates:
+        return _resolve_one_spec(parser, candidates[0], root, "auto-detected spec")
+    print("ERROR: No spec YAML found. Use --spec path/to/spec.yaml", file=sys.stderr)
+    return 2
+
+
+def _fail_on_status(fail_on: str, totals: dict) -> int:
+    if fail_on == "MISSING" and totals["MISSING"] > 0:
         print(f"\nFAILED: {totals['MISSING']} features are MISSING", file=sys.stderr)
         return 1
-    if args.fail_on == "PARTIAL" and (totals["MISSING"] > 0 or totals["PARTIAL"] > 0):
+    if fail_on == "PARTIAL" and (totals["MISSING"] > 0 or totals["PARTIAL"] > 0):
         print(f"\nFAILED: {totals['MISSING']} MISSING + {totals['PARTIAL']} PARTIAL", file=sys.stderr)
         return 1
-
     return 0
 
 

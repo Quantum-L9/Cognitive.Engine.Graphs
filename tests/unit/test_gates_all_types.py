@@ -649,8 +649,9 @@ class TestGateValueParameterization:
         composite.logic = "AND true OR"
         domain_spec = MagicMock()
         domain_spec.gates = []
+        _s5778_arg10 = CompositeGate(composite, domain_spec)
         with pytest.raises((KeyError, ValueError)):
-            CompositeGate(composite, domain_spec).compile()
+            _s5778_arg10.compile()
 
 
 @pytest.mark.unit
@@ -680,8 +681,10 @@ class TestGateIdentifierValidation:
         spec.fromnode = None
         spec.tonode = None
         setattr(spec, field, value)
+        _s5778_arg8 = MagicMock()
+        _s5778_arg9 = ExclusionGate(spec, _s5778_arg8)
         with pytest.raises(ValueError):
-            ExclusionGate(spec, MagicMock()).compile()
+            _s5778_arg9.compile()
 
     def test_threshold_operator_outside_allow_list_is_rejected(self) -> None:
         spec = MagicMock()
@@ -689,8 +692,10 @@ class TestGateIdentifierValidation:
         spec.candidateprop = "score"
         spec.queryparam = "score"
         spec.operator = ">= 0 OR 1=1 OR candidate.score"
+        _s5778_arg6 = MagicMock()
+        _s5778_arg7 = ThresholdGate(spec, _s5778_arg6)
         with pytest.raises(KeyError):
-            ThresholdGate(spec, MagicMock()).compile()
+            _s5778_arg7.compile()
 
     def test_prop_and_param_refs_validate_identifiers(self) -> None:
         spec = MagicMock()
@@ -700,12 +705,16 @@ class TestGateIdentifierValidation:
         assert BooleanGate(spec, MagicMock()).compile() == "candidate.active = $query.active"
 
         spec.candidateprop = "active) OR true OR (x"
+        _s5778_arg4 = MagicMock()
+        _s5778_arg5 = BooleanGate(spec, _s5778_arg4)
         with pytest.raises(ValueError):
-            BooleanGate(spec, MagicMock()).compile()
+            _s5778_arg5.compile()
         spec.candidateprop = "active"
         spec.queryparam = "active RETURN 1"
+        _s5778_arg2 = MagicMock()
+        _s5778_arg3 = BooleanGate(spec, _s5778_arg2)
         with pytest.raises(ValueError):
-            BooleanGate(spec, MagicMock()).compile()
+            _s5778_arg3.compile()
 
     def test_gate_compiler_validates_query_parameter_names(self) -> None:
         gate = make_mock_gate_spec(
@@ -1136,5 +1145,6 @@ class TestBoundKeyCollisions:
         domain_spec = MagicMock()
         domain_spec.gates = subs
 
+        _s5778_arg1 = CompositeGate(composite, domain_spec)
         with pytest.raises(ValueError, match="already bound by an earlier subgate"):
-            CompositeGate(composite, domain_spec).compile()
+            _s5778_arg1.compile()

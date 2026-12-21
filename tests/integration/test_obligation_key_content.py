@@ -176,12 +176,12 @@ async def test_a_revision_bump_with_unchanged_findings_resends_under_the_same_ke
     """Unaccepted delivery, then a non-finding fact changes: what CEG sends is identical, so is the key."""
     await neo4j_pack([GEO])
     gate.refuse = True
-    await _settled_sync(_row("k-1"))
-    [first] = await _obligations(graph_driver, "k-1")
+    await _settled_sync(_row("res.partner:k-1"))
+    [first] = await _obligations(graph_driver, "res.partner:k-1")
     assert first["status"] == "pending", first
 
-    await _settled_sync(_row("k-1", name="Plant k-1 renamed"))  # evidence moves, the finding does not
-    [second] = await _obligations(graph_driver, "k-1")
+    await _settled_sync(_row("res.partner:k-1", name="Plant k-1 renamed"))  # evidence moves, the finding does not
+    [second] = await _obligations(graph_driver, "res.partner:k-1")
     assert second["evidence_revision"] != first["evidence_revision"]
 
     findings = [s["payload"]["inference_outputs"] for s in gate.sent]
@@ -198,8 +198,8 @@ async def test_a_confidence_only_change_sends_under_a_new_key(
     neo4j_pack: Any, gate: RecordingGate, graph_driver: Any
 ) -> None:
     await neo4j_pack([BAND])
-    await _settled_sync(_row("k-2", credit_score=650))
-    await _settled_sync(_row("k-2", credit_score=750))  # value "rated" both times; 0.6 -> 0.9
+    await _settled_sync(_row("res.partner:k-2", credit_score=650))
+    await _settled_sync(_row("res.partner:k-2", credit_score=750))  # value "rated" both times; 0.6 -> 0.9
 
     outputs = [s["payload"]["inference_outputs"][0] for s in gate.sent]
     assert [(o["value"], o["confidence"]) for o in outputs] == [("rated", 0.6), ("rated", 0.9)]
@@ -210,8 +210,8 @@ async def test_a_confidence_only_change_sends_under_a_new_key(
 @pytest.mark.asyncio
 async def test_the_sent_key_is_the_obligation_key(neo4j_pack: Any, gate: RecordingGate, graph_driver: Any) -> None:
     await neo4j_pack([GEO])
-    await _settled_sync(_row("k-3"))
-    [obligation] = await _obligations(graph_driver, "k-3")
+    await _settled_sync(_row("res.partner:k-3"))
+    [obligation] = await _obligations(graph_driver, "res.partner:k-3")
     assert gate.keys() == [obligation["pending_key"]]
     assert obligation["status"] == "accepted"
 
@@ -223,14 +223,14 @@ async def test_concurrent_resyncs_send_one_key_per_content(
     """Delivery refused throughout; each round renames the facility concurrently (evidence moves, content does not)."""
     await neo4j_pack([GEO])
     gate.refuse = True
-    await _settled_sync(_row("k-4"))
+    await _settled_sync(_row("res.partner:k-4"))
     for round_no in range(CONCURRENT_ROUNDS):
-        rows = [_row("k-4", name=f"Plant k-4 r{round_no} w{w}") for w in range(CONCURRENT_WRITERS)]
+        rows = [_row("res.partner:k-4", name=f"Plant k-4 r{round_no} w{w}") for w in range(CONCURRENT_WRITERS)]
         await asyncio.gather(*(_sync(row) for row in rows))
         await trigger.drain_inflight()
-        assert len(await _obligations(graph_driver, "k-4")) == 1, f"round {round_no}"
+        assert len(await _obligations(graph_driver, "res.partner:k-4")) == 1, f"round {round_no}"
     assert len(set(gate.keys())) == 1, f"one content sent under {len(set(gate.keys()))} keys"
-    [obligation] = await _obligations(graph_driver, "k-4")
+    [obligation] = await _obligations(graph_driver, "res.partner:k-4")
     assert obligation["pending_key"] == obligation["last_sent_key"] == gate.keys()[0]
 
 
@@ -242,8 +242,8 @@ async def test_flag_off_keeps_the_revision_bound_key(
     monkeypatch.setattr(settings, "graph_inference_content_key_enabled", False)
     await neo4j_pack([GEO])
     gate.refuse = True
-    await _settled_sync(_row("k-5"))
-    await _settled_sync(_row("k-5", name="Plant k-5 renamed"))
+    await _settled_sync(_row("res.partner:k-5"))
+    await _settled_sync(_row("res.partner:k-5", name="Plant k-5 renamed"))
     first, second = gate.keys()
     assert first != second
     assert all("@" in o["provenance"] for s in gate.sent for o in s["payload"]["inference_outputs"])
@@ -262,8 +262,8 @@ async def test_a_then_b_then_a_sends_under_three_keys(
     await neo4j_pack([BAND])
     gate.readable_ack = readable_ack
     for score in (650, 750, 650):  # A ("rated", 0.6) -> B ("rated", 0.9) -> A
-        await _settled_sync(_row("k-6", credit_score=score))
-    [obligation] = await _obligations(graph_driver, "k-6")
+        await _settled_sync(_row("res.partner:k-6", credit_score=score))
+    [obligation] = await _obligations(graph_driver, "res.partner:k-6")
     assert obligation["status"] == ("accepted" if readable_ack else "unconfirmed"), obligation
 
     first, second, third = (s["payload"]["inference_outputs"] for s in gate.sent)
@@ -282,12 +282,12 @@ async def test_identical_pending_content_keeps_its_key_across_a_restart(
 
     await neo4j_pack([GEO])
     gate.refuse = True
-    await _settled_sync(_row("k-7"))
-    [first] = await _obligations(graph_driver, "k-7")
+    await _settled_sync(_row("res.partner:k-7"))
+    [first] = await _obligations(graph_driver, "res.partner:k-7")
     await neo4j_pack([GEO])  # a fresh process: state reset, dependencies re-bound
     assert not get_state().inference_deliveries
-    await _settled_sync(_row("k-7", name="Plant k-7 after restart"))
-    [second] = await _obligations(graph_driver, "k-7")
+    await _settled_sync(_row("res.partner:k-7", name="Plant k-7 after restart"))
+    [second] = await _obligations(graph_driver, "res.partner:k-7")
     assert second["evidence_revision"] != first["evidence_revision"]
     assert len(set(gate.keys())) == 1, gate.keys()
     assert second["pending_key"] == first["pending_key"] == first["last_sent_key"]
@@ -299,10 +299,10 @@ async def test_a_stale_chain_read_does_not_write(neo4j_pack: Any, gate: Recordin
     from a last sent key that has since moved is refused, even with matching revisions."""
     await neo4j_pack([BAND])
     gate.refuse = True
-    await _settled_sync(_row("k-8", credit_score=650))
-    [stored] = await _obligations(graph_driver, "k-8")
+    await _settled_sync(_row("res.partner:k-8", credit_score=650))
+    [stored] = await _obligations(graph_driver, "res.partner:k-8")
     stale = {
-        "entity_id": "k-8",
+        "entity_id": "res.partner:k-8",
         "prior_evidence_revision": stored["evidence_revision"],
         "prior_rule_revision": stored["rule_revision"],
         "prior_accepted_findings_digest": stored.get("accepted_findings_digest"),
@@ -319,7 +319,7 @@ async def test_a_stale_chain_read_does_not_write(neo4j_pack: Any, gate: Recordin
     spec = _spec([BAND])
     written = await trigger.record_evaluations(graph_driver, spec, tenant=PLASTICOS, label=LABEL, rows=[stale])
     assert written == set()
-    [after] = await _obligations(graph_driver, "k-8")
+    [after] = await _obligations(graph_driver, "res.partner:k-8")
     assert after["pending_key"] == after["last_sent_key"] == stored["pending_key"]
 
 
@@ -330,17 +330,17 @@ async def test_back_to_the_accepted_set_with_b_unconfirmed_is_sent_again(
     """D27: A accepted, B Gate-success but recorded unconfirmed, then A: EIE may hold B, so A is sent again
     under a new chained key (flag off keeps #599's ``same_findings``)."""
     await neo4j_pack([BAND])
-    await _settled_sync(_row("k-9", credit_score=650))  # A accepted
+    await _settled_sync(_row("res.partner:k-9", credit_score=650))  # A accepted
     gate.readable_ack = False
-    await _settled_sync(_row("k-9", credit_score=750))  # B: Gate success, no readable intake ack
-    [stored] = await _obligations(graph_driver, "k-9")
+    await _settled_sync(_row("res.partner:k-9", credit_score=750))  # B: Gate success, no readable intake ack
+    [stored] = await _obligations(graph_driver, "res.partner:k-9")
     assert stored["status"] == "unconfirmed", stored
     gate.readable_ack = True
-    await _settled_sync(_row("k-9", credit_score=650))  # back to A
+    await _settled_sync(_row("res.partner:k-9", credit_score=650))  # back to A
     first, _, third = (s["payload"]["inference_outputs"] for s in gate.sent)
     assert first == third
     assert len(set(gate.keys())) == 3, gate.keys()
-    [obligation] = await _obligations(graph_driver, "k-9")
+    [obligation] = await _obligations(graph_driver, "res.partner:k-9")
     assert obligation["status"] == "accepted"
 
 
@@ -355,17 +355,17 @@ async def test_a_sent_b_never_sent_back_to_a_reuses_a_key(
     so Gate answers the resend from its cache and EIE takes no second intake."""
     await neo4j_pack([BAND])
     gate.readable_ack = False
-    await _settled_sync(_row("k-10", credit_score=650))  # A: sent, unconfirmed
-    [after_a] = await _obligations(graph_driver, "k-10")
+    await _settled_sync(_row("res.partner:k-10", credit_score=650))  # A: sent, unconfirmed
+    [after_a] = await _obligations(graph_driver, "res.partner:k-10")
     monkeypatch.delenv("GATE_URL")
-    await _settled_sync(_row("k-10", credit_score=750))  # B: blocked, never left CEG
-    [after_b] = await _obligations(graph_driver, "k-10")
+    await _settled_sync(_row("res.partner:k-10", credit_score=750))  # B: blocked, never left CEG
+    [after_b] = await _obligations(graph_driver, "res.partner:k-10")
     assert after_b["status"] == "blocked", after_b
     assert after_b["last_sent_key"] == after_a["pending_key"] != after_b["pending_key"]
     monkeypatch.setenv("GATE_URL", "http://gate.test")
-    await _settled_sync(_row("k-10", credit_score=650))  # back to A
+    await _settled_sync(_row("res.partner:k-10", credit_score=650))  # back to A
     assert gate.keys() == [after_a["pending_key"], after_a["pending_key"]]
-    [final] = await _obligations(graph_driver, "k-10")
+    [final] = await _obligations(graph_driver, "res.partner:k-10")
     assert final["pending_key"] == final["last_sent_key"] == after_a["pending_key"]
     assert final["last_sent_outputs_digest"] == after_a["last_sent_outputs_digest"]
 
@@ -376,14 +376,14 @@ async def test_the_last_sent_digest_survives_a_no_findings_write(
 ) -> None:
     await neo4j_pack([BAND])
     gate.readable_ack = False
-    await _settled_sync(_row("k-11", credit_score=650))  # A: sent, unconfirmed
-    [after_a] = await _obligations(graph_driver, "k-11")
-    await _settled_sync(_row("k-11", credit_score=None))  # no findings: pending retired
-    [empty] = await _obligations(graph_driver, "k-11")
+    await _settled_sync(_row("res.partner:k-11", credit_score=650))  # A: sent, unconfirmed
+    [after_a] = await _obligations(graph_driver, "res.partner:k-11")
+    await _settled_sync(_row("res.partner:k-11", credit_score=None))  # no findings: pending retired
+    [empty] = await _obligations(graph_driver, "res.partner:k-11")
     assert (empty["decision"], empty.get("pending_key")) == ("no_findings", None), empty
     assert empty["last_sent_key"] == after_a["pending_key"]
     assert empty["last_sent_outputs_digest"] == after_a["last_sent_outputs_digest"]
-    await _settled_sync(_row("k-11", credit_score=650))
+    await _settled_sync(_row("res.partner:k-11", credit_score=650))
     assert len(set(gate.keys())) == 1, gate.keys()
 
 
@@ -400,13 +400,13 @@ async def test_a_pre_flag_obligation_resent_unchanged_keeps_its_stored_key(
         gate.refuse = True
     else:
         gate.readable_ack = readable_ack
-    await _settled_sync(_row("k-12"))
-    [before] = await _obligations(graph_driver, "k-12")
+    await _settled_sync(_row("res.partner:k-12"))
+    [before] = await _obligations(graph_driver, "res.partner:k-12")
     assert before["status"] in ("pending", "unconfirmed"), before
     assert "last_sent_key" not in before
     monkeypatch.setattr(settings, "graph_inference_content_key_enabled", True)
-    await _settled_sync(_row("k-12", name="Plant k-12 after deploy"))  # evidence moves, finding does not
-    [after] = await _obligations(graph_driver, "k-12")
+    await _settled_sync(_row("res.partner:k-12", name="Plant k-12 after deploy"))  # evidence moves, finding does not
+    [after] = await _obligations(graph_driver, "res.partner:k-12")
     assert after["evidence_revision"] != before["evidence_revision"]
     assert after["pending_key"] == before["pending_key"]
     assert len(set(gate.keys())) == 1, gate.keys()

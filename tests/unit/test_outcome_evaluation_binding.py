@@ -213,8 +213,9 @@ async def test_outcomes_refuse_a_spec_digest_that_is_not_served(monkeypatch: pyt
     driver = _outcome_driver(keyed=False)
     stale = "sha256:" + "0" * 64
     assert stale != _served_digest()
+    _s5778_arg3 = _payload(keyed=False, evaluation_id=EVALUATION_ID, spec_digest=stale)
     with pytest.raises(OutcomeEvaluationMismatchError, match="served revision"):
-        await handle_outcomes(OUTCOME_TENANT, _payload(keyed=False, evaluation_id=EVALUATION_ID, spec_digest=stale))
+        await handle_outcomes(OUTCOME_TENANT, _s5778_arg3)
     assert driver.calls == []
 
 
@@ -233,8 +234,9 @@ async def test_outcomes_refuse_a_partial_or_malformed_binding(monkeypatch: pytes
 
     monkeypatch.setattr(settings, FLAG, True)
     driver = _outcome_driver(keyed=False)
+    _s5778_arg2 = _payload(keyed=False, **extra)
     with pytest.raises(ValidationError, match="evaluation"):
-        await handle_outcomes(OUTCOME_TENANT, _payload(keyed=False, **extra))
+        await handle_outcomes(OUTCOME_TENANT, _s5778_arg2)
     assert driver.calls == []
 
 
@@ -284,5 +286,6 @@ async def test_keyed_replay_cannot_change_or_add_a_binding(monkeypatch: pytest.M
     monkeypatch.setattr(settings, "outcome_idempotency_enabled", True)
     digest = _served_digest()
     _replay_driver(stored_binding={"spec_digest": digest, **stored})
+    _s5778_arg1 = _payload(keyed=True, evaluation_id=EVALUATION_ID, spec_digest=digest)
     with pytest.raises(ValidationError, match="different evaluation binding"):
-        await handle_outcomes(OUTCOME_TENANT, _payload(keyed=True, evaluation_id=EVALUATION_ID, spec_digest=digest))
+        await handle_outcomes(OUTCOME_TENANT, _s5778_arg1)

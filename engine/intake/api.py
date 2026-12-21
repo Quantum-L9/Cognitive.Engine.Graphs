@@ -17,6 +17,7 @@ with the engine handler pattern (tenant, payload) → dict.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -102,6 +103,7 @@ async def handle_intake_scan(tenant: str, payload: dict[str, Any]) -> dict[str, 
     Returns:
       ScanResult as dict.
     """
+    await asyncio.sleep(0)
     loader = _require_loader()
     crm_fields = _require_key(payload, "crm_fields", "intake_scan")
     domain_id = _resolve_domain(tenant, payload.get("domain"))
@@ -131,6 +133,7 @@ async def handle_intake_compile(tenant: str, payload: dict[str, Any]) -> dict[st
     Returns:
       IntakeResult as dict.
     """
+    await asyncio.sleep(0)
     loader = _require_loader()
     crm_fields = _require_key(payload, "crm_fields", "intake_compile")
     business_profile = _require_key(payload, "business_profile", "intake_compile")
@@ -162,6 +165,7 @@ async def handle_intake_report(tenant: str, payload: dict[str, Any]) -> dict[str
     Returns:
       ImpactAnalysis as dict + formatted summary.
     """
+    await asyncio.sleep(0)
     loader = _require_loader()
     domain_id = _resolve_domain(tenant, payload.get("domain"))
     spec: DomainSpec = loader.load_domain(domain_id)

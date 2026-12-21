@@ -86,6 +86,31 @@ def test_engine_imports_with_scipy_unimportable() -> None:
         ({"exclusions": [["A", "A"]]}, "DUPLICATE_REFERENCE"),
         ({"budgets": {"cap": 1.0}}, "MISSING_COST"),
         ({"min_selected": 3, "max_selected": 1}, "BAD_CARDINALITY"),
+        (
+            {"budgets": {"cap": -1.0}, "candidates": [js.Candidate(id="A", utility=1.0, cost={"cap": 1.0})]},
+            "NEGATIVE_BUDGET",
+        ),
+        (
+            {
+                "budgets": {"cap": 1.0},
+                "candidates": [js.Candidate(id="A", utility=1.0, cost={"cap": -0.5})],
+            },
+            "NEGATIVE_COST",
+        ),
+        ({"interactions": [js.Interaction(a="A", b="A", value=1.0)]}, "SELF_PAIR"),
+        ({"forced": ["A", "A"]}, "DUPLICATE_REFERENCE"),
+        (
+            {"candidates": [js.Candidate(id="A", utility=None)], "forced": ["A"]},
+            "MISSING_FORCED_EVIDENCE",
+        ),
+        (
+            {"candidates": [js.Candidate(id="A", utility=1.0, cost={"other": 1.0})]},
+            "DANGLING_REFERENCE",
+        ),
+        (
+            {"candidates": [js.Candidate(id="A", utility=1.0, utility_interval=js.Interval(lo=float("nan")))]},
+            "NON_FINITE",
+        ),
     ],
 )
 def test_invalid_input_rejected_before_any_solve(
@@ -95,10 +120,11 @@ def test_invalid_input_rejected_before_any_solve(
         raise AssertionError("solver reached on invalid input")
 
     monkeypatch.setattr(js, "_load_milp", boom)
+    problem = _p(**mutate)
     with pytest.raises(js.JointSelectionInputError) as err:
-        js.validate(_p(**mutate))
+        js.validate(problem)
     assert err.value.code == code
-    sel, rec = js.select_or_fallback(_p(**mutate), DEFAULT)
+    sel, rec = js.select_or_fallback(problem, DEFAULT)
     assert sel == DEFAULT
     assert rec["fallback_reason"] == "invalid_input"
 
@@ -181,3 +207,92 @@ def test_empty_pool_is_not_an_empty_success() -> None:
     assert sel == []
     assert rec["method"] == "default"
     assert rec["fallback_reason"] == "empty_input"
+
+
+def _optimal_loader(mask: list[float], *, repeats: int = 1) -> Any:
+    state = {"left": repeats}
+
+    def milp(**kw: Any) -> Any:
+        if state["left"] <= 0:
+            return SimpleNamespace(
+                status=2,
+                message="The problem is infeasible. (HiGHS Status 8: model_status is Infeasible)",
+                x=None,
+                fun=None,
+                mip_node_count=0,
+                mip_gap=0.0,
+                mip_dual_bound=None,
+            )
+        state["left"] -= 1
+        xs = np.zeros(len(kw["c"]))
+        width = min(len(mask), len(xs))
+        xs[:width] = np.asarray(mask[:width], dtype=float)
+        fun = float(kw["c"] @ xs)
+        return SimpleNamespace(status=0, message="ok", x=xs, fun=fun, mip_node_count=0, mip_gap=0.0, mip_dual_bound=fun)
+
+    return lambda: (milp, lambda *a, **k: None, lambda *a, **k: None)
+
+
+def test_fake_optimal_solve_enumerates_and_builds_frontier(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(js, "_load_milp", _optimal_loader([1.0, 1.0, 0.0]))
+    result = js.solve(_p())
+    assert result["status"] == "optimal"
+    assert result["selection"] == ["A", "B"]
+    unknown = js.Problem(
+        candidates=[js.Candidate(id="A", utility=5.0), js.Candidate(id="X", utility=None)],
+        max_selected=1,
+    )
+    monkeypatch.setattr(js, "_load_milp", _optimal_loader([1.0, 0.0], repeats=2))
+    frontier = js.solve(unknown)
+    assert frontier["status"] == "optimal"
+    assert frontier["selection"] == ["A"]
+    assert frontier["frontier"][0]["id"] == "X"
+
+
+def test_select_rows_keeps_pool_order_and_falls_back_on_bad_score(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [
+        {"candidate": {"id": "A"}, "score": 10.0},
+        {"candidate": {"id": "B"}, "score": 9.0},
+        {"candidate": {"id": "C"}, "score": 6.0},
+    ]
+    monkeypatch.setattr(js, "_load_milp", _optimal_loader([1.0, 0.0, 1.0]))
+    kept, record = js.select_rows(rows, id_key="id", top_n=2, time_limit=1.0)
+    assert [row["candidate"]["id"] for row in kept] == ["A", "C"]
+    assert record["method"] == "milp"
+    bad = [{"candidate": {"id": "A"}, "score": {"nested": 1}}, {"candidate": {"id": "B"}, "score": 1.0}]
+    kept, record = js.select_rows(bad, id_key="id", top_n=1, time_limit=1.0)
+    assert kept == bad[:1]
+    assert record["fallback_reason"] == "invalid_input"
+    missing = [{"candidate": {"id": "A"}, "score": None}, {"candidate": {"id": "B"}, "score": 1.0}]
+    monkeypatch.setattr(js, "_load_milp", _optimal_loader([0.0, 1.0]))
+    kept, record = js.select_rows(missing, id_key="id", top_n=1, time_limit=1.0)
+    assert [row["candidate"]["id"] for row in kept] == ["B"]
+
+
+@pytest.mark.parametrize(
+    ("threshold", "interval", "status", "expected"),
+    [
+        (None, js.Interval(), "infeasible", "never_selectable"),
+        (None, js.Interval(), "limit", "not_evaluated"),
+        (5.0, js.Interval(), "optimal", "threshold_only"),
+        (5.0, js.Interval(lo=1.0, hi=4.0), "optimal", "known_only_robust"),
+        (5.0, js.Interval(lo=1.0, hi=5.0), "optimal", "known_only_robust_tie_at_upper"),
+        (5.0, js.Interval(lo=6.0, hi=7.0), "optimal", "flip_robust"),
+        (5.0, js.Interval(lo=4.0, hi=6.0), "optimal", "conditional"),
+    ],
+)
+def test_unknown_frontier_classification(
+    threshold: float | None, interval: js.Interval, status: str, expected: str
+) -> None:
+    assert js._classify_unknown(threshold, interval, status) == expected
+
+
+def test_non_integral_optimal_claim_is_solver_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def milp(**kw: Any) -> Any:
+        xs = np.full(len(kw["c"]), 0.3)
+        return SimpleNamespace(status=0, message="ok", x=xs, fun=0.0, mip_node_count=0, mip_gap=0.0, mip_dual_bound=0.0)
+
+    monkeypatch.setattr(js, "_load_milp", lambda: (milp, lambda *a, **k: None, lambda *a, **k: None))
+    sel, rec = js.select_or_fallback(_p(), DEFAULT)
+    assert sel == DEFAULT
+    assert rec["fallback_reason"] == "solver_error"

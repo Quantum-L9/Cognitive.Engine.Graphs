@@ -31,3 +31,23 @@ bindings:
     refresh: "uv lock --upgrade-package {package}"
     policy:
       auto_merge: true
+  - id: gate-seam-acceptance
+    description: >-
+      Constellation.Gate's accept-node-seam.yml, called by
+      node-seam-acceptance.yml with CEG as the node under test; the uses: ref
+      and gate_revision move together to Gate's main head (NODE-MESH).
+    producer: Quantum-L9/Constellation.Gate
+    channel: v0
+    class: workflow-ref
+    file: .github/workflows/node-seam-acceptance.yml
+    call:
+      job: gate-seam-acceptance
+      workflow: .github/workflows/accept-node-seam.yml
+      input: gate_revision
+    version_source:
+      kind: producer-head
+      branch: main
+    proof: .github/workflows/node-seam-acceptance.yml
+    policy:
+      auto_merge: true
+      requires_proof: true
