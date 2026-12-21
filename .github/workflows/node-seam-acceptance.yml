@@ -1,0 +1,70 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [ci]
+# tags: [ci, node-mesh, seam, acceptance]
+# owner: platform
+# status: active
+# --- /L9_META ---
+#
+# Node seam acceptance (program NODE-MESH, CEG caller of MESH-GATE).
+#
+# Runs the live EIE <-> Gate <-> CEG seam with CEG as the node under test,
+# through Constellation.Gate's reusable accept-node-seam.yml. Inside the called
+# workflow the github context is this repository's, so:
+#   * CEG is checked out at this run's own commit (github.sha);
+#   * Gate is checked out at `gate_revision`, which the called workflow first
+#     proves reachable from Gate's protected main;
+#   * EIE is checked out at its main head, resolved to an exact commit.
+# The run's evidence bundle (source_revisions.json, pytest.log) records all
+# three commits.
+#
+# Pin. `uses:` takes a literal ref only, and `gate_revision` must name the same
+# commit: inside a called workflow Gate's revision is the input, never
+# github.sha. Core's binding engine owns both values together as the
+# workflow-ref binding `gate-seam-acceptance` in .l9/bindings.yaml (Founder
+# ruling 2026-12-16: no hand pinning); tests/unit/test_node_seam_acceptance.py
+# holds them equal.
+#
+# Triggers. pull_request, never pull_request_target: the checkouts read only
+# github.sha and the proven Gate commit (CodeQL actions/untrusted-checkout). A
+# fork pull request gets no secrets, so it is skipped here rather than refused
+# inside the called workflow. push to main and workflow_dispatch run it on
+# main's exact head. It informs and does not block until the owner makes it a
+# required check.
+name: Node seam acceptance
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/node-seam-acceptance.yml"
+      - ".l9/bindings.yaml"
+      - "engine/handlers.py"
+      - "engine/packet/**"
+      - "engine/sync/**"
+      - "chassis/**"
+      - "pyproject.toml"
+      - "uv.lock"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: node-seam-acceptance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate-seam-acceptance:
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    uses: Quantum-L9/Constellation.Gate/.github/workflows/accept-node-seam.yml@ca5764669445d68cc32c452f1eb374f81e643e3c
+    with:
+      # The same commit as the `uses:` ref (see the header).
+      gate_revision: ca5764669445d68cc32c452f1eb374f81e643e3c
+    secrets:
+      L9_GITHUB_READ_TOKEN: ${{ secrets.L9_GITHUB_READ_TOKEN }}
