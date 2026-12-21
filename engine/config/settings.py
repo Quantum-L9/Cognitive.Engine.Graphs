@@ -728,6 +728,11 @@ class Settings(BaseSettings):
     # (recorded | caller | none), and the PacketStore outcome linkage uses the resolved row.
     # A keyed replay reads no store. Needs the match stored (PACKET_STORE_ENABLED + DSN at
     # match time, packet_store.sql re-applied). Off: byte-identical, no store read.
+    # Gate-routed requests: the SDK passes `tenant` = packet org_id while the audit row is
+    # stored under actor_tenant = packet actor. With the flag on, when the chassis bound an
+    # ingress actor that differs from `tenant` (engine/packet/actor_context.py), both the read
+    # and the outcome linkage key on `actor_tenant = actor AND org_id = tenant` (RLS GUC =
+    # actor); when they are equal, or no actor is bound, the key is `tenant` as before.
     # FEATURE_GATES "Outcome fingerprint from the recorded match".
     outcome_fingerprint_from_recorded_match_enabled: bool = False
     # OUTCOME-UNATTACHED: both outcome writes also return `resulted_in_edges` (the
@@ -967,6 +972,15 @@ class Settings(BaseSettings):
     # applying once per outcome_id (requires propagation_single_application).
     # Off: server-minted ids and the unclaimed propagation query.
     outcome_idempotency_enabled: bool = True
+    # OUTCOME-ID-CONSTRAINT (closed-loop): a keyed outcome write ran
+    # `CREATE CONSTRAINT ... IF NOT EXISTS` in an auto-commit transaction on every call, so
+    # concurrent first callers deadlocked on the schema lock and lost their outcome (the WP5
+    # weight-admission pattern). On: the handler reads SHOW CONSTRAINTS first and creates the
+    # outcome_id constraint only when absent, in a managed (driver-retried) transaction,
+    # re-reading it after a failure within a bounded number of attempts; an established
+    # database runs no schema statement per request. Off: the per-write auto-commit statement.
+    # FEATURE_GATES "Outcome id constraint ensure".
+    outcome_id_constraint_ensure_enabled: bool = False
     # L8 item 3: an outcome whose payload names `query_entity_id` is also linked
     # the way `preference_attention` reads it — (query entity)-[outcome_relation]
     # ->(outcome), the outcome under the dimension's success property, the

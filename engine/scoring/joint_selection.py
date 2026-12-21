@@ -494,6 +494,47 @@ def _node_prerequisite(
     return False
 
 
+def _utility_from_score(score: Any) -> float | None:
+    """A row's composite score as utility: None is missing evidence; anything else must be a finite number.
+
+    A non-numeric score (a mapping, a string, a bool) is invalid input, never coerced
+    (b300b6b; dropped by a later merge resolution and restored).
+    """
+    if score is None:
+        return None
+    if isinstance(score, bool) or not isinstance(score, int | float):
+        raise JointSelectionInputError("NON_NUMERIC_SCORE", type(score).__name__)
+    value = float(score)
+    _finite(value, "score")
+    return value
+
+
+def _rows_fallback(
+    rows: list[dict[str, Any]], ids: list[str], top_n: int, reason: str, t0: float
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The query's own cut, ``rows[:top_n]``, when the pool cannot become a problem."""
+    record = {
+        "method": "default",
+        "fallback_reason": reason,
+        "status": reason,
+        "pool_size": len(rows),
+        "top_n": top_n,
+        "selected_ids": ids[:top_n],
+        "default_ids": ids[:top_n],
+        "objective": None,
+        "resource_use": None,
+        "default_objective": None,
+        "default_resource_use": None,
+        "default_feasible": None,
+        "decision_delta": {"added": [], "removed": []},
+        "unknown_evidence": [],
+        "latency_s": time.perf_counter() - t0,
+        "solver": {"elapsed_s": None, "nodes": None, "gap": None, "message": None},
+    }
+    logger.info("joint_selection %s", record)
+    return list(rows[:top_n]), record
+
+
 def problem_from_pool(
     rows: list[dict[str, Any]],
     *,
@@ -527,8 +568,7 @@ def problem_from_pool(
             cid, node, prerequisite_property, in_pool=in_pool, unknown=unknown, prereqs=prereqs
         )
         eligible: bool | None = True if cost_known and prereq_known else None
-        score = row.get("score")
-        cands.append(Candidate(id=cid, utility=None if score is None else float(score), eligible=eligible, cost=cost))
+        cands.append(Candidate(id=cid, utility=_utility_from_score(row.get("score")), eligible=eligible, cost=cost))
     problem = Problem(
         candidates=cands,
         budgets=dict(budgets),
@@ -558,14 +598,18 @@ def select_rows(
     response schema is unchanged: the record goes to the log only.
     """
     t0 = time.perf_counter()
-    problem, ids, unknown = problem_from_pool(
-        rows,
-        id_key=id_key,
-        top_n=top_n,
-        budgets=budgets,
-        exclusion_property=exclusion_property,
-        prerequisite_property=prerequisite_property,
-    )
+    try:
+        problem, ids, unknown = problem_from_pool(
+            rows,
+            id_key=id_key,
+            top_n=top_n,
+            budgets=budgets,
+            exclusion_property=exclusion_property,
+            prerequisite_property=prerequisite_property,
+        )
+    except JointSelectionInputError:
+        ids = [str((r.get("candidate") or {}).get(id_key, k)) for k, r in enumerate(rows)]
+        return _rows_fallback(rows, ids, top_n, str(FallbackReason.INVALID_INPUT), t0)
     default_ids = ids[:top_n]
     chosen, rec = select_or_fallback(problem, default_ids, time_limit=time_limit)
     keep = set(chosen)

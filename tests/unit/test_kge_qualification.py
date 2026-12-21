@@ -103,7 +103,7 @@ def test_icp_profile_refuses_invalid_weights() -> None:
 def test_qualification_manifest_requires_temporal_separation() -> None:
     with pytest.raises(ValueError, match="snapshots must be distinct"):
         build_qualification_manifest(
-            tenant="t",
+            tenant="tenant-a",
             model_id="m",
             spec_digest="s",
             graph_snapshot_fingerprint="g",
@@ -117,7 +117,7 @@ def test_qualification_manifest_requires_temporal_separation() -> None:
 @pytest.mark.unit
 def test_qualification_receipt_is_incomplete_when_evidence_is_unknown() -> None:
     manifest = build_qualification_manifest(
-        tenant="t",
+        tenant="tenant-a",
         model_id="m",
         spec_digest="s",
         graph_snapshot_fingerprint="g",

@@ -512,9 +512,15 @@ does not take the record.
 
 **Residual assumptions.**
 
-- The tenant stored on the match row (`actor_tenant`) is assumed equal to the tenant
-  `handle_outcomes` receives. This is unverified for Gate-routed packets. If they differ, the
-  lookup finds no row and nothing resolves; it never returns another tenant's row.
+- The match row is stored under `actor_tenant` = the ingress packet's actor, while
+  `handle_outcomes` receives the packet's `org_id`. For a Gate-routed packet the two differ when
+  Gate names an actor other than the organization (reproduced 2026-12-21,
+  `tests/integration/test_outcome_recorded_match_gate_actor.py`). Under this flag the chassis
+  binds the verified packet's actor (`engine/packet/actor_context.py`) and, when it differs from
+  the tenant, the read and the outcome linkage key on `actor_tenant = actor AND org_id = tenant`
+  with the RLS GUC set to the actor; when they are equal, or no actor is bound (reconstructed
+  request), the key is the tenant as before. It never returns another organization's row, even
+  under a shared actor.
 - The stored response is the redacted one. A pack whose `compliance.pii` transforms the
   candidate's id property stores a value `candidate_id` does not equal, so nothing resolves.
 - An outcome without an evaluation binding is not checked against the served revision: scores
@@ -3698,6 +3704,33 @@ weights. Report a live outcome through the `outcomes` action.
 
 Tests: `tests/unit/test_feedback_convergence_closure.py`,
 `tests/integration/test_feedback_convergence_closure.py`.
+
+### Outcome id constraint ensure (`outcome_id_constraint_ensure_enabled`, default `False`) — OUTCOME-ID-CONSTRAINT
+
+Every keyed `outcomes` write ran `CREATE CONSTRAINT ceg_outcome_id_<label> IF NOT EXISTS`
+in an auto-commit transaction before writing. Concurrent first callers on a database
+that does not yet hold the constraint contend for the schema lock; an auto-commit
+statement is not retried, so a deadlock (`TransientError`) failed the call with
+"Outcome write could not enforce outcome_id uniqueness; nothing written" and the
+outcome was lost. Reproduced on neo4j:5.18-enterprise, 8 concurrent first callers:
+2 lost. The same pattern as the weight-admission constraints (WP5).
+
+On:
+
+- The handler reads `SHOW CONSTRAINTS` for the constraint first; an established
+  database runs no schema statement per request.
+- When absent, it is created in a managed transaction (retried by the driver on a
+  transient deadlock). After a failure the schema is read again, since a concurrent
+  caller may have created it; after 3 attempts the call fails closed, nothing written.
+
+Off: the per-write auto-commit statement, unchanged. Requires
+`outcome_idempotency_enabled` (only keyed writes need the constraint).
+
+Activation: turn on before any client sends `outcome_id` concurrently against a new
+domain database. See `docs/runbooks/closed-loop-activation.md`.
+
+Tests: `tests/unit/test_outcome_id_constraint_ensure.py`,
+`tests/integration/test_outcome_id_constraint_concurrency.py`.
 
 ### Partial feedback results (`feedback_partial_results_enabled`, default `True`) — FEEDBACK-PARTIAL-01
 

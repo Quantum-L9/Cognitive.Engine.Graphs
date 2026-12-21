@@ -6317,7 +6317,17 @@ def _outcome_id_constraint_query(outcome_label: str) -> str:
     A schema statement, so it runs in its own transaction, never with the write.
     """
     label = sanitize_label(outcome_label)
-    return f"CREATE CONSTRAINT ceg_outcome_id_{label} IF NOT EXISTS FOR (o:{label}) REQUIRE o.outcome_id IS UNIQUE"
+    return f"CREATE CONSTRAINT {_outcome_id_constraint_name(outcome_label)} IF NOT EXISTS FOR (o:{label}) REQUIRE o.outcome_id IS UNIQUE"
+
+
+def _outcome_id_constraint_name(outcome_label: str) -> str:
+    """The name of the ``outcome_id`` uniqueness constraint on ``outcome_label``."""
+    return f"ceg_outcome_id_{sanitize_label(outcome_label)}"
+
+
+# outcome_id_constraint_ensure_enabled: read the schema, create only when absent.
+_OUTCOME_ID_CONSTRAINT_PRESENT_CYPHER = "SHOW CONSTRAINTS YIELD name WHERE name = $name RETURN name"
+_OUTCOME_ID_CONSTRAINT_ATTEMPTS = 3
 
 
 def _keyed_outcome_write_cypher(
@@ -6845,6 +6855,11 @@ async def _ensure_keyed_outcome_constraint(
     """Create the outcome_id uniqueness constraint before a keyed write."""
     if not keyed:
         return
+    from engine.config.settings import settings as _constraint_settings
+
+    if _constraint_settings.outcome_id_constraint_ensure_enabled:
+        await _ensure_outcome_id_constraint_present(graph_driver, domain_spec, tenant)
+        return
     try:
         await graph_driver.execute_query(
             cypher=_outcome_id_constraint_query(_outcome_label(domain_spec, tenant, "outcomes", _OUTCOME_WRITE)),
@@ -6858,6 +6873,44 @@ async def _ensure_keyed_outcome_constraint(
             tenant=tenant,
             detail=str(exc),
         ) from exc
+
+
+async def _ensure_outcome_id_constraint_present(
+    graph_driver: GraphDriver, domain_spec: DomainSpec, tenant: str
+) -> None:
+    """Make sure the outcome_id constraint exists, without a schema statement per write.
+
+    Read first, so an established database runs no schema statement. A missing
+    constraint is created in a managed transaction, which the driver retries when
+    concurrent first callers deadlock on the schema lock; after a failure the
+    schema is read again, since a concurrent caller may have created it. Bounded:
+    after ``_OUTCOME_ID_CONSTRAINT_ATTEMPTS`` the write is refused, nothing written.
+    """
+    outcome_label = _outcome_label(domain_spec, tenant, "outcomes", _OUTCOME_WRITE)
+    name = _outcome_id_constraint_name(outcome_label)
+    database = domain_spec.domain.id
+    failure: Exception | None = None
+    for _ in range(_OUTCOME_ID_CONSTRAINT_ATTEMPTS):
+        try:
+            present = await graph_driver.execute_query(
+                cypher=_OUTCOME_ID_CONSTRAINT_PRESENT_CYPHER, parameters={"name": name}, database=database
+            )
+            if present:
+                return
+            await graph_driver.execute_write(
+                cypher=_outcome_id_constraint_query(outcome_label), parameters={}, database=database
+            )
+        # broad-except retained (#642): any schema read/create failure is re-checked, then becomes ExecutionError
+        except Exception as exc:
+            failure = exc
+            continue
+        return
+    raise ExecutionError(
+        "Outcome write could not enforce outcome_id uniqueness; nothing written",
+        action="outcomes",
+        tenant=tenant,
+        detail=str(failure),
+    ) from failure
 
 
 async def _execute_outcome_write(

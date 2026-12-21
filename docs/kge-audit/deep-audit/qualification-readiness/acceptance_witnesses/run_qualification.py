@@ -32,13 +32,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "experimental_fixtures"))
-CEG_ROOT = os.environ.get("CEG_ROOT", "/home/user/Cognitive.Engine.Graphs")
-sys.path.insert(0, CEG_ROOT)
 
-import numpy as np  # noqa: E402
+import qual_lib as q  # noqa: E402
+
+CEG_ROOT = q.resolve_ceg_root(os.environ.get("CEG_ROOT", "/home/user/Cognitive.Engine.Graphs"))
+sys.path.insert(0, str(CEG_ROOT))
 
 import kge_adapter as ka  # noqa: E402
-import qual_lib as q  # noqa: E402
+import numpy as np  # noqa: E402
 import synthetic_commerce as sc  # noqa: E402
 
 HYPER = {"dim": 12, "lr": 0.05, "margin": 1.0}
@@ -126,7 +127,7 @@ def main() -> int:
     out = q.receipt(
         experiment="E1-math-runtime-dry-run",
         claim_scope="harness proof on planted synthetic structure; no predictive or commercial value claim",
-        ceg_revision=os.popen(f"git -C {CEG_ROOT} rev-parse HEAD").read().strip(),
+        ceg_revision=q.ceg_revision(CEG_ROOT),
         pythonhashseed=os.environ.get("PYTHONHASHSEED", "unset"),
         fixture={"version": fx.version, "digest": fx.digest, "seed": fx.seed},
         split={

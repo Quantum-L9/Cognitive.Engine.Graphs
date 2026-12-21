@@ -284,7 +284,7 @@ def test_select_rows_keeps_pool_order_and_falls_back_on_bad_score(monkeypatch: p
 def test_unknown_frontier_classification(
     threshold: float | None, interval: js.Interval, status: str, expected: str
 ) -> None:
-    assert js._classify_unknown(threshold, interval, status) == expected
+    assert js._classify(threshold, interval, status) == expected
 
 
 def test_non_integral_optimal_claim_is_solver_error(monkeypatch: pytest.MonkeyPatch) -> None:
