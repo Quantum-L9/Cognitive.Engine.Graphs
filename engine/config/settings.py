@@ -972,6 +972,15 @@ class Settings(BaseSettings):
     # applying once per outcome_id (requires propagation_single_application).
     # Off: server-minted ids and the unclaimed propagation query.
     outcome_idempotency_enabled: bool = True
+    # OUTCOME-ID-CONSTRAINT (closed-loop): a keyed outcome write ran
+    # `CREATE CONSTRAINT ... IF NOT EXISTS` in an auto-commit transaction on every call, so
+    # concurrent first callers deadlocked on the schema lock and lost their outcome (the WP5
+    # weight-admission pattern). On: the handler reads SHOW CONSTRAINTS first and creates the
+    # outcome_id constraint only when absent, in a managed (driver-retried) transaction,
+    # re-reading it after a failure within a bounded number of attempts; an established
+    # database runs no schema statement per request. Off: the per-write auto-commit statement.
+    # FEATURE_GATES "Outcome id constraint ensure".
+    outcome_id_constraint_ensure_enabled: bool = False
     # L8 item 3: an outcome whose payload names `query_entity_id` is also linked
     # the way `preference_attention` reads it — (query entity)-[outcome_relation]
     # ->(outcome), the outcome under the dimension's success property, the
