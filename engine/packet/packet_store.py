@@ -106,9 +106,13 @@ _INSERT_PACKET_SQL = _INSERT_PACKET_VALUES_SQL + "    ON CONFLICT (content_hash,
 # which would otherwise raise on packet_store_pkey and roll back the pair.
 _INSERT_PACKET_IDENTITY_SQL = _INSERT_PACKET_VALUES_SQL + "    ON CONFLICT (packet_id) DO NOTHING\n"
 
+# lineage_graph.parent_id references packet_store, and a Gate-routed request's
+# parent is Gate's own packet, which CEG never stores. The edge is written only
+# when the parent is stored; packet_store.parent_ids records the id either way.
 _INSERT_LINEAGE_SQL = """
     INSERT INTO lineage_graph (parent_id, child_id, generation, derivation_type, created_at)
-    VALUES ($1, $2, $3, $4, $5)
+    SELECT $1::uuid, $2::uuid, $3::int, $4::text, $5::timestamptz
+    WHERE EXISTS (SELECT 1 FROM packet_store WHERE packet_id = $1::uuid)
     ON CONFLICT (parent_id, child_id) DO NOTHING
 """
 
