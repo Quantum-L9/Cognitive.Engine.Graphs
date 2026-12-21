@@ -11,8 +11,8 @@
 # label:    TEST_ONLY — never a deployment pack; no operator-published CEG
 #           runtime pack was reachable (CTO decision, campaign A0).
 # composed: Cognitive.Engine.Graphs tests/fixtures/design_packs/plasticos/spec.yaml
-#           @ r4 (#351 provenance revision; same commit as this file)
-#           sha256 94f6f11db73f3e092a24472bb05153d57c64cf2a508fcc7134b57045e8c0341f
+#           @ r11 (1.6.1: capacity unit declared; same commit as this file)
+#           sha256 dd613b836cc60c19668bad1adfc56095492e3ac5f9b7ad7ed45d0393cc5b977f
 #           (bytes below this header verbatim, except its L9_META block, which C-18
 #           requires at the top of the file and which is retagged test-only) + appended blocks.
 #           EIE cartridge counterpart: Enrichment.Inference.Engine
@@ -40,7 +40,7 @@
 domain:
   id: plasticos
   name: PlasticOS Recycling Marketplace
-  version: 1.6.0
+  version: 1.6.1
   description: 'Domain specification for matching material intake requests (RFQs)
     from buyers to recycling facilities (suppliers) based on polymer compatibility,
     geographic proximity, capacity, certifications, and historical transaction success.
@@ -108,7 +108,8 @@ ontology:
     - {name: food_grade_certified_provenance, type: enum, values: [observed, enriched]}
     - name: capacity_tons_month
       type: float
-      description: Monthly processing capacity in tons
+      unit: short_ton/month
+      description: Monthly processing capacity in US short tons (2000 lb) per month
     - {name: capacity_tons_month_provenance, type: enum, values: [observed, enriched]}
     - name: tier
       type: string
@@ -354,6 +355,8 @@ queryschema:
     type: bool
   - name: volume_tons
     type: float
+    unit: short_ton
+    description: Requested volume in US short tons (2000 lb)
   - name: lat
     type: float
   - name: lon
