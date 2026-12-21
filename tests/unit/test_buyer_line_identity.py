@@ -281,13 +281,15 @@ def test_undeclared_edge_predicate_property_is_rejected() -> None:
     for gate in dumped["gates"]:
         if gate["name"] == "polymer_capability_gate":
             gate["edgepredicates"].append({"property": "color_code", "equals": "NATURAL"})
+    _s5778_arg2 = type(spec)
     with pytest.raises(ValidationError, match="not declared on edge"):
-        type(spec).model_validate(dumped)
+        _s5778_arg2.model_validate(dumped)
 
     gate = next(item for item in spec.gates if item.name == "polymer_capability_gate")
     gate.edgepredicates = [
         *(gate.edgepredicates or []),
         EdgePredicateSpec(property="color_code", equals="NATURAL"),
     ]
+    _s5778_arg1 = GateCompiler(spec)
     with pytest.raises(ValueError, match="not declared on edge"):
-        GateCompiler(spec).compile_all_gates(DIRECTION)
+        _s5778_arg1.compile_all_gates(DIRECTION)

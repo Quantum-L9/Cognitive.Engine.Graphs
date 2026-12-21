@@ -173,8 +173,9 @@ def test_outcome_feedback_example() -> None:
     ],
 )
 def test_validation_without_a_domain_contract_fails_closed(model: type, example: str) -> None:
+    _s5778_arg3 = _load_json(EXAMPLES / example)
     with pytest.raises(ValidationError, match="requires a DomainContract"):
-        model.model_validate(_load_json(EXAMPLES / example))
+        model.model_validate(_s5778_arg3)
 
 
 @pytest.mark.parametrize("domain_id", sorted(SYNTHETIC_VOCABULARY))
@@ -199,8 +200,9 @@ def test_unknown_but_authorized_domain_is_accepted(domain_id: str, model: type, 
 
 def test_wrong_domain_is_rejected() -> None:
     payload = example_payload_for("orbital-logistics", "match-request.json")
+    _s5778_arg2 = synthetic_contract("cheese-aging")
     with pytest.raises(ValidationError, match="not the admitted domain"):
-        admit_payload(MatchRequest, payload, synthetic_contract("cheese-aging"))
+        admit_payload(MatchRequest, payload, _s5778_arg2)
 
 
 def test_undeclared_match_direction_is_rejected() -> None:
@@ -395,5 +397,6 @@ async def test_match_request_admission_off_restores_the_rejection(monkeypatch: p
 
     monkeypatch.setattr(settings, "match_request_contract_admission", False)
     _wire_plasticos()
+    _s5778_arg1 = _example_match_request()
     with pytest.raises(ValidationError, match="match_direction"):
-        await handle_match("plasticos", _example_match_request())
+        await handle_match("plasticos", _s5778_arg1)

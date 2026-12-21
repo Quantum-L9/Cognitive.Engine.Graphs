@@ -44,11 +44,12 @@ logger = logging.getLogger(__name__)
 
 MAX_SPEC_BYTES = 5 * 1024 * 1024
 SPEC_FILENAME = "spec.yaml"
+CURRENT_POINTER_FILENAME = "current.json"
 
 # Cypher parameter names the compiler may emit. Anything else (`$85.0`, `$5`)
 # is a scalar `queryparam` that GateSpec coerced to a string and the compiler
 # would hand to Neo4j as a parameter *name*.
-_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_IDENTIFIER = re.compile(r"[A-Za-z_]\w*", re.ASCII)
 # A `$` reference in compiled Cypher, captured up to the next whitespace or
 # closing punctuation. The capture must stop at `}` / `]` / `,` / `;` as well as
 # `)`: the traversal-gate target filter form `{prop: $param}` would otherwise
@@ -222,13 +223,12 @@ def _bounded_yaml(text: str) -> Any:
             if identity in counts:
                 return counts[identity]
             visiting.add(identity)
-            children = (
-                [child for pair in item.value for child in pair]
-                if isinstance(item, yaml.MappingNode)
-                else item.value
-                if isinstance(item, yaml.SequenceNode)
-                else []
-            )
+            if isinstance(item, yaml.MappingNode):
+                children = [child for pair in item.value for child in pair]
+            elif isinstance(item, yaml.SequenceNode):
+                children = item.value
+            else:
+                children = []
             total = 1
             for child in children:
                 total += count(child, depth + 1)
@@ -359,6 +359,13 @@ def validate_authoring_file(
     spec = _parse_native_bytes(read_native_file(path), tenant_id, require_reviewed=require_reviewed)
     results = _authoring_cross_reference_results(spec)
     results.extend(_authoring_gate_results(spec))
+    results.extend(_authoring_traversal_results(spec))
+    results.extend(_authoring_compliance_results(spec))
+    return results, _authoring_exit_code(results, strict=strict)
+
+
+def _authoring_traversal_results(spec: DomainSpec) -> list[dict[str, str]]:
+    results: list[dict[str, str]] = []
     try:
         if spec.traversal is None:
             results.append({"check": "W1-04-traversal", "status": "PASS", "message": "No traversal defined"})
@@ -377,19 +384,25 @@ def validate_authoring_file(
     # broad-except retained (#642): any validator failure is a FAIL row; not all are ValueError
     except Exception as exc:
         results.append({"check": "W1-04-traversal", "status": "FAIL", "message": f"Traversal validation failed: {exc}"})
+    return results
+
+
+def _authoring_compliance_results(spec: DomainSpec) -> list[dict[str, str]]:
     try:
         _validate_native_compliance(spec, scoring=False)
-        results.append(
-            {"check": "W3-02-prohibited-factors", "status": "PASS", "message": "No prohibited factors in gates"}
-        )
     # broad-except retained (#642): any validator failure is a FAIL row; not all are ValueError
     except Exception as exc:
-        results.append(
+        return [
             {"check": "W3-02-prohibited-factors", "status": "FAIL", "message": f"Prohibited factor violation: {exc}"}
-        )
+        ]
+    else:
+        return [{"check": "W3-02-prohibited-factors", "status": "PASS", "message": "No prohibited factors in gates"}]
+
+
+def _authoring_exit_code(results: list[dict[str, str]], *, strict: bool) -> int:
     failed = any(result["status"] == "FAIL" for result in results)
     warned = any(result["status"] == "WARN" for result in results)
-    return results, 1 if failed or (strict and warned) else 2 if warned else 0
+    return 1 if failed or (strict and warned) else 2 if warned else 0
 
 
 def _authoring_cross_reference_results(spec: DomainSpec) -> list[dict[str, str]]:
@@ -397,37 +410,9 @@ def _authoring_cross_reference_results(spec: DomainSpec) -> list[dict[str, str]]
     results: list[dict[str, str]] = []
     node_labels = {node.label for node in spec.ontology.nodes}
     edge_types = {edge.type for edge in spec.ontology.edges}
-    for edge in spec.ontology.edges:
-        for end, label, field in (("source", edge.from_, "from"), ("target", edge.to, "to")):
-            if label not in node_labels:
-                results.append(
-                    {
-                        "check": f"W1-01-edge-{end}",
-                        "status": "FAIL",
-                        "message": f"Edge '{edge.type}' {end} '{label}' not in ontology nodes",
-                        "path": f"ontology.edges[type={edge.type}].{field}",
-                    }
-                )
-    for candidate in spec.matchentities.candidate:
-        if candidate.label not in node_labels:
-            results.append(
-                {
-                    "check": "W1-01-candidate-label",
-                    "status": "FAIL",
-                    "message": f"Candidate label '{candidate.label}' not in ontology",
-                    "path": f"matchentities.candidate[label={candidate.label}]",
-                }
-            )
-    for gate in spec.gates:
-        if gate.edgetype and gate.edgetype not in edge_types:
-            results.append(
-                {
-                    "check": "W1-01-gate-edge",
-                    "status": "FAIL",
-                    "message": f"Gate '{gate.name}' references unknown edge type '{gate.edgetype}'",
-                    "path": f"gates[name={gate.name}].edgetype",
-                }
-            )
+    results.extend(_authoring_edge_results(spec, node_labels))
+    results.extend(_authoring_candidate_results(spec, node_labels))
+    results.extend(_authoring_gate_edge_results(spec, edge_types))
     weight_sum = sum(dimension.defaultweight for dimension in spec.scoring.dimensions)
     if weight_sum > 1.0 + 1e-9:
         results.append(
@@ -439,6 +424,52 @@ def _authoring_cross_reference_results(spec: DomainSpec) -> list[dict[str, str]]
             }
         )
     return results or [{"check": "W1-01-cross-ref", "status": "PASS", "message": "All cross-references valid"}]
+
+
+def _authoring_edge_results(spec: DomainSpec, node_labels: set[str]) -> list[dict[str, str]]:
+    results: list[dict[str, str]] = []
+    for edge in spec.ontology.edges:
+        for end, label, field in (("source", edge.from_, "from"), ("target", edge.to, "to")):
+            if label not in node_labels:
+                results.append(
+                    {
+                        "check": f"W1-01-edge-{end}",
+                        "status": "FAIL",
+                        "message": f"Edge '{edge.type}' {end} '{label}' not in ontology nodes",
+                        "path": f"ontology.edges[type={edge.type}].{field}",
+                    }
+                )
+    return results
+
+
+def _authoring_candidate_results(spec: DomainSpec, node_labels: set[str]) -> list[dict[str, str]]:
+    results: list[dict[str, str]] = []
+    for candidate in spec.matchentities.candidate:
+        if candidate.label not in node_labels:
+            results.append(
+                {
+                    "check": "W1-01-candidate-label",
+                    "status": "FAIL",
+                    "message": f"Candidate label '{candidate.label}' not in ontology",
+                    "path": f"matchentities.candidate[label={candidate.label}]",
+                }
+            )
+    return results
+
+
+def _authoring_gate_edge_results(spec: DomainSpec, edge_types: set[str]) -> list[dict[str, str]]:
+    results: list[dict[str, str]] = []
+    for gate in spec.gates:
+        if gate.edgetype and gate.edgetype not in edge_types:
+            results.append(
+                {
+                    "check": "W1-01-gate-edge",
+                    "status": "FAIL",
+                    "message": f"Gate '{gate.name}' references unknown edge type '{gate.edgetype}'",
+                    "path": f"gates[name={gate.name}].edgetype",
+                }
+            )
+    return results
 
 
 def _authoring_gate_results(spec: DomainSpec) -> list[dict[str, str]]:
@@ -558,7 +589,7 @@ def admission_defects(spec: DomainSpec, *, complete: bool = False) -> list[str]:
     documented override (docs/FEATURE_GATES.md §16).
     """
     from engine.config.outcome_vocabulary import scoring_metadata_defects, undeclared_success_value_dimensions
-    from engine.config.structural_vocabulary import UndeclaredStructuralPropertyError, structural_property_defects
+    from engine.config.structural_vocabulary import structural_property_defects
     from engine.gates.compiler import GateCompiler
 
     compiler = GateCompiler(spec)
@@ -569,22 +600,7 @@ def admission_defects(spec: DomainSpec, *, complete: bool = False) -> list[str]:
     # (preference_attention_metadata_required_enabled); reported once, here.
     undeclared_success = undeclared_success_value_dimensions(spec)
     defects.extend(scoring_metadata_defects(undeclared_success))
-    for gate in spec.gates:
-        if gate.strictwhen:
-            defects.append(f"{gate.name}: strictwhen {gate.strictwhen!r} is not consumed by any compiler")
-        defects.extend(_role_field_defects(gate))
-        try:
-            cypher = compiler.compile(gate)
-        except UndeclaredStructuralPropertyError:
-            continue  # reported above, once, by structural_property_defects
-        except (ValueError, KeyError) as exc:
-            defects.append(f"{gate.name}: refused by the compiler — {exc}")
-            continue
-        if "RELATES_TO" in cypher and not gate.edgetype:
-            defects.append(f"{gate.name}: RELATES_TO fallback — {cypher}")
-        for param in _PARAM_REF.findall(cypher):
-            if not _IDENTIFIER.fullmatch(param):
-                defects.append(f"{gate.name}: parameter {param!r} is not an identifier — {cypher}")
+    defects.extend(_gate_admission_defects(spec, compiler))
     defects.extend(_plugin_defects(spec))
     defects.extend(_sync_shape_defects(spec))
     defects.extend(_extension_declaration_defects(spec))
@@ -601,6 +617,29 @@ def admission_defects(spec: DomainSpec, *, complete: bool = False) -> list[str]:
     if complete:
         defects.extend(_complete_native_defects(spec))
     return list(dict.fromkeys(defects))
+
+
+def _gate_admission_defects(spec: DomainSpec, compiler: Any) -> list[str]:
+    from engine.config.structural_vocabulary import UndeclaredStructuralPropertyError
+
+    defects: list[str] = []
+    for gate in spec.gates:
+        if gate.strictwhen:
+            defects.append(f"{gate.name}: strictwhen {gate.strictwhen!r} is not consumed by any compiler")
+        defects.extend(_role_field_defects(gate))
+        try:
+            cypher = compiler.compile(gate)
+        except UndeclaredStructuralPropertyError:
+            continue  # reported above, once, by structural_property_defects
+        except (ValueError, KeyError) as exc:
+            defects.append(f"{gate.name}: refused by the compiler — {exc}")
+            continue
+        if "RELATES_TO" in cypher and not gate.edgetype:
+            defects.append(f"{gate.name}: RELATES_TO fallback — {cypher}")
+        for param in _PARAM_REF.findall(cypher):
+            if not _IDENTIFIER.fullmatch(param):
+                defects.append(f"{gate.name}: parameter {param!r} is not an identifier — {cypher}")
+    return defects
 
 
 def _plugin_defects(spec: DomainSpec) -> list[str]:
@@ -688,6 +727,14 @@ def _extension_declaration_defects(spec: DomainSpec) -> list[str]:
         defects.extend(walk(node.label, list(node.properties)))
     for edge in spec.ontology.edges:
         defects.extend(walk(edge.type, list(edge.properties or [])))
+    defects.extend(_extension_reader_defects(spec))
+    return defects
+
+
+def _extension_reader_defects(spec: DomainSpec) -> list[str]:
+    from engine.sync.row_contract import EXTENSION_PREFIX
+
+    defects: list[str] = []
     # A gate, scoring dimension or traversal step that names an xenr_ property,
     # declared or not, would read a captured value: refused the same way.
     readers: list[tuple[str, Any]] = [(f"gate {gate.name}", gate) for gate in spec.gates]
@@ -714,7 +761,7 @@ def _extension_declaration_defects(spec: DomainSpec) -> list[str]:
 # key (``{xenr_x: 'A'}``, ``{`xenr_x`: 'A'}``). A literal pattern
 # (EXTENSION_PREFIX is ``xenr_``; tests/unit/test_extension_capture.py pins it)
 # with no nested quantifier, so its cost is linear in the fragment.
-_EXTENSION_READ = re.compile(r"\.\s*`?xenr_|\[\s*['\"]\s*xenr_|[{,]\s*`?xenr_\w*`?\s*:")
+_EXTENSION_READ = re.compile(r"\.\s*`?xenr_|\[\s*['\"]\s*xenr_|[{,]\s*`?xenr_\w*`?\s*:", re.ASCII)
 
 # A Cypher fragment reading every property of an entity (keys(n), properties(n), or a map
 # projection with the all-properties selector in any position, n{.*} or n{.a, .*}):
@@ -762,8 +809,6 @@ def _reads_extension(value: Any, prefix: str, key: str = "") -> bool:
 
 def _complete_native_defects(spec: DomainSpec) -> list[str]:
     """Use native traversal/compliance/sync owners for full operator admission."""
-    from engine.sync.generator import SyncGenerator, resolve_relationship_declaration
-
     defects: list[str] = []
     edge_types = {edge.type for edge in spec.ontology.edges}
     for gate in spec.gates:
@@ -776,18 +821,26 @@ def _complete_native_defects(spec: DomainSpec) -> list[str]:
     except ValueError as exc:
         defects.append(f"compliance: {exc}")
     if spec.sync:
-        generator = SyncGenerator(spec)
-        nodes = {node.label: {prop.name for prop in node.properties} for node in spec.ontology.nodes}
-        for endpoint in spec.sync.endpoints:
-            try:
-                if endpoint.targetedge:
-                    resolve_relationship_declaration(spec, endpoint)
-                else:
-                    if endpoint.targetnode not in nodes or endpoint.idproperty not in nodes[endpoint.targetnode]:
-                        defects.append(f"sync {endpoint.path}: targetnode/idproperty is not declared by ontology")
-                    generator.generate_sync_query(endpoint, [])
-            except (ValueError, KeyError, TypeError) as exc:
-                defects.append(f"sync {endpoint.path}: refused by native sync owner — {exc}")
+        defects.extend(_complete_sync_defects(spec))
+    return defects
+
+
+def _complete_sync_defects(spec: DomainSpec) -> list[str]:
+    from engine.sync.generator import SyncGenerator, resolve_relationship_declaration
+
+    defects: list[str] = []
+    generator = SyncGenerator(spec)
+    nodes = {node.label: {prop.name for prop in node.properties} for node in spec.ontology.nodes}
+    for endpoint in spec.sync.endpoints if spec.sync else []:
+        try:
+            if endpoint.targetedge:
+                resolve_relationship_declaration(spec, endpoint)
+            else:
+                if endpoint.targetnode not in nodes or endpoint.idproperty not in nodes[endpoint.targetnode]:
+                    defects.append(f"sync {endpoint.path}: targetnode/idproperty is not declared by ontology")
+                generator.generate_sync_query(endpoint, [])
+        except (ValueError, KeyError, TypeError) as exc:
+            defects.append(f"sync {endpoint.path}: refused by native sync owner — {exc}")
     return defects
 
 
@@ -849,7 +902,7 @@ def _match_defects(spec: DomainSpec) -> list[str]:
 
 # A `$name` parameter reference in compiled Cypher (identifiers only; the
 # non-identifier form is the separate `$85.0` defect above).
-_PARAM_IDENTIFIER_REF = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
+_PARAM_IDENTIFIER_REF = re.compile(r"\$([A-Za-z_]\w*)", re.ASCII)
 
 
 def _bindable_parameters(spec: DomainSpec) -> set[str]:
@@ -1249,7 +1302,7 @@ class DomainPackLoader:
             return []
         admitted: list[str] = []
         for d in sorted(self._base_path.iterdir()):
-            filename = "current.json" if settings.domain_pack_receipts_enabled else SPEC_FILENAME
+            filename = CURRENT_POINTER_FILENAME if settings.domain_pack_receipts_enabled else SPEC_FILENAME
             if not (d.is_dir() and (d / filename).exists()):
                 continue
             try:
@@ -1269,7 +1322,7 @@ class DomainPackLoader:
         defect = tenant_id_defect(domain_id)
         if defect is not None:
             raise DomainNotFoundError(f"Invalid domain ID: {defect}")
-        pointer = read_native_record(self._native_root / domain_id / "current.json", DomainCurrent)
+        pointer = read_native_record(self._native_root / domain_id / CURRENT_POINTER_FILENAME, DomainCurrent)
         if pointer.root["tenant_id"] != domain_id:
             raise DomainSpecError("Native current pointer tenant mismatch")
         spec, receipt = load_native_revision(self._native_root, domain_id, pointer.root["sha256"])
@@ -1328,7 +1381,7 @@ class DomainPackLoader:
         """
         if not self._base_path.is_dir():
             return []
-        filename = "current.json" if settings.domain_pack_receipts_enabled else SPEC_FILENAME
+        filename = CURRENT_POINTER_FILENAME if settings.domain_pack_receipts_enabled else SPEC_FILENAME
         admitted: list[ServedRevision] = []
         for d in sorted(self._base_path.iterdir()):
             if not (d.is_dir() and (d / filename).exists()):

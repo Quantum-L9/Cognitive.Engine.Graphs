@@ -126,8 +126,9 @@ class TestNativeModel:
         ids=["legacy-string", "unknown-flag", "duplicate"],
     )
     def test_off_contract_values_are_rejected(self, bad: Any) -> None:
+        _s5778_arg1 = _candidate()
         with pytest.raises(ValidationError):
-            MatchCandidate.model_validate(_candidate() | {"confidence_flag": bad})
+            MatchCandidate.model_validate(_s5778_arg1 | {"confidence_flag": bad})
 
 
 class TestProducersAgreeWithContract:

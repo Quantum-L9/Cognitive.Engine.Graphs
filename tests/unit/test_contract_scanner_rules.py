@@ -322,9 +322,8 @@ def test_err002_exemption_is_keyed_on_path_function_and_type() -> None:
         "        except ValueError:\n"
         "            pass\n"
     )
-    # The CancelledError handler in GraphLifecycle.shutdown is exempt; ValueError is not.
-    assert _rule_lines(src, "ERR-002", path="engine/boot.py") == [9]
-    # The same code in another module has no exemption.
+    # Neither swallowed handler is exempt; boot.py re-raises CancelledError instead.
+    assert _rule_lines(src, "ERR-002", path="engine/boot.py") == [5, 9]
     assert _rule_lines(src, "ERR-002", path="engine/other.py") == [5, 9]
 
 

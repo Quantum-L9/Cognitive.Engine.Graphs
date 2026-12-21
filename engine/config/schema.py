@@ -469,6 +469,53 @@ class DerivedParameterSpec(BaseModel):
         return value
 
 
+def _resolved_max_hops(min_hops_str: str, max_hops_str: str, max_cap: int) -> int:
+    if max_hops_str:
+        return int(max_hops_str)
+    if min_hops_str:
+        return int(min_hops_str)
+    # unbounded '*' — flag it
+    return max_cap + 1
+
+
+def _require_hop_bounds(step_name: str, max_hops: int, max_cap: int) -> None:
+    if max_hops < 1:
+        msg = f"Traversal step '{step_name}': hop count must be >= 1, got {max_hops}"
+        raise ValueError(msg)
+    if max_hops > max_cap:
+        msg = f"Traversal step '{step_name}': max hops {max_hops} exceeds hard cap {max_cap}"
+        raise ValueError(msg)
+
+
+def _validate_legacy_hop_match(
+    step_name: str, min_hops_str: str | None, max_hops_str: str | None, max_cap: int
+) -> None:
+    if min_hops_str:
+        min_hops = int(min_hops_str)
+        if min_hops < 1:
+            msg = f"Traversal step '{step_name}': hop count must be >= 1, got {min_hops}"
+            raise ValueError(msg)
+    _require_hop_bounds(step_name, _resolved_max_hops(min_hops_str or "", max_hops_str or "", max_cap), max_cap)
+
+
+def _validate_open_range_hop_match(
+    step_name: str,
+    token: str,
+    min_hops_str: str,
+    range_sep: str | None,
+    max_hops_str: str,
+    *,
+    max_cap: int,
+) -> None:
+    if min_hops_str and int(min_hops_str) < 1:
+        msg = f"Traversal step '{step_name}': hop count must be >= 1, got {int(min_hops_str)}"
+        raise ValueError(msg)
+    if range_sep and not max_hops_str:
+        msg = f"Traversal step '{step_name}': variable-length range '{token}' has no explicit upper bound"
+        raise ValueError(msg)
+    _require_hop_bounds(step_name, _resolved_max_hops(min_hops_str, max_hops_str, max_cap), max_cap)
+
+
 class TraversalStepSpec(BaseModel):
     """Traversal pattern declaration."""
 
@@ -501,27 +548,7 @@ class TraversalSpec(BaseModel):
 
         for step in self.steps:
             for match in hop_re.finditer(step.pattern):
-                min_hops_str, max_hops_str = match.group(1), match.group(2)
-                # Validate min hops
-                if min_hops_str:
-                    min_hops = int(min_hops_str)
-                    if min_hops < 1:
-                        msg = f"Traversal step '{step.name}': hop count must be >= 1, got {min_hops}"
-                        raise ValueError(msg)
-                # Validate max hops
-                if max_hops_str:
-                    max_hops = int(max_hops_str)
-                elif min_hops_str:
-                    max_hops = int(min_hops_str)
-                else:
-                    # unbounded '*' — flag it
-                    max_hops = max_cap + 1
-                if max_hops < 1:
-                    msg = f"Traversal step '{step.name}': hop count must be >= 1, got {max_hops}"
-                    raise ValueError(msg)
-                if max_hops > max_cap:
-                    msg = f"Traversal step '{step.name}': max hops {max_hops} exceeds hard cap {max_cap}"
-                    raise ValueError(msg)
+                _validate_legacy_hop_match(step.name, match.group(1), match.group(2), max_cap)
 
         return self
 
@@ -537,29 +564,14 @@ class TraversalSpec(BaseModel):
         hop_re = re.compile(r"\*(\d*)(\.\.)?(\d*)")
         for step in self.steps:
             for match in hop_re.finditer(step.pattern):
-                min_hops_str, range_sep, max_hops_str = match.group(1), match.group(2), match.group(3)
-                if min_hops_str and int(min_hops_str) < 1:
-                    msg = f"Traversal step '{step.name}': hop count must be >= 1, got {int(min_hops_str)}"
-                    raise ValueError(msg)
-                if range_sep and not max_hops_str:
-                    msg = (
-                        f"Traversal step '{step.name}': variable-length range '{match.group(0)}' "
-                        "has no explicit upper bound"
-                    )
-                    raise ValueError(msg)
-                if max_hops_str:
-                    max_hops = int(max_hops_str)
-                elif min_hops_str:
-                    max_hops = int(min_hops_str)
-                else:
-                    # unbounded '*' — flag it
-                    max_hops = max_cap + 1
-                if max_hops < 1:
-                    msg = f"Traversal step '{step.name}': hop count must be >= 1, got {max_hops}"
-                    raise ValueError(msg)
-                if max_hops > max_cap:
-                    msg = f"Traversal step '{step.name}': max hops {max_hops} exceeds hard cap {max_cap}"
-                    raise ValueError(msg)
+                _validate_open_range_hop_match(
+                    step.name,
+                    match.group(0),
+                    match.group(1),
+                    match.group(2),
+                    match.group(3),
+                    max_cap=max_cap,
+                )
         return self
 
 
@@ -706,7 +718,7 @@ def _traversal_binds(traversal: TraversalSpec | None, alias: str, direction: str
     """
     if traversal is None:
         return False
-    node_re = re.compile(rf"\(\s*{re.escape(alias)}\s*(?::[A-Za-z_][A-Za-z0-9_]*)?\s*[)\{{]")
+    node_re = re.compile(rf"\(\s*{re.escape(alias)}\s*(?::[A-Za-z_]\w*)?\s*[)\{{]", re.ASCII)
     return any(
         node_re.search(step.pattern)
         for step in traversal.steps
@@ -780,7 +792,19 @@ def dimension_metadata(dim: Any) -> Any:
 
 
 # An identifier the engine interpolates into Cypher after sanitize_label (GR-EVREF declarations).
+# The published JSON Schema keeps this character class; Python ``re.ASCII`` rejects Unicode
+# word characters that ``\w`` would otherwise admit.
 _IDENTIFIER_PATTERN = r"^[A-Za-z_][A-Za-z0-9_]*$"
+_IDENTIFIER_RE = re.compile(_IDENTIFIER_PATTERN, re.ASCII)
+
+
+def _ascii_identifier(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if _IDENTIFIER_RE.fullmatch(value) is None:
+        msg = f"{value!r} is not an identifier"
+        raise ValueError(msg)
+    return value
 
 
 class EvidenceStepSpec(BaseModel):
@@ -801,13 +825,18 @@ class EvidenceStepSpec(BaseModel):
     min_hops: int = Field(default=1, ge=0, le=10)
     max_hops: int = Field(default=1, ge=1, le=10)
 
+    @field_validator("type", "to_label")
+    @classmethod
+    def _identifier_fields(cls, value: str | None) -> str | None:
+        return _ascii_identifier(value)
+
     @model_validator(mode="after")
     def _bounds(self) -> EvidenceStepSpec:
         if self.min_hops > self.max_hops:
             msg = f"evidence step {self.type}: min_hops {self.min_hops} exceeds max_hops {self.max_hops}"
             raise ValueError(msg)
         for key in self.where or {}:
-            if not re.fullmatch(_IDENTIFIER_PATTERN, key):
+            if _IDENTIFIER_RE.fullmatch(key) is None:
                 msg = f"evidence step {self.type}: where property {key!r} is not an identifier"
                 raise ValueError(msg)
         if self.where and self.to_label is None:
@@ -844,7 +873,7 @@ class DimensionEvidenceEdgesSpec(BaseModel):
     @classmethod
     def _identifiers(cls, properties: list[str]) -> list[str]:
         for prop in properties:
-            if not re.fullmatch(_IDENTIFIER_PATTERN, prop):
+            if _IDENTIFIER_RE.fullmatch(prop) is None:
                 msg = f"evidence_edges properties: {prop!r} is not an identifier"
                 raise ValueError(msg)
         return properties
@@ -982,22 +1011,29 @@ def _numeric_scale_defect(dim: ScoringDimensionSpec) -> str | None:
     """SCR-09: the first divisor/scale defect of ``dim``, or ``None``."""
     computation = dim.computation
     if computation in _MAXVALUE_SCALED and dim.maxvalue is not None:
-        if not math.isfinite(dim.maxvalue):
-            return f"maxvalue must be finite for {computation.value}, got {dim.maxvalue!r}"
-        if dim.maxvalue <= 0:
-            return f"maxvalue must be > 0 for {computation.value}, got {dim.maxvalue!r}"
+        return _positive_finite_defect("maxvalue", dim.maxvalue, computation.value)
     if computation is ComputationType.GEODECAY and dim.decayconstant is not None:
-        if not math.isfinite(dim.decayconstant):
-            return f"decayconstant must be finite for geodecay, got {dim.decayconstant!r}"
-        if dim.decayconstant <= 0:
-            return f"decayconstant must be > 0 for geodecay, got {dim.decayconstant!r}"
+        return _positive_finite_defect("decayconstant", dim.decayconstant, "geodecay")
     if computation is ComputationType.INVERSELINEAR:
-        low = dim.minvalue if dim.minvalue is not None else 0.0
-        high = dim.maxvalue if dim.maxvalue is not None else 100.0
-        if not (math.isfinite(low) and math.isfinite(high)):
-            return f"inverselinear needs finite bounds, got minvalue={low!r}, maxvalue={high!r}"
-        if low >= high:
-            return f"inverselinear needs minvalue < maxvalue, got minvalue={low!r}, maxvalue={high!r}"
+        return _inverselinear_bounds_defect(dim)
+    return None
+
+
+def _positive_finite_defect(field: str, value: float, computation: str) -> str | None:
+    if not math.isfinite(value):
+        return f"{field} must be finite for {computation}, got {value!r}"
+    if value <= 0:
+        return f"{field} must be > 0 for {computation}, got {value!r}"
+    return None
+
+
+def _inverselinear_bounds_defect(dim: ScoringDimensionSpec) -> str | None:
+    low = dim.minvalue if dim.minvalue is not None else 0.0
+    high = dim.maxvalue if dim.maxvalue is not None else 100.0
+    if not (math.isfinite(low) and math.isfinite(high)):
+        return f"inverselinear needs finite bounds, got minvalue={low!r}, maxvalue={high!r}"
+    if low >= high:
+        return f"inverselinear needs minvalue < maxvalue, got minvalue={low!r}, maxvalue={high!r}"
     return None
 
 
@@ -1693,6 +1729,11 @@ class FeatureCatalogEntry(BaseModel):
     # match_consumer_evidence_refs_enabled is on.
     evidence_ref_property: str | None = Field(default=None, pattern=_IDENTIFIER_PATTERN)
 
+    @field_validator("owner", "evidence_ref_property")
+    @classmethod
+    def _identifier_fields(cls, value: str | None) -> str | None:
+        return _ascii_identifier(value)
+
 
 class RecommendedActionSpec(BaseModel):
     """Deterministic recommended next action for match explanations."""
@@ -1792,6 +1833,9 @@ class DomainMetadata(BaseModel):
         return v
 
 
+_GATE_PREFIX = "Gate "
+
+
 def missing_edge_property_reason(spec: DomainSpec, gate: GateSpec) -> str | None:
     """Reject a traversal predicate property the declared edge does not define.
 
@@ -1810,15 +1854,15 @@ def missing_edge_property_reason(spec: DomainSpec, gate: GateSpec) -> str | None
         and (gate.tonode is None or edge.to == gate.tonode)
     ]
     if not matched:
-        return "Gate " + gate.name + " edge predicate references unknown edge type " + edge_type
+        return _GATE_PREFIX + gate.name + " edge predicate references unknown edge type " + edge_type
     if len(matched) > 1:
-        return "Gate " + gate.name + " edge predicate matches more than one " + edge_type + " edge"
+        return _GATE_PREFIX + gate.name + " edge predicate matches more than one " + edge_type + " edge"
     declared = {prop.name: prop for prop in matched[0].properties}
     for predicate in predicates:
         prop = declared.get(predicate.property)
         if prop is None:
             return (
-                "Gate "
+                _GATE_PREFIX
                 + gate.name
                 + " edge predicate property "
                 + predicate.property
@@ -1827,7 +1871,7 @@ def missing_edge_property_reason(spec: DomainSpec, gate: GateSpec) -> str | None
             )
         if predicate.present and prop.type is not PropertyType.STRING:
             return (
-                "Gate "
+                _GATE_PREFIX
                 + gate.name
                 + " edge predicate present on "
                 + predicate.property
@@ -1964,6 +2008,169 @@ def _validate_evidence_path(spec: DomainSpec, dimension: str, path: list[Evidenc
         raise ValueError(msg)
 
 
+def _validate_match_entity_labels(spec: DomainSpec, node_labels: set[str]) -> None:
+    for candidate in spec.matchentities.candidate:
+        if candidate.label not in node_labels:
+            msg = f"Candidate label '{candidate.label}' not found in ontology"
+            raise ValueError(msg)
+    for qe in spec.matchentities.queryentity:
+        if qe.label not in node_labels:
+            msg = f"Query entity label '{qe.label}' not found in ontology"
+            raise ValueError(msg)
+
+
+def _validate_edge_node_labels(spec: DomainSpec, node_labels: set[str]) -> None:
+    for edge in spec.ontology.edges:
+        if edge.from_ not in node_labels:
+            msg = f"Edge '{edge.type}' source '{edge.from_}' not found in ontology nodes"
+            raise ValueError(msg)
+        if edge.to not in node_labels:
+            msg = f"Edge '{edge.type}' target '{edge.to}' not found in ontology nodes"
+            raise ValueError(msg)
+
+
+def _validate_unique_gate_names(spec: DomainSpec) -> None:
+    # RU-049 / CEG-COR-076: gate names are identities (compiled gate params,
+    # composite subgate references); a second literal must not overwrite the first.
+    seen_gate_names: set[str] = set()
+    duplicate_gate_names: set[str] = set()
+    for gate in spec.gates:
+        if gate.name in seen_gate_names:
+            duplicate_gate_names.add(gate.name)
+        seen_gate_names.add(gate.name)
+    if duplicate_gate_names:
+        msg = f"Duplicate gate name(s): {sorted(duplicate_gate_names)}"
+        raise ValueError(msg)
+
+
+def _gate_queryparam_declared(gate: GateSpec, all_param_names: set[str]) -> bool:
+    if gate.queryparam in all_param_names:
+        return True
+    # Allow params that look like compound refs (e.g. with _min/_max suffixes)
+    base = str(gate.queryparam).removesuffix("_min").removesuffix("_max")
+    base = base.removesuffix("_start").removesuffix("_end")
+    return base in all_param_names
+
+
+def _temporalrange_bounds_declared(gate: GateSpec, all_param_names: set[str]) -> bool:
+    # RU-050 / CEG-COR-077: the temporalrange compiler derives
+    # `<q>_start` / `<q>_end` from a named queryparam; both
+    # declared makes the reference valid.
+    return (
+        gate.type == GateType.TEMPORALRANGE
+        and f"{gate.queryparam}_start" in all_param_names
+        and f"{gate.queryparam}_end" in all_param_names
+    )
+
+
+def _validate_gate_queryparam(gate: GateSpec, all_param_names: set[str]) -> None:
+    from engine.config.settings import settings
+
+    if not (settings.domain_strict_validation and isinstance(gate.queryparam, str) and all_param_names):
+        return
+    if _gate_queryparam_declared(gate, all_param_names):
+        return
+    if settings.domain_undeclared_param_rejected:
+        if not _temporalrange_bounds_declared(gate, all_param_names):
+            msg = f"Gate '{gate.name}' references undeclared parameter '{gate.queryparam}'"
+            raise ValueError(msg)
+        return
+    import logging
+
+    _logger = logging.getLogger(__name__)
+    _logger.warning(
+        "Gate '%s' references undeclared parameter '%s'",
+        gate.name,
+        gate.queryparam,
+    )
+
+
+def _note_missing_candidate_property(spec: DomainSpec, gate: GateSpec, node_props: dict[str, set[str]]) -> None:
+    if not (gate.candidateprop and "." not in gate.candidateprop):
+        return
+    # Check if any candidate node has this property
+    found = False
+    for candidate_ent in spec.matchentities.candidate:
+        if candidate_ent.label in node_props and gate.candidateprop in node_props[candidate_ent.label]:
+            found = True
+            break
+    if not found:
+        # Warning only, might be traversal alias
+        pass
+
+
+def _validate_gate_references(
+    spec: DomainSpec, node_props: dict[str, set[str]], edge_types: set[str], all_param_names: set[str]
+) -> None:
+    for gate in spec.gates:
+        predicate_message = missing_edge_property_reason(spec, gate)
+        if predicate_message is not None:
+            raise ValueError(predicate_message)
+        _note_missing_candidate_property(spec, gate, node_props)
+        if gate.type == GateType.EXCLUSION and gate.edgetype and gate.edgetype not in edge_types:
+            msg = f"Gate '{gate.name}' references unknown edge type '{gate.edgetype}'"
+            raise ValueError(msg)
+        # (d) W1-01: No gate references an undeclared parameter. A literal
+        # queryparam is an operand, not a reference, and is bound by the compiler.
+        _validate_gate_queryparam(gate, all_param_names)
+
+
+def _validate_scoring_weight_ceiling(spec: DomainSpec) -> None:
+    from engine.config.settings import settings
+
+    weight_ceiling = 1.0
+    tolerance = 1e-9
+    buckets: dict[str, float] = {}
+    for dim in spec.scoring.dimensions:
+        keys = dim.matchdirections or ["*"]
+        for key in keys:
+            buckets[key] = buckets.get(key, 0.0) + dim.defaultweight
+    if settings.weight_ceiling_includes_unscoped:
+        # RU-044: an unscoped dimension scores in every direction, so each
+        # declared direction (and any direction a dimension is scoped to)
+        # carries the unscoped weight on top of its own.
+        unscoped = buckets.get("*", 0.0)
+        directions = [*spec.queryschema.matchdirections, *(k for k in buckets if k != "*")]
+        for direction in dict.fromkeys(directions):
+            buckets[direction] = buckets.get(direction, 0.0) + unscoped
+    for key, weight_sum in buckets.items():
+        if weight_sum > weight_ceiling + tolerance:
+            msg = (
+                f"Scoring dimension default weights sum to {weight_sum:.4f} "
+                f"for direction {key!r}, exceeding {weight_ceiling}"
+            )
+            raise ValueError(msg)
+
+
+def _validate_gds_job_references(spec: DomainSpec, node_labels: set[str], edge_types: set[str]) -> None:
+    for job in spec.gdsjobs:
+        for label in job.projection.nodelabels:
+            if label not in node_labels:
+                msg = f"GDS job '{job.name}' references unknown node label '{label}'"
+                raise ValueError(msg)
+        for etype in job.projection.edgetypes:
+            if etype not in edge_types:
+                msg = f"GDS job '{job.name}' references unknown edge type '{etype}'"
+                raise ValueError(msg)
+
+
+def _warn_uniform_gds_aggregation(spec: DomainSpec) -> None:
+    # S2-04: Ablation-backed aggregation strategy validation
+    # HGKR Table 3 shows mixed strategies outperform uniform by +0.3-0.5% AUC
+    strategies = {j.aggregation_strategy for j in spec.gdsjobs if j.aggregation_strategy != AggregationStrategy.AUTO}
+    if len(strategies) == 1 and strategies != set():
+        import logging
+
+        _agg_logger = logging.getLogger(__name__)
+        _agg_logger.warning(
+            "All GDS jobs use uniform aggregation strategy '%s'. "
+            "HGKR research shows mixed strategies outperform uniform "
+            "by +0.3-0.5%% AUC. Consider using 'auto' or varying "
+            "strategies per edge category.",
+            strategies.pop(),
+        )
+
+
 class DomainSpec(BaseModel):
     """Complete domain pack specification."""
 
@@ -2019,144 +2226,17 @@ class DomainSpec(BaseModel):
         derived_param_names = {p.name for p in self.derivedparameters}
         all_param_names = query_field_names | derived_param_names
 
-        # Validate candidate/queryentity references
-        for candidate in self.matchentities.candidate:
-            if candidate.label not in node_labels:
-                msg = f"Candidate label '{candidate.label}' not found in ontology"
-                raise ValueError(msg)
-
-        for qe in self.matchentities.queryentity:
-            if qe.label not in node_labels:
-                msg = f"Query entity label '{qe.label}' not found in ontology"
-                raise ValueError(msg)
-
-        # (a) W1-01: Every edge source/target type references a declared node
+        _validate_match_entity_labels(self, node_labels)
         if settings.domain_strict_validation:
-            for edge in self.ontology.edges:
-                if edge.from_ not in node_labels:
-                    msg = f"Edge '{edge.type}' source '{edge.from_}' not found in ontology nodes"
-                    raise ValueError(msg)
-                if edge.to not in node_labels:
-                    msg = f"Edge '{edge.type}' target '{edge.to}' not found in ontology nodes"
-                    raise ValueError(msg)
-
-        # RU-049 / CEG-COR-076: gate names are identities (compiled gate params,
-        # composite subgate references); a second literal must not overwrite the first.
+            _validate_edge_node_labels(self, node_labels)
         if settings.gate_name_uniqueness:
-            seen_gate_names: set[str] = set()
-            duplicate_gate_names: set[str] = set()
-            for gate in self.gates:
-                if gate.name in seen_gate_names:
-                    duplicate_gate_names.add(gate.name)
-                seen_gate_names.add(gate.name)
-            if duplicate_gate_names:
-                msg = f"Duplicate gate name(s): {sorted(duplicate_gate_names)}"
-                raise ValueError(msg)
-
-        # Validate gate property references
-        for gate in self.gates:
-            predicate_message = missing_edge_property_reason(self, gate)
-            if predicate_message is not None:
-                raise ValueError(predicate_message)
-            if gate.candidateprop and "." not in gate.candidateprop:
-                # Check if any candidate node has this property
-                found = False
-                for candidate_ent in self.matchentities.candidate:
-                    if candidate_ent.label in node_props and gate.candidateprop in node_props[candidate_ent.label]:
-                        found = True
-                        break
-                if not found:
-                    # Warning only, might be traversal alias
-                    pass
-
-            if gate.type == GateType.EXCLUSION and gate.edgetype:
-                if gate.edgetype not in edge_types:
-                    msg = f"Gate '{gate.name}' references unknown edge type '{gate.edgetype}'"
-                    raise ValueError(msg)
-
-            # (d) W1-01: No gate references an undeclared parameter. A literal
-            # queryparam is an operand, not a reference, and is bound by the compiler.
-            if settings.domain_strict_validation and isinstance(gate.queryparam, str) and all_param_names:
-                if gate.queryparam not in all_param_names:
-                    # Allow params that look like compound refs (e.g. with _min/_max suffixes)
-                    base = gate.queryparam.removesuffix("_min").removesuffix("_max")
-                    base = base.removesuffix("_start").removesuffix("_end")
-                    if base not in all_param_names and gate.queryparam not in all_param_names:
-                        if settings.domain_undeclared_param_rejected:
-                            # RU-050 / CEG-COR-077: the temporalrange compiler derives
-                            # `<q>_start` / `<q>_end` from a named queryparam; both
-                            # declared makes the reference valid.
-                            derived_declared = (
-                                gate.type == GateType.TEMPORALRANGE
-                                and f"{gate.queryparam}_start" in all_param_names
-                                and f"{gate.queryparam}_end" in all_param_names
-                            )
-                            if not derived_declared:
-                                msg = f"Gate '{gate.name}' references undeclared parameter '{gate.queryparam}'"
-                                raise ValueError(msg)
-                        else:
-                            import logging
-
-                            _logger = logging.getLogger(__name__)
-                            _logger.warning(
-                                "Gate '%s' references undeclared parameter '%s'",
-                                gate.name,
-                                gate.queryparam,
-                            )
-
-        # (c) W1-01: Scoring dimension default weights sum check (per match direction)
+            _validate_unique_gate_names(self)
+        _validate_gate_references(self, node_props, edge_types, all_param_names)
         if settings.domain_strict_validation and self.scoring and self.scoring.dimensions:
-            weight_ceiling = 1.0
-            tolerance = 1e-9
-            buckets: dict[str, float] = {}
-            for dim in self.scoring.dimensions:
-                keys = dim.matchdirections or ["*"]
-                for key in keys:
-                    buckets[key] = buckets.get(key, 0.0) + dim.defaultweight
-            if settings.weight_ceiling_includes_unscoped:
-                # RU-044: an unscoped dimension scores in every direction, so each
-                # declared direction (and any direction a dimension is scoped to)
-                # carries the unscoped weight on top of its own.
-                unscoped = buckets.get("*", 0.0)
-                directions = [*self.queryschema.matchdirections, *(k for k in buckets if k != "*")]
-                for direction in dict.fromkeys(directions):
-                    buckets[direction] = buckets.get(direction, 0.0) + unscoped
-            for key, weight_sum in buckets.items():
-                if weight_sum > weight_ceiling + tolerance:
-                    msg = (
-                        f"Scoring dimension default weights sum to {weight_sum:.4f} "
-                        f"for direction {key!r}, exceeding {weight_ceiling}"
-                    )
-                    raise ValueError(msg)
-
-        # Validate GDS job references
-        for job in self.gdsjobs:
-            for label in job.projection.nodelabels:
-                if label not in node_labels:
-                    msg = f"GDS job '{job.name}' references unknown node label '{label}'"
-                    raise ValueError(msg)
-            for etype in job.projection.edgetypes:
-                if etype not in edge_types:
-                    msg = f"GDS job '{job.name}' references unknown edge type '{etype}'"
-                    raise ValueError(msg)
-
-        # S2-04: Ablation-backed aggregation strategy validation
-        # HGKR Table 3 shows mixed strategies outperform uniform by +0.3-0.5% AUC
+            _validate_scoring_weight_ceiling(self)
+        _validate_gds_job_references(self, node_labels, edge_types)
         if settings.domain_strict_validation and len(self.gdsjobs) > 1:
-            strategies = {
-                j.aggregation_strategy for j in self.gdsjobs if j.aggregation_strategy != AggregationStrategy.AUTO
-            }
-            if len(strategies) == 1 and strategies != set():
-                import logging
-
-                _agg_logger = logging.getLogger(__name__)
-                _agg_logger.warning(
-                    "All GDS jobs use uniform aggregation strategy '%s'. "
-                    "HGKR research shows mixed strategies outperform uniform "
-                    "by +0.3-0.5%% AUC. Consider using 'auto' or varying "
-                    "strategies per edge category.",
-                    strategies.pop(),
-                )
+            _warn_uniform_gds_aggregation(self)
 
         # Tenant association mapping, node ref namespaces and approved relevance:
         # unconditional, so a malformed declaration never loads (D-7).
