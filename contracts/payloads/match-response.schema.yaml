@@ -323,6 +323,29 @@ properties:
               type: number
             dimensional_agreement:
               type: number
+        capacity_evidence:
+          type: object
+          description: Runtime row (match_consumer_contract_enabled); present only when the pack
+            declares capacity_tons_month on the candidate label and volume_tons in the queryschema
+            (engine/handlers.py _capacity_evidence). Values are compared as declared, with no unit
+            conversion, so both operands must be in the same ton. In the plasticos pack that ton
+            is the US short ton of 2000 lb (ADR-113). A null means the value is unknown.
+          additionalProperties: false
+          required:
+          - capacity_tons_month
+          - volume_tons
+          - shortfall_tons
+          properties:
+            capacity_tons_month:
+              description: The candidate's monthly capacity, in the unit the pack declares.
+              type: [number, 'null']
+            volume_tons:
+              description: The requested volume, in the unit the pack declares.
+              type: [number, 'null']
+            shortfall_tons:
+              description: volume_tons minus capacity_tons_month when positive, else 0; null
+                when either operand is unknown.
+              type: [number, 'null']
         explanation:
           type:
           - string
