@@ -20,7 +20,7 @@
 domain:
   id: plasticos
   name: PlasticOS Recycling Marketplace
-  version: 1.6.0
+  version: 1.6.1
   description: 'Domain specification for matching material intake requests (RFQs)
     from buyers to recycling facilities (suppliers) based on polymer compatibility,
     geographic proximity, capacity, certifications, and historical transaction success.
@@ -88,7 +88,8 @@ ontology:
     - {name: food_grade_certified_provenance, type: enum, values: [observed, enriched]}
     - name: capacity_tons_month
       type: float
-      description: Monthly processing capacity in tons
+      unit: short_ton/month
+      description: Monthly processing capacity in US short tons (2000 lb) per month
     - {name: capacity_tons_month_provenance, type: enum, values: [observed, enriched]}
     - name: tier
       type: string
@@ -334,6 +335,8 @@ queryschema:
     type: bool
   - name: volume_tons
     type: float
+    unit: short_ton
+    description: Requested volume in US short tons (2000 lb)
   - name: lat
     type: float
   - name: lon
