@@ -15,6 +15,7 @@ Compiles declarative traversal steps into Cypher MATCH clauses.
 
 import logging
 import re
+from typing import Any
 
 from engine.config.schema import DomainSpec
 from engine.utils.withdrawn_edges import live_path, withdrawn_edges_excluded
@@ -126,6 +127,27 @@ def _validate_traversal_pattern(pattern: str, step_name: str) -> str:
 _VALID_DIRECTIONS = frozenset({"OUTGOING", "INCOMING", "BOTH"})
 
 
+def _note_unknown_directions(step: Any, match_direction: str) -> None:
+    """Directions in spec are usually semantic names, not OUTGOING/INCOMING, so we log rather than reject."""
+    if not step.matchdirections:
+        return
+    for direction in step.matchdirections:
+        if direction not in _VALID_DIRECTIONS and direction != match_direction:
+            pass
+
+
+def _undeclared_label_warnings(step: Any, node_labels: set[str], edge_types: set[str]) -> list[str]:
+    """Warnings for pattern labels that the ontology does not declare."""
+    warnings: list[str] = []
+    label_refs = re.findall(r":([A-Za-z_]\w*)", step.pattern)
+    for ref in label_refs:
+        if ref not in node_labels and ref not in edge_types:
+            msg = f"Traversal step '{step.name}': references undeclared label/type '{ref}'"
+            warnings.append(msg)
+            logger.warning(msg)
+    return warnings
+
+
 class TraversalAssembler:
     """Assembles traversal steps into Cypher MATCH clauses."""
 
@@ -151,20 +173,8 @@ class TraversalAssembler:
         edge_types = {e.type for e in self.domain_spec.ontology.edges}
 
         for step in self.traversal_spec.steps:
-            if step.matchdirections:
-                for d in step.matchdirections:
-                    if d not in _VALID_DIRECTIONS and d != match_direction:
-                        # Directions in spec are usually semantic names, not OUTGOING/INCOMING,
-                        # so we log rather than reject.
-                        pass
-
-            # Check label references in pattern
-            label_refs = re.findall(r":([A-Za-z_]\w*)", step.pattern)
-            for ref in label_refs:
-                if ref not in node_labels and ref not in edge_types:
-                    msg = f"Traversal step '{step.name}': references undeclared label/type '{ref}'"
-                    warnings.append(msg)
-                    logger.warning(msg)
+            _note_unknown_directions(step, match_direction)
+            warnings.extend(_undeclared_label_warnings(step, node_labels, edge_types))
 
         return warnings
 

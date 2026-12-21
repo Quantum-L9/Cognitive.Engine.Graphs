@@ -117,8 +117,9 @@ async def test_tenant_a_cannot_score_or_see_tenant_b_ref() -> None:
 
 
 async def test_binding_that_reads_another_database_is_refused() -> None:
+    _s5778_arg1 = WrongDatabaseBinding()
     with pytest.raises(handlers.ExecutionError, match="not the tenant database"):
-        await handle_score("tenant-a", {"entity_refs": [A_REF], "top_n": 1}, binding=WrongDatabaseBinding())
+        await handle_score("tenant-a", {"entity_refs": [A_REF], "top_n": 1}, binding=_s5778_arg1)
 
 
 @pytest.mark.parametrize(

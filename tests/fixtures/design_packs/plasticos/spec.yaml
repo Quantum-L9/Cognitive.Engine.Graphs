@@ -20,7 +20,7 @@
 domain:
   id: plasticos
   name: PlasticOS Recycling Marketplace
-  version: 1.6.0
+  version: 1.7.0
   description: 'Domain specification for matching material intake requests (RFQs)
     from buyers to recycling facilities (suppliers) based on polymer compatibility,
     geographic proximity, capacity, certifications, and historical transaction success.
@@ -88,7 +88,8 @@ ontology:
     - {name: food_grade_certified_provenance, type: enum, values: [observed, enriched]}
     - name: capacity_tons_month
       type: float
-      description: Monthly processing capacity in tons
+      unit: short_ton/month
+      description: Monthly processing capacity in US short tons (2000 lb) per month
     - {name: capacity_tons_month_provenance, type: enum, values: [observed, enriched]}
     - name: tier
       type: string
@@ -291,6 +292,16 @@ ontology:
       type: string
     - name: volume_tons
       type: float
+  - type: SIMILAR_TO
+    from: Facility
+    to: Facility
+    direction: DIRECTED
+    category: precomputed
+    managedby: gds
+    description: Facility A processes a similar set of polymers to Facility B (facility_similarity job)
+    properties:
+    - name: similarity
+      type: float
   - type: OFFERS
     from: Facility
     to: SupplyOpportunity
@@ -334,6 +345,8 @@ queryschema:
     type: bool
   - name: volume_tons
     type: float
+    unit: short_ton
+    description: Requested volume in US short tons (2000 lb)
   - name: lat
     type: float
   - name: lon
@@ -581,10 +594,14 @@ sync:
   # stores direction, form and line_id on that relationship. direction and
   # form on the facility row fill a line that omits them. A missing line_id
   # keeps the unkeyed polymer link and is not a buyer line.
+  # refnamespace (LANE-D; EIE gate G3, UP-9): a Facility id is the graph ref
+  # res.partner:<id>, the id Odoo already sends (gate-integration ADR-005). The
+  # endpoint refuses any other id.
   - path: /v1/sync/facilities
     targetnode: Facility
     idproperty: facility_id
     batchstrategy: UNWINDMERGE
+    refnamespace: res.partner
     childsync:
     - field: processed_polymers
       targetnode: PolymerFamily
@@ -623,6 +640,23 @@ sync:
     targetnode: BuyerDemand
     idproperty: demand_id
     batchstrategy: UNWINDMERGE
+  # transacted-with (LANE-D; EIE gate G3, UP-9; operator decision 2026-12-20,
+  # admitted for staging qualification): one observed trade relationship per
+  # ordered facility pair, pickup site -> delivery site. Odoo publishes a pair
+  # once it has a closed plasticos.load; EIE's observed-association-ingest
+  # translates it and sends the row here. One edge per evidence_ref, so one per
+  # pair. Only the association named below is accepted as an observation.
+  - path: /v1/sync/transacted-with
+    targetedge: TRANSACTED_WITH
+    fromnode: Facility
+    tonode: Facility
+    batchstrategy: UNWINDMERGE
+    observedfrom:
+    - provider: odoo
+      fromobjecttype: res_partner
+      toobjecttype: res_partner
+      associationcategory: PLASTICOS_LOAD
+      associationtypeid: 1
 gdsjobs:
 - name: louvain_community
   algorithm: louvain
@@ -646,6 +680,7 @@ gdsjobs:
     edgetypes:
     - PROCESSES
   writeedge: SIMILAR_TO
+  writeproperty: similarity
 compliance:
   regimes: []
   prohibitedfactors:

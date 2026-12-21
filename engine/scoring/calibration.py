@@ -24,6 +24,7 @@ This is a MANUAL verification tool — it does NOT auto-adjust weights. The
 
 from __future__ import annotations
 
+import bisect
 import logging
 import math
 import statistics
@@ -45,6 +46,49 @@ def _abstract_basis() -> bool:
 def _dcg(relevances: list[float]) -> float:
     """Compute Discounted Cumulative Gain for a relevance list."""
     return sum(rel / math.log2(i + 2) for i, rel in enumerate(relevances))
+
+
+def _forward_ndcg(
+    abstract_ranking: list[str],
+    concrete_ranking: list[str],
+    abstract_pos: dict[str, int],
+) -> float:
+    """NDCG of the concrete ranking against the abstract ranking."""
+    n = len(abstract_ranking)
+    # NDCG: relevance based on position in abstract ranking
+    # float() of int arithmetic (list length minus list index): cannot raise.
+    relevances_actual = [float(n - abstract_pos[cid]) if cid in abstract_pos else 0.0 for cid in concrete_ranking]
+    if _abstract_basis():
+        ideal_relevances = [float(n - i) for i in range(min(n, len(concrete_ranking)))]
+    else:
+        ideal_relevances = sorted(relevances_actual, reverse=True)
+    idcg = _dcg(ideal_relevances)
+    return min(1.0, _dcg(relevances_actual) / idcg) if idcg > 0 else 0.0
+
+
+def _kendall_tau(concrete_ranking: list[str], abstract_pos: dict[str, int]) -> float:
+    """Kendall-tau on elements common to both rankings."""
+    common = [cid for cid in concrete_ranking if cid in abstract_pos]
+    concordant = discordant = 0
+    for i in range(len(common)):
+        for j in range(i + 1, len(common)):
+            if abstract_pos[common[i]] < abstract_pos[common[j]]:
+                concordant += 1
+            elif abstract_pos[common[i]] > abstract_pos[common[j]]:
+                discordant += 1
+    total_pairs = concordant + discordant
+    return (concordant - discordant) / total_pairs if total_pairs > 0 else 0.0
+
+
+def _misranked_pairs(abstract_ranking: list[str], concrete_ranking: list[str]) -> list[tuple[str, str]]:
+    """Abstract pairs whose concrete order is reversed."""
+    concrete_pos: dict[str, int] = {cid: i for i, cid in enumerate(concrete_ranking)}
+    misranked: list[tuple[str, str]] = []
+    for i, a in enumerate(abstract_ranking):
+        for b in abstract_ranking[i + 1 :]:
+            if a in concrete_pos and b in concrete_pos and concrete_pos[a] > concrete_pos[b]:
+                misranked.append((a, b))
+    return misranked
 
 
 @dataclass
@@ -141,6 +185,38 @@ def _finite_samples(values: list[float]) -> list[float]:
     return finite
 
 
+def _ks_statistic(baseline: list[float], current: list[float]) -> float:
+    """Two-sample Kolmogorov-Smirnov statistic ``max_p |CDF_b(p) - CDF_c(p)|``.
+
+    The one implementation behind ``score_distribution_drift`` and the legacy
+    ``ScoreCalibrator.detect_score_drift`` path. ``p`` ranges over every
+    distinct sample value and ``CDF(p)`` is the fraction of the sample ``<= p``.
+    NUM-N1: for totally ordered samples the count is a binary search over the
+    sorted sample, O((n + m) log(n + m)) instead of O((n + m)^2), with
+    identical counts and therefore an identical statistic. A sample holding
+    NaN or a non-number (reachable only on the SCR-12-off rollback path) has
+    no total order, so it keeps the original linear count.
+    """
+    n_b, n_c = len(baseline), len(current)
+    points = sorted(set(baseline) | set(current))
+    ordered = all(
+        isinstance(v, (int, float)) and not (isinstance(v, float) and math.isnan(v)) for v in (*baseline, *current)
+    )
+    ks_stat = 0.0
+    if ordered:
+        sorted_b, sorted_c = sorted(baseline), sorted(current)
+        for p in points:
+            cdf_b = bisect.bisect_right(sorted_b, p) / n_b
+            cdf_c = bisect.bisect_right(sorted_c, p) / n_c
+            ks_stat = max(ks_stat, abs(cdf_b - cdf_c))
+        return ks_stat
+    for p in points:
+        cdf_b = sum(1 for v in baseline if v <= p) / n_b
+        cdf_c = sum(1 for v in current if v <= p) / n_c
+        ks_stat = max(ks_stat, abs(cdf_b - cdf_c))
+    return ks_stat
+
+
 def score_distribution_drift(
     baseline_scores: list[float],
     current_scores: list[float],
@@ -175,11 +251,7 @@ def score_distribution_drift(
     curr_mean = statistics.mean(current_scores)
     delta_mean = curr_mean - base_mean
     n_b, n_c = len(baseline_scores), len(current_scores)
-    ks_stat = 0.0
-    for p in sorted(set(baseline_scores) | set(current_scores)):
-        cdf_b = sum(1 for v in baseline_scores if v <= p) / n_b
-        cdf_c = sum(1 for v in current_scores if v <= p) / n_c
-        ks_stat = max(ks_stat, abs(cdf_b - cdf_c))
+    ks_stat = _ks_statistic(baseline_scores, current_scores)
     return ScoreDriftSignal(
         signal=SIGNAL_SCORE_DISTRIBUTION,
         status=STATUS_COMPUTED,
@@ -286,38 +358,10 @@ class ScoreCalibrator:
         if not abstract_ranking or not concrete_ranking:
             return ForwardSimReport(ndcg=0.0, kendall_tau=0.0, diverged=True, misranked_pairs=[])
 
-        n = len(abstract_ranking)
         abstract_pos: dict[str, int] = {cid: i for i, cid in enumerate(abstract_ranking)}
-
-        # NDCG: relevance based on position in abstract ranking
-        # float() of int arithmetic (list length minus list index): cannot raise.
-        relevances_actual = [float(n - abstract_pos[cid]) if cid in abstract_pos else 0.0 for cid in concrete_ranking]
-        if _abstract_basis():
-            ideal_relevances = [float(n - i) for i in range(min(n, len(concrete_ranking)))]
-        else:
-            ideal_relevances = sorted(relevances_actual, reverse=True)
-        idcg = _dcg(ideal_relevances)
-        ndcg = min(1.0, _dcg(relevances_actual) / idcg) if idcg > 0 else 0.0
-
-        # Kendall-tau on common elements
-        common = [cid for cid in concrete_ranking if cid in abstract_pos]
-        concordant = discordant = 0
-        for i in range(len(common)):
-            for j in range(i + 1, len(common)):
-                if abstract_pos[common[i]] < abstract_pos[common[j]]:
-                    concordant += 1
-                elif abstract_pos[common[i]] > abstract_pos[common[j]]:
-                    discordant += 1
-        total_pairs = concordant + discordant
-        tau = (concordant - discordant) / total_pairs if total_pairs > 0 else 0.0
-
-        # Misranked pairs
-        concrete_pos: dict[str, int] = {cid: i for i, cid in enumerate(concrete_ranking)}
-        misranked: list[tuple[str, str]] = []
-        for i, a in enumerate(abstract_ranking):
-            for b in abstract_ranking[i + 1 :]:
-                if a in concrete_pos and b in concrete_pos and concrete_pos[a] > concrete_pos[b]:
-                    misranked.append((a, b))
+        ndcg = _forward_ndcg(abstract_ranking, concrete_ranking, abstract_pos)
+        tau = _kendall_tau(concrete_ranking, abstract_pos)
+        misranked = _misranked_pairs(abstract_ranking, concrete_ranking)
 
         drift_threshold = 0.05
         return ForwardSimReport(
@@ -394,17 +438,8 @@ class ScoreCalibrator:
         curr_mean = statistics.mean(current_scores)
         delta_mean = curr_mean - hist_mean
 
-        # Simplified KS statistic: max |CDF_h - CDF_c|
-        all_points = sorted(set(baseline_scores + current_scores))
-        n_h, n_c = len(baseline_scores), len(current_scores)
-        hist_sorted = sorted(baseline_scores)
-        curr_sorted = sorted(current_scores)
-
-        ks_stat = 0.0
-        for p in all_points:
-            cdf_h = sum(1 for v in hist_sorted if v <= p) / n_h
-            cdf_c = sum(1 for v in curr_sorted if v <= p) / n_c
-            ks_stat = max(ks_stat, abs(cdf_h - cdf_c))
+        # Simplified KS statistic: max |CDF_h - CDF_c| (NUM-N1: shared helper)
+        ks_stat = _ks_statistic(baseline_scores, current_scores)
 
         drift_threshold = 0.05
         drift_detected = abs(delta_mean) > drift_threshold or ks_stat > DRIFT_KS_THRESHOLD

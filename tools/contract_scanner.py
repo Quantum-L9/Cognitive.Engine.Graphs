@@ -101,18 +101,23 @@ _HTTP_METHODS = frozenset({"post", "get", "put", "delete", "patch"})
 _SAFE_YAML_LOADERS = frozenset({"SafeLoader", "CSafeLoader"})
 
 
+def _record_import_aliases(node: ast.AST, module: str, modules: set[str], members: dict[str, str]) -> None:
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            if alias.name == module:
+                modules.add(alias.asname or module)
+        return
+    if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == module:
+        for alias in node.names:
+            members[alias.asname or alias.name] = alias.name
+
+
 def _module_aliases(tree: ast.Module, module: str) -> tuple[set[str], dict[str, str]]:
     """Names bound to *module* itself, and ``{local_name: member}`` for ``from module import member``."""
     modules: set[str] = set()
     members: dict[str, str] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == module:
-                    modules.add(alias.asname or module)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == module:
-            for alias in node.names:
-                members[alias.asname or alias.name] = alias.name
+        _record_import_aliases(node, module, modules, members)
     return modules, members
 
 
@@ -145,10 +150,6 @@ def _check_yaml_load(tree: ast.Module) -> list[int]:
 # intentional handler is exempted here, by (path, enclosing qualname,
 # exception expression) so the key survives line moves, with its reason.
 ERR_002_EXEMPTIONS: dict[tuple[str, str, str], str] = {
-    ("engine/boot.py", "GraphLifecycle.shutdown", "asyncio.CancelledError"): (
-        "awaiting the compliance flush task this method just cancelled re-raises CancelledError; "
-        "swallowing it is what lets shutdown continue to close the Neo4j pool"
-    ),
     ("engine/handlers.py", "_try_safe_literal", "ValueError"): (
         "float() is a parse probe: ValueError means 'not a numeric literal' and the function "
         "goes on to the quoted-string checks, which raise ValidationError on injection"
@@ -256,18 +257,29 @@ class _ClientNames:
         self._bindings: dict[ast.AST, dict[str, list[_NameBinding]]] = {}
         self._declared: dict[ast.AST, dict[str, str]] = {}  # scope -> {name: "global" | "nonlocal"}
         for node in ast.walk(tree):
-            if isinstance(node, ast.Global | ast.Nonlocal):
-                kind = "global" if isinstance(node, ast.Global) else "nonlocal"
-                declared = self._declared.setdefault(self._scope_of(node), {})
-                declared.update(dict.fromkeys(node.names, kind))
+            self._record_declaration(node)
         for node in ast.walk(tree):
-            if isinstance(node, _FUNCTION_SCOPES):
-                args = node.args
-                for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]:
-                    if arg is not None:
-                        self._add(node, arg.arg, _NameBinding(None, (0, 0), is_client=False))
-            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
-                self._bind_store(node, is_factory)
+            self._record_binding(node, is_factory)
+
+    def _record_declaration(self, node: ast.AST) -> None:
+        if not isinstance(node, ast.Global | ast.Nonlocal):
+            return
+        kind = "global" if isinstance(node, ast.Global) else "nonlocal"
+        declared = self._declared.setdefault(self._scope_of(node), {})
+        declared.update(dict.fromkeys(node.names, kind))
+
+    def _record_binding(self, node: ast.AST, is_factory: Callable[[ast.expr], bool]) -> None:
+        if isinstance(node, _FUNCTION_SCOPES):
+            self._bind_params(node)
+            return
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            self._bind_store(node, is_factory)
+
+    def _bind_params(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda) -> None:
+        args = node.args
+        for arg in [*args.posonlyargs, *args.args, *args.kwonlyargs, args.vararg, args.kwarg]:
+            if arg is not None:
+                self._add(node, arg.arg, _NameBinding(None, (0, 0), is_client=False))
 
     def _scope_of(self, node: ast.AST) -> ast.AST:
         current = self._parents.get(node)
@@ -282,35 +294,50 @@ class _ClientNames:
         parent = self._parents.get(target)
         if isinstance(parent, ast.AnnAssign) and parent.value is None:
             return  # a bare annotation declares, it does not bind
-        stmt: ast.AST = target
-        effect = _end(target)
-        is_client = False
-        if isinstance(parent, ast.Assign | ast.AnnAssign | ast.AugAssign):
-            stmt, effect = parent, _end(parent)
-            direct = target in parent.targets if isinstance(parent, ast.Assign) else parent.target is target
-            is_client = direct and parent.value is not None and is_factory(parent.value)
-        elif isinstance(parent, ast.withitem):
-            stmt, effect = self._parents[parent], _end(parent.context_expr)
-            is_client = parent.optional_vars is target and is_factory(parent.context_expr)
-        elif isinstance(parent, ast.NamedExpr):
-            stmt, effect = parent, _end(parent)
-            is_client = is_factory(parent.value)
-        else:
-            # Tuple / starred targets, loop and comprehension targets: never a lone client binding.
-            node: ast.AST | None = parent
-            while node is not None and not isinstance(node, ast.stmt | ast.comprehension):
-                node = self._parents.get(node)
-            if isinstance(node, ast.For | ast.AsyncFor | ast.comprehension):
-                stmt, effect = node, _end(node.iter)
-            elif node is not None:
-                stmt, effect = node, _end(node)
+        stmt, effect, is_client = self._store_effect(target, parent, is_factory)
         scope = self._scope_of(target)
         declared = self._declared.get(scope, {}).get(target.id)
         if declared is None:
             self._add(scope, target.id, _NameBinding(stmt, effect, is_client))
-        else:
-            owner = self._module if declared == "global" else self._enclosing(scope)
-            self._add(owner or self._module, target.id, _NameBinding(stmt, effect, is_client, foreign=True))
+            return
+        owner = self._module if declared == "global" else self._enclosing(scope)
+        self._add(owner or self._module, target.id, _NameBinding(stmt, effect, is_client, foreign=True))
+
+    def _store_effect(
+        self, target: ast.Name, parent: ast.AST | None, is_factory: Callable[[ast.expr], bool]
+    ) -> tuple[ast.AST, tuple[int, int], bool]:
+        if isinstance(parent, ast.Assign | ast.AnnAssign | ast.AugAssign):
+            return self._assign_store_effect(target, parent, is_factory)
+        if isinstance(parent, ast.withitem):
+            stmt, effect = self._parents[parent], _end(parent.context_expr)
+            is_client = parent.optional_vars is target and is_factory(parent.context_expr)
+            return stmt, effect, is_client
+        if isinstance(parent, ast.NamedExpr):
+            return parent, _end(parent), is_factory(parent.value)
+        return self._indirect_store_effect(target, parent)
+
+    def _assign_store_effect(
+        self,
+        target: ast.Name,
+        parent: ast.Assign | ast.AnnAssign | ast.AugAssign,
+        is_factory: Callable[[ast.expr], bool],
+    ) -> tuple[ast.AST, tuple[int, int], bool]:
+        direct = target in parent.targets if isinstance(parent, ast.Assign) else parent.target is target
+        is_client = direct and parent.value is not None and is_factory(parent.value)
+        return parent, _end(parent), is_client
+
+    def _indirect_store_effect(self, target: ast.Name, parent: ast.AST | None) -> tuple[ast.AST, tuple[int, int], bool]:
+        # Tuple / starred targets, loop and comprehension targets: never a lone client binding.
+        stmt: ast.AST = target
+        effect = _end(target)
+        node: ast.AST | None = parent
+        while node is not None and not isinstance(node, ast.stmt | ast.comprehension):
+            node = self._parents.get(node)
+        if isinstance(node, ast.For | ast.AsyncFor | ast.comprehension):
+            return node, _end(node.iter), False
+        if node is not None:
+            return node, _end(node), False
+        return stmt, effect, False
 
     def _enclosing(self, scope: ast.AST) -> ast.AST | None:
         """The scope a nested scope's free names resolve in (skipping class bodies)."""
@@ -342,9 +369,16 @@ class _ClientNames:
         stmt = binding.stmt
         if stmt is None:
             return True  # a parameter is bound before the body runs
-        if isinstance(stmt, ast.With | ast.AsyncWith | ast.For | ast.AsyncFor):
-            if any(anc in stmt.body for anc in self._ancestors(use)):
-                return True
+        if self._body_contains_use(stmt, use):
+            return True
+        return self._later_in_block(stmt, use)
+
+    def _body_contains_use(self, stmt: ast.AST, use: ast.AST) -> bool:
+        if not isinstance(stmt, ast.With | ast.AsyncWith | ast.For | ast.AsyncFor):
+            return False
+        return any(anc in stmt.body for anc in self._ancestors(use))
+
+    def _later_in_block(self, stmt: ast.AST, use: ast.AST) -> bool:
         container = self._parents.get(stmt)
         for field in _BLOCK_FIELDS:
             block = getattr(container, field, None)
@@ -361,20 +395,82 @@ class _ClientNames:
         binds = self._bindings.get(def_scope, {}).get(use.id, [])
         if def_scope is not use_scope:
             return any(b.is_client for b in binds)  # closure / module global: no flow information
+        return any(b.is_client for b in self._reaching_bindings(binds, use))
+
+    def _reaching_bindings(self, binds: list[_NameBinding], use: ast.Name) -> list[_NameBinding]:
         pos = (use.lineno, use.col_offset)
         foreign = [b for b in binds if b.foreign]
         local = [b for b in binds if not b.foreign]
         preceding = [b for b in local if b.effect <= pos]
-        if not preceding:
-            reaching = local  # loop-carried or bound later: every binding may reach
-        else:
-            dominating = [b for b in preceding if self._dominates(b, use)]
-            if dominating:
-                last = max(dominating, key=lambda b: b.effect)
-                reaching = [b for b in preceding if b.effect >= last.effect]
-            else:
-                reaching = preceding
-        return any(b.is_client for b in [*reaching, *foreign])
+        reaching = local if not preceding else self._flow_reaching(preceding, use)
+        return [*reaching, *foreign]
+
+    def _flow_reaching(self, preceding: list[_NameBinding], use: ast.Name) -> list[_NameBinding]:
+        dominating = [b for b in preceding if self._dominates(b, use)]
+        if not dominating:
+            return preceding
+        last = max(dominating, key=lambda b: b.effect)
+        return [b for b in preceding if b.effect >= last.effect]
+
+
+def _attr_clients(tree: ast.Module, is_client_factory_call: Callable[[ast.expr], bool]) -> set[str]:
+    attr_clients: set[str] = set()
+    for node in ast.walk(tree):
+        _record_attr_client(node, is_client_factory_call, attr_clients)
+    return attr_clients
+
+
+def _record_attr_client(
+    node: ast.AST, is_client_factory_call: Callable[[ast.expr], bool], attr_clients: set[str]
+) -> None:
+    if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+        if is_client_factory_call(node.value):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            attr_clients.update(ast.unparse(t) for t in targets if not isinstance(t, ast.Name))
+        return
+    if isinstance(node, ast.With | ast.AsyncWith):
+        for item in node.items:
+            target = item.optional_vars
+            if target is not None and not isinstance(target, ast.Name) and is_client_factory_call(item.context_expr):
+                attr_clients.add(ast.unparse(target))
+
+
+def _http_call_lines(
+    tree: ast.Module,
+    modules: set[str],
+    members: dict[str, str],
+    names: _ClientNames,
+    attr_clients: set[str],
+    *,
+    is_client_factory_call: Callable[[ast.expr], bool],
+) -> list[int]:
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _is_http_client_call(
+            node, modules, members, names, attr_clients, is_client_factory_call=is_client_factory_call
+        ):
+            lines.append(node.lineno)
+    return lines
+
+
+def _is_http_client_call(
+    node: ast.Call,
+    modules: set[str],
+    members: dict[str, str],
+    names: _ClientNames,
+    attr_clients: set[str],
+    *,
+    is_client_factory_call: Callable[[ast.expr], bool],
+) -> bool:
+    func = node.func
+    if _is_member_ref(func, modules, members, _HTTP_METHODS):
+        return True
+    if not (isinstance(func, ast.Attribute) and func.attr in _HTTP_METHODS):
+        return False
+    receiver = func.value
+    if isinstance(receiver, ast.Name):
+        return names.is_client(receiver)
+    return is_client_factory_call(receiver) or ast.unparse(receiver) in attr_clients
 
 
 def _http_call_check(module: str, client_factories: frozenset[str]) -> AstCheck:
@@ -392,35 +488,10 @@ def _http_call_check(module: str, client_factories: frozenset[str]) -> AstCheck:
         # (``_ClientNames``); other client-bound expressions — object state such
         # as ``self.c = httpx.Client()`` — stay module-wide.
         names = _ClientNames(tree, is_client_factory_call)
-        attr_clients: set[str] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
-                if is_client_factory_call(node.value):
-                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                    attr_clients.update(ast.unparse(t) for t in targets if not isinstance(t, ast.Name))
-            elif isinstance(node, ast.With | ast.AsyncWith):
-                for item in node.items:
-                    target = item.optional_vars
-                    if target is not None and not isinstance(target, ast.Name):
-                        if is_client_factory_call(item.context_expr):
-                            attr_clients.add(ast.unparse(target))
-
-        lines: list[int] = []
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            if _is_member_ref(func, modules, members, _HTTP_METHODS):
-                lines.append(node.lineno)
-            elif isinstance(func, ast.Attribute) and func.attr in _HTTP_METHODS:
-                receiver = func.value
-                if isinstance(receiver, ast.Name):
-                    is_client = names.is_client(receiver)
-                else:
-                    is_client = is_client_factory_call(receiver) or ast.unparse(receiver) in attr_clients
-                if is_client:
-                    lines.append(node.lineno)
-        return lines
+        attr_clients = _attr_clients(tree, is_client_factory_call)
+        return _http_call_lines(
+            tree, modules, members, names, attr_clients, is_client_factory_call=is_client_factory_call
+        )
 
     return check
 
@@ -717,8 +788,7 @@ def _path_matches_rule(file_path: Path, rule: dict) -> bool:
     return True
 
 
-def scan_file(file_path: Path, content: str, root: Path) -> list[Violation]:
-    violations: list[Violation] = []
+def _rel_str(file_path: Path, root: Path) -> str:
     # Handle both absolute and relative paths
     try:
         abs_path = file_path.resolve()
@@ -727,7 +797,52 @@ def scan_file(file_path: Path, content: str, root: Path) -> list[Violation]:
     except ValueError:
         # Path is already relative or not under root
         rel = file_path
-    rel_str = str(rel).replace("\\", "/")
+    return str(rel).replace("\\", "/")
+
+
+def _parse_module(content: str) -> ast.Module | None:
+    try:
+        return ast.parse(content)
+    except (SyntaxError, ValueError):
+        return None  # unparsable: AST rules fall back to their line regex
+
+
+def _regex_hit_lines(content: str, pattern: str) -> list[int] | None:
+    try:
+        pat = re.compile(pattern, re.MULTILINE | re.DOTALL)
+    except re.error:
+        return None
+    return [i for i, line in enumerate(content.splitlines(), start=1) if pat.search(line)]
+
+
+def _rule_hit_lines(rule: dict, content: str, rel_str: str, tree: ast.Module | None) -> list[int] | None:
+    ast_check = rule.get("ast_check")
+    path_ast_check = rule.get("path_ast_check")
+    if ast_check is not None and tree is not None:
+        return sorted(set(ast_check(tree)))
+    if path_ast_check is not None and tree is not None:
+        return sorted(set(path_ast_check(tree, rel_str)))
+    return _regex_hit_lines(content, rule["pattern"])
+
+
+def _rule_violations(rule: dict, rel_str: str, hit_lines: list[int]) -> list[Violation]:
+    return [
+        Violation(
+            file=rel_str,
+            line=i,
+            rule_id=rule["id"],
+            contract=rule["contract"],
+            severity=rule["severity"],
+            message=rule["message"],
+            remediation=rule["remediation"],
+        )
+        for i in hit_lines
+    ]
+
+
+def scan_file(file_path: Path, content: str, root: Path) -> list[Violation]:
+    violations: list[Violation] = []
+    rel_str = _rel_str(file_path, root)
 
     tree: ast.Module | None = None
     parsed = False
@@ -739,32 +854,11 @@ def scan_file(file_path: Path, content: str, root: Path) -> list[Violation]:
         path_ast_check = rule.get("path_ast_check")
         if (ast_check is not None or path_ast_check is not None) and not parsed:
             parsed = True
-            try:
-                tree = ast.parse(content)
-            except (SyntaxError, ValueError):
-                tree = None  # unparsable: AST rules fall back to their line regex
-        if ast_check is not None and tree is not None:
-            hit_lines = sorted(set(ast_check(tree)))
-        elif path_ast_check is not None and tree is not None:
-            hit_lines = sorted(set(path_ast_check(tree, rel_str)))
-        else:
-            try:
-                pat = re.compile(rule["pattern"], re.MULTILINE | re.DOTALL)
-            except re.error:
-                continue
-            hit_lines = [i for i, line in enumerate(content.splitlines(), start=1) if pat.search(line)]
-        violations.extend(
-            Violation(
-                file=rel_str,
-                line=i,
-                rule_id=rule["id"],
-                contract=rule["contract"],
-                severity=rule["severity"],
-                message=rule["message"],
-                remediation=rule["remediation"],
-            )
-            for i in hit_lines
-        )
+            tree = _parse_module(content)
+        hit_lines = _rule_hit_lines(rule, content, rel_str, tree)
+        if hit_lines is None:
+            continue
+        violations.extend(_rule_violations(rule, rel_str, hit_lines))
     return violations
 
 
@@ -792,31 +886,34 @@ def _git_python_files(root: Path) -> list[Path] | None:
     return [root / rel for rel in proc.stdout.decode("utf-8", "surrogateescape").split("\0") if rel]
 
 
-def main() -> int:
-    root = resolve_root(Path.cwd())
-    skip_dirs = {".venv", "venv", "__pycache__", ".git", "site-packages"}
-    if len(sys.argv) > 1:
-        # Pre-commit passes filenames
-        paths: list[Path] = []
-        for raw_path in (Path(p) for p in sys.argv[1:]):
-            if raw_path.suffix != ".py" or any(part in skip_dirs for part in raw_path.parts):
-                continue
-            try:
-                paths.append(resolve_under_root(raw_path, root, option="pre-commit Python file"))
-            except PathPolicyError as exc:
-                print(f"Error: {exc}", file=sys.stderr)
-                return 2
-    else:
-        paths = []
-        discovered = _git_python_files(root)
-        for discovered_path in discovered if discovered is not None else root.rglob("*.py"):
-            if any(part in skip_dirs for part in discovered_path.parts):
-                continue
-            try:
-                paths.append(resolve_under_root(discovered_path, root, option="discovered Python file"))
-            except PathPolicyError:
-                continue
+def _precommit_paths(raw_paths: list[str], root: Path, skip_dirs: set[str]) -> list[Path] | int:
+    # Pre-commit passes filenames
+    paths: list[Path] = []
+    for raw_path in (Path(p) for p in raw_paths):
+        if raw_path.suffix != ".py" or any(part in skip_dirs for part in raw_path.parts):
+            continue
+        try:
+            paths.append(resolve_under_root(raw_path, root, option="pre-commit Python file"))
+        except PathPolicyError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+    return paths
 
+
+def _discovered_paths(root: Path, skip_dirs: set[str]) -> list[Path]:
+    paths: list[Path] = []
+    discovered = _git_python_files(root)
+    for discovered_path in discovered if discovered is not None else root.rglob("*.py"):
+        if any(part in skip_dirs for part in discovered_path.parts):
+            continue
+        try:
+            paths.append(resolve_under_root(discovered_path, root, option="discovered Python file"))
+        except PathPolicyError:
+            continue
+    return paths
+
+
+def _scan_paths(paths: list[Path], root: Path) -> list[Violation]:
     all_violations: list[Violation] = []
     for path in paths:
         if not path.is_file():
@@ -826,9 +923,11 @@ def main() -> int:
         except OSError:
             continue
         all_violations.extend(scan_file(path, text, root))
-
     all_violations.sort(key=lambda v: (SEVERITY_ORDER.get(v.severity, 99), v.file, v.line))
+    return all_violations
 
+
+def _print_violations(all_violations: list[Violation]) -> int:
     if not all_violations:
         print("L9 contract scan: no violations.")
         return 0
@@ -844,6 +943,18 @@ def main() -> int:
         file=sys.stderr,
     )
     return 1
+
+
+def main() -> int:
+    root = resolve_root(Path.cwd())
+    skip_dirs = {".venv", "venv", "__pycache__", ".git", "site-packages"}
+    if len(sys.argv) > 1:
+        paths = _precommit_paths(sys.argv[1:], root, skip_dirs)
+        if isinstance(paths, int):
+            return paths
+    else:
+        paths = _discovered_paths(root, skip_dirs)
+    return _print_violations(_scan_paths(paths, root))
 
 
 if __name__ == "__main__":

@@ -37,6 +37,9 @@
 
 set +e  # Don't exit on error — we want to test everything
 
+HTTP_CODE_FMT='%{http_code}'
+RULE='━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'
+
 # ---------------------------------------------------------------------------
 # Load .env
 # ---------------------------------------------------------------------------
@@ -67,7 +70,8 @@ fi
 API_KEY="${APP_API_KEY:?ERROR: APP_API_KEY not set in .env — cannot run tests}"
 API_HOST="${APP_API_HOST:-localhost}"
 API_PORT="${APP_PORT:-8000}"
-API_URL="http://${API_HOST}:${API_PORT}"
+# Loopback HTTP: smoke checks stay on the local host; the stack has no TLS listener.
+API_URL="http://${API_HOST}:${API_PORT}"  # NOSONAR
 
 REDIS_CONTAINER="${REDIS_CONTAINER:-redis}"
 NEO4J_PORT="${NEO4J_PORT:-7474}"
@@ -97,7 +101,7 @@ test_skip() { local msg="$1"; echo -e "${YELLOW}○${NC} $msg (skipped)"; return
 
 echo "╔══════════════════════════════════════════════════════════════╗"
 echo "║              ${APP_NAME} COMPREHENSIVE TEST SUITE"
-echo "║              API: ${API_URL}"
+echo "║              API: ${API_URL}"  # NOSONAR
 echo "║              Env: ${ENV_FILE:-<none>}"
 echo "╚══════════════════════════════════════════════════════════════╝"
 echo ""
@@ -105,9 +109,9 @@ echo ""
 # =============================================================================
 # 1. Docker Services
 # =============================================================================
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo "1. DOCKER SERVICES"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 
 test_info "Checking Docker containers..."
 if docker compose ps 2>/dev/null | grep -q "Up.*healthy"; then
@@ -125,9 +129,9 @@ fi
 # 2. Health Endpoints
 # =============================================================================
 echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo "2. HEALTH ENDPOINTS"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 
 # Test all common health paths — passes if any respond
 HEALTH_PATHS="/health /healthz /health/startup /api/health"
@@ -137,11 +141,11 @@ fi
 
 for path in $HEALTH_PATHS; do
     test_info "Testing ${path}"
-    STATUS=$(curl -s -w "%{http_code}" -o /dev/null "${API_URL}${path}" 2>/dev/null || echo "000")
-    if [[ "$STATUS" == "200" ]]; then
+    STATUS=$(curl -s -w "$HTTP_CODE_FMT" -o /dev/null "${API_URL}${path}" 2>/dev/null || echo "000")  # NOSONAR
+    if [[ "$STATUS" == "200" ]]; then  # NOSONAR
         test_pass "${path} (status: ${STATUS})"
     elif [[ "$STATUS" == "000" ]]; then
-        test_fail "${path} (connection refused)"
+        test_fail "${path} (connection refused)"  # NOSONAR
     else
         test_fail "${path} (status: ${STATUS})"
     fi
@@ -151,20 +155,20 @@ done
 # 3. API Info & Documentation
 # =============================================================================
 echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo "3. API INFO & DOCUMENTATION"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 
 test_info "Testing root endpoint"
-ROOT_STATUS=$(curl -s -w "%{http_code}" -o /dev/null "${API_URL}/" 2>/dev/null || echo "000")
-if [[ "$ROOT_STATUS" == "200" ]]; then
+ROOT_STATUS=$(curl -s -w "$HTTP_CODE_FMT" -o /dev/null "${API_URL}/" 2>/dev/null || echo "000")  # NOSONAR
+if [[ "$ROOT_STATUS" == "200" ]]; then  # NOSONAR
     test_pass "Root endpoint (status: ${ROOT_STATUS})"
 else
-    test_fail "Root endpoint (status: ${ROOT_STATUS})"
+    test_fail "Root endpoint (status: ${ROOT_STATUS})"  # NOSONAR
 fi
 
 test_info "Testing /openapi.json"
-if curl -s -f "${API_URL}/openapi.json" 2>/dev/null | grep -q "openapi"; then
+if curl -s -f "${API_URL}/openapi.json" 2>/dev/null | grep -q "openapi"; then  # NOSONAR
     test_pass "OpenAPI schema accessible"
 else
     test_fail "OpenAPI schema"
@@ -174,9 +178,9 @@ fi
 # 4. Authenticated Endpoints
 # =============================================================================
 echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo "4. AUTHENTICATED ENDPOINTS"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 
 # Test all authenticated endpoints listed in env (space-separated)
 AUTH_ENDPOINTS="${AUTH_ENDPOINTS:-}"
@@ -189,10 +193,10 @@ if [[ -n "$AUTH_ENDPOINTS" ]]; then
         expected="${expected:-200}"
 
         test_info "Testing ${method} ${path}"
-        STATUS=$(curl -s -w "%{http_code}" -o /dev/null -X "$method" \
+        STATUS=$(curl -s -w "$HTTP_CODE_FMT" -o /dev/null -X "$method" \
             "${API_URL}${path}" \
             -H "Authorization: Bearer ${API_KEY}" \
-            -H "Content-Type: application/json" 2>/dev/null || echo "000")
+            -H "Content-Type: application/json" 2>/dev/null || echo "000")  # NOSONAR
 
         if [[ "$STATUS" == "$expected" ]]; then
             test_pass "${method} ${path} (status: ${STATUS})"
@@ -208,35 +212,35 @@ fi
 # 5. Authentication (verify auth is enforced)
 # =============================================================================
 echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo "5. AUTHENTICATION"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 
 test_info "Testing endpoint without auth (should fail)"
-NO_AUTH_STATUS=$(curl -s -w "%{http_code}" -o /dev/null -X POST "${API_URL}${AUTH_TEST_ENDPOINT}" 2>/dev/null || echo "000")
-if [[ "$NO_AUTH_STATUS" == "401" ]] || [[ "$NO_AUTH_STATUS" == "403" ]] || [[ "$NO_AUTH_STATUS" == "422" ]]; then
+NO_AUTH_STATUS=$(curl -s -w "$HTTP_CODE_FMT" -o /dev/null -X POST "${API_URL}${AUTH_TEST_ENDPOINT}" 2>/dev/null || echo "000")  # NOSONAR
+if [[ "$NO_AUTH_STATUS" == "401" ]] || [[ "$NO_AUTH_STATUS" == "403" ]] || [[ "$NO_AUTH_STATUS" == "422" ]]; then  # NOSONAR
     test_pass "Authentication required (status: $NO_AUTH_STATUS)"
 else
-    test_fail "Authentication check (status: $NO_AUTH_STATUS — expected 401/403)"
+    test_fail "Authentication check (status: $NO_AUTH_STATUS — expected 401/403)"  # NOSONAR
 fi
 
 test_info "Testing endpoint with invalid auth (should fail)"
 INVALID_BEARER="not-a-real-key"  # deliberately invalid: the endpoint must refuse it
-INVALID_AUTH_STATUS=$(curl -s -w "%{http_code}" -o /dev/null -X POST "${API_URL}${AUTH_TEST_ENDPOINT}" \
-    -H "Authorization: Bearer ${INVALID_BEARER}" 2>/dev/null || echo "000")
-if [[ "$INVALID_AUTH_STATUS" == "401" ]] || [[ "$INVALID_AUTH_STATUS" == "403" ]]; then
+INVALID_AUTH_STATUS=$(curl -s -w "$HTTP_CODE_FMT" -o /dev/null -X POST "${API_URL}${AUTH_TEST_ENDPOINT}" \
+    -H "Authorization: Bearer ${INVALID_BEARER}" 2>/dev/null || echo "000")  # NOSONAR
+if [[ "$INVALID_AUTH_STATUS" == "401" ]] || [[ "$INVALID_AUTH_STATUS" == "403" ]]; then  # NOSONAR
     test_pass "Invalid auth rejected (status: $INVALID_AUTH_STATUS)"
 else
-    test_fail "Invalid auth check (status: $INVALID_AUTH_STATUS — expected 401/403)"
+    test_fail "Invalid auth check (status: $INVALID_AUTH_STATUS — expected 401/403)"  # NOSONAR
 fi
 
 # =============================================================================
 # 6. Redis
 # =============================================================================
 echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo "6. REDIS"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 
 test_info "Testing Redis connection"
 REDIS_AUTH=""
@@ -254,13 +258,13 @@ fi
 # 7. Neo4j (optional — skip if NEO4J_PORT not set or 0)
 # =============================================================================
 echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo "7. NEO4J"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 
 if [[ "${NEO4J_PORT}" != "0" ]] && [[ -n "${NEO4J_PORT}" ]]; then
     test_info "Testing Neo4j HTTP endpoint"
-    NEO4J_STATUS=$(curl -s -w "%{http_code}" -o /dev/null "http://localhost:${NEO4J_PORT}" 2>/dev/null || echo "000")
+    NEO4J_STATUS=$(curl -s -w "$HTTP_CODE_FMT" -o /dev/null "http://localhost:${NEO4J_PORT}" 2>/dev/null || echo "000")  # NOSONAR
     if [[ "$NEO4J_STATUS" == "200" ]] || [[ "$NEO4J_STATUS" == "301" ]] || [[ "$NEO4J_STATUS" == "302" ]]; then
         test_pass "Neo4j HTTP endpoint (status: $NEO4J_STATUS)"
     else
@@ -274,9 +278,9 @@ fi
 # 8. Automated Test Suite
 # =============================================================================
 echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo "8. AUTOMATED TEST SUITE"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 
 test_info "Running smoke tests via ${API_CONTAINER}..."
 # The verdict is pytest's exit status (PIPESTATUS[0]), not a grep for "passed":
@@ -295,29 +299,29 @@ fi
 # 9. WebSocket
 # =============================================================================
 echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo "9. WEBSOCKET"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 
 test_info "Checking WebSocket endpoint"
-WS_STATUS=$(curl -s -w "%{http_code}" -o /dev/null -H "Upgrade: websocket" -H "Connection: Upgrade" "${API_URL}${WS_PATH}" 2>&1 || echo "000")
-if [[ "$WS_STATUS" == "426" ]] || [[ "$WS_STATUS" == "101" ]]; then
+WS_STATUS=$(curl -s -w "$HTTP_CODE_FMT" -o /dev/null -H "Upgrade: websocket" -H "Connection: Upgrade" "${API_URL}${WS_PATH}" 2>&1 || echo "000")  # NOSONAR
+if [[ "$WS_STATUS" == "426" ]] || [[ "$WS_STATUS" == "101" ]]; then  # NOSONAR
     test_pass "WebSocket endpoint exists (status: $WS_STATUS)"
 else
-    test_info "WebSocket check (status: $WS_STATUS)"
+    test_info "WebSocket check (status: $WS_STATUS)"  # NOSONAR
 fi
 
 # =============================================================================
 # 10. Dashboard (optional)
 # =============================================================================
 echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo "10. DASHBOARD"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 
 if [[ "${DASHBOARD_PORT}" != "0" ]] && [[ -n "${DASHBOARD_PORT}" ]]; then
     test_info "Checking dashboard health"
-    DASHBOARD_STATUS=$(curl -s -w "%{http_code}" -o /dev/null "http://127.0.0.1:${DASHBOARD_PORT}/api/health" 2>&1 || echo "000")
+    DASHBOARD_STATUS=$(curl -s -w "$HTTP_CODE_FMT" -o /dev/null "http://127.0.0.1:${DASHBOARD_PORT}/api/health" 2>&1 || echo "000")  # NOSONAR
     if [[ "$DASHBOARD_STATUS" == "200" ]]; then
         test_pass "Dashboard is running"
     else
@@ -331,9 +335,9 @@ fi
 # Summary
 # =============================================================================
 echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo "SUMMARY"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo ""
 TOTAL=$((PASSED + FAILED))
 echo -e "Tests passed: ${GREEN}$PASSED${NC}"

@@ -47,7 +47,8 @@ RETAINED = {
     "engine/config/loader.py": 3,
     "engine/packet/packet_store.py": 1,
     # EXCEPTS-REST (#642 slice D): GDS jobs, lifecycle boot (markers only) and parked modules.
-    "engine/gds/scheduler.py": 11,
+    # LANE-D adds one: a tenant's nodeSimilarity run (ledger D24).
+    "engine/gds/scheduler.py": 12,
     "engine/boot.py": 8,
     "engine/hoprag/indexer.py": 1,
     "engine/kge/beam_search.py": 1,

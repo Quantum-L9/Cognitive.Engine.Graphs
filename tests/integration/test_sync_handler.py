@@ -104,7 +104,7 @@ async def test_synced_facility_matches_on_its_processed_polymer(design_pack_deps
             "entity_type": "facilities",
             "batch": [
                 {
-                    "facility_id": "sync-pet",
+                    "facility_id": "res.partner:sync-pet",
                     "name": "Synced PET Facility",
                     "contamination_tolerance": 0.10,
                     "direction": "in",
@@ -112,7 +112,7 @@ async def test_synced_facility_matches_on_its_processed_polymer(design_pack_deps
                     "processed_polymers": [{"code": "PET", "line_id": "pet-1"}],
                 },
                 {
-                    "facility_id": "sync-pp",
+                    "facility_id": "res.partner:sync-pp",
                     "name": "Synced PP Facility",
                     "contamination_tolerance": 0.10,
                     "direction": "in",
@@ -120,7 +120,7 @@ async def test_synced_facility_matches_on_its_processed_polymer(design_pack_deps
                     "processed_polymers": [{"code": "PP", "line_id": "pp-1"}],
                 },
                 {
-                    "facility_id": "site-in",
+                    "facility_id": "res.partner:site-in",
                     "name": "HDPE buyer",
                     "entity_ref": "res.partner:102",
                     "direction": "in",
@@ -128,7 +128,7 @@ async def test_synced_facility_matches_on_its_processed_polymer(design_pack_deps
                     "processed_polymers": [{"code": "HDPE", "line_id": "hdpe-1"}],
                 },
                 {
-                    "facility_id": "site-short",
+                    "facility_id": "res.partner:site-short",
                     "name": "Short HDPE buyer",
                     "entity_ref": "res.partner:103",
                     "capacity_tons_month": 5.0,
@@ -138,7 +138,7 @@ async def test_synced_facility_matches_on_its_processed_polymer(design_pack_deps
                     "processed_polymers": [{"code": "HDPE", "line_id": "hdpe-short"}],
                 },
                 {
-                    "facility_id": "site-pvc",
+                    "facility_id": "res.partner:site-pvc",
                     "name": "PVC only",
                     "entity_ref": "res.partner:104",
                     "capacity_tons_month": 100.0,
@@ -148,7 +148,7 @@ async def test_synced_facility_matches_on_its_processed_polymer(design_pack_deps
                     "processed_polymers": [{"code": "PVC", "line_id": "pvc-1"}],
                 },
                 {
-                    "facility_id": "site-dirty",
+                    "facility_id": "res.partner:site-dirty",
                     "name": "Known incompatible HDPE buyer",
                     "contamination_tolerance": 0.01,
                     "direction": "in",
@@ -169,7 +169,7 @@ async def test_synced_facility_matches_on_its_processed_polymer(design_pack_deps
         },
     )
     ids = [c["candidate"]["facility_id"] for c in result.get("candidates", [])]
-    assert ids == ["sync-pet"]
+    assert ids == ["res.partner:sync-pet"]
 
     hdpe = await handle_match(
         "plasticos",
@@ -187,13 +187,13 @@ async def test_synced_facility_matches_on_its_processed_polymer(design_pack_deps
         },
     )
     by_id = {row["candidate"]["facility_id"]: row for row in hdpe.get("candidates", [])}
-    assert set(by_id) == {"site-in", "site-short"}
-    assert by_id["site-in"]["entity_ref"] == "res.partner:102"
-    assert "contamination_tolerance_score" in by_id["site-in"]["missing_evidence"]
-    assert by_id["site-in"]["capacity_evidence"]["capacity_tons_month"] is None
-    assert by_id["site-in"]["capacity_evidence"]["shortfall_tons"] is None
-    assert by_id["site-short"]["entity_ref"] == "res.partner:103"
-    assert by_id["site-short"]["capacity_evidence"]["shortfall_tons"] == 13.0
+    assert set(by_id) == {"res.partner:site-in", "res.partner:site-short"}
+    assert by_id["res.partner:site-in"]["entity_ref"] == "res.partner:102"
+    assert "contamination_tolerance_score" in by_id["res.partner:site-in"]["missing_evidence"]
+    assert by_id["res.partner:site-in"]["capacity_evidence"]["capacity_tons_month"] is None
+    assert by_id["res.partner:site-in"]["capacity_evidence"]["shortfall_tons"] is None
+    assert by_id["res.partner:site-short"]["entity_ref"] == "res.partner:103"
+    assert by_id["res.partner:site-short"]["capacity_evidence"]["shortfall_tons"] == 13.0
 
 
 @pytest.mark.integration
@@ -202,7 +202,7 @@ async def test_changing_a_capability_line_polymer_drops_the_old_match(design_pac
     """A line that keeps its line_id and changes polymer must not keep the old match."""
     from engine.handlers import handle_match, handle_sync
 
-    facility_id = "rebind-line"
+    facility_id = "res.partner:rebind-line"
     line_id = "line-rebind"
     payload = {
         "entity_type": "facilities",
@@ -255,7 +255,11 @@ async def test_keyed_lines_create_update_replace_and_incoming_reassignment(desig
         return {"code": code, "line_id": line_id, "direction": "in", "form": form}
 
     async def sync(polymers: list[dict[str, str]] | None) -> None:
-        row: dict[str, object] = {"facility_id": "line-set", "name": "Line set", "contamination_tolerance": 0.10}
+        row: dict[str, object] = {
+            "facility_id": "res.partner:line-set",
+            "name": "Line set",
+            "contamination_tolerance": 0.10,
+        }
         if polymers is not None:
             row["processed_polymers"] = polymers
         status = (await handle_sync("plasticos", {"entity_type": "facilities", "batch": [row]})).get("status")
@@ -263,7 +267,7 @@ async def test_keyed_lines_create_update_replace_and_incoming_reassignment(desig
 
     async def outgoing() -> list[tuple[object, object, object]]:
         found = await graph_driver.execute_query(
-            "MATCH (n:Facility {facility_id: 'line-set'})-[r:PROCESSES]->(c) "
+            "MATCH (n:Facility {facility_id: 'res.partner:line-set'})-[r:PROCESSES]->(c) "
             "RETURN r.line_id AS line_id, c.code AS code, r.form AS form ORDER BY line_id",
             {},
             "plasticos",
