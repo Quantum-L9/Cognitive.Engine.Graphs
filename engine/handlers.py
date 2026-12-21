@@ -348,6 +348,24 @@ def _enforce_capability(tenant: str, action: str, domain_spec: DomainSpec) -> No
         )
 
 
+def _discover_weights_n_samples(payload: dict[str, Any], tenant: str, cfg: Any) -> int:
+    """NUM-N0: the admin ``discover_weights`` sample count, bounded under the flag.
+
+    Off (``pareto_n_samples_bounds_enabled`` false) restores the legacy
+    ``int(payload.get("n_samples", 50))``. On, the default is
+    ``pareto_n_samples`` and the value must be an integer (not a bool) in
+    ``[1, pareto_n_samples_max]``.
+    """
+    if not cfg.pareto_n_samples_bounds_enabled:
+        return int(payload.get("n_samples", 50))
+    raw = payload.get("n_samples", cfg.pareto_n_samples)
+    ceiling = int(cfg.pareto_n_samples_max)
+    if isinstance(raw, bool) or not isinstance(raw, int) or not 1 <= raw <= ceiling:
+        msg = f"n_samples must be an integer in [1, {ceiling}]"
+        raise ValidationError(msg, action="admin", tenant=tenant)
+    return raw
+
+
 def _require_key(payload: dict[str, Any], key: str, action: str, tenant: str) -> Any:
     """Extract required key with structured error."""
     if key not in payload:
@@ -4877,7 +4895,7 @@ async def _admin_discover_weights(
 
     domain_id = _bind_admin_domain(tenant, payload, required=True)
     spec = domain_loader.load_domain(domain_id)
-    n_samples = int(payload.get("n_samples", 50))
+    n_samples = _discover_weights_n_samples(payload, tenant, _pw_settings)
 
     if not spec.decision_arbitration or not spec.decision_arbitration.enabled:
         msg = "Decision arbitration not enabled in domain spec"
@@ -4925,10 +4943,17 @@ async def _admin_discover_weights(
 
     from engine.scoring.weight_discovery import adaptive_weight_discovery
 
+    # NUM-DIR: rank outcomes with each objective's declared direction.
+    objective_directions = (
+        {obj.dimension: obj.direction for obj in spec.decision_arbitration.pareto_config.objectives}
+        if _pw_settings.pareto_weight_discovery_direction_enabled
+        else None
+    )
     weight_vectors = await adaptive_weight_discovery(
         dimension_names=dimension_names,
         outcome_history=outcome_history,
         n_samples=n_samples,
+        directions=objective_directions,
     )
     return _discover_weights_success(list(weight_vectors), outcome_history)
 

@@ -372,6 +372,7 @@ def _evaluate_weight_vector(
     w: dict[str, float],
     outcome_history: list[dict[str, Any]] | None,
     ema_alpha: float,
+    directions: Mapping[str, str] | None = None,
 ) -> tuple[float, float, float]:
     """Return (ndcg_score, diversity_score, coverage_score) for a weight vector.
 
@@ -383,6 +384,10 @@ def _evaluate_weight_vector(
     vector score 1.0. An empty history, or one with no selected outcome, scores
     0.0. ``ema_alpha`` is retained for signature compatibility; the binary label
     does not down-weight non-selected outcomes further.
+
+    NUM-DIR: ``directions`` maps a dimension to ``"minimize"`` / ``"maximize"``.
+    A minimised dimension contributes its negated score, so a lower value ranks
+    higher, as in ``_dominates``. ``None`` maximises every dimension.
     """
     del ema_alpha
     diversity = _shannon_entropy(w)
@@ -401,6 +406,8 @@ def _evaluate_weight_vector(
             number = _finite_score(raw)
             if number is None:
                 continue
+            if directions is not None and directions.get(dim) == _MINIMIZE:
+                number = -number
             scalarised += w.get(dim, 0.0) * number
         ranked.append((scalarised, 1.0 if was_selected else 0.0))
 
@@ -415,6 +422,8 @@ def discover_pareto_weights(
     outcome_history: list[dict[str, Any]] | None = None,
     n_samples: int = 50,
     seed: int = 42,
+    *,
+    directions: Mapping[str, str] | None = None,
 ) -> list[WeightVector]:
     """Discover Pareto-non-dominated weight vectors via Dirichlet sampling.
 
@@ -430,6 +439,9 @@ def discover_pareto_weights(
         Number of weight vectors to sample (including baseline).
     seed : int
         RNG seed for reproducibility.
+    directions : Mapping[str, str] | None
+        NUM-DIR: per-dimension ``"minimize"`` / ``"maximize"`` used when a
+        weight vector ranks the outcome history. ``None`` maximises all.
 
     Returns
     -------
@@ -446,7 +458,7 @@ def discover_pareto_weights(
     for row in all_samples:
         # ``row`` is a float64 ndarray row (Dirichlet samples + normalised baseline).
         w = {dim: float(row[i]) for i, dim in enumerate(dimension_names)}
-        ndcg_val, div_val, cov_val = _evaluate_weight_vector(w, outcome_history, ema_alpha)
+        ndcg_val, div_val, cov_val = _evaluate_weight_vector(w, outcome_history, ema_alpha, directions)
         weight_vectors.append(
             WeightVector(
                 weights=w,

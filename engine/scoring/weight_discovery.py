@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from engine.scoring.pareto import WeightVector, discover_pareto_weights
@@ -43,6 +44,7 @@ async def adaptive_weight_discovery(
     outcome_history: list[dict[str, Any]],
     n_samples: int = 50,
     alpha_init: float = 1.0,
+    directions: Mapping[str, str] | None = None,
 ) -> list[WeightVector]:
     """Discover Pareto-optimal weight vectors via adaptive Dirichlet sampling.
 
@@ -61,6 +63,9 @@ async def adaptive_weight_discovery(
     alpha_init:
         Initial Dirichlet concentration parameter.  ``1.0`` = uniform.
         Future: adaptive alpha based on outcome variance.
+    directions:
+        NUM-DIR: per-objective ``"minimize"`` / ``"maximize"``; ``None``
+        maximises every objective (the pre-NUM-DIR behaviour).
 
     Returns
     -------
@@ -86,6 +91,7 @@ async def adaptive_weight_discovery(
             outcome_history=outcome_history,
             n_samples=n_samples,
             seed=42,
+            directions=directions,
         ),
     )
 

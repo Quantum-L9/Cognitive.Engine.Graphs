@@ -83,7 +83,7 @@ async def test_plasticos_list_of_maps_childsync_writes_children_and_never_overwr
             "entity_type": "facilities",
             "batch": [
                 {
-                    "facility_id": "tf-1",
+                    "facility_id": "res.partner:tf-1",
                     "name": "Typed Facility",
                     "rate_per_ton": 120,
                     "processed_polymers": [{"code": "PET", "name": "OVERWRITTEN"}, {"code": "HDPE"}],
@@ -94,7 +94,7 @@ async def test_plasticos_list_of_maps_childsync_writes_children_and_never_overwr
     assert result["synced_count"] == 1
     edges = await _rows(
         plasticos,
-        "MATCH (:Facility {facility_id: 'tf-1'})-[:PROCESSES]->(p:PolymerFamily) "
+        "MATCH (:Facility {facility_id: 'res.partner:tf-1'})-[:PROCESSES]->(p:PolymerFamily) "
         "RETURN p.code AS code, p.name AS name ORDER BY code",
         PLASTICOS,
     )
@@ -102,7 +102,7 @@ async def test_plasticos_list_of_maps_childsync_writes_children_and_never_overwr
     # the item's undeclared `name` never reaches PolymerFamily.
     assert edges == [{"code": "HDPE", "name": None}, {"code": "PET", "name": "Polyethylene terephthalate"}]
     [facility] = await _rows(
-        plasticos, "MATCH (f:Facility {facility_id: 'tf-1'}) RETURN properties(f) AS props", PLASTICOS
+        plasticos, "MATCH (f:Facility {facility_id: 'res.partner:tf-1'}) RETURN properties(f) AS props", PLASTICOS
     )
     assert "processed_polymers" not in facility["props"]
     assert facility["props"]["rate_per_ton"] == 120
@@ -115,8 +115,8 @@ async def test_plasticos_json_string_and_list_of_strings_are_refused_and_nothing
         PLASTICOS,
         "facilities",
         [
-            {"facility_id": "tf-2", "processed_polymers": json.dumps([{"code": "PET"}])},
-            {"facility_id": "tf-3", "processed_polymers": ["PET", "PP"]},
+            {"facility_id": "res.partner:tf-2", "processed_polymers": json.dumps([{"code": "PET"}])},
+            {"facility_id": "res.partner:tf-3", "processed_polymers": ["PET", "PP"]},
         ],
     )
     assert "row 0 processed_polymers: expected list<map>, got string" in message
@@ -131,7 +131,7 @@ async def test_plasticos_scalar_taxonomy_field_links_one_node(plasticos: GraphDr
         PLASTICOS,
         {
             "entity_type": "supply-opportunities",
-            "batch": [{"opportunity_id": "so-1", "facility_id": "tf-4", "polymer_type": "PP"}],
+            "batch": [{"opportunity_id": "so-1", "facility_id": "res.partner:tf-4", "polymer_type": "PP"}],
         },
     )
     assert (
@@ -146,7 +146,7 @@ async def test_plasticos_scalar_taxonomy_field_links_one_node(plasticos: GraphDr
 
 
 async def test_plasticos_declared_float_sent_as_text_is_refused(plasticos: GraphDriver) -> None:
-    message = await _refused(PLASTICOS, "facilities", [{"facility_id": "tf-5", "rate_per_ton": "high"}])
+    message = await _refused(PLASTICOS, "facilities", [{"facility_id": "res.partner:tf-5", "rate_per_ton": "high"}])
     assert "row 0 rate_per_ton: expected float, got string" in message
     assert await _count(plasticos, "MATCH (n) RETURN count(n) AS n", PLASTICOS) == 0
 
@@ -155,18 +155,21 @@ async def test_plasticos_undeclared_key_is_dropped_or_refused(
     plasticos: GraphDriver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     result = await handle_sync(
-        PLASTICOS, {"entity_type": "facilities", "batch": [{"facility_id": "tf-6", "colour": "teal"}]}
+        PLASTICOS, {"entity_type": "facilities", "batch": [{"facility_id": "res.partner:tf-6", "colour": "teal"}]}
     )
     assert result["undeclared_properties"] == {"colour": 1}
     [facility] = await _rows(
-        plasticos, "MATCH (f:Facility {facility_id: 'tf-6'}) RETURN properties(f) AS props", PLASTICOS
+        plasticos, "MATCH (f:Facility {facility_id: 'res.partner:tf-6'}) RETURN properties(f) AS props", PLASTICOS
     )
     assert "colour" not in facility["props"]
 
     monkeypatch.setattr(settings, "sync_undeclared_property_refusal_enabled", True)
-    message = await _refused(PLASTICOS, "facilities", [{"facility_id": "tf-7", "colour": "teal"}])
+    message = await _refused(PLASTICOS, "facilities", [{"facility_id": "res.partner:tf-7", "colour": "teal"}])
     assert "row 0 colour: expected no such declared property, got string" in message
-    assert await _count(plasticos, "MATCH (f:Facility {facility_id: 'tf-7'}) RETURN count(f) AS n", PLASTICOS) == 0
+    assert (
+        await _count(plasticos, "MATCH (f:Facility {facility_id: 'res.partner:tf-7'}) RETURN count(f) AS n", PLASTICOS)
+        == 0
+    )
 
 
 # ── orbital-logistics (synthetic, non-PlasticOS) ──────────────────────────────
