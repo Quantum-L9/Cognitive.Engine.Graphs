@@ -44,12 +44,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
-DOMAIN_SPEC_SCHEMA_VERSION = "1.7.0"
+DOMAIN_SPEC_SCHEMA_VERSION = "2.0.0"
 
 # Append-only: version -> sha256 of the contract that version published.
 # The ledger starts at 1.7.0; earlier versions predate it.
 DOMAIN_SPEC_SCHEMA_LEDGER: Mapping[str, str] = MappingProxyType(
     {
         "1.7.0": "sha256:213a8b8ad0c44671652cb34646b723c8c36bd1cce793e78ee416f9e79cba15db",
+        # 2.0.0 (KGE U3a): kge.embeddingdim must be >= 3 (major: a narrowed type); new kge.seed.
+        "2.0.0": "sha256:b0a5c8c2d8482bc51b73b1e981aba6d254df335512907d160966ee540729cf7a",
     }
 )

@@ -69,7 +69,7 @@ class TestCalibrationRunSubaction:
             },
         )
 
-        assert result["status"] == "no_calibration_spec"
+        assert result["status"] == "calibration_spec_unavailable"
         assert result["total_pairs"] == 0
 
     @pytest.mark.asyncio
@@ -97,9 +97,9 @@ class TestCalibrationRunSubaction:
             },
         )
 
-        assert result["status"] == "calibration_spec_loaded"
+        assert result["status"] == "calibration_spec_inspection"
         assert result["total_pairs"] == 1
-        # D6: calibration_run is a spec echo; its response must not claim verification.
+        # D8: the legacy action is explicit inspection; it must not claim execution.
         assert "No scores were computed or verified" in result["message"]
         assert "verify scores" not in result["message"]
         assert result["pairs"][0]["expected_range"] == [0.3, 0.7]

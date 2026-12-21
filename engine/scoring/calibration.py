@@ -456,23 +456,24 @@ class ScoreCalibrator:
     def generate_calibration_report(self, domain_id: str) -> dict[str, Any]:
         """Echo the domain spec's calibration declaration for the admin API.
 
-        D6: this is a spec echo. It lists the declared pairs and expected
-        ranges; it computes no score and verifies nothing, and the message
-        says so. The status key ``calibration_spec_loaded`` and the payload
-        keys are unchanged.
+        This is an explicit specification inspection. It lists the declared
+        pairs and expected ranges; it computes no score and verifies nothing.
+        A caller that needs execution must supply actual scores to
+        ``run_calibration`` directly; the admin action deliberately has no
+        implication that calibration was performed.
         """
         cal_spec = self.domain_spec.calibration
         if not cal_spec or not cal_spec.pairs:
             return {
                 "domain_id": domain_id,
-                "status": "no_calibration_spec",
+                "status": "calibration_spec_unavailable",
                 "total_pairs": 0,
                 "message": "No calibration pairs defined in domain spec",
             }
 
         return {
             "domain_id": domain_id,
-            "status": "calibration_spec_loaded",
+            "status": "calibration_spec_inspection",
             "total_pairs": len(cal_spec.pairs),
             "weight_set": cal_spec.weight_set,
             "pairs": [

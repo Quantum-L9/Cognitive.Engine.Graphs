@@ -1,0 +1,30 @@
+{
+  "schema": "ceg.kge-lane5-value-qualification-receipt/v1",
+  "lane": 5,
+  "branch": "kge-remediation-28",
+  "status": "value_experiment_contracts_complete_real_value_unknown",
+  "production_activation": "disabled",
+  "kge_enabled": false,
+  "parked_subsystems_enabled": false,
+  "implementation": {
+    "module": "engine/kge/value_qualification.py",
+    "quantum_match_contract": "implemented_and_tested",
+    "engineering_relationship_contract": "implemented_and_tested",
+    "authoritative_writes": false,
+    "causal_claims": false,
+    "unknown_labels_return_unknown": true
+  },
+  "validation": {
+    "command": "uv run pytest -q tests/unit/test_kge_value_qualification.py tests/unit/test_kge_qualification.py tests/unit/test_kge_shadow_integration.py",
+    "result": "15 passed",
+    "evidence_class": "synthetic_value_contract_witness"
+  },
+  "value": {
+    "measured_incremental_value": "Unknown",
+    "measured_investigation_utility": "Unknown",
+    "economic_margin": "Unknown",
+    "authorized_historical_data": "Unknown",
+    "stable_outcome_labels": "Unknown"
+  },
+  "next_action": "Obtain authorized historical outcomes and execute the predeclared baseline matrix; no activation decision follows from this contract receipt."
+}

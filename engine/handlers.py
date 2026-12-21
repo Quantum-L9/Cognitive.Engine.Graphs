@@ -4419,7 +4419,7 @@ async def _admin_trigger_kge(
             tenant=tenant,
         )
     try:
-        model = construct_compound_e3d(spec.kge)  # instantiation validates config
+        construct_compound_e3d(spec.kge)  # instantiation validates config
     except ParkedSubsystemError as exc:
         raise FeatureNotEnabled(
             COMPOUND_E3D,
@@ -4430,9 +4430,8 @@ async def _admin_trigger_kge(
             detail="parked",
             context=exc.to_context(),
         ) from exc
-    config = model.config
-    # SI-04: activation is reported only once the vector index is verified
-    # to exist. A failed check or an empty SHOW INDEXES result refuses.
+    # An index is only a prerequisite. It is not evidence that extraction,
+    # training, ICP construction, writeback, or verification succeeded.
     index_name = spec.kge.vectorindex.name if spec.kge.vectorindex else f"{domain_id}_kge_index"
     try:
         rows = await graph_driver.execute_query(
@@ -4447,14 +4446,18 @@ async def _admin_trigger_kge(
     if not any(row.get("name") == index_name for row in rows or []):
         msg = f"KGE not activated: vector index '{index_name}' does not exist in database '{domain_id}'"
         raise ExecutionError(msg, action="admin", tenant=tenant)
-    return {
-        "status": "kge_activated",
-        "domain_id": domain_id,
-        "embedding_dim": config.embedding_dim,
-        "training_relations": config.training_relations,
-        "model": spec.kge.model,
-        "smoke_test": {"ok": True, "detail": f"vector index '{index_name}' exists"},
-    }
+    try:
+        from engine.kge.lifecycle import KGERuntimeError, run_lifecycle
+
+        receipt = await run_lifecycle(graph_driver, tenant, domain_id, spec)
+    except KGERuntimeError as exc:
+        msg = f"KGE not activated: {exc}"
+        raise ExecutionError(msg, action="admin", tenant=tenant) from exc
+    # broad-except retained (#642): a lifecycle failure after a verified index is still not activation
+    except Exception as exc:
+        msg = f"KGE not activated: lifecycle failed after index verification: {exc}"
+        raise ExecutionError(msg, action="admin", tenant=tenant) from exc
+    return receipt.to_dict()
 
 
 async def _admin_kge_status(

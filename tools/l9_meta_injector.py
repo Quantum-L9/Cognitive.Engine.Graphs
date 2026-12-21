@@ -428,9 +428,42 @@ FILE_REGISTRY: list[FileMeta] = [
     FileMeta(
         "tests/unit/test_kge_compound_e3d.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"
     ),
+    FileMeta(
+        "tests/unit/test_kge_dimension_admission.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "kge", "admission"],
+        "engine-team",
+    ),
     FileMeta("tests/unit/test_kge_ensemble.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"),
+    FileMeta("tests/unit/test_kge_training.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"),
     FileMeta(
         "tests/unit/test_kge_transformations.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"
+    ),
+    FileMeta("tests/unit/test_kge_lifecycle.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"),
+    FileMeta(
+        "tests/unit/test_kge_qualification.py", "engine-specific", ["test"], ["test", "unit", "kge"], "engine-team"
+    ),
+    FileMeta(
+        "tests/unit/test_kge_qualification_benchmark.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "kge"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tests/unit/test_kge_shadow_integration.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "kge"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tests/unit/test_kge_value_qualification.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "kge"],
+        "engine-team",
     ),
     FileMeta(
         "tests/unit/test_packet_envelope.py", "engine-specific", ["test"], ["test", "unit", "packet"], "engine-team"
@@ -577,7 +610,24 @@ FILE_REGISTRY: list[FileMeta] = [
     ),
     FileMeta("engine/kge/compound_e3d.py", "engine-specific", ["kge"], ["kge", "compound-e3d", "model"], "engine-team"),
     FileMeta("engine/kge/ensemble.py", "engine-specific", ["kge"], ["kge", "ensemble", "aggregation"], "engine-team"),
+    FileMeta("engine/kge/errors.py", "engine-specific", ["kge"], ["kge", "errors"], "engine-team"),
     FileMeta("engine/kge/transformations.py", "engine-specific", ["kge"], ["kge", "transformations"], "engine-team"),
+    FileMeta("engine/kge/lifecycle.py", "engine-specific", ["kge"], ["kge", "lifecycle"], "engine-team"),
+    FileMeta(
+        "engine/kge/qualification_benchmark.py",
+        "engine-specific",
+        ["kge"],
+        ["kge", "qualification", "benchmark"],
+        "engine-team",
+    ),
+    FileMeta("engine/kge/shadow_integration.py", "engine-specific", ["kge"], ["kge", "shadow"], "engine-team"),
+    FileMeta(
+        "engine/kge/value_qualification.py",
+        "engine-specific",
+        ["kge"],
+        ["kge", "qualification"],
+        "engine-team",
+    ),
     # --- Engine Compliance (additional) ---
     FileMeta("engine/compliance/engine.py", "engine-specific", ["compliance"], ["compliance", "engine"], "engine-team"),
     # --- Engine Security ---

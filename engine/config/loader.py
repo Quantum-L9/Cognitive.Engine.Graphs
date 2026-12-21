@@ -33,7 +33,7 @@ from pydantic import ConfigDict, Field, RootModel, model_validator, with_config
 from pydantic import ValidationError as PydanticValidationError
 from typing_extensions import TypedDict
 
-from engine.config.schema import DomainActivation, DomainSpec, GateSpec, ScoringDimensionSpec
+from engine.config.schema import ComputationType, DomainActivation, DomainSpec, GateSpec, ScoringDimensionSpec
 from engine.config.settings import settings
 from engine.utils.security import tenant_id_defect
 
@@ -1067,6 +1067,10 @@ def withholding_reason(spec: DomainSpec, *, complete: bool = False) -> str | Non
             f"({'; '.join(extension_defects)}); UNVALIDATED_DOMAIN_PACKS_ENABLED does not serve a pack that "
             f"declares or reads the {_extension_prefix()!r} prefix"
         )
+    kge_reason = _kge_dimension_withholding_reason(spec)
+    if kge_reason is not None:
+        # TRC-01: no override serves it; a disabled or parked KGE never scores.
+        return kge_reason
     if complete or not settings.unvalidated_domain_packs_enabled:
         defects = admission_defects(spec, complete=complete)
         if defects:
@@ -1090,6 +1094,43 @@ def withholding_reason(spec: DomainSpec, *, complete: bool = False) -> str | Non
                 "set UNVALIDATED_DOMAIN_PACKS_ENABLED=true to serve it anyway"
             )
     return None
+
+
+_KGE_COMPUTATIONS: frozenset[ComputationType] = frozenset(
+    {ComputationType.KGE, ComputationType.VARIANTDISCOVERY, ComputationType.ENSEMBLECONFIDENCE}
+)
+
+
+def _kge_dimension_withholding_reason(spec: DomainSpec) -> str | None:
+    """TRC-01: withhold a pack that scores a KGE-family dimension while KGE cannot produce it.
+
+    The KGE scoring compilers read a stored node property. While ``KGE_ENABLED``
+    or ``PARKED_SUBSYSTEMS_ENABLED`` is off the engine writes no such property,
+    so the dimension would rank on whatever value another writer left. The pack
+    is refused instead (docs/FEATURE_GATES.md §1, docs/PARKED_SUBSYSTEMS.md).
+    """
+    if not settings.kge_dimension_admission_gate_enabled:
+        return None
+    if settings.kge_enabled and settings.parked_subsystems_enabled:
+        return None
+    scoring = getattr(spec, "scoring", None)
+    names = sorted(
+        dim.name for dim in getattr(scoring, "dimensions", None) or [] if dim.computation in _KGE_COMPUTATIONS
+    )
+    if not names:
+        return None
+    missing = [
+        flag
+        for flag, value in (
+            ("KGE_ENABLED", settings.kge_enabled),
+            ("PARKED_SUBSYSTEMS_ENABLED", settings.parked_subsystems_enabled),
+        )
+        if not value
+    ]
+    return (
+        f"Domain '{spec.domain.id}' is withheld: scoring dimension(s) {', '.join(names)} use a KGE computation "
+        f"but {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'} off, so nothing produces their scores"
+    )
 
 
 def _extension_prefix() -> str:

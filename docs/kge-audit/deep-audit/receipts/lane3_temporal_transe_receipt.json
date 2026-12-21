@@ -1,0 +1,33 @@
+{
+  "schema": "ceg.kge-lane3-temporal-transe-receipt/v1",
+  "lane": 3,
+  "branch": "kge-remediation-28",
+  "status": "qualification_only_implementation_complete",
+  "production_activation": "disabled",
+  "kge_enabled": false,
+  "parked_subsystems_enabled": false,
+  "implementation": {
+    "module": "engine/kge/qualification_benchmark.py",
+    "temporal_manifest": "implemented_and_tested",
+    "chronological_split_materializer": "implemented_and_tested",
+    "candidate_universe_builder": "manifest_bound_and_leakage_checked",
+    "independent_transe_baseline": "implemented_and_tested",
+    "production_path_touched": false
+  },
+  "validation": {
+    "command": "uv run pytest -q tests/unit/test_kge_qualification_benchmark.py tests/unit/test_kge_qualification.py",
+    "result": "11 passed",
+    "evidence_class": "synthetic_contract_and_runtime_witness"
+  },
+  "qualification": {
+    "verdict": "incomplete",
+    "authorized_temporal_data": "Unknown",
+    "authorized_labels": "Unknown",
+    "owner_approved_thresholds": "Unknown",
+    "compound_e3d_lift": "Unknown",
+    "calibration_generalization": "Unknown",
+    "resource_envelope": "Unknown",
+    "economic_outcome": "Unknown"
+  },
+  "next_action": "Obtain authorized chronological data and execute the identical-split baseline matrix; keep KGE parked until the qualification receipt is complete."
+}

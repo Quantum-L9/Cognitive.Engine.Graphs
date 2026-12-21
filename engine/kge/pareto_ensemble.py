@@ -162,6 +162,7 @@ class ParetoEnsembleController(EnsembleController):
         -------
         ParetoEnsembleResult
         """
+        require_unparked("KGE Pareto ensemble")
         all_results = self._strategy_results(scores)
         if not all_results:
             return ParetoEnsembleResult(all_results=[], pareto_front=[])
@@ -182,7 +183,8 @@ class ParetoEnsembleController(EnsembleController):
         for strategy in _STRATEGIES:
             try:
                 result = self.predict(scores, strategy=strategy)
-                all_results.append(result)
+                if result.fusion_strategy not in {"disabled", "identity", "fallback_mean"}:
+                    all_results.append(result)
             # broad-except retained (#642): a failing strategy is skipped (parked module)
             except Exception:
                 logger.warning(
