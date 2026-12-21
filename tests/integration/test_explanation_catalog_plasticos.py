@@ -44,7 +44,7 @@ def _facility(facility_id: str, tolerance: float) -> dict[str, Any]:
 async def _rows() -> list[dict[str, Any]]:
     from engine.handlers import handle_match, handle_sync
 
-    batch = [_facility("tolerant", 0.10), _facility("strict", 0.01)]  # 0.04 fails strict's gate
+    batch = [_facility("res.partner:tolerant", 0.10), _facility("res.partner:strict", 0.01)]  # 0.04 fails strict's gate
     assert (await handle_sync(PLASTICOS, {"entity_type": "facilities", "batch": batch}))["status"] == "success"
     return (await handle_match(PLASTICOS, dict(REQUEST)))["candidates"]
 
@@ -57,7 +57,7 @@ async def test_rows_carry_the_catalogs_recommended_actions(
     monkeypatch.setattr(settings, "match_explanation_catalog_enabled", True)
     rows = await _rows()
     # The strict facility fails its contamination gate and is not returned under the defaults.
-    assert [row["candidate"]["facility_id"] for row in rows] == ["tolerant"]
+    assert [row["candidate"]["facility_id"] for row in rows] == ["res.partner:tolerant"]
     (row,) = rows
     assert row["eligible"] is True
     assert row["failed_gates"] == []

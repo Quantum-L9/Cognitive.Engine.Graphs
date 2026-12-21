@@ -43,7 +43,7 @@ def precedence_on(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _facility(version: int | None, tier: str, direction: str, line: str = "g-1") -> dict[str, Any]:
     row: dict[str, Any] = {
-        "facility_id": "g-fac",
+        "facility_id": "res.partner:g-fac",
         "name": "guarded",
         "name_provenance": "observed",
         "tier": tier,
@@ -69,7 +69,7 @@ async def _sync(*rows: dict[str, Any]) -> dict[str, Any]:
 
 async def _state(graph_driver: Any) -> tuple[Any, Any, list[tuple[Any, Any]]]:
     rows = await graph_driver.execute_query(
-        "MATCH (f:Facility {facility_id: 'g-fac'}) "
+        "MATCH (f:Facility {facility_id: 'res.partner:g-fac'}) "
         "OPTIONAL MATCH (f)-[r:PROCESSES]->(:PolymerFamily) "
         "WITH f, r ORDER BY r.line_id "
         "RETURN f.tier AS tier, f.sync_version_observed AS version, collect([r.line_id, r.direction]) AS lines",
@@ -130,7 +130,7 @@ async def test_one_stale_row_does_not_block_the_rest_of_the_batch(
 ) -> None:
     await _sync(_facility(4, "premium", "in"))
     other = {
-        "facility_id": "g-other",
+        "facility_id": "res.partner:g-other",
         "name": "other",
         "sync_version": 1,
         "line_provenance": "observed",
@@ -141,7 +141,8 @@ async def test_one_stale_row_does_not_block_the_rest_of_the_batch(
     assert result["synced_count"] == 1
     assert await _state(graph_driver) == ("premium", 4, [("g-1", "in")])
     rows = await graph_driver.execute_query(
-        "MATCH (f:Facility {facility_id: 'g-other'}) RETURN f.sync_version_observed AS version", database=PLASTICOS
+        "MATCH (f:Facility {facility_id: 'res.partner:g-other'}) RETURN f.sync_version_observed AS version",
+        database=PLASTICOS,
     )
     assert rows[0]["version"] == 1
 

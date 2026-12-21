@@ -173,20 +173,20 @@ _COMPANIONS = {"name_provenance": "observed", "credit_score_provenance": "observ
 # (first row, second row): identical facts each time.
 _RESYNCS = {
     "identical_row_same_sync_version": (
-        {**_facts("p22-a"), **_COMPANIONS, "sync_version": 1},
-        {**_facts("p22-a"), **_COMPANIONS, "sync_version": 1},
+        {**_facts("res.partner:p22-a"), **_COMPANIONS, "sync_version": 1},
+        {**_facts("res.partner:p22-a"), **_COMPANIONS, "sync_version": 1},
     ),
     "sync_version_bumped": (
-        {**_facts("p22-b"), **_COMPANIONS, "sync_version": 1},
-        {**_facts("p22-b"), **_COMPANIONS, "sync_version": 2},
+        {**_facts("res.partner:p22-b"), **_COMPANIONS, "sync_version": 1},
+        {**_facts("res.partner:p22-b"), **_COMPANIONS, "sync_version": 2},
     ),
     "companions_omitted": (
-        {**_facts("p22-c"), **_COMPANIONS, "sync_version": 1},
-        {**_facts("p22-c"), "sync_version": 1},
+        {**_facts("res.partner:p22-c"), **_COMPANIONS, "sync_version": 1},
+        {**_facts("res.partner:p22-c"), "sync_version": 1},
     ),
     "companions_omitted_sync_version_bumped": (
-        {**_facts("p22-d"), **_COMPANIONS, "sync_version": 1},
-        {**_facts("p22-d"), "sync_version": 2},
+        {**_facts("res.partner:p22-d"), **_COMPANIONS, "sync_version": 1},
+        {**_facts("res.partner:p22-d"), "sync_version": 2},
     ),
 }
 
@@ -225,7 +225,7 @@ async def test_concurrent_identical_resyncs_keep_one_obligation_and_one_send(
     inference_pack: None, gate: RecordingGate, graph_driver: Any
 ) -> None:
     """Concurrent identical resyncs (each with its own sync_version) leave one node, one revision, one send."""
-    facility_id = "p22-concurrent"
+    facility_id = "res.partner:p22-concurrent"
     version = 1
     await _sync({**_facts(facility_id), **_COMPANIONS, "sync_version": version})
     await _settle()

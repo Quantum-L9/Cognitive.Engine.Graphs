@@ -110,31 +110,42 @@ async def test_default_recency_is_pure_declared_decay(design_pack_deps, graph_dr
     now = datetime.now(tz=UTC)
     await _sync(
         [
-            _facility("facility:fresh", now),
+            _facility("res.partner:facility:fresh", now),
             # maxvalue days and one hour back: whole-day age is exactly maxvalue
             # whenever the match runs within the next 23 hours.
-            _facility("facility:horizon", now - timedelta(days=_MAXVALUE_DAYS, hours=1)),
-            _facility("facility:future", now + timedelta(days=30)),
-            _facility("facility:undated", None),
+            _facility("res.partner:facility:horizon", now - timedelta(days=_MAXVALUE_DAYS, hours=1)),
+            _facility("res.partner:facility:future", now + timedelta(days=30)),
+            _facility("res.partner:facility:undated", None),
         ]
     )
 
     got = await _match()
-    assert set(got) == {"facility:fresh", "facility:horizon", "facility:future", "facility:undated"}
+    assert set(got) == {
+        "res.partner:facility:fresh",
+        "res.partner:facility:horizon",
+        "res.partner:facility:future",
+        "res.partner:facility:undated",
+    }
 
-    fresh = got["facility:fresh"]["dimension_scores"]["recency"]
-    horizon = got["facility:horizon"]["dimension_scores"]["recency"]
-    future = got["facility:future"]["dimension_scores"]["recency"]
+    fresh = got["res.partner:facility:fresh"]["dimension_scores"]["recency"]
+    horizon = got["res.partner:facility:horizon"]["dimension_scores"]["recency"]
+    future = got["res.partner:facility:future"]["dimension_scores"]["recency"]
 
     assert fresh == pytest.approx(1.0, abs=1e-6), "the legacy compiler capped a fresh date at 0.6"
     assert horizon == pytest.approx(math.exp(-1.0), abs=1e-6)
     assert future <= fresh + 1e-12, "a future date must never outscore a fresh one"
     assert future == pytest.approx(1.0, abs=1e-6)
-    assert got["facility:undated"]["dimension_scores"]["recency"] == pytest.approx(0.0, abs=1e-6)
+    assert got["res.partner:facility:undated"]["dimension_scores"]["recency"] == pytest.approx(0.0, abs=1e-6)
 
     # Every other dimension is equal across the four, so the composite orders by recency.
-    assert got["facility:fresh"]["score"] > got["facility:horizon"]["score"] > got["facility:undated"]["score"]
-    assert got["facility:future"]["score"] == pytest.approx(got["facility:fresh"]["score"], abs=1e-6)
+    assert (
+        got["res.partner:facility:fresh"]["score"]
+        > got["res.partner:facility:horizon"]["score"]
+        > got["res.partner:facility:undated"]["score"]
+    )
+    assert got["res.partner:facility:future"]["score"] == pytest.approx(
+        got["res.partner:facility:fresh"]["score"], abs=1e-6
+    )
 
 
 @pytest.mark.asyncio
@@ -150,15 +161,15 @@ async def test_boolean_auxiliary_property_on_one_candidate_does_not_fail_the_mat
     """
     _assert_default_settings()
     now = datetime.now(tz=UTC)
-    await _sync([_facility("facility:legacy-flag", now), _facility("facility:clean", now)])
+    await _sync([_facility("res.partner:facility:legacy-flag", now), _facility("res.partner:facility:clean", now)])
     await graph_driver.execute_write(
         cypher="MATCH (f:Facility {facility_id: $id}) SET f.is_accelerating = true",
-        parameters={"id": "facility:legacy-flag"},
+        parameters={"id": "res.partner:facility:legacy-flag"},
         database=PLASTICOS,
     )
 
     got = await _match()
-    assert set(got) == {"facility:legacy-flag", "facility:clean"}
-    flagged = got["facility:legacy-flag"]
+    assert set(got) == {"res.partner:facility:legacy-flag", "res.partner:facility:clean"}
+    flagged = got["res.partner:facility:legacy-flag"]
     assert flagged["dimension_scores"]["recency"] == pytest.approx(1.0, abs=1e-6)
-    assert flagged["score"] == pytest.approx(got["facility:clean"]["score"], abs=1e-6)
+    assert flagged["score"] == pytest.approx(got["res.partner:facility:clean"]["score"], abs=1e-6)

@@ -349,7 +349,8 @@ def test_the_flag_defaults_on() -> None:
 
 
 def _facility(**overrides: Any) -> dict[str, Any]:
-    row: dict[str, Any] = {"facility_id": "f-1", "name": "f-1", "sync_version": 1}
+    # The pack's Facility endpoint declares refnamespace res.partner, so the id is a graph ref.
+    row: dict[str, Any] = {"facility_id": "res.partner:1", "name": "f-1", "sync_version": 1}
     row.update(overrides)
     return row
 

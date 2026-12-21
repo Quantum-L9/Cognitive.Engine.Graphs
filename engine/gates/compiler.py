@@ -43,6 +43,7 @@ NOT_EXISTS_MATCH = "NOT EXISTS { MATCH "
 CYPHER_DATETIME = "datetime()"
 # M2-L5A: a null-checked operand that is a plain property of the candidate node.
 _CANDIDATE_PROPERTY_REF = re.compile(r"candidate\.([A-Za-z_]\w*)", re.ASCII)
+_PARAMETER_REF = re.compile(r"\$([A-Za-z_]\w*)", re.ASCII)
 
 # C-009: tokens read from the domain spec that are interpolated verbatim pass
 # through a literal allow-list (a lookup raises on anything else) or through
@@ -253,6 +254,11 @@ class GateCompiler:
         # M2-L5A: per top-level gate whose null behaviour is PASS, the candidate properties its
         # null wrap lets through, recorded while compile_all_gates compiles that gate.
         self._null_pass_props: dict[str, tuple[str, ...]] = {}
+        # WP2.1: per top-level plain gate whose null behaviour is FAIL, the candidate properties a
+        # null value of which fails it; and per top-level gate, the request parameters its null
+        # handling tests. Recorded beside the PASS record; the compiled clause is unchanged.
+        self._null_fail_props: dict[str, tuple[str, ...]] = {}
+        self._null_checked_params: dict[str, tuple[str, ...]] = {}
         self._recording_gate: str | None = None
 
     # ── W1-03: Gate validation (seL4-inspired) ──────────────
@@ -341,6 +347,28 @@ class GateCompiler:
         """
         return dict(self._null_pass_props)
 
+    @property
+    def last_null_fail_candidate_props(self) -> dict[str, tuple[str, ...]]:
+        """WP2.1: for each top-level, non-composite gate of the last ``compile_all_gates`` whose null
+        behaviour is FAIL, the candidate properties a null value of which fails the gate (gate order).
+
+        The operands the FAIL wrap requires to be non-null, so a null one is by itself enough for
+        the gate to fail. A subgate is not listed: whether a composite fails does not follow from
+        one FAIL subgate. A traversal gate's ``candidateprop`` names the target node's property
+        and is never listed.
+        """
+        return dict(self._null_fail_props)
+
+    @property
+    def last_null_checked_params(self) -> dict[str, tuple[str, ...]]:
+        """WP2.1: for each top-level gate of the last ``compile_all_gates``, the named request
+        parameters its null handling tests (gate order; a composite lists those of its subgates).
+
+        A literal operand is never NULL and is never listed. A null parameter lets a PASS gate
+        impose no constraint on that side and makes a FAIL gate reject.
+        """
+        return dict(self._null_checked_params)
+
     def compile(self, gate: GateSpec) -> str:
         """
         Compile a single GateSpec into a Cypher WHERE fragment.
@@ -374,6 +402,8 @@ class GateCompiler:
         self._query_params = {}
         self._bound_by = {}
         self._null_pass_props = {}
+        self._null_fail_props = {}
+        self._null_checked_params = {}
         fragments: list[str] = []
         composed = self._composed_subgates(match_direction)
 
@@ -1065,7 +1095,10 @@ class GateCompiler:
             candidate_prop = f"candidate.{sanitize_label(gate.candidateprop)}"
 
         named = self._named_param(gate)
-        self._record_null_pass(gate, null_behavior, [candidate_prop] if candidate_prop else [])
+        legacy_refs = [candidate_prop] if candidate_prop else []
+        if named:
+            legacy_refs.append(f"${_param_name(named)}")
+        self._record_null_pass(gate, null_behavior, legacy_refs)
 
         return NullHandler.wrap_gate_with_null_logic(
             gate_type=gate.type,
@@ -1081,15 +1114,28 @@ class GateCompiler:
         Recorded under the top-level gate being compiled. A subgate compiles only through
         its composite (RU-043), so a PASS subgate's properties are recorded under the
         enclosing top-level composite, merged with those of its other PASS subgates.
+
+        WP2.1 records two more facts from the same operands, changing neither the PASS record
+        nor the clause: ``last_null_fail_candidate_props`` and ``last_null_checked_params``.
         """
         recording = self._recording_gate
-        if recording is None or null_behavior != NullBehavior.PASS:
+        if recording is None:
             return
         if gate.name != recording and not (self._composite_stack and self._composite_stack[0] == recording):
             return
-        props = tuple(
-            dict.fromkeys(m.group(1) for ref in refs if (m := _CANDIDATE_PROPERTY_REF.fullmatch(str(ref))) is not None)
-        )
-        if props:
-            merged = self._null_pass_props.get(recording, ())
-            self._null_pass_props[recording] = tuple(dict.fromkeys((*merged, *props)))
+        # WP2.1: the request parameters the wrap tests, whatever the behaviour.
+        self._merge_recorded(self._null_checked_params, recording, _PARAMETER_REF, refs)
+        if null_behavior == NullBehavior.PASS:
+            self._merge_recorded(self._null_pass_props, recording, _CANDIDATE_PROPERTY_REF, refs)
+        elif gate.name == recording:
+            # WP2.1: a top-level plain gate with FAIL: any null tested operand rejects.
+            self._merge_recorded(self._null_fail_props, recording, _CANDIDATE_PROPERTY_REF, refs)
+
+    @staticmethod
+    def _merge_recorded(
+        record: dict[str, tuple[str, ...]], gate_name: str, pattern: re.Pattern[str], refs: list[str]
+    ) -> None:
+        """Append the names ``pattern`` reads out of ``refs`` to the gate's entry, first occurrence kept."""
+        names = tuple(dict.fromkeys(m.group(1) for ref in refs if (m := pattern.fullmatch(str(ref))) is not None))
+        if names:
+            record[gate_name] = tuple(dict.fromkeys((*record.get(gate_name, ()), *names)))
