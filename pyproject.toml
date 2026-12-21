@@ -1,6 +1,6 @@
 [project]
 name = "l9-engine"
-version = "2.5.1"
+version = "2.5.2"
 description = "Domain-agnostic graph-native matching engine"
 readme = "README.md"
 authors = [{ name = "L9", email = "eng@l9.dev" }]

@@ -18,7 +18,7 @@ Chassis Integration:
   register_all(chassis.router)
 """
 
-__version__ = "2.5.1"
+__version__ = "2.5.2"
 __author__ = "L9 Venture Forge"
 
 from engine.config.loader import DomainPackLoader
