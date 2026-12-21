@@ -192,6 +192,53 @@ async def _set_session_tenant(conn: Any, tenant: str) -> None:
     await conn.fetchval(_SET_TENANT_SQL, tenant)
 
 
+async def _persist_one_packet(conn: Any, packet: Any, insert_sql: str, *, identity_dedup: bool) -> None:
+    """Insert one packet and its hop, delegation, and lineage rows."""
+    row = _extract_packet_row(packet)
+    if settings.packet_store_rls_tenant_session_enabled:
+        await _set_session_tenant(conn, packet.tenant.actor)
+    status = await conn.execute(insert_sql, *row)
+    if identity_dedup and not _insert_wrote_row(status):
+        return
+
+    for seq, hop in enumerate(packet.hop_trace):
+        await conn.execute(
+            _INSERT_HOP_SQL,
+            str(packet.header.packet_id),
+            hop.node,
+            hop.action,
+            hop.timestamp,
+            None,  # exited_at (TransportHop uses duration_ms)
+            hop.status,
+            hop.hop_hash,
+            seq,
+        )
+
+    for seq, deleg in enumerate(packet.delegation_chain):
+        await conn.execute(
+            _INSERT_DELEGATION_SQL,
+            str(packet.header.packet_id),
+            deleg.delegator,
+            deleg.delegatee,
+            list(deleg.scope),
+            deleg.granted_at,
+            deleg.expires_at,
+            deleg.proof,
+            seq,
+        )
+
+    parent_ids = [packet.lineage.parent_id] if packet.lineage.parent_id else []
+    for parent_id in parent_ids:
+        await conn.execute(
+            _INSERT_LINEAGE_SQL,
+            str(parent_id),
+            str(packet.header.packet_id),
+            packet.lineage.generation,
+            None,  # derivation_type (not in TransportLineage)
+            datetime.now(UTC),
+        )
+
+
 def _insert_wrote_row(status: Any) -> bool:
     """Return False only when asyncpg reports the INSERT as skipped (``INSERT 0 0``).
 
@@ -323,52 +370,7 @@ class PacketStore:
         async with pool.acquire() as conn, conn.transaction():
             # Insert both packets
             for packet in (request, response):
-                row = _extract_packet_row(packet)
-                if settings.packet_store_rls_tenant_session_enabled:
-                    await _set_session_tenant(conn, packet.tenant.actor)
-                status = await conn.execute(insert_sql, *row)
-                if identity_dedup and not _insert_wrote_row(status):
-                    continue
-
-                # Insert hop trace entries
-                for seq, hop in enumerate(packet.hop_trace):
-                    await conn.execute(
-                        _INSERT_HOP_SQL,
-                        str(packet.header.packet_id),
-                        hop.node,
-                        hop.action,
-                        hop.timestamp,
-                        None,  # exited_at (TransportHop uses duration_ms)
-                        hop.status,
-                        hop.hop_hash,
-                        seq,
-                    )
-
-                # Insert delegation chain entries
-                for seq, deleg in enumerate(packet.delegation_chain):
-                    await conn.execute(
-                        _INSERT_DELEGATION_SQL,
-                        str(packet.header.packet_id),
-                        deleg.delegator,
-                        deleg.delegatee,
-                        list(deleg.scope),
-                        deleg.granted_at,
-                        deleg.expires_at,
-                        deleg.proof,
-                        seq,
-                    )
-
-                # Insert lineage graph edges
-                parent_ids = [packet.lineage.parent_id] if packet.lineage.parent_id else []
-                for parent_id in parent_ids:
-                    await conn.execute(
-                        _INSERT_LINEAGE_SQL,
-                        str(parent_id),
-                        str(packet.header.packet_id),
-                        packet.lineage.generation,
-                        None,  # derivation_type (not in TransportLineage)
-                        datetime.now(UTC),
-                    )
+                await _persist_one_packet(conn, packet, insert_sql, identity_dedup=identity_dedup)
 
         logger.info(
             "PacketStore persisted pair: request=%s response=%s",

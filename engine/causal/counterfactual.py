@@ -193,68 +193,27 @@ class CounterfactualGenerator:
         if total_positives == 0:
             return []
 
-        # Count how many positive outcomes have each dimension
-        dim_counts: dict[str, int] = {}
-        for pf in positive_fingerprints:
-            for dim in pf.get("active_dimensions") or []:
-                dim_counts[dim] = dim_counts.get(dim, 0) + 1
-
-        scenarios: list[dict[str, Any]] = []
-        # RU-075: one scenario per (intervention_type, key_difference); the
-        # weight loop below otherwise emitted the same change_weight once per
-        # qualifying positive, consuming max_scenarios slots.
-        dedupe = settings.counterfactual_dedupe_and_spec_label
-        seen: set[tuple[str, str]] = set()
-
-        # Dimensions present in positives but missing from actual
-        missing_dims = {dim: count for dim, count in dim_counts.items() if dim not in actual_dims}
-        for dim, count in sorted(missing_dims.items(), key=lambda x: -x[1]):
-            confidence = count / total_positives
-            if confidence < min_confidence:
-                continue
-            scenarios.append(
-                {
-                    "scenario_id": f"cf_{uuid.uuid4().hex[:12]}",
-                    "actual_outcome": outcome_node_id,
-                    "counterfactual_outcome": "success",
-                    "intervention_type": _INTERVENTION_ADD_DIMENSION,
-                    "confidence": round(confidence, 4),
-                    "key_difference": dim,
-                }
-            )
-            if len(scenarios) >= max_scenarios:
-                break
-
-        # Weight differences for shared dimensions
+        dim_counts = _positive_dimension_counts(positive_fingerprints)
+        scenarios = _legacy_missing_dimension_scenarios(
+            actual_dims,
+            dim_counts,
+            total_positives,
+            min_confidence,
+            max_scenarios,
+            outcome_node_id=outcome_node_id,
+        )
         if len(scenarios) < max_scenarios:
-            actual_weights = actual_fingerprint.get("dimension_weights") or {}
-            for pf in positive_fingerprints:
-                pw = pf.get("dimension_weights") or {}
-                for dim in actual_dims:
-                    if dim in pw and dim in actual_weights:
-                        actual_w = actual_weights[dim]
-                        positive_w = pw[dim]
-                        if isinstance(actual_w, (int, float)) and isinstance(positive_w, (int, float)):
-                            if positive_w > actual_w * 1.5:
-                                confidence = dim_counts.get(dim, 0) / total_positives
-                                key = (_INTERVENTION_CHANGE_WEIGHT, f"{dim}_weight_increase")
-                                if confidence >= min_confidence and not (dedupe and key in seen):
-                                    seen.add(key)
-                                    scenarios.append(
-                                        {
-                                            "scenario_id": f"cf_{uuid.uuid4().hex[:12]}",
-                                            "actual_outcome": outcome_node_id,
-                                            "counterfactual_outcome": "success",
-                                            "intervention_type": _INTERVENTION_CHANGE_WEIGHT,
-                                            "confidence": round(confidence, 4),
-                                            "key_difference": f"{dim}_weight_increase",
-                                        }
-                                    )
-                    if len(scenarios) >= max_scenarios:
-                        break
-                if len(scenarios) >= max_scenarios:
-                    break
-
+            _legacy_weight_increase_scenarios(
+                scenarios,
+                actual_dims,
+                actual_fingerprint,
+                positive_fingerprints,
+                dim_counts,
+                total_positives=total_positives,
+                min_confidence=min_confidence,
+                max_scenarios=max_scenarios,
+                outcome_node_id=outcome_node_id,
+            )
         return scenarios[:max_scenarios]
 
     def _diff_fingerprints_support(
@@ -368,30 +327,7 @@ class CounterfactualGenerator:
             },
             database=self._db,
         )
-        rows = [row for row in rows or [] if isinstance(row, dict)]
-        if rows and all(row.get("proposed_id") is None for row in rows):
-            # Another run holds this outcome's scenarios: return those of the
-            # current mode only (none -> []), never another mode's rows.
-            kept = [
-                {k: v for k, v in row["stored"].items() if k not in ("domain_id", "created_at")}
-                for row in rows
-                if isinstance(row.get("stored"), dict)
-            ]
-            scenarios[:] = sorted(kept, key=lambda s: (str(s.get("intervention_type")), str(s.get("key_difference"))))
-            return
-        stored = {
-            row["proposed_id"]: row["stored"]
-            for row in rows
-            if row.get("proposed_id") and isinstance(row.get("stored"), dict)
-        }
-        for scenario in scenarios:
-            existing = stored.get(scenario["scenario_id"])
-            if existing is None:
-                continue
-            # First write wins: the evidence actually stored, never recomputed values.
-            for key in scenario:  # values only change; the key set does not
-                if key in existing:
-                    scenario[key] = existing[key]
+        _apply_merged_scenario_rows(scenarios, rows)
 
     async def _store_support_scenarios(self, scenarios: list[dict[str, Any]]) -> None:
         """SI-26: persist scenarios with their support fields and no confidence property."""
@@ -476,6 +412,161 @@ def _merge_scenarios_cypher(fields: tuple[str, ...], outcome_label: str) -> str:
 def _mode_outcome() -> str:
     """The ``counterfactual_outcome`` the current semantics write: ``untested`` (SI-26) or legacy ``success``."""
     return _OUTCOME_UNTESTED if settings.counterfactual_support_semantics_enabled else _OUTCOME_LEGACY_SUCCESS
+
+
+def _positive_dimension_counts(positive_fingerprints: list[dict[str, Any]]) -> dict[str, int]:
+    """How many positive outcomes have each active dimension."""
+    dim_counts: dict[str, int] = {}
+    for pf in positive_fingerprints:
+        for dim in pf.get("active_dimensions") or []:
+            dim_counts[dim] = dim_counts.get(dim, 0) + 1
+    return dim_counts
+
+
+def _legacy_scenario(
+    outcome_node_id: str,
+    intervention_type: str,
+    key_difference: str,
+    confidence: float,
+) -> dict[str, Any]:
+    """Legacy counterfactual scenario dict."""
+    return {
+        "scenario_id": f"cf_{uuid.uuid4().hex[:12]}",
+        "actual_outcome": outcome_node_id,
+        "counterfactual_outcome": "success",
+        "intervention_type": intervention_type,
+        "confidence": round(confidence, 4),
+        "key_difference": key_difference,
+    }
+
+
+def _legacy_missing_dimension_scenarios(
+    actual_dims: set[str],
+    dim_counts: dict[str, int],
+    total_positives: int,
+    min_confidence: float,
+    max_scenarios: int,
+    *,
+    outcome_node_id: str,
+) -> list[dict[str, Any]]:
+    """Legacy add-dimension scenarios, highest support first."""
+    missing_dims = {dim: count for dim, count in dim_counts.items() if dim not in actual_dims}
+    scenarios: list[dict[str, Any]] = []
+    for dim, count in sorted(missing_dims.items(), key=lambda x: -x[1]):
+        confidence = count / total_positives
+        if confidence < min_confidence:
+            continue
+        scenarios.append(_legacy_scenario(outcome_node_id, _INTERVENTION_ADD_DIMENSION, dim, confidence))
+        if len(scenarios) >= max_scenarios:
+            break
+    return scenarios
+
+
+def _maybe_legacy_weight_scenario(
+    dim: str,
+    actual_weights: dict[str, Any],
+    positive_weights: dict[str, Any],
+    dim_counts: dict[str, int],
+    total_positives: int,
+    *,
+    min_confidence: float,
+    outcome_node_id: str,
+    seen: set[tuple[str, str]],
+    dedupe: bool,
+) -> dict[str, Any] | None:
+    """One legacy change-weight scenario when the positive weight is over 1.5x the actual."""
+    if dim not in positive_weights or dim not in actual_weights:
+        return None
+    actual_w = actual_weights[dim]
+    positive_w = positive_weights[dim]
+    if not (isinstance(actual_w, (int, float)) and isinstance(positive_w, (int, float))):
+        return None
+    if positive_w <= actual_w * 1.5:
+        return None
+    confidence = dim_counts.get(dim, 0) / total_positives
+    key = (_INTERVENTION_CHANGE_WEIGHT, f"{dim}_weight_increase")
+    if confidence < min_confidence or (dedupe and key in seen):
+        return None
+    seen.add(key)
+    return _legacy_scenario(outcome_node_id, _INTERVENTION_CHANGE_WEIGHT, f"{dim}_weight_increase", confidence)
+
+
+def _legacy_weight_increase_scenarios(
+    scenarios: list[dict[str, Any]],
+    actual_dims: set[str],
+    actual_fingerprint: dict[str, Any],
+    positive_fingerprints: list[dict[str, Any]],
+    dim_counts: dict[str, int],
+    *,
+    total_positives: int,
+    min_confidence: float,
+    max_scenarios: int,
+    outcome_node_id: str,
+) -> None:
+    """Append legacy change-weight scenarios until ``max_scenarios``."""
+    # RU-075: one scenario per (intervention_type, key_difference); the
+    # weight loop below otherwise emitted the same change_weight once per
+    # qualifying positive, consuming max_scenarios slots.
+    dedupe = settings.counterfactual_dedupe_and_spec_label
+    seen: set[tuple[str, str]] = set()
+    actual_weights = actual_fingerprint.get("dimension_weights") or {}
+    for pf in positive_fingerprints:
+        pw = pf.get("dimension_weights") or {}
+        for dim in actual_dims:
+            scenario = _maybe_legacy_weight_scenario(
+                dim,
+                actual_weights,
+                pw,
+                dim_counts,
+                total_positives,
+                min_confidence=min_confidence,
+                outcome_node_id=outcome_node_id,
+                seen=seen,
+                dedupe=dedupe,
+            )
+            if scenario is not None:
+                scenarios.append(scenario)
+            if len(scenarios) >= max_scenarios:
+                return
+        if len(scenarios) >= max_scenarios:
+            return
+
+
+def _lost_claim_scenarios(parsed: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Stored scenarios of the current mode when another run holds the claim."""
+    kept = [
+        {k: v for k, v in row["stored"].items() if k not in ("domain_id", "created_at")}
+        for row in parsed
+        if isinstance(row.get("stored"), dict)
+    ]
+    return sorted(kept, key=lambda s: (str(s.get("intervention_type")), str(s.get("key_difference"))))
+
+
+def _overlay_stored_evidence(scenario: dict[str, Any], existing: dict[str, Any]) -> None:
+    """First write wins: copy stored values onto the proposed scenario."""
+    for key in scenario:  # values only change; the key set does not
+        if key in existing:
+            scenario[key] = existing[key]
+
+
+def _apply_merged_scenario_rows(scenarios: list[dict[str, Any]], rows: list[Any] | None) -> None:
+    """Replace proposed scenarios with stored rows after the idempotent MERGE."""
+    parsed = [row for row in rows or [] if isinstance(row, dict)]
+    if parsed and all(row.get("proposed_id") is None for row in parsed):
+        # Another run holds this outcome's scenarios: return those of the
+        # current mode only (none -> []), never another mode's rows.
+        scenarios[:] = _lost_claim_scenarios(parsed)
+        return
+    stored = {
+        row["proposed_id"]: row["stored"]
+        for row in parsed
+        if row.get("proposed_id") and isinstance(row.get("stored"), dict)
+    }
+    for scenario in scenarios:
+        existing = stored.get(scenario["scenario_id"])
+        if existing is None:
+            continue
+        _overlay_stored_evidence(scenario, existing)
 
 
 def _by_support(counts: dict[str, int]) -> list[tuple[str, int]]:

@@ -414,32 +414,21 @@ def write_harness_report(
     out_dir.mkdir(parents=True, exist_ok=True)
     report_path = out_dir / "harness_report.md"
 
-    lines: list[str] = []
-    lines.append("# L9 Audit Harness Report")
-    lines.append("")
-    lines.append(f"- **Generated:** {harness.generated_at}")
-    lines.append(f"- **Repo root:** `{harness.repo_root}`")
-    lines.append(f"- **Overall result:** {'✅ PASSED' if harness.overall_passed else '❌ FAILED'}")
-    lines.append(f"- **Exit code:** {harness.overall_exit_code}")
-    lines.append("")
-
-    # Step summary table
-    lines.append("## Step Results")
-    lines.append("")
-    lines.append("| Step | Status | Exit Code | Notes |")
-    lines.append("|------|--------|-----------|-------|")
+    lines: list[str] = [
+        "# L9 Audit Harness Report",
+        "",
+        f"- **Generated:** {harness.generated_at}",
+        f"- **Repo root:** `{harness.repo_root}`",
+        f"- **Overall result:** {'✅ PASSED' if harness.overall_passed else '❌ FAILED'}",
+        f"- **Exit code:** {harness.overall_exit_code}",
+        "",
+        "## Step Results",
+        "",
+        "| Step | Status | Exit Code | Notes |",
+        "|------|--------|-----------|-------|",
+    ]
     for step in harness.steps:
-        if step.skipped:
-            status = "⏭️ Skipped"
-        elif step.passed:
-            status = "✅ Passed"
-        else:
-            status = "❌ Failed"
-        notes = ""
-        if step.stderr and not step.passed:
-            first_line = step.stderr.strip().splitlines()[0][:80] if step.stderr.strip() else ""
-            notes = first_line
-        lines.append(f"| {step.name} | {status} | {step.exit_code} | {notes} |")
+        lines.append(_step_table_row(step))
     lines.append("")
 
     # Architecture audit findings
@@ -449,11 +438,7 @@ def write_harness_report(
         lines.append("| Severity | Count |")
         lines.append("|----------|-------|")
         for sev in ["CRITICAL", "HIGH", "MEDIUM", "LOW"]:
-            count = audit_counts.get(sev, 0)
-            icon_medium = "🟡" if sev == "MEDIUM" else "🔵"
-            icon_high = "🟠" if sev == "HIGH" else icon_medium
-            icon = "🔴" if sev == "CRITICAL" else icon_high
-            lines.append(f"| {icon} {sev} | {count} |")
+            lines.append(f"| {_severity_icon(sev)} {sev} | {audit_counts.get(sev, 0)} |")
         lines.append("")
         lines.append("See `artifacts/audit_report.md` for full details.")
         lines.append("")
@@ -494,22 +479,49 @@ def write_harness_report(
     # What to do next
     lines.append("## Next Steps")
     lines.append("")
-    if not harness.overall_passed:
-        todo: list[str] = []
-        if audit_counts.get("CRITICAL", 0) > 0:
-            todo.append("**Fix CRITICAL findings first** — these are production blockers")
-        if audit_counts.get("HIGH", 0) > 0:
-            todo.append("**Fix HIGH findings** — these block merge")
-        if any(s.name == BASELINE_STEP and not s.passed for s in harness.steps):
-            todo.append("**Resolve the baseline ratchet failure** — see Baseline Ratchet above")
-        todo.append("Re-run `make harness` after fixes to verify")
-        lines.extend(f"{i}. {item}" for i, item in enumerate(todo, start=1))
-    else:
-        lines.append("All checks passed. Safe to merge.")
+    lines.extend(_next_step_lines(harness, audit_counts))
     lines.append("")
 
     report_path.write_text("\n".join(lines), encoding="utf-8")
     return report_path
+
+
+def _step_table_row(step: StepResult) -> str:
+    if step.skipped:
+        status = "⏭️ Skipped"
+    elif step.passed:
+        status = "✅ Passed"
+    else:
+        status = "❌ Failed"
+    notes = ""
+    if step.stderr and not step.passed:
+        first_line = step.stderr.strip().splitlines()[0][:80] if step.stderr.strip() else ""
+        notes = first_line
+    return f"| {step.name} | {status} | {step.exit_code} | {notes} |"
+
+
+def _severity_icon(sev: str) -> str:
+    if sev == "CRITICAL":
+        return "🔴"
+    if sev == "HIGH":
+        return "🟠"
+    if sev == "MEDIUM":
+        return "🟡"
+    return "🔵"
+
+
+def _next_step_lines(harness: HarnessResult, audit_counts: dict[str, int]) -> list[str]:
+    if harness.overall_passed:
+        return ["All checks passed. Safe to merge."]
+    todo: list[str] = []
+    if audit_counts.get("CRITICAL", 0) > 0:
+        todo.append("**Fix CRITICAL findings first** — these are production blockers")
+    if audit_counts.get("HIGH", 0) > 0:
+        todo.append("**Fix HIGH findings** — these block merge")
+    if any(s.name == BASELINE_STEP and not s.passed for s in harness.steps):
+        todo.append("**Resolve the baseline ratchet failure** — see Baseline Ratchet above")
+    todo.append("Re-run `make harness` after fixes to verify")
+    return [f"{i}. {item}" for i, item in enumerate(todo, start=1)]
 
 
 def is_infra_error(step: StepResult) -> bool:
@@ -672,15 +684,7 @@ def main() -> int:
     step1 = results["Architecture Audit"]
     harness.steps.append(step1)
     print("[1/4] Architecture audit...")
-    if step1.passed:
-        print("  ✅ No CRITICAL/HIGH findings")
-    elif is_infra_error(step1):
-        print(f"  ⚠️  Infrastructure error: {step1.stderr.strip()[:100]}")
-    else:
-        print("  ❌ CRITICAL or HIGH findings detected")
-    if step1.stdout:
-        for line in step1.stdout.strip().splitlines():
-            print(f"     {line}")
+    _print_step1_status(step1)
 
     # ── Step 2: Spec Coverage ───────────────────────────────
     step2 = results["Spec Coverage"]
@@ -689,13 +693,7 @@ def main() -> int:
         step2.passed = True
     harness.steps.append(step2)
     print("\n[2/4] Spec coverage scan...")
-    if step2.passed:
-        print("  ✅ Spec coverage scan complete")
-    else:
-        print("  ❌ Missing spec features (--strict mode)")
-    if step2.stdout:
-        for line in step2.stdout.strip().splitlines()[-5:]:
-            print(f"     {line}")
+    _print_step2_status(step2)
 
     # ── Step 3: Contract Wiring ─────────────────────────────
     if args.skip_contracts:
@@ -704,18 +702,7 @@ def main() -> int:
     else:
         step3 = results[CONTRACT_WIRING_STEP]
         print("\n[3/4] Contract wiring check...")
-        if step3.passed:
-            print("  ✅ All contracts present and wired")
-        elif is_infra_error(step3):
-            # Infrastructure error (script missing / command not found / timeout): the wiring
-            # was not verified, so the step fails and the harness exits 2. Only an
-            # explicit --skip-contracts skips this step.
-            print(f"  ⚠️  Infrastructure error: {step3.stderr.strip()[:100]}")
-        else:
-            print("  ❌ Contract wiring issues detected")
-            if step3.stderr:
-                for line in step3.stderr.strip().splitlines()[:5]:
-                    print(f"     {line}")
+        _print_step3_status(step3)
     harness.steps.append(step3)
 
     # ── Step 4: Baseline Ratchet ────────────────────────────
@@ -727,20 +714,7 @@ def main() -> int:
         root, baseline_path, [step1, step2], audit_counts, coverage, started=started, update=args.update_baseline
     )
     harness.steps.append(step4)
-    if ratchet is None:
-        print(f"  ⚠️  Not evaluated, failing closed: {ratchet_error}")
-    else:
-        if args.update_baseline:
-            print(f"  ✍️  Baseline rewritten from this run: {baseline_rel} (commit it deliberately)")
-        for d in ratchet.deltas:
-            if d.verdict != "unchanged":
-                print(f"     {d.metric}: {d.baseline} -> {d.current} ({d.verdict})")
-        if ratchet.passed:
-            print("  ✅ No regressions against the baseline")
-        else:
-            print(f"  ❌ {len(ratchet.regressions)} regression(s); if intended, re-baseline: {UPDATE_BASELINE_CMD}")
-        if ratchet.improvements:
-            print(f"  🎉 Improved — lower the baseline: {UPDATE_BASELINE_CMD}, then commit {baseline_rel}")
+    _print_ratchet_status(ratchet, ratchet_error, args.update_baseline, baseline_rel)
 
     # ── Consolidate ─────────────────────────────────────────
     harness.overall_passed = all(s.passed for s in harness.steps)
@@ -774,27 +748,93 @@ def main() -> int:
     print("  Coverage JSON: artifacts/coverage_matrix.json")
 
     if args.json:
-        summary_json = {
-            "generated_at": harness.generated_at,
-            "overall_passed": harness.overall_passed,
-            "exit_code": harness.overall_exit_code,
-            "audit_findings": audit_counts,
-            "spec_coverage": coverage.get("totals", {}),
-            "baseline": harness.summary["baseline"],
-            "steps": [
-                {
-                    "name": s.name,
-                    "passed": s.passed,
-                    "skipped": s.skipped,
-                    "exit_code": s.exit_code,
-                }
-                for s in harness.steps
-            ],
-        }
-        print("\n--- JSON Summary ---")
-        print(json.dumps(summary_json, indent=2))
+        _print_json_summary(harness, audit_counts, coverage)
 
     return harness.overall_exit_code
+
+
+def _print_indented(text: str, *, last: int | None = None, first: int | None = None) -> None:
+    lines = text.strip().splitlines()
+    if last is not None:
+        lines = lines[-last:]
+    if first is not None:
+        lines = lines[:first]
+    for line in lines:
+        print(f"     {line}")
+
+
+def _print_step1_status(step1: StepResult) -> None:
+    if step1.passed:
+        print("  ✅ No CRITICAL/HIGH findings")
+    elif is_infra_error(step1):
+        print(f"  ⚠️  Infrastructure error: {step1.stderr.strip()[:100]}")
+    else:
+        print("  ❌ CRITICAL or HIGH findings detected")
+    if step1.stdout:
+        _print_indented(step1.stdout)
+
+
+def _print_step2_status(step2: StepResult) -> None:
+    if step2.passed:
+        print("  ✅ Spec coverage scan complete")
+    else:
+        print("  ❌ Missing spec features (--strict mode)")
+    if step2.stdout:
+        _print_indented(step2.stdout, last=5)
+
+
+def _print_step3_status(step3: StepResult) -> None:
+    if step3.passed:
+        print("  ✅ All contracts present and wired")
+        return
+    if is_infra_error(step3):
+        # Infrastructure error (script missing / command not found / timeout): the wiring
+        # was not verified, so the step fails and the harness exits 2. Only an
+        # explicit --skip-contracts skips this step.
+        print(f"  ⚠️  Infrastructure error: {step3.stderr.strip()[:100]}")
+        return
+    print("  ❌ Contract wiring issues detected")
+    if step3.stderr:
+        _print_indented(step3.stderr, first=5)
+
+
+def _print_ratchet_status(ratchet: Any, ratchet_error: str | None, update_baseline: bool, baseline_rel: str) -> None:
+    if ratchet is None:
+        print(f"  ⚠️  Not evaluated, failing closed: {ratchet_error}")
+        return
+    if update_baseline:
+        print(f"  ✍️  Baseline rewritten from this run: {baseline_rel} (commit it deliberately)")
+    for d in ratchet.deltas:
+        if d.verdict != "unchanged":
+            print(f"     {d.metric}: {d.baseline} -> {d.current} ({d.verdict})")
+    if ratchet.passed:
+        print("  ✅ No regressions against the baseline")
+    else:
+        print(f"  ❌ {len(ratchet.regressions)} regression(s); if intended, re-baseline: {UPDATE_BASELINE_CMD}")
+    if ratchet.improvements:
+        print(f"  🎉 Improved — lower the baseline: {UPDATE_BASELINE_CMD}, then commit {baseline_rel}")
+
+
+def _print_json_summary(harness: HarnessResult, audit_counts: dict[str, int], coverage: dict[str, Any]) -> None:
+    summary_json = {
+        "generated_at": harness.generated_at,
+        "overall_passed": harness.overall_passed,
+        "exit_code": harness.overall_exit_code,
+        "audit_findings": audit_counts,
+        "spec_coverage": coverage.get("totals", {}),
+        "baseline": harness.summary["baseline"],
+        "steps": [
+            {
+                "name": s.name,
+                "passed": s.passed,
+                "skipped": s.skipped,
+                "exit_code": s.exit_code,
+            }
+            for s in harness.steps
+        ],
+    }
+    print("\n--- JSON Summary ---")
+    print(json.dumps(summary_json, indent=2))
 
 
 if __name__ == "__main__":

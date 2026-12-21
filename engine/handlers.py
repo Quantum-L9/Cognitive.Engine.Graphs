@@ -610,6 +610,41 @@ def _request_weights_mapping(raw: Any, tenant: str) -> dict[str, Any]:
     return raw
 
 
+def _parsed_request_weight(key: str, val: Any, tenant: str, *, strict: bool) -> float:
+    """Parse one request weight; strict mode refuses coercion."""
+    if strict:
+        return _strict_request_weight(key, val, tenant)
+    try:
+        return float(val)
+    except (TypeError, ValueError) as exc:
+        msg = f"Weight '{key}' is not a valid number"
+        raise ValidationError(msg, action="match", tenant=tenant) from exc
+
+
+def _bounded_request_weight(key: str, val: Any, tenant: str, *, strict: bool) -> float:
+    """Parse one request weight and refuse a value outside [floor, ceiling]."""
+    weight = _parsed_request_weight(key, val, tenant, strict=strict)
+    if weight < _WEIGHT_FLOOR or weight > _WEIGHT_CEILING:
+        msg = f"Weight '{key}' = {weight} is outside allowed range [{_WEIGHT_FLOOR}, {_WEIGHT_CEILING}]"
+        raise ValidationError(msg, action="match", tenant=tenant)
+    return weight
+
+
+def _summed_request_weights(source: dict[str, Any], tenant: str, *, strict: bool) -> float:
+    """Sum the weights scoring will apply; non-finite values are refused."""
+    weight_sum = 0.0
+    for key, val in source.items():
+        if strict:
+            weight_sum += _strict_request_weight(key, val, tenant)
+            continue
+        number = _parsed_request_weight(key, val, tenant, strict=False)
+        if not math.isfinite(number):
+            msg = f"Weight '{key}' is not a finite number"
+            raise ValidationError(msg, action="match", tenant=tenant)
+        weight_sum += number
+    return weight_sum
+
+
 def _validate_match_weights(
     weights: dict[str, float],
     tenant: str,
@@ -630,17 +665,7 @@ def _validate_match_weights(
 
     strict = bool(_weight_settings.match_request_weight_strict_enabled)
     for key, val in weights.items():
-        if strict:
-            w = _strict_request_weight(key, val, tenant)
-        else:
-            try:
-                w = float(val)
-            except (TypeError, ValueError) as exc:
-                msg = f"Weight '{key}' is not a valid number"
-                raise ValidationError(msg, action="match", tenant=tenant) from exc
-        if w < _WEIGHT_FLOOR or w > _WEIGHT_CEILING:
-            msg = f"Weight '{key}' = {w} is outside allowed range [{_WEIGHT_FLOOR}, {_WEIGHT_CEILING}]"
-            raise ValidationError(msg, action="match", tenant=tenant)
+        _bounded_request_weight(key, val, tenant, strict=strict)
 
     if known_weightkeys is not None:
         unknown = sorted(set(weights) - known_weightkeys)
@@ -649,20 +674,7 @@ def _validate_match_weights(
             raise ValidationError(msg, action="match", tenant=tenant)
 
     source = weights if effective_weights is None else effective_weights
-    weight_sum = 0.0
-    for key, val in source.items():
-        if strict:
-            weight_sum += _strict_request_weight(key, val, tenant)
-            continue
-        try:
-            number = float(val)
-        except (TypeError, ValueError) as exc:
-            msg = f"Weight '{key}' is not a valid number"
-            raise ValidationError(msg, action="match", tenant=tenant) from exc
-        if not math.isfinite(number):
-            msg = f"Weight '{key}' is not a finite number"
-            raise ValidationError(msg, action="match", tenant=tenant)
-        weight_sum += number
+    weight_sum = _summed_request_weights(source, tenant, strict=strict)
     if weight_sum > _WEIGHT_CEILING + _WEIGHT_SUM_TOLERANCE:
         msg = f"Weights sum to {weight_sum:.4f}, exceeding {_WEIGHT_CEILING}"
         raise ValidationError(msg, action="match", tenant=tenant)
@@ -684,16 +696,34 @@ def _candidate_id_property(domain_spec: DomainSpec, label: str) -> str:
 
     if not _id_settings.spec_declared_candidate_id:
         return _FALLBACK_CANDIDATE_ID_PROPERTY
-    if domain_spec.sync:
-        for endpoint in domain_spec.sync.endpoints:
-            if endpoint.targetnode == label and endpoint.idproperty:
-                return endpoint.idproperty
-    for node in domain_spec.ontology.nodes:
-        if node.label == label:
-            for prop in node.properties:
-                if prop.required:
-                    return prop.name
+    declared = _sync_idproperty_for_label(domain_spec, label)
+    if declared is not None:
+        return declared
+    required = _first_required_property_for_label(domain_spec, label)
+    if required is not None:
+        return required
     return _FALLBACK_CANDIDATE_ID_PROPERTY
+
+
+def _sync_idproperty_for_label(domain_spec: DomainSpec, label: str) -> str | None:
+    """The sync endpoint ``idproperty`` for ``label``, or None."""
+    if not domain_spec.sync:
+        return None
+    for endpoint in domain_spec.sync.endpoints:
+        if endpoint.targetnode == label and endpoint.idproperty:
+            return endpoint.idproperty
+    return None
+
+
+def _first_required_property_for_label(domain_spec: DomainSpec, label: str) -> str | None:
+    """The first required ontology property of ``label``, or None."""
+    for node in domain_spec.ontology.nodes:
+        if node.label != label:
+            continue
+        for prop in node.properties:
+            if prop.required:
+                return prop.name
+    return None
 
 
 def _declared_candidate_identity(domain_spec: DomainSpec, label: str) -> str | None:
@@ -1088,33 +1118,56 @@ def _blocking_node_expressions(
     edges = getattr(getattr(domain_spec, "ontology", None), "edges", None) or []
     result: dict[int, tuple[str, str, list[list[str]]]] = {}
     for index, gate in enumerate(gates):
-        if gate.type != GateType.EXCLUSION or not gate.edgetype:
-            continue
-        edge_type = sanitize_label(gate.edgetype)
-        targets = sorted({e.to for e in edges if e.type == gate.edgetype and e.from_ == candidate_label})
-        if not targets:
-            continue
-        pairs = [[label, _candidate_id_property(domain_spec, label)] for label in targets]
-        where = ""
-        if gate.queryparam is not None and gate.candidateprop:
-            where = f" WHERE excluded.{sanitize_label(gate.candidateprop)} = {compiler._operand(gate)}"
-        blocking_rel = ""
-        if withdrawn_edges_excluded():
-            # WITHDRAWN-READERS: a node reached only over a withdrawn edge blocks nothing (as the gate).
-            blocking_rel = WITHDRAWN_REL
-            where = f"{where} AND {live_edge()}" if where else f" WHERE {live_edge()}"
-        expression = (
-            f"CASE WHEN {index} IN failed THEN COLLECT {{ "
-            f"MATCH (candidate)-[{blocking_rel}:{edge_type}]->(excluded){where} "
-            f"WITH DISTINCT head([pair IN ${{blocking_ids_{index}}} WHERE pair[0] IN labels(excluded) "
-            "| [pair[0], toString(excluded[pair[1]])]]) AS hit "
-            "WHERE hit IS NOT NULL AND hit[1] IS NOT NULL "
-            "WITH hit[1] AS node_id, hit[0] AS label "
-            "ORDER BY node_id, label LIMIT ${blocking_cap} "
-            "RETURN {node_id: node_id, label: label} } ELSE null END"
+        compiled = _blocking_expression_for_gate(
+            domain_spec, gate, compiler, candidate_label, index, edges=edges, gate_type=GateType
         )
-        result[index] = (expression, edge_type, pairs)
+        if compiled is not None:
+            result[index] = compiled
     return result
+
+
+def _blocking_where_clause(gate: Any, compiler: GateCompiler) -> str:
+    """The exclusion-gate WHERE fragment, including withdrawn-edge filtering."""
+    where = ""
+    if gate.queryparam is not None and gate.candidateprop:
+        where = f" WHERE excluded.{sanitize_label(gate.candidateprop)} = {compiler._operand(gate)}"
+    if withdrawn_edges_excluded():
+        # WITHDRAWN-READERS: a node reached only over a withdrawn edge blocks nothing (as the gate).
+        where = f"{where} AND {live_edge()}" if where else f" WHERE {live_edge()}"
+    return where
+
+
+def _blocking_expression_for_gate(
+    domain_spec: DomainSpec,
+    gate: Any,
+    compiler: GateCompiler,
+    candidate_label: str,
+    index: int,
+    *,
+    edges: list[Any],
+    gate_type: Any,
+) -> tuple[str, str, list[list[str]]] | None:
+    """Compile one exclusion gate's blocking-node expression, or None when it does not apply."""
+    if gate.type != gate_type.EXCLUSION or not gate.edgetype:
+        return None
+    edge_type = sanitize_label(gate.edgetype)
+    targets = sorted({e.to for e in edges if e.type == gate.edgetype and e.from_ == candidate_label})
+    if not targets:
+        return None
+    pairs = [[label, _candidate_id_property(domain_spec, label)] for label in targets]
+    where = _blocking_where_clause(gate, compiler)
+    blocking_rel = WITHDRAWN_REL if withdrawn_edges_excluded() else ""
+    expression = (
+        f"CASE WHEN {index} IN failed THEN COLLECT {{ "
+        f"MATCH (candidate)-[{blocking_rel}:{edge_type}]->(excluded){where} "
+        f"WITH DISTINCT head([pair IN ${{blocking_ids_{index}}} WHERE pair[0] IN labels(excluded) "
+        "| [pair[0], toString(excluded[pair[1]])]]) AS hit "
+        "WHERE hit IS NOT NULL AND hit[1] IS NOT NULL "
+        "WITH hit[1] AS node_id, hit[0] AS label "
+        "ORDER BY node_id, label LIMIT ${blocking_cap} "
+        "RETURN {node_id: node_id, label: label} } ELSE null END"
+    )
+    return (expression, edge_type, pairs)
 
 
 def _traversal_gate_evidence(
@@ -1548,7 +1601,9 @@ def _attach_null_passed_gates(candidates: list[Any], props_by_gate: dict[str, tu
         ]
 
 
-_CANDIDATE_PROPERTY_READ = re.compile(r"\bcandidate\.([A-Za-z_][A-Za-z0-9_]*)")
+_CANDIDATE_PROPERTY_READ = re.compile(r"\bcandidate\.([A-Za-z_]\w*)", re.ASCII)
+_OUTCOME_WRITE = "an outcome write"
+_MATCH_OUTCOME = "MATCH (o:"
 _CANDIDATE_INDIRECT_READ = re.compile(r"\bcandidate\s*\[|\b(?:properties|keys)\s*\(\s*candidate\s*\)")
 
 
@@ -1582,6 +1637,70 @@ def _dimension_candidate_reads(domain_spec: DomainSpec) -> dict[str, frozenset[s
     return reads
 
 
+def _stored_conflict_payload(raw: Any) -> dict[str, Any]:
+    """The JSON object sync stored for a conflict, or ``{}`` when it is not that object."""
+    import json
+
+    try:
+        stored = json.loads(raw) if isinstance(raw, str) else None
+    except ValueError:
+        stored = None
+    if isinstance(stored, dict):
+        return stored
+    return {}
+
+
+def _conflict_markers_for_props(
+    props: dict[str, Any], governed: list[str]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Conflicting and unknown markers for one candidate's stored properties."""
+    from engine.sync.row_contract import MARKER_CONFLICTING, MARKER_UNKNOWN, marker_keys
+
+    conflicting: list[dict[str, Any]] = []
+    unknown: list[dict[str, Any]] = []
+    for name in governed:
+        state_key, conflict_key = marker_keys(name)
+        state = props.get(state_key)
+        if state == MARKER_CONFLICTING:
+            stored = _stored_conflict_payload(props.get(conflict_key))
+            conflicting.append(
+                {
+                    "field": name,
+                    "state": MARKER_CONFLICTING,
+                    "candidates": stored.get("candidates"),
+                    "evidence_ref": stored.get("evidence_ref"),
+                }
+            )
+        elif state == MARKER_UNKNOWN:
+            unknown.append({"field": name, "reason": "unknown_by_source"})
+    return conflicting, unknown
+
+
+def _mark_contested_contributions(
+    row: dict[str, Any], contested: set[str], reads: dict[str, frozenset[str] | None]
+) -> None:
+    """Mark each feature contribution contested from the candidate's conflicting fields."""
+    for item in row.get("feature_contributions") or []:
+        if not isinstance(item, dict):
+            continue
+        read = reads.get(str(item.get("feature_id")))
+        item["contested"] = False if not contested else (None if read is None else bool(read & contested))
+
+
+def _attach_one_conflicting_row(row: Any, governed: list[str], reads: dict[str, frozenset[str] | None]) -> None:
+    """Lift conflict markers onto one match row."""
+    if not isinstance(row, dict):
+        return
+    node = row.get("candidate")
+    props = node if isinstance(node, dict) else {}
+    conflicting, unknown = _conflict_markers_for_props(props, governed)
+    contested = {entry["field"] for entry in conflicting}
+    row["conflicting_evidence"] = conflicting
+    _mark_contested_contributions(row, contested, reads)
+    if unknown:
+        row["missing_evidence"] = [*(row.get("missing_evidence") or []), *unknown]
+
+
 def _attach_conflicting_evidence(candidates: list[Any], domain_spec: DomainSpec, candidate_label: str) -> None:
     """M2-L5B (``match_consumer_conflicting_evidence_enabled``): the stored conflict carrier, read onto each row.
 
@@ -1595,15 +1714,7 @@ def _attach_conflicting_evidence(candidates: list[Any], domain_spec: DomainSpec,
     has a conflict, else ``False``. A stored conflict that is not the JSON sync wrote is reported with
     ``candidates`` null, never guessed. Only adds keys: candidates, scores and order are untouched.
     """
-    import json
-
-    from engine.sync.row_contract import (
-        MARKER_CONFLICTING,
-        MARKER_UNKNOWN,
-        conflict_marker_fields,
-        marker_keys,
-        pii_field_names,
-    )
+    from engine.sync.row_contract import conflict_marker_fields, pii_field_names
 
     node_spec = next((node for node in domain_spec.ontology.nodes if node.label == candidate_label), None)
     governed = (
@@ -1613,40 +1724,7 @@ def _attach_conflicting_evidence(candidates: list[Any], domain_spec: DomainSpec,
     )
     reads = _dimension_candidate_reads(domain_spec)
     for row in candidates:
-        if not isinstance(row, dict):
-            continue
-        node = row.get("candidate")
-        props = node if isinstance(node, dict) else {}
-        conflicting: list[dict[str, Any]] = []
-        unknown: list[dict[str, Any]] = []
-        for name in governed:
-            state_key, conflict_key = marker_keys(name)
-            state = props.get(state_key)
-            if state == MARKER_CONFLICTING:
-                raw = props.get(conflict_key)
-                try:
-                    stored = json.loads(raw) if isinstance(raw, str) else None
-                except ValueError:
-                    stored = None
-                stored = stored if isinstance(stored, dict) else {}
-                conflicting.append(
-                    {
-                        "field": name,
-                        "state": MARKER_CONFLICTING,
-                        "candidates": stored.get("candidates"),
-                        "evidence_ref": stored.get("evidence_ref"),
-                    }
-                )
-            elif state == MARKER_UNKNOWN:
-                unknown.append({"field": name, "reason": "unknown_by_source"})
-        contested = {entry["field"] for entry in conflicting}
-        row["conflicting_evidence"] = conflicting
-        for item in row.get("feature_contributions") or []:
-            if isinstance(item, dict):
-                read = reads.get(str(item.get("feature_id")))
-                item["contested"] = False if not contested else (None if read is None else bool(read & contested))
-        if unknown:
-            row["missing_evidence"] = [*(row.get("missing_evidence") or []), *unknown]
+        _attach_one_conflicting_row(row, governed, reads)
 
 
 def _attach_match_consumer_fields(
@@ -1682,94 +1760,160 @@ def _attach_match_consumer_fields(
     """
     from engine.config.settings import settings as _consumer_settings
 
-    knownness_missing = _consumer_settings.match_consumer_knownness_missing_evidence_enabled
-    weighted = _consumer_settings.match_consumer_weighted_contribution_enabled
-    weights = effective_weights or {}
-    evidence_sources = (
-        _feature_evidence_sources(domain_spec) if _consumer_settings.match_consumer_evidence_refs_enabled else {}
-    )
-    edge_required = _feature_evidence_required(domain_spec) if dimension_evidence else {}
+    ctx = {
+        "id_property": id_property,
+        "active_dimensions": active_dimensions,
+        "normalized": normalized,
+        "domain_spec": domain_spec,
+        "query": query,
+        "candidate_label": candidate_label,
+        "knownness_missing": _consumer_settings.match_consumer_knownness_missing_evidence_enabled,
+        "weighted": _consumer_settings.match_consumer_weighted_contribution_enabled,
+        "weights": effective_weights or {},
+        "evidence_sources": (
+            _feature_evidence_sources(domain_spec) if _consumer_settings.match_consumer_evidence_refs_enabled else {}
+        ),
+        "edge_required": _feature_evidence_required(domain_spec) if dimension_evidence else {},
+        "dimension_evidence": dimension_evidence,
+    }
     next_rank = 1
     for row in candidates:
-        if not isinstance(row, dict):
+        next_rank = _attach_one_consumer_row(row, next_rank, ctx)
+
+
+def _consumer_entity_ref(row: dict[str, Any], node: dict[str, Any], id_property: str) -> None:
+    """Lift a namespaced entity_ref onto the row, or drop a bare one."""
+    entity_ref = (
+        _namespaced_entity_ref(row.get("entity_ref"))
+        or _namespaced_entity_ref(node.get("entity_ref"))
+        or _namespaced_entity_ref(node.get(id_property))
+    )
+    if entity_ref is not None:
+        row["entity_ref"] = entity_ref
+    elif "entity_ref" in row:
+        row.pop("entity_ref")
+
+
+def _consumer_rank_row(row: dict[str, Any], next_rank: int, *, normalized: bool) -> tuple[float | None, int]:
+    """Write score, eligibility, rank and score_scale; return the score and the next rank."""
+    score = _finite_match_score(row.get("score"))
+    # A null or non-finite score is not a zero and is not eligible. Writing
+    # it back stops NaN from leaving the row as a number a consumer can rank.
+    row["score"] = score
+    eligible = score is not None
+    row["eligible"] = eligible
+    if eligible:
+        row["rank"] = next_rank
+        next_rank += 1
+    else:
+        row["rank"] = None
+    row["score_scale"] = _match_score_scale(score, normalized=normalized)
+    raw_failed = row.get("failed_gates")
+    row["failed_gates"] = list(raw_failed) if isinstance(raw_failed, list) else []
+    return score, next_rank
+
+
+def _consumer_absent_sources(row: dict[str, Any], *, knownness_missing: bool) -> set[str]:
+    """Dimension names whose source is absent, optionally including unknown knownness."""
+    raw_absent = row.get("absent_sources")
+    absent = {str(name) for name in raw_absent} if isinstance(raw_absent, list) else set()
+    if not knownness_missing:
+        return absent
+    raw_known = row.get("dimension_known")
+    if isinstance(raw_known, dict):
+        absent |= {str(name) for name, known in raw_known.items() if known is False}
+    return absent
+
+
+def _consumer_weighted_total(dims: dict[str, Any], weights: dict[str, float], *, weighted: bool) -> float:
+    """Sum of weight x value over every projected dimension, including absent ones."""
+    if not weighted:
+        return 0.0
+    total = 0.0
+    for name, raw in dims.items():
+        if name in {"candidate", "score"}:
             continue
-        node = row.get("candidate")
-        node = node if isinstance(node, dict) else {}
-        entity_ref = (
-            _namespaced_entity_ref(row.get("entity_ref"))
-            or _namespaced_entity_ref(node.get("entity_ref"))
-            or _namespaced_entity_ref(node.get(id_property))
-        )
-        if entity_ref is not None:
-            row["entity_ref"] = entity_ref
-        elif "entity_ref" in row:
-            row.pop("entity_ref")
-        score = _finite_match_score(row.get("score"))
-        # A null or non-finite score is not a zero and is not eligible. Writing
-        # it back stops NaN from leaving the row as a number a consumer can rank.
-        row["score"] = score
-        eligible = score is not None
-        row["eligible"] = eligible
-        if eligible:
-            row["rank"] = next_rank
-            next_rank += 1
-        else:
-            row["rank"] = None
-        row["score_scale"] = _match_score_scale(score, normalized=normalized)
-        raw_failed = row.get("failed_gates")
-        row["failed_gates"] = list(raw_failed) if isinstance(raw_failed, list) else []
-        raw_dims = row.get("dimension_scores")
-        dims = raw_dims if isinstance(raw_dims, dict) else {}
-        raw_absent = row.get("absent_sources")
-        absent = {str(name) for name in raw_absent} if isinstance(raw_absent, list) else set()
-        if knownness_missing:
-            raw_known = row.get("dimension_known")
-            if isinstance(raw_known, dict):
-                absent |= {str(name) for name, known in raw_known.items() if known is False}
-        contributions: list[dict[str, Any]] = []
-        present: set[str] = set()
-        weighted_total = 0.0
-        for name, raw in dims.items():
-            if weighted and name not in {"candidate", "score"}:
-                value = _finite_match_score(raw)
-                if value is not None:
-                    weighted_total += value * float(weights.get(str(name), 0.0))
-            if name in {"candidate", "score"} or str(name) in absent:
-                continue
-            number = _finite_match_score(raw)
-            if number is None:
-                continue
-            present.add(str(name))
-            if weighted:
-                number *= float(weights.get(str(name), 0.0))
-            refs: list[str] = []
-            source = evidence_sources.get(str(name))
-            if source is not None:
-                refs = _valid_evidence_refs(node.get(source[0]))
-            edge_evidence = (dimension_evidence or {}).get(_candidate_id(node, id_property, ""), {}).get(str(name))
-            if isinstance(edge_evidence, dict):
-                # GR-EVREF B: the Cypher selected, validated and capped these; they join the property refs.
-                refs = list(dict.fromkeys([*refs, *(edge_evidence.get("refs") or [])]))
-            # A required feature without a valid reference; with declared edge evidence, the catalog's
-            # evidence_required holds whether or not the entry names a property (Codex P2 on #690).
-            required = (
-                source[1]
-                if source is not None
-                else bool(isinstance(edge_evidence, dict) and edge_required.get(str(name), False))
-            )
-            if required and not refs:
-                present.discard(str(name))
-            contribution: dict[str, Any] = {"feature_id": str(name), "contribution": number, "evidence_refs": refs}
-            if isinstance(edge_evidence, dict):
-                contribution["evidence_refs_dropped"] = int(edge_evidence.get("dropped") or 0)
-            contributions.append(contribution)
-        if weighted:
-            _reconcile_weighted_contributions(contributions, score, weighted_total)
-        row["feature_contributions"] = contributions
-        row["missing_evidence"] = [name for name in active_dimensions if name not in present]
-        capacity = _capacity_evidence(domain_spec, candidate_label, node, query)
-        if capacity is not None:
-            row["capacity_evidence"] = capacity
+        value = _finite_match_score(raw)
+        if value is not None:
+            total += value * float(weights.get(str(name), 0.0))
+    return total
+
+
+def _consumer_feature_refs(
+    name: str,
+    node: dict[str, Any],
+    ctx: dict[str, Any],
+) -> tuple[list[str], Any, bool]:
+    """Evidence refs, edge-evidence payload, and whether a reference is required."""
+    refs: list[str] = []
+    source = ctx["evidence_sources"].get(str(name))
+    if source is not None:
+        refs = _valid_evidence_refs(node.get(source[0]))
+    edge_evidence = (
+        (ctx["dimension_evidence"] or {}).get(_candidate_id(node, ctx["id_property"], ""), {}).get(str(name))
+    )
+    if isinstance(edge_evidence, dict):
+        # GR-EVREF B: the Cypher selected, validated and capped these; they join the property refs.
+        refs = list(dict.fromkeys([*refs, *(edge_evidence.get("refs") or [])]))
+    required = (
+        source[1]
+        if source is not None
+        else bool(isinstance(edge_evidence, dict) and ctx["edge_required"].get(str(name), False))
+    )
+    return refs, edge_evidence, required
+
+
+def _consumer_contributions(
+    dims: dict[str, Any],
+    absent: set[str],
+    node: dict[str, Any],
+    ctx: dict[str, Any],
+) -> tuple[list[dict[str, Any]], set[str]]:
+    """Feature contributions and the set of dimensions that count as present evidence."""
+    contributions: list[dict[str, Any]] = []
+    present: set[str] = set()
+    for name, raw in dims.items():
+        if name in {"candidate", "score"} or str(name) in absent:
+            continue
+        number = _finite_match_score(raw)
+        if number is None:
+            continue
+        present.add(str(name))
+        if ctx["weighted"]:
+            number *= float(ctx["weights"].get(str(name), 0.0))
+        refs, edge_evidence, required = _consumer_feature_refs(str(name), node, ctx)
+        # A required feature without a valid reference; with declared edge evidence, the catalog's
+        # evidence_required holds whether or not the entry names a property (Codex P2 on #690).
+        if required and not refs:
+            present.discard(str(name))
+        contribution: dict[str, Any] = {"feature_id": str(name), "contribution": number, "evidence_refs": refs}
+        if isinstance(edge_evidence, dict):
+            contribution["evidence_refs_dropped"] = int(edge_evidence.get("dropped") or 0)
+        contributions.append(contribution)
+    return contributions, present
+
+
+def _attach_one_consumer_row(row: Any, next_rank: int, ctx: dict[str, Any]) -> int:
+    """Lift consumer fields onto one match row; return the next eligible rank."""
+    if not isinstance(row, dict):
+        return next_rank
+    node = row.get("candidate")
+    node = node if isinstance(node, dict) else {}
+    _consumer_entity_ref(row, node, ctx["id_property"])
+    score, next_rank = _consumer_rank_row(row, next_rank, normalized=bool(ctx["normalized"]))
+    raw_dims = row.get("dimension_scores")
+    dims = raw_dims if isinstance(raw_dims, dict) else {}
+    absent = _consumer_absent_sources(row, knownness_missing=bool(ctx["knownness_missing"]))
+    weighted_total = _consumer_weighted_total(dims, ctx["weights"], weighted=bool(ctx["weighted"]))
+    contributions, present = _consumer_contributions(dims, absent, node, ctx)
+    if ctx["weighted"]:
+        _reconcile_weighted_contributions(contributions, score, weighted_total)
+    row["feature_contributions"] = contributions
+    row["missing_evidence"] = [name for name in ctx["active_dimensions"] if name not in present]
+    capacity = _capacity_evidence(ctx["domain_spec"], ctx["candidate_label"], node, ctx["query"])
+    if capacity is not None:
+        row["capacity_evidence"] = capacity
+    return next_rank
 
 
 def _candidate_id(candidate: Any, id_property: str, fallback: Any) -> str:
@@ -1815,6 +1959,40 @@ def _declared_id_predicate(
     return " OR ".join(parts) or None
 
 
+def _weighted_contribution_view(cand: Any, effective_weights: dict[str, float]) -> dict[str, Any]:
+    """One candidate's ``weight * value`` map for the weighted monoculture check."""
+    raw = cand.get("dimension_scores") if isinstance(cand, dict) else None
+    contributions: dict[str, float] = {}
+    if isinstance(raw, dict):
+        for name, value in raw.items():
+            if isinstance(value, (int, float)):
+                contributions[name] = value * effective_weights.get(name, 1.0)
+    return {"dimension_scores": contributions}
+
+
+def _annotate_one_weighted_confidence(
+    cand: Any,
+    idx: int,
+    mono: dict[Any, dict[str, Any]],
+    agreement: dict[Any, dict[str, Any]],
+) -> None:
+    """Attach weighted-monoculture flags to one candidate row."""
+    from engine.scoring.confidence import apply_confidence_flags
+
+    if not isinstance(cand, dict):
+        return
+    flags: list[str] = []
+    detail: dict[str, Any] = {}
+    if idx in mono:
+        flags.append(mono[idx]["flag"])
+        detail["dominant_dimension"] = mono[idx]["dominant_dimension"]
+        detail["contribution"] = mono[idx]["contribution"]
+    if idx in agreement:
+        flags.append(agreement[idx]["flag"])
+        detail["dimensional_agreement"] = agreement[idx]["confidence"]
+    apply_confidence_flags(cand, flags, detail)
+
+
 def _annotate_weighted_confidence(
     checker: Any,
     candidates: list[Any],
@@ -1828,34 +2006,11 @@ def _annotate_weighted_confidence(
     them, and each row's ``dimension_scores`` stays the raw projection. The
     annotation shape matches ``ConfidenceChecker.annotate_candidates``.
     """
-    from engine.scoring.confidence import apply_confidence_flags
-
-    contribution_views: list[dict[str, Any]] = []
-    for cand in candidates:
-        raw = cand.get("dimension_scores") if isinstance(cand, dict) else None
-        contributions: dict[str, float] = {}
-        if isinstance(raw, dict):
-            for name, value in raw.items():
-                if isinstance(value, (int, float)):
-                    contributions[name] = value * effective_weights.get(name, 1.0)
-        contribution_views.append({"dimension_scores": contributions})
-
+    contribution_views = [_weighted_contribution_view(cand, effective_weights) for cand in candidates]
     mono = {f["candidate_index"]: f for f in checker.check_monoculture(contribution_views)}
     agreement = {f["candidate_index"]: f for f in checker.check_dimensional_agreement(candidates)}
-
     for idx, cand in enumerate(candidates):
-        if not isinstance(cand, dict):
-            continue
-        flags: list[str] = []
-        detail: dict[str, Any] = {}
-        if idx in mono:
-            flags.append(mono[idx]["flag"])
-            detail["dominant_dimension"] = mono[idx]["dominant_dimension"]
-            detail["contribution"] = mono[idx]["contribution"]
-        if idx in agreement:
-            flags.append(agreement[idx]["flag"])
-            detail["dimensional_agreement"] = agreement[idx]["confidence"]
-        apply_confidence_flags(cand, flags, detail)
+        _annotate_one_weighted_confidence(cand, idx, mono, agreement)
 
 
 def _apply_pareto_precut(
@@ -2022,34 +2177,25 @@ def _match_evaluation_coordinates(
     }
 
 
-async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """Gate-then-score graph traversal."""
-    graph_driver, domain_loader = _require_deps()
-    _validate_tenant_access(tenant, "match")
-    start_time = time.monotonic()
+def _match_top_n(payload: dict[str, Any]) -> int:
+    """Clamp ``top_n`` to [1, 1000]; a non-integer falls back to 10."""
+    raw_top_n = payload.get("top_n", 10)
+    try:
+        return max(1, min(int(raw_top_n), 1000))
+    except (TypeError, ValueError):
+        return 10
 
-    # CONTRACT-ENVELOPE: whether the request is admitted as a contract-form MatchRequest, read before
-    # it is mapped onto the legacy keys. Only an admitted request counts: with admission off, a stray
-    # contract_version is not validated and the payload runs as legacy (audit CV1). With it on, an
-    # invalid contract payload raises in _match_request_as_legacy, so a value kept here is validated.
+
+def _match_admit_request(tenant: str, payload: dict[str, Any], domain_loader: DomainPackLoader) -> dict[str, Any]:
+    """Admit the match payload, clamp top_n, and optionally validate supplied weights."""
+    from engine.config.settings import settings
+
     request_contract_version = _admitted_contract_version(payload)
     payload = _match_request_as_legacy(tenant, payload, domain_loader)
     query = _require_key(payload, "query", "match", tenant)
     match_direction = _require_key(payload, "match_direction", "match", tenant)
-
-    raw_top_n = payload.get("top_n", 10)
-    try:
-        top_n = max(1, min(int(raw_top_n), 1000))
-    except (TypeError, ValueError):
-        top_n = 10
-
+    top_n = _match_top_n(payload)
     weights = payload.get("weights", {})
-
-    from engine.config.settings import settings
-
-    # W1-02: Validate user-supplied weights are in [0, 1] and sum to <= 1.0.
-    # SC-003: under match_request_weight_strict_enabled the check no longer
-    # depends on score_clamp_enabled, and weights must be a mapping.
     strict_weights = bool(settings.match_request_weight_strict_enabled)
     if strict_weights:
         weights = _request_weights_mapping(weights, tenant)
@@ -2057,18 +2203,12 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     effective_weight_check = bool(settings.match_effective_weight_validation)
     if validate_weights and not effective_weight_check:
         _validate_match_weights(weights, tenant)
-
-    # GAP-4: under match_evaluation_coordinates_enabled the spec and the revision
-    # it was admitted from come from one load, so the coordinates describe it.
     served_revision: ServedRevision | None = None
     if settings.match_evaluation_coordinates_enabled:
         domain_spec, served_revision = domain_loader.load_domain_revision(tenant)
     else:
         domain_spec = domain_loader.load_domain(tenant)
     _enforce_capability(tenant, "match", domain_spec)
-
-    # RU-009 / CEG-COR-018: validate the weights scoring will actually apply for
-    # this direction (one merge, in the assembler), not only the supplied keys.
     if validate_weights and effective_weight_check:
         weight_merge = ScoringAssembler(domain_spec)
         _validate_match_weights(
@@ -2081,29 +2221,26 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
                 if not (d.matchdirections and match_direction not in d.matchdirections)
             },
         )
+    return {
+        "request_contract_version": request_contract_version,
+        "query": query,
+        "match_direction": match_direction,
+        "top_n": top_n,
+        "weights": weights,
+        "domain_spec": domain_spec,
+        "served_revision": served_revision,
+    }
 
-    compliance = _get_compliance_engine(domain_spec)
-    if compliance.enabled:
-        compliance.validate_gates(domain_spec.gates, tenant=tenant)
-        compliance.validate_scoring(domain_spec.scoring.dimensions, tenant=tenant)
-        query = compliance.check_match_request(
-            tenant=tenant,
-            query=query,
-            match_direction=match_direction,
-        )
 
+def _match_backfill_query(domain_spec: DomainSpec, query: dict[str, Any], tenant: str) -> dict[str, Any]:
+    """Resolve derived parameters and backfill queryschema defaults plus scoring queryprops."""
     from engine.config.settings import settings as _param_settings
 
-    # RU-016 / CEG-COR-171: declared queryschema defaults are part of the query
-    # the derived expressions evaluate over; backfill them (caller values win)
-    # on the post-compliance query before resolving. Compliance saw the
-    # caller's query above.
     if _param_settings.query_defaults_before_derived:
         query = {
             **{f.name: f.default for f in domain_spec.queryschema.fields if f.name not in query},
             **query,
         }
-
     resolver = ParameterResolver(domain_spec)
     try:
         resolved_query = resolver.resolve_parameters(query)
@@ -2114,51 +2251,63 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             tenant=tenant,
             detail="Derived parameter resolution failed (W1-05 strict mode)",
         ) from exc
-
     for field in domain_spec.queryschema.fields:
         if field.name not in resolved_query:
             resolved_query[field.name] = field.default
-
-    # Scoring dimensions may reference query parameters (queryprop) that are
-    # not declared in queryschema (e.g. a communitymatch dimension's queryprop).
-    # Backfill them with null so the generated Cypher never fails with
-    # Neo.ClientError.Statement.ParameterMissing — the scoring expressions
-    # already define null-handling defaults.
     for dim in domain_spec.scoring.dimensions:
         if dim.queryprop and dim.queryprop not in resolved_query:
             resolved_query[dim.queryprop] = None
+    return resolved_query
 
-    gate_compiler = GateCompiler(domain_spec)
-    # RU-010 / CEG-COR-023 (R1a-DEC-03, third alternative): W1-03 runs on the
-    # final resolved parameters (defaults backfilled, derived resolved) for the
-    # gates of this direction. strict_null_gates rejects a null undeclared or
-    # required gate parameter; a null optional one follows the gate's
-    # nullbehavior and is logged. Off: no pre-pass (compiled Cypher only).
-    if settings.strict_null_gates:
-        from engine.gates.compiler import UnboundGateParameterError
 
-        try:
-            gate_compiler.validate_gates(resolved_query, match_direction=match_direction, reject_unbound=True)
-        except UnboundGateParameterError as exc:
-            raise ValidationError(
-                str(exc),
-                action="match",
-                tenant=tenant,
-                detail="W1-03 strict_null_gates: undeclared or required gate parameter is null",
-            ) from exc
+def _match_validate_null_gates(
+    gate_compiler: GateCompiler, resolved_query: dict[str, Any], match_direction: str, tenant: str
+) -> None:
+    """W1-03 strict_null_gates pre-pass on the resolved query."""
+    from engine.config.settings import settings
+
+    if not settings.strict_null_gates:
+        return
+    from engine.gates.compiler import UnboundGateParameterError
+
+    try:
+        gate_compiler.validate_gates(resolved_query, match_direction=match_direction, reject_unbound=True)
+    except UnboundGateParameterError as exc:
+        raise ValidationError(
+            str(exc),
+            action="match",
+            tenant=tenant,
+            detail="W1-03 strict_null_gates: undeclared or required gate parameter is null",
+        ) from exc
+
+
+async def _match_prepare_compilers(
+    tenant: str,
+    admitted: dict[str, Any],
+    gate_compiler: GateCompiler,
+    traversal_assembler: TraversalAssembler,
+    scoring_assembler: ScoringAssembler,
+) -> dict[str, Any]:
+    """Compliance, query resolution, gate/traversal/scoring compilation."""
+    domain_spec = admitted["domain_spec"]
+    query = admitted["query"]
+    match_direction = admitted["match_direction"]
+    compliance = _get_compliance_engine(domain_spec)
+    if compliance.enabled:
+        compliance.validate_gates(domain_spec.gates, tenant=tenant)
+        compliance.validate_scoring(domain_spec.scoring.dimensions, tenant=tenant)
+        query = compliance.check_match_request(
+            tenant=tenant,
+            query=query,
+            match_direction=match_direction,
+        )
+    resolved_query = _match_backfill_query(domain_spec, query, tenant)
+    _match_validate_null_gates(gate_compiler, resolved_query, match_direction, tenant)
     where_clause = gate_compiler.compile_all_gates(match_direction)
-
-    traversal_assembler = TraversalAssembler(domain_spec)
     traversal_clauses = traversal_assembler.assemble_traversal(match_direction)
-
-    scoring_assembler = ScoringAssembler(domain_spec, graph_driver=graph_driver)
-    # Convergence loop: load learned weights from feedback loop (FEEDBACK-01 predicate)
     if _feedback_effective(domain_spec) and domain_spec.feedbackloop.signal_weights.enabled:
         await scoring_assembler.load_learned_weights()
-    scoring_clause, pareto_metadata = scoring_assembler.assemble_scoring_clause(match_direction, weights)
-    # GAP-4: the coefficient per active dimension this query's score expression uses.
-    applied_weights = scoring_assembler.last_effective_weights
-
+    scoring_clause, pareto_metadata = scoring_assembler.assemble_scoring_clause(match_direction, admitted["weights"])
     candidate_labels = [c.label for c in domain_spec.matchentities.candidate if c.matchdirection == match_direction]
     if not candidate_labels:
         raise ValidationError(
@@ -2166,59 +2315,92 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             action="match",
             tenant=tenant,
         )
+    return {
+        **admitted,
+        "compliance": compliance,
+        "resolved_query": resolved_query,
+        "gate_compiler": gate_compiler,
+        "where_clause": where_clause,
+        "traversal_clauses": traversal_clauses,
+        "scoring_assembler": scoring_assembler,
+        "scoring_clause": scoring_clause,
+        "pareto_metadata": pareto_metadata,
+        "applied_weights": scoring_assembler.last_effective_weights,
+        "candidate_labels": candidate_labels,
+    }
+
+
+def _match_projection_state(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Dimension projection aliases and knownness map for the match RETURN."""
     from engine.config.settings import settings as _match_settings
 
-    # RU-001 / CEG-COR-001: project the active dimension scores as one map so
-    # Pareto, arbitration and confidence read real values. Aliases are the
-    # sanitized names the scoring WITH binds; zero active dimensions -> `{}`.
+    scoring_assembler = ctx["scoring_assembler"]
     project_dimensions = bool(_match_settings.match_dimension_projection)
     dim_projection = ""
+    dim_aliases: list[str] = []
     absent_expr = scoring_assembler.absent_sources_expr()
-    # CEG-13: per-dimension knownness the scoring WITH projected, as one map.
     known_map = scoring_assembler.dimension_known_projection() if project_dimensions else None
     known_projection = f", {known_map} AS dimension_known" if known_map is not None else ""
     if project_dimensions:
         dim_aliases = [sanitize_label(name) for name in scoring_assembler.last_active_dimension_names]
         dim_map = ", ".join(f"{alias}: {alias}" for alias in dim_aliases)
         dim_projection = f"{{{dim_map}}} AS dimension_scores"
-    # ND-TIE (D4): score ties break on the declared candidate identity, never on
-    # elementId or Neo4j's row order; the path collapse orders a candidate's paths
-    # by their projected dimensions after score, so `head(collect(...))` is a
-    # function of the paths, not of their traversal order.
-    tiebreak = bool(_match_settings.match_candidate_tiebreak_enabled)
+    return {
+        "project_dimensions": project_dimensions,
+        "dim_projection": dim_projection,
+        "dim_aliases": dim_aliases,
+        "absent_expr": absent_expr,
+        "known_map": known_map,
+        "known_projection": known_projection,
+    }
+
+
+def _match_tiebreak_orders(ctx: dict[str, Any], projection: dict[str, Any]) -> tuple[str, str]:
+    """ORDER BY clauses for the final cut and the path collapse."""
+    from engine.config.settings import settings as _match_settings
+
     final_order = "ORDER BY score DESC"
     collapse_order = "ORDER BY score DESC"
-    if tiebreak:
-        identity = _declared_candidate_identity(domain_spec, candidate_labels[0])
-        if identity is not None:
-            final_order += f", candidate.{sanitize_label(identity)} ASC"
-        else:
-            declared_ids = tuple(
-                sorted(
-                    {
-                        e.idproperty
-                        for e in (domain_spec.sync.endpoints if domain_spec.sync else [])
-                        if e.targetnode == candidate_labels[0] and e.idproperty
-                    }
-                )
+    if not _match_settings.match_candidate_tiebreak_enabled:
+        return final_order, collapse_order
+    domain_spec = ctx["domain_spec"]
+    candidate_label = ctx["candidate_labels"][0]
+    identity = _declared_candidate_identity(domain_spec, candidate_label)
+    if identity is not None:
+        final_order += f", candidate.{sanitize_label(identity)} ASC"
+    else:
+        declared_ids = tuple(
+            sorted(
+                {
+                    e.idproperty
+                    for e in (domain_spec.sync.endpoints if domain_spec.sync else [])
+                    if e.targetnode == candidate_label and e.idproperty
+                }
             )
-            _warn_unordered_ties(
-                domain_spec.domain.id,
-                str(domain_spec.domain.version),
-                match_direction,
-                candidate_labels[0],
-                declared_ids,
-            )
-        if project_dimensions:
-            collapse_order += "".join(f", dimension_scores.{alias} DESC" for alias in dim_aliases)
-    # RU-036 / CEG-COR-007: one row per candidate (its best-scoring path) before
-    # ORDER BY / LIMIT, so top_n counts distinct candidates (R2-DEC-05 option A).
+        )
+        _warn_unordered_ties(
+            domain_spec.domain.id,
+            str(domain_spec.domain.version),
+            ctx["match_direction"],
+            candidate_label,
+            declared_ids,
+        )
+    if projection["project_dimensions"]:
+        collapse_order += "".join(f", dimension_scores.{alias} DESC" for alias in projection["dim_aliases"])
+    return final_order, collapse_order
+
+
+def _match_return_line(projection: dict[str, Any], collapse_order: str) -> str:
+    """RETURN / collapse clause for one match query."""
+    from engine.config.settings import settings as _match_settings
+
     if _match_settings.match_collapse_traversal_rows:
-        if project_dimensions:
+        if projection["project_dimensions"]:
             row_projection = (
-                f"WITH candidate, score, {dim_projection}{known_projection}, {absent_expr} AS absent_sources\n"
+                f"WITH candidate, score, {projection['dim_projection']}{projection['known_projection']}, "
+                f"{projection['absent_expr']} AS absent_sources\n"
             )
-            known_field = ", dimension_known: dimension_known" if known_projection else ""
+            known_field = ", dimension_known: dimension_known" if projection["known_projection"] else ""
             best_row = (
                 f"{{score: score, dimension_scores: dimension_scores, absent_sources: absent_sources{known_field}}}"
             )
@@ -2232,58 +2414,74 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             row_projection = "WITH candidate, score\n"
             best_row = "{score: score}"
             return_line = "RETURN candidate, best.score AS score\n"
-        return_line = (
+        return (
             row_projection
             + f"{collapse_order}\n"
             + f"WITH candidate, head(collect({best_row})) AS best\n"
             + return_line
         )
-    elif project_dimensions:
-        return_line = f"RETURN candidate, score, {dim_projection}{known_projection}, {absent_expr} AS absent_sources\n"
-    else:
-        return_line = "RETURN candidate, score\n"
-    # GR-KNOWN (F-S4-2): the known share of the effective score weight, and (abstention) whether
-    # too much of it is unknown for the row to be ranked; both computed here from the projected
-    # `dimension_known`, the abstained rows ordered after every ranked row before LIMIT.
+    if projection["project_dimensions"]:
+        return (
+            f"RETURN candidate, score, {projection['dim_projection']}{projection['known_projection']}, "
+            f"{projection['absent_expr']} AS absent_sources\n"
+        )
+    return "RETURN candidate, score\n"
+
+
+def _match_knownness_columns(
+    ctx: dict[str, Any], projection: dict[str, Any], return_line: str, final_order: str
+) -> tuple[str, str, dict[str, Any], bool]:
+    """Knownness coverage / abstention columns appended to the RETURN."""
+    from engine.config.settings import settings as _match_settings
+
     knownness_params: dict[str, Any] = {}
     knownness_on = bool(
         _match_settings.match_knownness_coverage_enabled or _match_settings.match_knownness_abstain_enabled
     )
-    if knownness_on and project_dimensions and known_map is not None:
-        known_ref = "best.dimension_known" if _match_settings.match_collapse_traversal_rows else known_map
-        taken = {*resolved_query, *gate_compiler.last_query_params, *scoring_assembler.last_query_params, "top_n"}
-        weights_param = _unbound_param_name("knownness_weights", taken)
-        knownness_params[weights_param] = [
-            [name, abs(float(weight))]
-            for name, weight in sorted(scoring_assembler.last_effective_weights.items())
-            if abs(float(weight)) > 0.0  # a zero-weight dimension carries no score weight
-        ]
-        total = f"reduce(t = 0.0, p IN ${weights_param} | t + p[1])"
-        known = (
-            f"reduce(k = 0.0, p IN ${weights_param} | "
-            f"k + CASE WHEN coalesce({known_ref}[p[0]], false) THEN p[1] ELSE 0.0 END)"
-        )
-        fraction = f"CASE WHEN {total} > 0 THEN {known} / {total} ELSE null END"
-        columns = f", {fraction} AS known_weight_fraction"
-        if _match_settings.match_knownness_abstain_enabled:
-            max_param = _unbound_param_name("knownness_max_unknown", taken | {weights_param})
-            knownness_params[max_param] = float(_match_settings.match_knownness_max_unknown_weight)
-            # A tolerance keeps an unknown weight equal to the bound (0.30000000000000004 for
-            # 1.0 - 0.7) from counting as above it.
-            columns += f", coalesce(1.0 - ({fraction}) > ${max_param} + 1.0e-9, false) AS knownness_abstained"
-            final_order = final_order.replace("ORDER BY ", "ORDER BY knownness_abstained ASC, ", 1)
-        return_line = return_line.rstrip("\n") + columns + "\n"
-    # RU-011 / CEG-COR-033: a WHERE directly after OPTIONAL MATCH belongs to it
-    # and never removes a row; `WITH *` makes the gates a row filter while every
-    # traversal variable stays in scope.
+    if not (knownness_on and projection["project_dimensions"] and projection["known_map"] is not None):
+        return return_line, final_order, knownness_params, knownness_on
+    known_ref = "best.dimension_known" if _match_settings.match_collapse_traversal_rows else projection["known_map"]
+    taken = {
+        *ctx["resolved_query"],
+        *ctx["gate_compiler"].last_query_params,
+        *ctx["scoring_assembler"].last_query_params,
+        "top_n",
+    }
+    weights_param = _unbound_param_name("knownness_weights", taken)
+    knownness_params[weights_param] = [
+        [name, abs(float(weight))]
+        for name, weight in sorted(ctx["scoring_assembler"].last_effective_weights.items())
+        if abs(float(weight)) > 0.0
+    ]
+    total = f"reduce(t = 0.0, p IN ${weights_param} | t + p[1])"
+    known = (
+        f"reduce(k = 0.0, p IN ${weights_param} | "
+        f"k + CASE WHEN coalesce({known_ref}[p[0]], false) THEN p[1] ELSE 0.0 END)"
+    )
+    fraction = f"CASE WHEN {total} > 0 THEN {known} / {total} ELSE null END"
+    columns = f", {fraction} AS known_weight_fraction"
+    if _match_settings.match_knownness_abstain_enabled:
+        max_param = _unbound_param_name("knownness_max_unknown", taken | {weights_param})
+        knownness_params[max_param] = float(_match_settings.match_knownness_max_unknown_weight)
+        columns += f", coalesce(1.0 - ({fraction}) > ${max_param} + 1.0e-9, false) AS knownness_abstained"
+        final_order = final_order.replace("ORDER BY ", "ORDER BY knownness_abstained ASC, ", 1)
+    return return_line.rstrip("\n") + columns + "\n", final_order, knownness_params, knownness_on
+
+
+def _match_gate_row_boundary(traversal_clauses: list[str]) -> str:
+    """``WITH *`` so gates filter rows after OPTIONAL MATCH / withdrawn-edge WHEREs."""
+    from engine.config.settings import settings as _match_settings
+
     gate_row_boundary = "WITH *\n" if _match_settings.gate_where_row_scope else ""
     if not gate_row_boundary and traversal_clauses and withdrawn_edges_excluded():
-        # WITHDRAWN-READERS: each traversal step then ends in its own WHERE, so the gates need `WITH *`
-        # to follow it (the RU-011 row-scoped form; only the C-21 rollback of it omits the boundary).
         gate_row_boundary = "WITH *\n"
-    # SI-06: with pareto_precut_enabled and declared arbitration objectives the
-    # same `LIMIT $top_n` binds a bounded pool larger than top_n; arbitration
-    # orders that pool by Pareto front and the cut to top_n happens after it.
+    return gate_row_boundary
+
+
+def _match_precut_limit(domain_spec: DomainSpec, top_n: int) -> tuple[bool, int]:
+    """Whether Pareto pre-cut is active, and the LIMIT the query should fetch."""
+    from engine.config.settings import settings as _match_settings
+
     arbitration_spec = domain_spec.decision_arbitration
     precut_active = bool(
         _match_settings.pareto_precut_enabled and arbitration_spec.enabled and arbitration_spec.pareto_config.objectives
@@ -2293,38 +2491,62 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         from engine.scoring.pareto_integrator import precut_pool_limit
 
         fetch_limit = precut_pool_limit(top_n)
-    # ND-ARB (D4): arbitration constraints sit between the scoring WITH and every
-    # ORDER BY / LIMIT, so the cut ranks only admissible, penalised scores.
+    return precut_active, fetch_limit
+
+
+def _match_arbitration_clause(ctx: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
+    """Cypher arbitration WHERE / penalty WITH, when in-query arbitration is on."""
+    from engine.config.settings import settings as _match_settings
+
     arbitration_in_cypher = bool(_match_settings.match_arbitration_in_cypher_enabled)
+    if not arbitration_in_cypher:
+        return False, "", {}
+    scoring_assembler = ctx["scoring_assembler"]
+    active_dims = scoring_assembler.last_active_dimension_names
+    reserved = {
+        *ctx["resolved_query"],
+        *ctx["gate_compiler"].last_query_params,
+        *scoring_assembler.last_query_params,
+        "top_n",
+    }
+    known_aliases = scoring_assembler.last_dimension_known_aliases
+    hard_predicate, soft_factor, arbitration_params = _arbitration_constraint_cypher(
+        ctx["domain_spec"], active_dims, reserved, known_aliases
+    )
     arbitration_clause = ""
-    arbitration_params: dict[str, Any] = {}
-    if arbitration_in_cypher:
-        active_dims = scoring_assembler.last_active_dimension_names
-        reserved = {
-            *resolved_query,
-            *gate_compiler.last_query_params,
-            *scoring_assembler.last_query_params,
-            "top_n",
-        }
-        known_aliases = scoring_assembler.last_dimension_known_aliases
-        hard_predicate, soft_factor, arbitration_params = _arbitration_constraint_cypher(
-            domain_spec, active_dims, reserved, known_aliases
-        )
-        if hard_predicate:
-            arbitration_clause += f"WHERE {hard_predicate}\n"
-        if soft_factor:
-            # CEG-13: the `<dim>__known` columns ride through so the collapse can
-            # still project `dimension_known` after the penalty re-projection.
-            passthrough = "".join(f", {sanitize_label(name)}" for name in active_dims)
-            passthrough += "".join(f", {sanitize_label(alias)}" for alias in known_aliases.values())
-            penalised = f"score * {soft_factor}"
-            if _match_settings.arbitration_unknown_fails_constraint_enabled:
-                # SCR-04: a penalty never raises a score (a negative one, clamp off).
-                penalised = f"CASE WHEN {penalised} < score THEN {penalised} ELSE score END"
-            arbitration_clause += f"WITH candidate{passthrough}, {penalised} AS score\n"
-    # GR-EVREF (F-S4-5): rank and cut first, then read the admitting edges' refs per kept row.
+    if hard_predicate:
+        arbitration_clause += f"WHERE {hard_predicate}\n"
+    if soft_factor:
+        passthrough = "".join(f", {sanitize_label(name)}" for name in active_dims)
+        passthrough += "".join(f", {sanitize_label(alias)}" for alias in known_aliases.values())
+        penalised = f"score * {soft_factor}"
+        if _match_settings.arbitration_unknown_fails_constraint_enabled:
+            penalised = f"CASE WHEN {penalised} < score THEN {penalised} ELSE score END"
+        arbitration_clause += f"WITH candidate{passthrough}, {penalised} AS score\n"
+    return True, arbitration_clause, arbitration_params
+
+
+def _match_compile_query(ctx: dict[str, Any]) -> dict[str, Any]:
+    """Assemble the gate-then-score Cypher and the parameters it binds."""
+    from engine.config.settings import settings as _match_settings
+
+    projection = _match_projection_state(ctx)
+    final_order, collapse_order = _match_tiebreak_orders(ctx, projection)
+    return_line = _match_return_line(projection, collapse_order)
+    return_line, final_order, knownness_params, knownness_on = _match_knownness_columns(
+        ctx, projection, return_line, final_order
+    )
+    gate_row_boundary = _match_gate_row_boundary(ctx["traversal_clauses"])
+    precut_active, fetch_limit = _match_precut_limit(ctx["domain_spec"], ctx["top_n"])
+    arbitration_in_cypher, arbitration_clause, arbitration_params = _match_arbitration_clause(ctx)
     edge_evidence = (
-        _edge_evidence_summary_expression(domain_spec, gate_compiler, match_direction, traversal_clauses, where_clause)
+        _edge_evidence_summary_expression(
+            ctx["domain_spec"],
+            ctx["gate_compiler"],
+            ctx["match_direction"],
+            ctx["traversal_clauses"],
+            ctx["where_clause"],
+        )
         if _match_settings.match_edge_evidence_refs_enabled
         else None
     )
@@ -2334,293 +2556,341 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         return_line = f"{head}WITH {projected}"
         tail += f"\nRETURN *, {edge_evidence} AS evidence_ref_summary\n{final_order}"
     cypher = (
-        f"MATCH (candidate:{sanitize_label(candidate_labels[0])})\n"
-        + "\n".join(traversal_clauses)
+        f"MATCH (candidate:{sanitize_label(ctx['candidate_labels'][0])})\n"
+        + "\n".join(ctx["traversal_clauses"])
         + "\n"
         + gate_row_boundary
-        + f"WHERE {where_clause}\n"
-        + f"{scoring_clause}\n"
+        + f"WHERE {ctx['where_clause']}\n"
+        + f"{ctx['scoring_clause']}\n"
         + arbitration_clause
         + return_line
         + tail
     )
+    return {
+        **ctx,
+        "project_dimensions": projection["project_dimensions"],
+        "knownness_on": knownness_on,
+        "knownness_params": knownness_params,
+        "gate_row_boundary": gate_row_boundary,
+        "precut_active": precut_active,
+        "fetch_limit": fetch_limit,
+        "arbitration_in_cypher": arbitration_in_cypher,
+        "arbitration_params": arbitration_params,
+        "edge_evidence": edge_evidence,
+        "cypher": cypher,
+    }
 
-    try:
-        # CEG-009b: gate literals (`queryparam: 85.0`, strictwhen constants) are
-        # bound by the compiler under generated names; merge them like scoring's.
-        parameters = {
-            **resolved_query,
-            "top_n": fetch_limit,
-            **gate_compiler.last_query_params,
-            **scoring_assembler.last_query_params,
-            **arbitration_params,
-            **knownness_params,
-        }
-        if edge_evidence is not None:
-            from engine.models.payloads import ENTITY_REF_PATTERN
 
-            pattern_param = _unbound_param_name("ev_pattern", set(parameters))
-            parameters[pattern_param] = ENTITY_REF_PATTERN
-            cap_param = _unbound_param_name("ev_cap", set(parameters) | {pattern_param})
-            parameters[cap_param] = int(_match_settings.match_edge_evidence_refs_limit)
-            cypher = cypher.replace("{ev_pattern}", pattern_param).replace("{ev_cap}", cap_param)
-        results = await graph_driver.execute_query(
-            cypher=cypher,
-            parameters=parameters,
-            database=domain_spec.domain.id,
+def _match_query_bindings(ctx: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """Bind match-query parameters, including optional evidence-ref placeholders."""
+    from engine.config.settings import settings as _match_settings
+
+    parameters = {
+        **ctx["resolved_query"],
+        "top_n": ctx["fetch_limit"],
+        **ctx["gate_compiler"].last_query_params,
+        **ctx["scoring_assembler"].last_query_params,
+        **ctx["arbitration_params"],
+        **ctx["knownness_params"],
+    }
+    cypher = ctx["cypher"]
+    if ctx["edge_evidence"] is not None:
+        from engine.models.payloads import ENTITY_REF_PATTERN
+
+        pattern_param = _unbound_param_name("ev_pattern", set(parameters))
+        parameters[pattern_param] = ENTITY_REF_PATTERN
+        cap_param = _unbound_param_name("ev_cap", set(parameters) | {pattern_param})
+        parameters[cap_param] = int(_match_settings.match_edge_evidence_refs_limit)
+        cypher = cypher.replace("{ev_pattern}", pattern_param).replace("{ev_cap}", cap_param)
+    return cypher, parameters
+
+
+def _match_apply_precut(results: list[Any], ctx: dict[str, Any]) -> tuple[list[Any], dict[str, Any] | None]:
+    """SI-06 Pareto pre-cut of the fetched pool down to top_n."""
+    from engine.config.settings import settings as _match_settings
+
+    if not (ctx["precut_active"] and results):
+        return results, None
+    precut_id_property = _candidate_id_property(ctx["domain_spec"], ctx["candidate_labels"][0])
+
+    def _precut(pool: list[Any]) -> tuple[list[Any], dict[str, Any]]:
+        return _apply_pareto_precut(
+            pool,
+            ctx["domain_spec"],
+            id_property=precut_id_property,
+            top_n=ctx["top_n"],
+            pool_limit=ctx["fetch_limit"],
+            constraints_applied=ctx["arbitration_in_cypher"],
+            active_dimensions=ctx["scoring_assembler"].last_active_dimension_names,
         )
-    # broad-except retained (#642): any match-query failure is logged and becomes ExecutionError (failure contract)
-    except Exception as exc:
-        logger.exception("Match query failed for tenant=%s", tenant)
-        raise ExecutionError(
-            "Match query execution failed",
-            action="match",
-            tenant=tenant,
-            detail="Query execution error",
-        ) from exc
 
-    precut_meta: dict[str, Any] | None = None
-    if precut_active and results:
-        precut_id_property = _candidate_id_property(domain_spec, candidate_labels[0])
+    if _match_settings.match_knownness_abstain_enabled:
+        return _precut_rankable_first(list(results), ctx["top_n"], _precut)
+    return _precut(list(results))
 
-        def _precut(pool: list[Any]) -> tuple[list[Any], dict[str, Any]]:
-            return _apply_pareto_precut(
-                pool,
-                domain_spec,
-                id_property=precut_id_property,
-                top_n=top_n,
-                pool_limit=fetch_limit,
-                constraints_applied=arbitration_in_cypher,
-                active_dimensions=scoring_assembler.last_active_dimension_names,
-            )
 
-        if _match_settings.match_knownness_abstain_enabled:
-            results, precut_meta = _precut_rankable_first(list(results), top_n, _precut)
-        else:
-            results, precut_meta = _precut(list(results))
+def _pareto_dimension_scores(row: dict[str, Any], *, project_dimensions: bool) -> dict[str, float]:
+    """Numeric dimension scores Pareto reads off one match row."""
+    projected = row.get("dimension_scores") if project_dimensions else None
+    source = projected if isinstance(projected, dict) else row
+    return {k: float(v) for k, v in source.items() if k not in ("candidate", "score") and isinstance(v, (int, float))}
 
-    # Build Pareto candidates from results and compute front metadata
-    pareto_candidates_input: list[Any] | None = None
-    if results:
-        from engine.config.settings import settings as _settings
 
-        # One declared id for every consumer of candidate identity below: the
-        # Pareto front, the arbitration filter and the causal explanations.
-        id_property = _candidate_id_property(domain_spec, candidate_labels[0])
+def _match_pareto_front(results: list[Any], ctx: dict[str, Any], id_property: str) -> Any:
+    """Recompute Pareto front metadata from the returned rows."""
+    from engine.config.settings import settings as _settings
+    from engine.scoring.pareto import ParetoCandidate
 
-        if _settings.pareto_enabled:
-            from engine.scoring.pareto import ParetoCandidate
+    if not _settings.pareto_enabled:
+        return ctx["pareto_metadata"]
+    pareto_candidates_input = [
+        ParetoCandidate(
+            candidate_id=_candidate_id(r.get("candidate", {}), id_property, i),
+            dimension_scores=_pareto_dimension_scores(r, project_dimensions=bool(ctx["project_dimensions"])),
+        )
+        for i, r in enumerate(results)
+        if not (isinstance(r, dict) and r.get("knownness_abstained"))
+    ]
+    _, pareto_metadata = ctx["scoring_assembler"].assemble_scoring_clause(
+        ctx["match_direction"], ctx["weights"], pareto_candidates=pareto_candidates_input
+    )
+    return pareto_metadata
 
-            def _pareto_dims(row: dict[str, Any]) -> dict[str, float]:
-                projected = row.get("dimension_scores") if project_dimensions else None
-                source = projected if isinstance(projected, dict) else row
-                # Only int | float values pass the isinstance filter: float() cannot raise.
-                return {
-                    k: float(v)
-                    for k, v in source.items()
-                    if k not in ("candidate", "score") and isinstance(v, (int, float))
-                }
 
-            pareto_candidates_input = [
-                ParetoCandidate(
-                    candidate_id=_candidate_id(r.get("candidate", {}), id_property, i),
-                    dimension_scores=_pareto_dims(r),
-                )
-                for i, r in enumerate(results)
-                # GR-KNOWN: an abstained row's utility is unknown, so it is never on the front.
-                if not (isinstance(r, dict) and r.get("knownness_abstained"))
-            ]
-            # Re-run assembler with Pareto candidates to get front metadata
-            _, pareto_metadata = scoring_assembler.assemble_scoring_clause(
-                match_direction, weights, pareto_candidates=pareto_candidates_input
-            )
+def _match_python_arbitration(
+    results: list[Any], ctx: dict[str, Any], pareto_metadata: Any, id_property: str
+) -> tuple[list[Any], Any]:
+    """Python constraint penalties and Pareto filter when pre-cut did not already apply them."""
+    from engine.config.settings import settings as _settings
+    from engine.scoring.pareto_integrator import apply_constraint_penalties, apply_pareto_filter
 
-        if precut_meta is not None:
-            # SI-06: constraints and the front were applied to the pool above.
-            if pareto_metadata is None:
-                pareto_metadata = {}
-            pareto_metadata["arbitration"] = precut_meta
+    domain_spec = ctx["domain_spec"]
+    constraint_dicts = _arbitration_constraint_dicts(domain_spec, ctx["scoring_assembler"].last_active_dimension_names)
+    constraint_stats: dict[str, int] = {}
+    if constraint_dicts and not ctx["arbitration_in_cypher"]:
+        results = apply_constraint_penalties(list(results), constraint_dicts, stats=constraint_stats)
+    arb_config = domain_spec.decision_arbitration.pareto_config
+    arb_dims = [obj.dimension for obj in arb_config.objectives]
+    if arb_dims and len(results) > 1:
+        arb_pareto = apply_pareto_filter(
+            results,
+            arb_dims,
+            candidate_id_key=id_property,
+            directions={obj.dimension: obj.direction for obj in arb_config.objectives},
+            front_size_limit=arb_config.front_size_limit,
+        )
+        if pareto_metadata is None:
+            pareto_metadata = {}
+        pareto_metadata["arbitration"] = {
+            "frontsize": arb_pareto["frontsize"],
+            "pruned_pct": arb_pareto["pruned_pct"],
+            "nondominated_ids": arb_pareto["nondominated"],
+        }
+        if _settings.arbitration_objective_direction:
+            pareto_metadata["arbitration"]["trimmed_ids"] = arb_pareto["trimmed"]
+    if constraint_dicts and _unknown_fails_constraint():
+        if pareto_metadata is None:
+            pareto_metadata = {}
+        pareto_metadata.setdefault("arbitration", {})["unknown_rejected"] = (
+            None if ctx["arbitration_in_cypher"] else constraint_stats.get("unknown_rejected", 0)
+        )
+    return results, pareto_metadata
 
-        # --- Milestone 2.1: Spec-driven constraint enforcement ---
-        elif domain_spec.decision_arbitration.enabled:
-            from engine.scoring.pareto_integrator import (
-                apply_constraint_penalties,
-                apply_pareto_filter,
-            )
 
-            constraint_dicts = _arbitration_constraint_dicts(domain_spec, scoring_assembler.last_active_dimension_names)
+def _match_rank_results(results: list[Any], ctx: dict[str, Any]) -> tuple[list[Any], Any]:
+    """Pre-cut, Pareto front, and Python arbitration after the match query."""
+    results, precut_meta = _match_apply_precut(results, ctx)
+    pareto_metadata = ctx["pareto_metadata"]
+    if not results:
+        return results, pareto_metadata
+    id_property = _candidate_id_property(ctx["domain_spec"], ctx["candidate_labels"][0])
+    pareto_metadata = _match_pareto_front(results, ctx, id_property)
+    if precut_meta is not None:
+        if pareto_metadata is None:
+            pareto_metadata = {}
+        pareto_metadata["arbitration"] = precut_meta
+        return results, pareto_metadata
+    if ctx["domain_spec"].decision_arbitration.enabled:
+        results, pareto_metadata = _match_python_arbitration(results, ctx, pareto_metadata, id_property)
+    return results, pareto_metadata
 
-            # ND-ARB: under match_arbitration_in_cypher_enabled the query already
-            # rejected and penalised before ORDER BY / LIMIT; re-applying here
-            # would drop or re-score rows after the cut.
-            constraint_stats: dict[str, int] = {}
-            if constraint_dicts and not arbitration_in_cypher:
-                results = apply_constraint_penalties(list(results), constraint_dicts, stats=constraint_stats)
 
-            # Spec-driven Pareto filter using declared objectives
-            arb_config = domain_spec.decision_arbitration.pareto_config
-            arb_dims = [obj.dimension for obj in arb_config.objectives]
-            if arb_dims and len(results) > 1:
-                # RU-019: forward declared directions and front_size_limit
-                # (ignored by the filter while arbitration_objective_direction is off).
-                arb_pareto = apply_pareto_filter(
-                    results,
-                    arb_dims,
-                    candidate_id_key=id_property,
-                    directions={obj.dimension: obj.direction for obj in arb_config.objectives},
-                    front_size_limit=arb_config.front_size_limit,
-                )
-                if pareto_metadata is None:
-                    pareto_metadata = {}
-                pareto_metadata["arbitration"] = {
-                    "frontsize": arb_pareto["frontsize"],
-                    "pruned_pct": arb_pareto["pruned_pct"],
-                    "nondominated_ids": arb_pareto["nondominated"],
-                }
-                if _settings.arbitration_objective_direction:
-                    # RU-019: non-dominated ids dropped by front_size_limit are
-                    # reported, not silently folded into pruned_pct.
-                    pareto_metadata["arbitration"]["trimmed_ids"] = arb_pareto["trimmed"]
-            if constraint_dicts and _unknown_fails_constraint():
-                # SCR-03: hard rejections for an unknown value. Rows the Cypher WHERE
-                # removed never reach Python, so that count is unobserved (None).
-                if pareto_metadata is None:
-                    pareto_metadata = {}
-                pareto_metadata.setdefault("arbitration", {})["unknown_rejected"] = (
-                    None if arbitration_in_cypher else constraint_stats.get("unknown_rejected", 0)
-                )
+def _finite_scores_on_rows(candidates_out: list[Any]) -> list[float]:
+    """Rewrite each row's score to a finite float or None; return the finite values."""
+    finite_scores: list[float] = []
+    for cand in candidates_out:
+        if not isinstance(cand, dict):
+            continue
+        finite = _finite_match_score(cand.get("score"))
+        if finite is None:
+            cand["score"] = None
+            continue
+        cand["score"] = finite
+        finite_scores.append(finite)
+    return finite_scores
 
-    execution_time_ms = (time.monotonic() - start_time) * 1000
 
-    # --- W2-04: Score Normalization ---
+def _scale_score_range(candidates_out: list[Any], raw_min: float, score_range: float) -> bool:
+    """Min-max scale finite scores; return whether any score changed."""
+    changed = False
+    for cand in candidates_out:
+        if isinstance(cand, dict) and isinstance(cand.get("score"), (int, float)):
+            scaled = round((cand["score"] - raw_min) / score_range, 6)
+            changed = changed or not _same_score(cast("float", scaled), cast("float", cand["score"]))
+            cand["score"] = scaled
+    return changed
+
+
+def _promote_lone_score(candidates_out: list[Any]) -> bool:
+    """Promote a singleton finite score to 1.0; return whether any score changed."""
+    changed = False
+    for cand in candidates_out:
+        if isinstance(cand, dict) and isinstance(cand.get("score"), (int, float)):
+            if not _same_score(cast("float", cand["score"]), 1.0):
+                cand["score"] = 1.0
+                changed = True
+    return changed
+
+
+def _normalize_finite_scores(
+    candidates_out: list[Any], finite_scores: list[float], scoring_meta: dict[str, Any]
+) -> None:
+    """Min-max normalize finite scores, promoting a lone finite score to 1.0."""
+    raw_max = scoring_meta["raw_max"]
+    raw_min = scoring_meta["raw_min"]
+    score_range = raw_max - raw_min
+    if score_range > 0:
+        scoring_meta["normalization_applied"] = _scale_score_range(candidates_out, raw_min, score_range)
+        return
+    if len(finite_scores) == 1:
+        scoring_meta["normalization_applied"] = _promote_lone_score(candidates_out)
+        return
+    scoring_meta["normalization_applied"] = False
+
+
+def _match_normalize_scores(candidates_out: list[Any], scoring_meta: dict[str, Any]) -> None:
+    """W2-04 score normalization and optional null-to-zero rewrite."""
     from engine.config.settings import settings as _w2_settings
 
-    candidates_out = list(results)
+    if not candidates_out:
+        scoring_meta["raw_max"] = 0.0
+        scoring_meta["raw_min"] = 0.0
+        return
+    finite_scores = _finite_scores_on_rows(candidates_out)
+    if finite_scores:
+        scoring_meta["raw_max"] = max(finite_scores)
+        scoring_meta["raw_min"] = min(finite_scores)
+    else:
+        scoring_meta["raw_max"] = 0.0
+        scoring_meta["raw_min"] = 0.0
+    if _w2_settings.score_normalize and finite_scores:
+        _normalize_finite_scores(candidates_out, finite_scores, scoring_meta)
+    if not _w2_settings.null_score_ineligible_enabled:
+        for cand in candidates_out:
+            if isinstance(cand, dict) and cand.get("score") is None:
+                cand["score"] = 0.0
+
+
+def _backfill_dimension_scores(candidates_out: list[Any], dim_names: list[str]) -> None:
+    """Copy per-dimension aliases onto ``dimension_scores`` when the projection is absent."""
+    for candidate in candidates_out:
+        if not isinstance(candidate, dict) or candidate.get("dimension_scores"):
+            continue
+        dim_scores: dict[str, float] = {}
+        for name in dim_names:
+            if name in candidate:
+                dim_scores[name] = candidate[name]
+        if dim_scores:
+            candidate["dimension_scores"] = dim_scores
+
+
+def _match_confidence(candidates_out: list[Any], ctx: dict[str, Any]) -> list[Any]:
+    """W2-03 confidence checks, weighted or raw monoculture."""
+    from engine.config.settings import settings as _w2_settings
+
+    if not _w2_settings.confidence_check_enabled:
+        return candidates_out
+    _backfill_dimension_scores(candidates_out, ctx["scoring_assembler"].last_active_dimension_names)
+    from engine.scoring.confidence import ConfidenceChecker
+
+    checker = ConfidenceChecker(
+        monoculture_threshold=_w2_settings.monoculture_threshold,
+        ensemble_max_divergence=_w2_settings.ensemble_max_divergence,
+    )
+    if _w2_settings.monoculture_weighted_contribution:
+        _annotate_weighted_confidence(checker, candidates_out, ctx["scoring_assembler"].last_effective_weights)
+        return candidates_out
+    return checker.annotate_candidates(candidates_out)
+
+
+async def _match_causal_explanations(graph_driver: GraphDriver, candidates_out: list[Any], ctx: dict[str, Any]) -> None:
+    """Attach BFS causal explanations when the domain enables the causal subgraph."""
+    domain_spec = ctx["domain_spec"]
+    if not (domain_spec.causal.enabled and candidates_out):
+        return
+    from engine.causal.serializer import CausalSubgraphSerializer
+
+    serializer = CausalSubgraphSerializer(graph_driver, domain_spec)
+    candidate_label = ctx["candidate_labels"][0]
+    id_property = _candidate_id_property(domain_spec, candidate_label)
+    for candidate in candidates_out:
+        if not isinstance(candidate, dict):
+            continue
+        cand = candidate.get("candidate", {})
+        entity_id = _candidate_id(cand, id_property, "") if isinstance(cand, dict) else ""
+        if not entity_id:
+            continue
+        candidate["match_explanation"] = await serializer.serialize_neighborhood(
+            node_id=entity_id,
+            node_label=candidate_label,
+            max_depth=min(domain_spec.causal.chain_depth_limit, 2),
+            id_property=id_property,
+        )
+
+
+def _lift_edge_evidence_refs(candidates_out: list[Any]) -> None:
+    """Lift Cypher-selected evidence refs onto each match row."""
+    for row in candidates_out:
+        if not isinstance(row, dict):
+            continue
+        summary = row.pop("evidence_ref_summary", None)
+        summary = summary if isinstance(summary, dict) else {}
+        row["evidence_refs"] = list(summary.get("refs") or [])
+        row["evidence_refs_dropped"] = int(summary.get("dropped") or 0)
+
+
+async def _match_consumer_annotations(
+    graph_driver: GraphDriver,
+    candidates_out: list[Any],
+    ctx: dict[str, Any],
+    scoring_meta: dict[str, Any],
+    tenant: str,
+) -> tuple[list[Any], dict[str, dict[str, Any]]]:
+    """Dimension evidence, consumer fields, conflict markers and null-pass gates."""
+    from engine.config.settings import settings as _w2_settings
+
     dimension_evidence: dict[str, dict[str, Any]] = {}
     if candidates_out and _w2_settings.match_dimension_evidence_edges_enabled:
         dimension_evidence = await _dimension_evidence(
             graph_driver,
-            domain_spec,
-            candidate_labels[0],
-            list(scoring_assembler.last_active_dimension_names),
+            ctx["domain_spec"],
+            ctx["candidate_labels"][0],
+            list(ctx["scoring_assembler"].last_active_dimension_names),
             candidates_out,
             tenant=tenant,
         )
-    scoring_meta: dict[str, Any] = {
-        "weights_used": applied_weights if served_revision is not None else weights,
-        "normalization_applied": False,
-    }
-
-    if candidates_out:
-        # Null and non-finite scores are not zeros. They stay None, stay out of
-        # min/max, and are never the singleton that normalization promotes to 1.0.
-        # A finite zero remains a real score.
-        finite_scores: list[float] = []
-        for cand in candidates_out:
-            if not isinstance(cand, dict):
-                continue
-            finite = _finite_match_score(cand.get("score"))
-            if finite is None:
-                cand["score"] = None
-                continue
-            cand["score"] = finite
-            finite_scores.append(finite)
-        if finite_scores:
-            scoring_meta["raw_max"] = max(finite_scores)
-            scoring_meta["raw_min"] = min(finite_scores)
-        else:
-            scoring_meta["raw_max"] = 0.0
-            scoring_meta["raw_min"] = 0.0
-
-        if _w2_settings.score_normalize and finite_scores:
-            raw_max = scoring_meta["raw_max"]
-            raw_min = scoring_meta["raw_min"]
-            score_range = raw_max - raw_min
-            changed = False
-            if score_range > 0:
-                for cand in candidates_out:
-                    if isinstance(cand, dict) and isinstance(cand.get("score"), (int, float)):
-                        scaled = round((cand["score"] - raw_min) / score_range, 6)
-                        changed = changed or not _same_score(cast("float", scaled), cast("float", cand["score"]))
-                        cand["score"] = scaled
-            elif len(finite_scores) == 1:
-                for cand in candidates_out:
-                    if isinstance(cand, dict) and isinstance(cand.get("score"), (int, float)):
-                        if not _same_score(cast("float", cand["score"]), 1.0):
-                            cand["score"] = 1.0
-                            changed = True
-            # A tied range leaves every finite score unchanged. Do not label it normalized.
-            scoring_meta["normalization_applied"] = changed
-        if not _w2_settings.null_score_ineligible_enabled:
-            for cand in candidates_out:
-                if isinstance(cand, dict) and cand.get("score") is None:
-                    cand["score"] = 0.0
-    else:
-        scoring_meta["raw_max"] = 0.0
-        scoring_meta["raw_min"] = 0.0
-
-    # --- W2-03: Confidence Checking ---
-    if _w2_settings.confidence_check_enabled:
-        # Attach per-dimension scores to candidates and run monoculture check
-        dim_names = scoring_assembler.last_active_dimension_names
-        for c in candidates_out:
-            if isinstance(c, dict) and not c.get("dimension_scores"):
-                dim_scores: dict[str, float] = {}
-                for dn in dim_names:
-                    if dn in c:
-                        dim_scores[dn] = c[dn]
-                if dim_scores:
-                    c["dimension_scores"] = dim_scores
-
-        from engine.scoring.confidence import ConfidenceChecker
-
-        checker = ConfidenceChecker(
-            monoculture_threshold=_w2_settings.monoculture_threshold,
-            ensemble_max_divergence=_w2_settings.ensemble_max_divergence,
-        )
-        if _w2_settings.monoculture_weighted_contribution:
-            _annotate_weighted_confidence(checker, candidates_out, scoring_assembler.last_effective_weights)
-        else:
-            candidates_out = checker.annotate_candidates(candidates_out)
-
-    # BFS causal explanations when causal subgraph is enabled
-    if domain_spec.causal.enabled and candidates_out:
-        from engine.causal.serializer import CausalSubgraphSerializer
-
-        serializer = CausalSubgraphSerializer(graph_driver, domain_spec)
-        candidate_label = candidate_labels[0]
-        id_property = _candidate_id_property(domain_spec, candidate_label)
-        for c in candidates_out:
-            if isinstance(c, dict):
-                cand = c.get("candidate", {})
-                entity_id = _candidate_id(cand, id_property, "") if isinstance(cand, dict) else ""
-                if entity_id:
-                    explanation = await serializer.serialize_neighborhood(
-                        node_id=entity_id,
-                        node_label=candidate_label,
-                        max_depth=min(domain_spec.causal.chain_depth_limit, 2),
-                        id_property=id_property,
-                    )
-                    c["match_explanation"] = explanation
-
-    if edge_evidence is not None:
-        # GR-EVREF: the Cypher selected, validated and capped the refs; this only lifts them onto the row.
-        for row in candidates_out:
-            if isinstance(row, dict):
-                summary = row.pop("evidence_ref_summary", None)
-                summary = summary if isinstance(summary, dict) else {}
-                row["evidence_refs"] = list(summary.get("refs") or [])
-                row["evidence_refs_dropped"] = int(summary.get("dropped") or 0)
+    if ctx["edge_evidence"] is not None:
+        _lift_edge_evidence_refs(candidates_out)
     if candidates_out and _w2_settings.match_consumer_contract_enabled:
         _attach_match_consumer_fields(
             candidates_out,
-            id_property=_candidate_id_property(domain_spec, candidate_labels[0]),
-            active_dimensions=list(scoring_assembler.last_active_dimension_names),
+            id_property=_candidate_id_property(ctx["domain_spec"], ctx["candidate_labels"][0]),
+            active_dimensions=list(ctx["scoring_assembler"].last_active_dimension_names),
             normalized=bool(scoring_meta["normalization_applied"]),
-            domain_spec=domain_spec,
-            query=resolved_query,
-            candidate_label=candidate_labels[0],
-            effective_weights=scoring_assembler.last_effective_weights,
+            domain_spec=ctx["domain_spec"],
+            query=ctx["resolved_query"],
+            candidate_label=ctx["candidate_labels"][0],
+            effective_weights=ctx["scoring_assembler"].last_effective_weights,
             dimension_evidence=dimension_evidence,
         )
     if (
@@ -2628,9 +2898,15 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         and _w2_settings.match_consumer_contract_enabled
         and _w2_settings.match_consumer_conflicting_evidence_enabled
     ):
-        _attach_conflicting_evidence(candidates_out, domain_spec, candidate_labels[0])
+        _attach_conflicting_evidence(candidates_out, ctx["domain_spec"], ctx["candidate_labels"][0])
     if candidates_out and _w2_settings.match_null_pass_gate_marker_enabled:
-        _attach_null_passed_gates(candidates_out, gate_compiler.last_null_pass_candidate_props)
+        _attach_null_passed_gates(candidates_out, ctx["gate_compiler"].last_null_pass_candidate_props)
+    return candidates_out, dimension_evidence
+
+
+def _match_ranked_count(candidates_out: list[Any], *, knownness_on: bool) -> int:
+    """Count ranked rows, excluding abstentions when that flag is on."""
+    from engine.config.settings import settings as _w2_settings
 
     if knownness_on:
         _apply_knownness(
@@ -2641,79 +2917,197 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     ranked_count = len(candidates_out)
     if _w2_settings.match_knownness_abstain_enabled:
         ranked_count = sum(1 for row in candidates_out if not (isinstance(row, dict) and row.get("abstained")))
-    if _w2_settings.match_gate_exclusion_diagnostics_enabled:
-        try:
-            excluded_rows = await _gate_exclusion_rows(
-                graph_driver,
-                domain_spec,
-                match_direction=match_direction,
-                candidate_label=candidate_labels[0],
-                traversal_clauses=traversal_clauses,
-                gate_row_boundary=gate_row_boundary,
-                resolved_query=resolved_query,
-                id_property=_candidate_id_property(domain_spec, candidate_labels[0]),
-                active_dimensions=list(scoring_assembler.last_active_dimension_names),
-                normalized=bool(scoring_meta["normalization_applied"]),
-                limit=int(_w2_settings.match_gate_exclusion_diagnostics_limit),
-            )
-        # broad-except retained (#642): any diagnostics failure is logged and becomes ExecutionError (failure contract)
-        except Exception as exc:
-            logger.exception("Gate exclusion diagnostics failed for tenant=%s", tenant)
-            raise ExecutionError(
-                "Gate exclusion diagnostics failed",
-                action="match",
-                tenant=tenant,
-                detail="Query execution error",
-            ) from exc
-        # AG-04R GAP-3: after every ranked row; never ranked, never counted. The diagnostic is a
-        # second read, so a candidate a concurrent write moved between the reads is kept only
-        # as the ranked row it already is.
-        id_property = _candidate_id_property(domain_spec, candidate_labels[0])
-        ranked_ids = {
-            row["candidate"].get(id_property)
-            for row in candidates_out
-            if isinstance(row, dict) and isinstance(row.get("candidate"), dict)
-        }
-        candidates_out = [
-            *candidates_out,
-            *(row for row in excluded_rows if row["candidate"].get(id_property) not in ranked_ids),
-        ]
+    return ranked_count
 
-    if _w2_settings.match_explanation_catalog_enabled:
-        _apply_explanation_catalog(candidates_out, domain_spec)
 
-    response = {
-        "status": "success",  # RU-014 / CEG-COR-075 (RETURN_VALUES.md)
+async def _match_exclusion_diagnostics(
+    graph_driver: GraphDriver,
+    candidates_out: list[Any],
+    ctx: dict[str, Any],
+    scoring_meta: dict[str, Any],
+    tenant: str,
+) -> list[Any]:
+    """Append gate-exclusion diagnostic rows that are not already ranked."""
+    from engine.config.settings import settings as _w2_settings
+
+    if not _w2_settings.match_gate_exclusion_diagnostics_enabled:
+        return candidates_out
+    try:
+        excluded_rows = await _gate_exclusion_rows(
+            graph_driver,
+            ctx["domain_spec"],
+            match_direction=ctx["match_direction"],
+            candidate_label=ctx["candidate_labels"][0],
+            traversal_clauses=ctx["traversal_clauses"],
+            gate_row_boundary=ctx["gate_row_boundary"],
+            resolved_query=ctx["resolved_query"],
+            id_property=_candidate_id_property(ctx["domain_spec"], ctx["candidate_labels"][0]),
+            active_dimensions=list(ctx["scoring_assembler"].last_active_dimension_names),
+            normalized=bool(scoring_meta["normalization_applied"]),
+            limit=int(_w2_settings.match_gate_exclusion_diagnostics_limit),
+        )
+    # broad-except retained (#642): any diagnostics failure is logged and becomes ExecutionError (failure contract)
+    except Exception as exc:
+        logger.exception("Gate exclusion diagnostics failed for tenant=%s", tenant)
+        raise ExecutionError(
+            "Gate exclusion diagnostics failed",
+            action="match",
+            tenant=tenant,
+            detail="Query execution error",
+        ) from exc
+    id_property = _candidate_id_property(ctx["domain_spec"], ctx["candidate_labels"][0])
+    ranked_ids = {
+        row["candidate"].get(id_property)
+        for row in candidates_out
+        if isinstance(row, dict) and isinstance(row.get("candidate"), dict)
+    }
+    return [
+        *candidates_out,
+        *(row for row in excluded_rows if row["candidate"].get(id_property) not in ranked_ids),
+    ]
+
+
+def _match_success_response(
+    tenant: str,
+    ctx: dict[str, Any],
+    candidates_out: list[Any],
+    ranked_count: int,
+    execution_time_ms: float,
+    *,
+    scoring_meta: dict[str, Any],
+    pareto_metadata: Any,
+) -> dict[str, Any]:
+    """Assemble the match success payload, including flag-gated additive keys."""
+    from engine.config.settings import settings
+
+    response: dict[str, Any] = {
+        "status": "success",
         "candidates": candidates_out,
         "query_id": f"q_{uuid.uuid4().hex[:12]}",
-        "match_direction": match_direction,
-        # Consumers read `direction`. The runtime contract keeps
-        # `match_direction`. This is not the unpublished MatchResponse envelope.
-        "direction": match_direction,
+        "match_direction": ctx["match_direction"],
+        "direction": ctx["match_direction"],
         "total_candidates": ranked_count,
         "execution_time_ms": round(execution_time_ms, 2),
         "scoring_meta": scoring_meta,
     }
     if settings.outcome_evaluation_binding_enabled:
-        # OUTCOME-BIND (PREREG F4): the id a caller passes back to `outcomes` as `match_id`.
         response["match_id"] = response["query_id"]
-    if served_revision is not None:
+    if ctx["served_revision"] is not None:
         response["evaluation"] = _match_evaluation_coordinates(
             tenant,
-            served_revision,
-            {"match_direction": match_direction, "query": resolved_query, "top_n": top_n, "weights": weights},
+            ctx["served_revision"],
+            {
+                "match_direction": ctx["match_direction"],
+                "query": ctx["resolved_query"],
+                "top_n": ctx["top_n"],
+                "weights": ctx["weights"],
+            },
         )
     if pareto_metadata:
         response["pareto"] = pareto_metadata
-    if settings.match_response_contract_envelope_enabled and isinstance(request_contract_version, str):
-        response.update(_match_response_envelope(request_contract_version, domain_spec))
+    if settings.match_response_contract_envelope_enabled and isinstance(ctx["request_contract_version"], str):
+        response.update(_match_response_envelope(ctx["request_contract_version"], ctx["domain_spec"]))
+    return response
 
-    # Flush audit entries (currently logs warning since db_pool=None;
-    # will persist to PostgreSQL once provisioned)
-    await compliance.flush_audit_for_request()
 
-    if compliance.enabled:
-        response = compliance.redact_response(response, tenant)
+async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Gate-then-score graph traversal."""
+    graph_driver, domain_loader = _require_deps()
+    _validate_tenant_access(tenant, "match")
+    start_time = time.monotonic()
+
+    admitted = _match_admit_request(tenant, payload, domain_loader)
+    domain_spec = admitted["domain_spec"]
+    gate_compiler = GateCompiler(domain_spec)
+    traversal_assembler = TraversalAssembler(domain_spec)
+    scoring_assembler = ScoringAssembler(domain_spec, graph_driver=graph_driver)
+    ctx = await _match_prepare_compilers(
+        tenant,
+        admitted,
+        gate_compiler,
+        traversal_assembler,
+        scoring_assembler,
+    )
+    ctx = _match_compile_query(ctx)
+    cypher, parameters = _match_query_bindings(ctx)
+    try:
+        results = await graph_driver.execute_query(
+            cypher=cypher,
+            parameters=parameters,
+            database=ctx["domain_spec"].domain.id,
+        )
+    # broad-except retained (#642): any match-query failure is logged and becomes ExecutionError (failure contract)
+    except Exception as exc:
+        logger.exception("Match query failed for tenant=%s", tenant)
+        raise ExecutionError(
+            "Match query execution failed",
+            action="match",
+            tenant=tenant,
+            detail="Query execution error",
+        ) from exc
+    results, pareto_metadata = _match_rank_results(results, ctx)
+    execution_time_ms = (time.monotonic() - start_time) * 1000
+
+    from engine.config.settings import settings as _w2_settings
+
+    candidates_out = list(results)
+    dimension_evidence: dict[str, dict[str, Any]] = {}
+    if candidates_out and _w2_settings.match_dimension_evidence_edges_enabled:
+        dimension_evidence = await _dimension_evidence(
+            graph_driver,
+            ctx["domain_spec"],
+            ctx["candidate_labels"][0],
+            list(ctx["scoring_assembler"].last_active_dimension_names),
+            candidates_out,
+            tenant=tenant,
+        )
+    scoring_meta: dict[str, Any] = {
+        "weights_used": ctx["applied_weights"] if ctx["served_revision"] is not None else ctx["weights"],
+        "normalization_applied": False,
+    }
+    _match_normalize_scores(candidates_out, scoring_meta)
+    candidates_out = _match_confidence(candidates_out, ctx)
+    await _match_causal_explanations(graph_driver, candidates_out, ctx)
+    if ctx["edge_evidence"] is not None:
+        _lift_edge_evidence_refs(candidates_out)
+    if candidates_out and _w2_settings.match_consumer_contract_enabled:
+        _attach_match_consumer_fields(
+            candidates_out,
+            id_property=_candidate_id_property(ctx["domain_spec"], ctx["candidate_labels"][0]),
+            active_dimensions=list(ctx["scoring_assembler"].last_active_dimension_names),
+            normalized=bool(scoring_meta["normalization_applied"]),
+            domain_spec=ctx["domain_spec"],
+            query=ctx["resolved_query"],
+            candidate_label=ctx["candidate_labels"][0],
+            effective_weights=ctx["scoring_assembler"].last_effective_weights,
+            dimension_evidence=dimension_evidence,
+        )
+    if (
+        candidates_out
+        and _w2_settings.match_consumer_contract_enabled
+        and _w2_settings.match_consumer_conflicting_evidence_enabled
+    ):
+        _attach_conflicting_evidence(candidates_out, ctx["domain_spec"], ctx["candidate_labels"][0])
+    if candidates_out and _w2_settings.match_null_pass_gate_marker_enabled:
+        _attach_null_passed_gates(candidates_out, ctx["gate_compiler"].last_null_pass_candidate_props)
+
+    ranked_count = _match_ranked_count(candidates_out, knownness_on=bool(ctx["knownness_on"]))
+    candidates_out = await _match_exclusion_diagnostics(graph_driver, candidates_out, ctx, scoring_meta, tenant)
+    if _w2_settings.match_explanation_catalog_enabled:
+        _apply_explanation_catalog(candidates_out, ctx["domain_spec"])
+
+    response = _match_success_response(
+        tenant,
+        ctx,
+        candidates_out,
+        ranked_count,
+        execution_time_ms,
+        scoring_meta=scoring_meta,
+        pareto_metadata=pareto_metadata,
+    )
+    await ctx["compliance"].flush_audit_for_request()
+    if ctx["compliance"].enabled:
+        response = ctx["compliance"].redact_response(response, tenant)
     return response
 
 
@@ -2844,6 +3238,291 @@ def _refuse_unlive_two_writer_batch(batch: list[Any], *, tenant: str) -> None:
             raise TwoWriterContractNotLiveError(index, where, action="sync", tenant=tenant)
 
 
+async def _sync_legacy_outcomes(
+    graph_driver: GraphDriver, domain_spec: DomainSpec, tenant: str, batch: list[Any]
+) -> dict[str, Any]:
+    """Legacy Outcome CREATE path used when the unified outcome schema is off."""
+    outcome_candidate_predicate = _declared_id_predicate(domain_spec, "c", "candidate_id")
+    synced = 0
+    for item in batch:
+        if not isinstance(item, dict):
+            continue
+        match_id = item.get("match_id")
+        candidate_id = item.get("chosen_candidate_id")
+        outcome_val = item.get("outcome")
+        if outcome_val not in ("positive", "negative", "neutral"):
+            continue
+        outcome_id = f"out_{uuid.uuid4().hex[:12]}"
+        cypher = """
+            CREATE (o:Outcome {
+                outcome_id: $outcome_id, match_id: $match_id,
+                candidate_id: $candidate_id, outcome: $outcome,
+                created_at: datetime(), tenant: $tenant
+            })
+            WITH o
+            OPTIONAL MATCH (c {entity_id: $candidate_id})
+            FOREACH (_ IN CASE WHEN c IS NOT NULL THEN [1] ELSE [] END |
+                CREATE (c)-[:HAS_OUTCOME]->(o)
+            )
+            """
+        if outcome_candidate_predicate is not None:
+            cypher = cypher.replace(
+                "OPTIONAL MATCH (c {entity_id: $candidate_id})",
+                f"OPTIONAL MATCH (c) WHERE {outcome_candidate_predicate}",
+            )
+        try:
+            await graph_driver.execute_query(
+                cypher=cypher,
+                parameters={
+                    "outcome_id": outcome_id,
+                    "match_id": match_id,
+                    "candidate_id": candidate_id,
+                    "outcome": outcome_val,
+                    "tenant": tenant,
+                },
+                database=domain_spec.domain.id,
+            )
+            synced += 1
+        # broad-except retained (#642): one outcome's sync failure is logged and skipped; the others still sync
+        except Exception:
+            logger.warning("Failed to sync outcome for match_id=%s", match_id, exc_info=True)
+    return {"status": "success", "entity_type": "outcome", "synced_count": synced}
+
+
+async def _sync_feedback_outcomes(
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+    tenant: str,
+    entity_type: str,
+    batch: list[Any],
+) -> dict[str, Any] | None:
+    """Outcome-via-sync path, or None when ``outcome`` is an ordinary entity type."""
+    if entity_type != "outcome" or not _feedback_effective(domain_loader.load_domain(tenant)):
+        return None
+    domain_spec = domain_loader.load_domain(tenant)
+    _enforce_capability(tenant, "sync", domain_spec)
+    from engine.config.settings import settings as _sync_outcome_settings
+
+    if _sync_outcome_settings.outcome_schema_unified:
+        return await _sync_outcomes_unified(graph_driver, domain_spec, tenant, batch)
+    return await _sync_legacy_outcomes(graph_driver, domain_spec, tenant, batch)
+
+
+def _sync_endpoint_for_type(domain_spec: DomainSpec, entity_type: str, tenant: str) -> Any:
+    """The sync endpoint whose path ends in ``entity_type``."""
+    if not domain_spec.sync:
+        raise ValidationError("No sync endpoints configured", action="sync", tenant=tenant)
+    endpoint_spec = next(
+        (e for e in domain_spec.sync.endpoints if e.path.rstrip("/").rsplit("/", 1)[-1] == entity_type),
+        None,
+    )
+    if not endpoint_spec:
+        raise ValidationError(
+            f"No sync endpoint for entity type {entity_type!r}",
+            action="sync",
+            tenant=tenant,
+        )
+    return endpoint_spec
+
+
+def _refuse_disabled_relationship_sync(endpoint_spec: Any, tenant: str) -> None:
+    """Refuse a relationship endpoint while RELATIONSHIP_SYNC_ENABLED is off."""
+    if not endpoint_spec.targetedge:
+        return
+    from chassis.errors import FeatureNotEnabled
+    from engine.config.settings import settings as _relationship_settings
+
+    if not _relationship_settings.relationship_sync_enabled:
+        raise FeatureNotEnabled(
+            "Relationship evidence sync",
+            flag="RELATIONSHIP_SYNC_ENABLED",
+            action="sync",
+            tenant=tenant,
+        )
+
+
+def _admit_sync_batch(
+    domain_spec: DomainSpec, endpoint_spec: Any, batch: list[Any], tenant: str, entity_type: str
+) -> tuple[Any, list[Any], dict[str, Any] | None]:
+    """Two-writer admission, namespace, provenance and typed-row checks."""
+    from engine.sync.row_contract import extensions_ack, sync_ack, writer_admission
+
+    _refuse_unlive_two_writer_batch(batch, tenant=tenant)
+    admission = writer_admission(domain_spec, endpoint_spec, batch)
+    batch = admission.admitted
+    if admission.applies and not batch:
+        ack, _ = sync_ack(admission.refusals, [])
+        return (
+            admission,
+            batch,
+            {
+                "status": "success",
+                "entity_type": entity_type,
+                "synced_count": 0,
+                "stale_count": 0,
+                **ack,
+                **extensions_ack(admission, []),
+            },
+        )
+    identity_defects = ref_namespace_defects(domain_spec, endpoint_spec, batch)
+    if identity_defects:
+        raise ValidationError(
+            f"Sync refused, nothing written: {'; '.join(identity_defects[:10])}",
+            action="sync",
+            tenant=tenant,
+        )
+    from engine.config.settings import settings as _provenance_settings
+
+    provenance_defects = observed_association_defects(
+        endpoint_spec, batch, require=_provenance_settings.observed_association_required
+    )
+    if provenance_defects:
+        raise ObservedAssociationRejectedError(
+            f"Sync refused, nothing written: {'; '.join(provenance_defects[:10])}",
+            action="sync",
+            tenant=tenant,
+        )
+    _check_sync_rows(domain_spec, endpoint_spec, batch, tenant=tenant)
+    return admission, batch, None
+
+
+async def _sync_relationship_batch(
+    graph_driver: GraphDriver,
+    domain_spec: DomainSpec,
+    endpoint_spec: Any,
+    request: dict[str, Any],
+    compliance: ComplianceEngine,
+    *,
+    check_sync: Callable[[ComplianceEngine], None],
+) -> dict[str, Any]:
+    """Write a relationship batch and flush its audit trail."""
+    relationship_result = await _sync_relationships(
+        graph_driver,
+        domain_spec,
+        endpoint_spec,
+        entity_type=request["entity_type"],
+        batch=request["batch"],
+        tenant=request["tenant"],
+    )
+    if request["audit_on_commit"] and compliance.enabled:
+        check_sync(compliance)
+    await compliance.flush_audit()
+    return relationship_result
+
+
+def _causal_filter_sync_batch(
+    domain_spec: DomainSpec, payload: dict[str, Any], batch: list[Any]
+) -> tuple[list[Any], int]:
+    """Drop causally rejected rows when the domain has causal edges enabled."""
+    if not (domain_spec.causal.enabled and payload.get("edge_type")):
+        return batch, 0
+    from engine.causal.causal_validator import CausalEdgeRuntimeValidator
+
+    validator = CausalEdgeRuntimeValidator(domain_spec.causal)
+    kept, rejected = validator.validate_batch(batch, payload["edge_type"])
+    return kept, len(rejected)
+
+
+def _project_sync_batch(
+    generator: SyncGenerator, endpoint_spec: Any, batch: list[Any], entity_type: str
+) -> tuple[list[Any], dict[str, int]]:
+    """Project a node batch onto declared writable properties when that flag is on."""
+    from engine.config.settings import settings as _projection_settings
+
+    if not _projection_settings.sync_declared_projection_enabled:
+        return batch, {}
+    write_batch, undeclared = generator.project_batch(endpoint_spec, batch)
+    if undeclared:
+        logger.warning(
+            "sync %s: dropped undeclared properties (not written) %s",
+            entity_type,
+            ", ".join(f"{name}={count}" for name, count in undeclared.items()),
+        )
+    return write_batch, undeclared
+
+
+async def _taxonomy_guard_sync_write(
+    graph_driver: GraphDriver,
+    generator: SyncGenerator,
+    endpoint_spec: Any,
+    write_batch: list[Any],
+    domain_spec: DomainSpec,
+    *,
+    tenant: str,
+    entity_type: str,
+) -> tuple[dict[str, int], bool]:
+    """Report or refuse taxonomy edges whose target node does not exist."""
+    from engine.config.settings import settings as _projection_settings
+
+    report_unlinked = _projection_settings.sync_taxonomy_unlinked_report_enabled
+    refuse_unlinked = _projection_settings.sync_taxonomy_missing_target_refused_enabled
+    taxonomy_unlinked: dict[str, int] = {}
+    taxonomy_check_failed = False
+    if report_unlinked or refuse_unlinked:
+        try:
+            taxonomy_unlinked = await _taxonomy_unlinked_counts(
+                graph_driver, generator, endpoint_spec, write_batch, domain_spec.domain.id, tenant=tenant
+            )
+        except ExecutionError:
+            if refuse_unlinked:
+                raise
+            taxonomy_check_failed = True
+            logger.warning("sync %s: taxonomy target check failed; writing without the report", entity_type)
+    if taxonomy_unlinked and refuse_unlinked:
+        missing = ", ".join(f"{edge_type}={count}" for edge_type, count in taxonomy_unlinked.items())
+        raise ValidationError(
+            f"Sync refused, nothing written: taxonomy edge targets do not exist ({missing}); "
+            "sync the target nodes first",
+            action="sync",
+            tenant=tenant,
+        )
+    return taxonomy_unlinked, taxonomy_check_failed
+
+
+def _sync_write_result(write: dict[str, Any]) -> dict[str, Any]:
+    """Assemble the node-sync success payload from the write result."""
+    from engine.sync.row_contract import extensions_ack, sync_ack
+
+    batch = write["batch"]
+    write_rows = write["write_rows"]
+    admission = write["admission"]
+    result: dict[str, Any] = {
+        "status": "success",
+        "entity_type": write["entity_type"],
+        "synced_count": len(batch),
+    }
+    if write["undeclared"]:
+        result["undeclared_properties"] = write["undeclared"]
+    if write["taxonomy_unlinked"] and write["report_unlinked"]:
+        result["taxonomy_unlinked"] = write["taxonomy_unlinked"]
+    if write["taxonomy_check_failed"]:
+        result["taxonomy_unlinked_unavailable"] = True
+    from engine.config.schema import SyncStrategy
+    from engine.config.settings import settings as _sync_settings
+
+    stale = 0
+    if admission.applies:
+        ack, stale = sync_ack(admission.refusals, list(write_rows or []))
+        result["stale_count"] = stale
+        result["synced_count"] = len(batch) - stale
+        result.update(ack)
+        result.update(extensions_ack(admission, list(write_rows or []), batch))
+    elif write_rows and isinstance(write_rows[0], dict) and "stale_count" in write_rows[0]:
+        stale = int(write_rows[0].get("stale_count") or 0)
+        result["stale_count"] = stale
+        result["synced_count"] = len(batch) - stale
+    endpoint_spec = write["endpoint_spec"]
+    if _sync_settings.sync_count_from_write_result and endpoint_spec.batchstrategy == SyncStrategy.UNWINDMATCHSET:
+        matched = 0
+        if write_rows and isinstance(write_rows[0], dict):
+            matched = int(write_rows[0].get("synced_count") or 0)
+        result["synced_count"] = matched
+        result["unmatched_count"] = len(batch) - matched - stale
+    if write["rejected_count"] > 0:
+        result["rejected_count"] = write["rejected_count"]
+    return result
+
+
 async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Batch UNWIND MERGE/MATCH SET for graph entities."""
     graph_driver, domain_loader = _require_deps()
@@ -2859,229 +3538,60 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             tenant=tenant,
         )
 
-    # --- W2-02: Outcome record type via sync ---
-    # FEEDBACK-01: global flag AND domain opt-in; otherwise "outcome" is an
-    # ordinary entity type and falls through to the configured sync path.
-    if entity_type == "outcome" and _feedback_effective(domain_loader.load_domain(tenant)):
-        domain_spec = domain_loader.load_domain(tenant)
-        _enforce_capability(tenant, "sync", domain_spec)
-        from engine.config.settings import settings as _sync_outcome_settings
-
-        if _sync_outcome_settings.outcome_schema_unified:
-            return await _sync_outcomes_unified(graph_driver, domain_spec, tenant, batch)
-        # RU-002: the chosen candidate is found by its declared id property.
-        outcome_candidate_predicate = _declared_id_predicate(domain_spec, "c", "candidate_id")
-        synced = 0
-        for item in batch:
-            if not isinstance(item, dict):
-                continue
-            match_id = item.get("match_id")
-            candidate_id = item.get("chosen_candidate_id")
-            outcome_val = item.get("outcome")
-            if outcome_val not in ("positive", "negative", "neutral"):
-                continue
-            outcome_id = f"out_{uuid.uuid4().hex[:12]}"
-            cypher = """
-            CREATE (o:Outcome {
-                outcome_id: $outcome_id, match_id: $match_id,
-                candidate_id: $candidate_id, outcome: $outcome,
-                created_at: datetime(), tenant: $tenant
-            })
-            WITH o
-            OPTIONAL MATCH (c {entity_id: $candidate_id})
-            FOREACH (_ IN CASE WHEN c IS NOT NULL THEN [1] ELSE [] END |
-                CREATE (c)-[:HAS_OUTCOME]->(o)
-            )
-            """
-            if outcome_candidate_predicate is not None:
-                cypher = cypher.replace(
-                    "OPTIONAL MATCH (c {entity_id: $candidate_id})",
-                    f"OPTIONAL MATCH (c) WHERE {outcome_candidate_predicate}",
-                )
-            try:
-                await graph_driver.execute_query(
-                    cypher=cypher,
-                    parameters={
-                        "outcome_id": outcome_id,
-                        "match_id": match_id,
-                        "candidate_id": candidate_id,
-                        "outcome": outcome_val,
-                        "tenant": tenant,
-                    },
-                    database=domain_spec.domain.id,
-                )
-                synced += 1
-            # broad-except retained (#642): one outcome's sync failure is logged and skipped; the others still sync
-            except Exception:
-                logger.warning("Failed to sync outcome for match_id=%s", match_id, exc_info=True)
-        return {"status": "success", "entity_type": "outcome", "synced_count": synced}
+    outcome_result = await _sync_feedback_outcomes(graph_driver, domain_loader, tenant, entity_type, batch)
+    if outcome_result is not None:
+        return outcome_result
 
     domain_spec = domain_loader.load_domain(tenant)
     _enforce_capability(tenant, "sync", domain_spec)
-    if not domain_spec.sync:
-        raise ValidationError("No sync endpoints configured", action="sync", tenant=tenant)
+    endpoint_spec = _sync_endpoint_for_type(domain_spec, entity_type, tenant)
+    _refuse_disabled_relationship_sync(endpoint_spec, tenant)
 
-    endpoint_spec = next(
-        (e for e in domain_spec.sync.endpoints if e.path.rstrip("/").rsplit("/", 1)[-1] == entity_type),
-        None,
-    )
-    if not endpoint_spec:
-        raise ValidationError(
-            f"No sync endpoint for entity type {entity_type!r}",
-            action="sync",
-            tenant=tenant,
-        )
+    admission, batch, empty_ack = _admit_sync_batch(domain_spec, endpoint_spec, batch, tenant, entity_type)
+    if empty_ack is not None:
+        return empty_ack
 
-    if endpoint_spec.targetedge:
-        from chassis.errors import FeatureNotEnabled
-
-        # Imported at call time: tests patch ``engine.config.settings.settings``.
-        from engine.config.settings import settings as _relationship_settings
-
-        # Refused before compliance logs the request: the audit trail must not
-        # record a mutation the gate never let happen.
-        if not _relationship_settings.relationship_sync_enabled:
-            raise FeatureNotEnabled(
-                "Relationship evidence sync",
-                flag="RELATIONSHIP_SYNC_ENABLED",
-                action="sync",
-                tenant=tenant,
-            )
-
-    # L5 two-writer admission (FROZEN two-writer contract v1): a row whose
-    # writer marker or line provenance is malformed is refused alone, before
-    # anything is recorded; the other rows proceed. It runs before the D-13
-    # namespace check so that check sees only admitted rows.
-    from engine.sync.row_contract import extensions_ack, sync_ack, writer_admission
-
-    # M16: while precedence is off the two-writer contract is not live, so an
-    # enriched row is refused with its whole batch before admission, the D-13
-    # namespace check, compliance and any graph access.
-    _refuse_unlive_two_writer_batch(batch, tenant=tenant)
-
-    admission = writer_admission(domain_spec, endpoint_spec, batch)
-    batch = admission.admitted
-    if admission.applies and not batch:
-        ack, _ = sync_ack(admission.refusals, [])
-        return {
-            "status": "success",
-            "entity_type": entity_type,
-            "synced_count": 0,
-            "stale_count": 0,
-            **ack,
-            **extensions_ack(admission, []),
-        }
-
-    # D-13: node ids outside the tenant's declared ref namespaces are refused
-    # before compliance records the request or anything touches the graph.
-    identity_defects = ref_namespace_defects(domain_spec, endpoint_spec, batch)
-    if identity_defects:
-        raise ValidationError(
-            f"Sync refused, nothing written: {'; '.join(identity_defects[:10])}",
-            action="sync",
-            tenant=tenant,
-        )
-
-    # D-9: an observed row's provider association must be declared in CEG's own
-    # copy of the tenant spec, never only in the producer's mirror of it.
-    from engine.config.settings import settings as _provenance_settings
-
-    provenance_defects = observed_association_defects(
-        endpoint_spec, batch, require=_provenance_settings.observed_association_required
-    )
-    if provenance_defects:
-        raise ObservedAssociationRejectedError(
-            f"Sync refused, nothing written: {'; '.join(provenance_defects[:10])}",
-            action="sync",
-            tenant=tenant,
-        )
-
-    # Typed sync contract: a node row is checked against the types CEG's own
-    # copy of the tenant spec declares before compliance records the request
-    # or anything touches the graph. One defect refuses the whole batch.
-    _check_sync_rows(domain_spec, endpoint_spec, batch, tenant=tenant)
-
-    # Run compliance checks on sync request
     compliance = _get_compliance_engine(domain_spec)
     from engine.config.settings import settings as _sync_settings
 
-    # T05: a relationship batch can still be refused or rolled back after the
-    # checks, so its mutation record is buffered only once the write committed.
     audit_on_commit = bool(endpoint_spec.targetedge) and _sync_settings.relationship_sync_audit_on_commit_enabled
 
     def _check_sync(engine: ComplianceEngine) -> None:
         engine.check_sync_request(tenant=tenant, entity_type=entity_type, batch=batch, endpoint_spec=endpoint_spec)
 
     if compliance.enabled:
-        # Audit on commit: the checks run now on a pool-less engine that is never flushed.
         _check_sync(ComplianceEngine(domain_spec) if audit_on_commit else compliance)
 
     if endpoint_spec.targetedge:
-        relationship_result = await _sync_relationships(
-            graph_driver, domain_spec, endpoint_spec, entity_type=entity_type, batch=batch, tenant=tenant
-        )
-        if audit_on_commit and compliance.enabled:
-            _check_sync(compliance)
-        await compliance.flush_audit()
-        return relationship_result
-
-    # R3: Causal edge validation when domain has causal edges enabled
-    rejected_count = 0
-    if domain_spec.causal.enabled and payload.get("edge_type"):
-        from engine.causal.causal_validator import CausalEdgeRuntimeValidator
-
-        validator = CausalEdgeRuntimeValidator(domain_spec.causal)
-        batch, rejected = validator.validate_batch(batch, payload["edge_type"])
-        rejected_count = len(rejected)
-        if not batch:
-            return {
-                "status": "all_rejected",
+        return await _sync_relationship_batch(
+            graph_driver,
+            domain_spec,
+            endpoint_spec,
+            {
                 "entity_type": entity_type,
-                "synced_count": 0,
-                "rejected_count": rejected_count,
-            }
+                "batch": batch,
+                "tenant": tenant,
+                "audit_on_commit": audit_on_commit,
+            },
+            compliance,
+            check_sync=_check_sync,
+        )
+
+    batch, rejected_count = _causal_filter_sync_batch(domain_spec, payload, batch)
+    if rejected_count and not batch:
+        return {
+            "status": "all_rejected",
+            "entity_type": entity_type,
+            "synced_count": 0,
+            "rejected_count": rejected_count,
+        }
 
     generator = SyncGenerator(domain_spec)
     cypher = generator.generate_sync_query(endpoint_spec, batch)
-    from engine.config.settings import settings as _projection_settings
-
-    write_batch: list[Any] = batch
-    undeclared: dict[str, int] = {}
-    if _projection_settings.sync_declared_projection_enabled:
-        # The generator's Cypher reads `row.node` / `row.children`: only what
-        # the spec declares writable reaches SET; undeclared keys are dropped.
-        write_batch, undeclared = generator.project_batch(endpoint_spec, batch)
-        if undeclared:
-            logger.warning(
-                "sync %s: dropped undeclared properties (not written) %s",
-                entity_type,
-                ", ".join(f"{name}={count}" for name, count in undeclared.items()),
-            )
-
-    # F-S4-6: taxonomy edges whose target node does not exist link nothing; say so.
-    report_unlinked = _projection_settings.sync_taxonomy_unlinked_report_enabled
-    refuse_unlinked = _projection_settings.sync_taxonomy_missing_target_refused_enabled
-    taxonomy_unlinked: dict[str, int] = {}
-    taxonomy_check_failed = False
-    if report_unlinked or refuse_unlinked:
-        try:
-            taxonomy_unlinked = await _taxonomy_unlinked_counts(
-                graph_driver, generator, endpoint_spec, write_batch, domain_spec.domain.id, tenant=tenant
-            )
-        except ExecutionError:
-            # Refusal depends on the check, so it fails closed; a report alone never blocks the write.
-            if refuse_unlinked:
-                raise
-            taxonomy_check_failed = True
-            logger.warning("sync %s: taxonomy target check failed; writing without the report", entity_type)
-    if taxonomy_unlinked and refuse_unlinked:
-        missing = ", ".join(f"{edge_type}={count}" for edge_type, count in taxonomy_unlinked.items())
-        raise ValidationError(
-            f"Sync refused, nothing written: taxonomy edge targets do not exist ({missing}); "
-            "sync the target nodes first",
-            action="sync",
-            tenant=tenant,
-        )
+    write_batch, undeclared = _project_sync_batch(generator, endpoint_spec, batch, entity_type)
+    taxonomy_unlinked, taxonomy_check_failed = await _taxonomy_guard_sync_write(
+        graph_driver, generator, endpoint_spec, write_batch, domain_spec, tenant=tenant, entity_type=entity_type
+    )
 
     try:
         write_rows = await graph_driver.execute_query(
@@ -3099,45 +3609,22 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         ) from exc
 
     await compliance.flush_audit_for_request()
-    result: dict[str, Any] = {
-        "status": "success",
-        "entity_type": entity_type,
-        "synced_count": len(batch),
-    }
-    if undeclared:
-        result["undeclared_properties"] = undeclared
-    if taxonomy_unlinked and report_unlinked:
-        result["taxonomy_unlinked"] = taxonomy_unlinked
-    if taxonomy_check_failed:
-        result["taxonomy_unlinked_unavailable"] = True
-    from engine.config.schema import SyncStrategy
-    from engine.config.settings import settings as _sync_settings
+    from engine.config.settings import settings as _projection_settings
 
-    # RU-060 / CEG-COR-169: UNWINDMATCHSET updates only rows that matched an
-    # existing node; the statement RETURNs that count. UNWINDMERGE unchanged.
-    # Stale-write guard (#351): a versioned write RETURNs the rows it refused as stale.
-    # They are counted, never an error, and are not part of synced_count.
-    stale = 0
-    if admission.applies:
-        # FROZEN two-writer contract v1: one record per admitted row.
-        ack, stale = sync_ack(admission.refusals, list(write_rows or []))
-        result["stale_count"] = stale
-        result["synced_count"] = len(batch) - stale
-        result.update(ack)
-        # L10 (A2 (c)): ack_extensions / extensions, only with extension capture on.
-        result.update(extensions_ack(admission, list(write_rows or []), batch))
-    elif write_rows and isinstance(write_rows[0], dict) and "stale_count" in write_rows[0]:
-        stale = int(write_rows[0].get("stale_count") or 0)
-        result["stale_count"] = stale
-        result["synced_count"] = len(batch) - stale
-    if _sync_settings.sync_count_from_write_result and endpoint_spec.batchstrategy == SyncStrategy.UNWINDMATCHSET:
-        matched = 0
-        if write_rows and isinstance(write_rows[0], dict):
-            matched = int(write_rows[0].get("synced_count") or 0)
-        result["synced_count"] = matched
-        result["unmatched_count"] = len(batch) - matched - stale
-    if rejected_count > 0:
-        result["rejected_count"] = rejected_count
+    result = _sync_write_result(
+        {
+            "entity_type": entity_type,
+            "batch": batch,
+            "write_rows": write_rows,
+            "admission": admission,
+            "undeclared": undeclared,
+            "taxonomy_unlinked": taxonomy_unlinked,
+            "taxonomy_check_failed": taxonomy_check_failed,
+            "report_unlinked": bool(_projection_settings.sync_taxonomy_unlinked_report_enabled),
+            "endpoint_spec": endpoint_spec,
+            "rejected_count": rejected_count,
+        }
+    )
     _count_graph_application(tenant, result)
     await _schedule_graph_inference(graph_driver, domain_spec, endpoint_spec, batch, tenant=tenant)
     return result
@@ -3275,8 +3762,7 @@ async def _extensions_report(
     pending, D22). Values are never returned.
     """
     from engine.config.settings import settings as _ext_settings
-    from engine.sync.row_contract import SyncRowContract, extension_capture_enabled
-    from engine.utils.security import sanitize_label
+    from engine.sync.row_contract import extension_capture_enabled
 
     if not extension_capture_enabled():
         return {
@@ -3293,45 +3779,11 @@ async def _extensions_report(
     truncated = False
     try:
         for endpoint in spec.sync.endpoints if spec.sync else []:
-            if endpoint.targetedge:
-                continue
-            try:
-                contract = SyncRowContract.from_spec(spec, endpoint)
-            except ValueError:
-                continue
-            if not contract.writer_scoped:
-                continue
-            label = sanitize_label(contract.target_label)
-            node_keys, node_truncated = await _extension_keys(graph_driver, database, f"(n:{label})", "n")
-            truncated = truncated or node_truncated
-            for entry in node_keys:
-                captures.append(
-                    {
-                        "kind": "node",
-                        "label": contract.target_label,
-                        **entry,
-                        "declared": entry["key"] in contract.stored,
-                    }
-                )
-            for child, projection in zip(endpoint.childsync or [], contract.children, strict=True):
-                if not projection.keyed:
-                    continue
-                edge = sanitize_label(child.edgetype)
-                arrow = f"-[r:{edge}]->" if child.edgedirection == "parenttochild" else f"<-[r:{edge}]-"
-                match = f"(:{label}){arrow}(:{sanitize_label(child.targetnode)})"
-                line_keys, line_truncated = await _extension_keys(graph_driver, database, match, "r")
-                truncated = truncated or line_truncated
-                for entry in line_keys:
-                    captures.append(
-                        {
-                            "kind": "line",
-                            "label": contract.target_label,
-                            "edge": child.edgetype,
-                            "field": child.field,
-                            **entry,
-                            "declared": entry["key"] in projection.edge_keys,
-                        }
-                    )
+            endpoint_captures, endpoint_truncated = await _extension_captures_for_endpoint(
+                spec, endpoint, graph_driver, database
+            )
+            captures.extend(endpoint_captures)
+            truncated = truncated or endpoint_truncated
     except EngineError:
         raise
     # broad-except retained (#642): any extensions-report failure becomes ExecutionError (failure contract)
@@ -3341,6 +3793,76 @@ async def _extensions_report(
         ) from exc
     logger.info("admin extensions_report tenant=%s domain=%s keys=%d", tenant, domain_id, len(captures))
     return {"status": "extensions_report", "domain_id": domain_id, "captures": captures, "truncated": truncated}
+
+
+async def _extension_captures_for_endpoint(
+    spec: DomainSpec,
+    endpoint: Any,
+    graph_driver: GraphDriver,
+    database: str,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Captured extension keys for one node sync endpoint, or empty when it is out of scope."""
+    from engine.sync.row_contract import SyncRowContract
+    from engine.utils.security import sanitize_label
+
+    if endpoint.targetedge:
+        return [], False
+    try:
+        contract = SyncRowContract.from_spec(spec, endpoint)
+    except ValueError:
+        return [], False
+    if not contract.writer_scoped:
+        return [], False
+    label = sanitize_label(contract.target_label)
+    captures: list[dict[str, Any]] = []
+    node_keys, truncated = await _extension_keys(graph_driver, database, f"(n:{label})", "n")
+    for entry in node_keys:
+        captures.append(
+            {
+                "kind": "node",
+                "label": contract.target_label,
+                **entry,
+                "declared": entry["key"] in contract.stored,
+            }
+        )
+    line_captures, line_truncated = await _extension_line_captures(endpoint, contract, graph_driver, database, label)
+    captures.extend(line_captures)
+    return captures, truncated or line_truncated
+
+
+async def _extension_line_captures(
+    endpoint: Any,
+    contract: Any,
+    graph_driver: GraphDriver,
+    database: str,
+    label: str,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Captured extension keys on keyed child-sync line edges of one endpoint."""
+    from engine.utils.security import sanitize_label
+
+    captures: list[dict[str, Any]] = []
+    truncated = False
+    label = sanitize_label(label)
+    for child, projection in zip(endpoint.childsync or [], contract.children, strict=True):
+        if not projection.keyed:
+            continue
+        edge = sanitize_label(child.edgetype)
+        arrow = f"-[r:{edge}]->" if child.edgedirection == "parenttochild" else f"<-[r:{edge}]-"
+        match = f"(:{label}){arrow}(:{sanitize_label(child.targetnode)})"
+        line_keys, line_truncated = await _extension_keys(graph_driver, database, match, "r")
+        truncated = truncated or line_truncated
+        for entry in line_keys:
+            captures.append(
+                {
+                    "kind": "line",
+                    "label": contract.target_label,
+                    "edge": child.edgetype,
+                    "field": child.field,
+                    **entry,
+                    "declared": entry["key"] in projection.edge_keys,
+                }
+            )
+    return captures, truncated
 
 
 async def _schedule_graph_inference(
@@ -3445,6 +3967,1094 @@ def _admin_served_revision(revision: ServedRevision) -> dict[str, Any]:
     return record
 
 
+async def _admin_list_domains(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    # Issue #400 F4: one admission pass yields the names and, per tenant,
+    # the digest/version/stage the loader admitted (no path, no content).
+    revisions = domain_loader.list_domain_revisions()
+    return {
+        "domains": [revision["tenant_id"] for revision in revisions],
+        "served_revisions": {revision["tenant_id"]: _admin_served_revision(revision) for revision in revisions},
+    }
+
+
+async def _admin_get_domain(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    domain_id = _bind_admin_domain(tenant, payload, required=True)
+    spec, revision = domain_loader.load_domain_revision(domain_id)
+    return {"domain": spec.model_dump(mode="json"), "served_revision": _admin_served_revision(revision)}
+
+
+async def _admin_init_schema(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    domain_id = _bind_admin_domain(tenant, payload, required=True)
+    spec = domain_loader.load_domain(domain_id)
+    count = await _init_schema(graph_driver, spec)
+    return {"status": "schema_initialized", "constraints_created": count}
+
+
+async def _admin_trigger_gds(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    domain_id = _bind_admin_domain(tenant, payload, required=True)
+    job_name = _require_key(payload, "job_name", "admin", tenant)
+    spec = domain_loader.load_domain(domain_id)
+    scheduler = _get_or_create_scheduler(spec, graph_driver)
+    result = await scheduler.trigger_job(job_name)
+    return {"status": "triggered", "job": job_name, "result": result}
+
+    # --- W2-01: Score Calibration ---
+
+
+async def _admin_calibration_run(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    domain_id = _bind_admin_domain(tenant, payload, required=True)
+    spec = domain_loader.load_domain(domain_id)
+    from engine.scoring.calibration import ScoreCalibrator
+
+    calibrator = ScoreCalibrator(spec)
+    report = calibrator.generate_calibration_report(domain_id)
+    return {"status": "calibration_report", **report}
+
+    # --- W2-02: Score Feedback ---
+
+
+async def _admin_score_feedback(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    # The tenant id is the spec id (identity contract 2026-10-22), so the
+    # caller's own pack decides the domain half of the predicate.
+    if not _feedback_effective(domain_loader.load_domain(tenant)):
+        return {"status": "disabled", "message": _FEEDBACK_DISABLED_MESSAGE}
+    domain_id = _bind_admin_domain(tenant, payload, required=True)
+    spec = domain_loader.load_domain(domain_id)
+    # Read recent outcomes from Neo4j. The outcome node label is the domain's
+    # (feedbackloop.outcome_node_label), not a fixed engine vocabulary.
+    outcome_label = _outcome_label(spec, tenant, "admin", "admin score_feedback")
+    from engine.config.settings import settings as _fb_schema_settings
+
+    # RU-006: project the per-dimension scores the writers persist.
+    unified_schema = bool(_fb_schema_settings.outcome_schema_unified)
+    dimension_projection = ", o.dimension_scores AS dimension_scores" if unified_schema else ""
+    outcome_cypher = f"""
+    {_MATCH_OUTCOME}{outcome_label})
+    WHERE o.tenant = $tenant
+    RETURN o.outcome AS outcome, o.candidate_id AS candidate_id,
+           o.match_id AS match_id, o.value AS value{dimension_projection}
+    ORDER BY o.created_at DESC
+    LIMIT 500
+    """
+    try:
+        outcome_records = await graph_driver.execute_query(
+            cypher=outcome_cypher,
+            parameters={"tenant": tenant},
+            database=spec.domain.id,
+        )
+    # broad-except retained (#642): any score_feedback read failure becomes ExecutionError (failure contract)
+    except Exception as exc:
+        raise ExecutionError(
+            "Failed to read outcomes for feedback",
+            action="admin",
+            tenant=tenant,
+            detail=str(exc),
+        ) from exc
+
+    from engine.scoring.feedback import OutcomeFeedback
+
+    if unified_schema:
+        from engine.models.outcomes import decode_outcome_map
+
+        outcome_records = [
+            {**rec, "dimension_scores": decode_outcome_map(rec.get("dimension_scores"))} for rec in outcome_records
+        ]
+    feedback = OutcomeFeedback(outcome_records)
+    result = feedback.compute_feedback()
+    return {"status": "feedback_computed", **result}
+
+
+async def _admin_apply_weight_proposal(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    # The tenant id is the spec id (identity contract 2026-10-22), so the
+    # domain whose weights are being applied is the caller's own.
+    if not _feedback_effective(domain_loader.load_domain(tenant)):
+        return {"status": "disabled", "message": _FEEDBACK_DISABLED_MESSAGE}
+    proposed = _require_key(payload, "proposed_weights", "admin", tenant)
+    current = _require_key(payload, "current_weights", "admin", tenant)
+    from engine.scoring.feedback import OutcomeFeedback
+
+    new_weights = OutcomeFeedback.apply_weights(current, proposed)
+    return {"status": "weights_applied", "new_weights": new_weights}
+
+    # ── W3-04: Capability Delegation ────────────────────────────
+
+
+async def _admin_delegate_capability(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    source_tenant = _require_key(payload, "source_tenant", "admin", tenant)
+    target_tenant = _require_key(payload, "target_tenant", "admin", tenant)
+    domain_id = _require_key(payload, "domain_id", "admin", tenant)
+    actions = _require_key(payload, "actions", "admin", tenant)
+    expires_in = payload.get("expires_in_seconds", 0.0)
+
+    if not all(isinstance(value, str) and value for value in (source_tenant, target_tenant, domain_id)):
+        raise ValidationError(
+            "Capability delegation tenant and domain identifiers must be non-empty strings",
+            action="admin",
+            tenant=tenant,
+        )
+    if source_tenant != tenant:
+        raise ValidationError(
+            "Capability delegation source_tenant must equal the packet tenant",
+            action="admin",
+            tenant=tenant,
+        )
+    if (
+        not isinstance(actions, list)
+        or not actions
+        or not all(isinstance(action, str) and action for action in actions)
+    ):
+        raise ValidationError(
+            "Capability delegation actions must be a non-empty list of capability strings",
+            action="admin",
+            tenant=tenant,
+        )
+    if isinstance(expires_in, bool) or not isinstance(expires_in, (int, float)) or expires_in < 0:
+        raise ValidationError(
+            "Capability delegation expires_in_seconds must be a non-negative number",
+            action="admin",
+            tenant=tenant,
+        )
+
+    validator = get_capability_validator()
+
+    # Only a previously registered, active capability owned by the packet
+    # tenant may delegate. Payload values must never synthesize a root.
+    parent_cap = None
+    for cap in validator._registry.values():
+        if cap.tenant_id == source_tenant and cap.is_active():
+            if all(a in cap.allowed_actions for a in actions):
+                parent_cap = cap
+                break
+
+    if parent_cap is None:
+        raise ValidationError(
+            "Capability delegation requires an existing active parent grant owned by the packet tenant",
+            action="admin",
+            tenant=tenant,
+        )
+
+    try:
+        child_cap = validator.derive_capability(
+            parent_cap,
+            scope_restriction={
+                "domain_id": domain_id,
+                "allowed_actions": actions,
+            },
+            expires_in_seconds=expires_in,
+            target_tenant=target_tenant,
+        )
+    except PermissionError as exc:
+        raise ValidationError(
+            f"Capability delegation exceeds parent authority: {exc}",
+            action="admin",
+            tenant=tenant,
+        ) from exc
+
+    # Audit the delegation
+    domain_spec_for_audit = domain_loader.load_domain(domain_id) if domain_id != "*" else None
+    compliance_engine = ComplianceEngine(domain_spec_for_audit) if domain_spec_for_audit else None
+    if compliance_engine:
+        compliance_engine.log_admin(tenant=tenant, subaction="delegate_capability")
+    logger.info(
+        "Capability delegated: %s → %s (domain=%s, actions=%s, cap_id=%s)",
+        source_tenant,
+        target_tenant,
+        domain_id,
+        actions,
+        child_cap.capability_id,
+    )
+    return {
+        "status": "delegated",
+        "capability": child_cap.to_dict(),
+        "delegation": {
+            "source_tenant": source_tenant,
+            "target_tenant": target_tenant,
+            "domain_id": domain_id,
+            "actions": actions,
+        },
+    }
+
+
+async def _admin_revoke_capability(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    capability_id = _require_key(payload, "capability_id", "admin", tenant)
+    validator = get_capability_validator()
+    from engine.config.settings import settings as _cap_settings
+
+    # CAP-TENANT-01: a tenant revokes only what it owns or delegated. An
+    # unowned id is refused exactly like an unknown one, before any
+    # mutation, so revoke is not an oracle for other tenants' ids.
+    tenant_bound = bool(_cap_settings.capability_tenant_binding_enabled)
+    owned = not tenant_bound or validator.is_owned_by(capability_id, tenant)
+    revoked = owned and validator.revoke_capability(capability_id)
+    if not revoked:
+        raise ValidationError(
+            f"Capability '{capability_id}' not found in registry",
+            action="admin",
+            tenant=tenant,
+        )
+
+    # Audit the revocation
+    logger.info("Capability revoked: %s (by tenant=%s)", capability_id, tenant)
+    return {
+        "status": "revoked",
+        "capability_id": capability_id,
+        "audit": validator.audit_summary(tenant if tenant_bound else None),
+    }
+
+
+async def _admin_capability_audit(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    validator = get_capability_validator()
+    from engine.config.settings import settings as _cap_settings
+
+    scope = tenant if _cap_settings.capability_tenant_binding_enabled else None
+    return {
+        "status": "audit",
+        "summary": validator.audit_summary(scope),
+    }
+
+    # --- W6-01: KGE Activation Pathway ---
+
+
+async def _admin_trigger_kge(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    from chassis.errors import FeatureNotEnabled
+    from engine.config.settings import settings as _kge_s
+
+    if not _kge_s.kge_enabled:
+        raise FeatureNotEnabled("KGE", flag="KGE_ENABLED", action="admin", tenant=tenant)
+    domain_id = _bind_admin_domain(tenant, payload, required=True)
+    spec = domain_loader.load_domain(domain_id)
+    if spec.kge is None:
+        raise ValidationError(
+            "Domain spec has no 'kge' section — cannot activate KGE",
+            action="admin",
+            tenant=tenant,
+        )
+    # Validate embedding dimension consistency (W1-01 cross-ref)
+    if spec.kge.embeddingdim != _kge_s.kge_embedding_dim:
+        raise ValidationError(
+            f"Domain spec kge.embeddingdim={spec.kge.embeddingdim} differs from "
+            f"settings.kge_embedding_dim={_kge_s.kge_embedding_dim}",
+            action="admin",
+            tenant=tenant,
+        )
+    # CEG-KGE-PARK: the only implemented model, CompoundE3D, is parked.
+    # Refuse explicitly while parked; never fall back to another model.
+    from engine.kge.parked import (
+        COMPOUND_E3D,
+        PARKED_FLAG,
+        ParkedSubsystemError,
+        construct_compound_e3d,
+    )
+
+    if spec.kge.model != COMPOUND_E3D:
+        raise ValidationError(
+            f"KGE model '{spec.kge.model}' has no implementation in this engine",
+            action="admin",
+            tenant=tenant,
+        )
+    try:
+        model = construct_compound_e3d(spec.kge)  # instantiation validates config
+    except ParkedSubsystemError as exc:
+        raise FeatureNotEnabled(
+            COMPOUND_E3D,
+            flag=PARKED_FLAG,
+            message=str(exc),
+            action="admin",
+            tenant=tenant,
+            detail="parked",
+            context=exc.to_context(),
+        ) from exc
+    config = model.config
+    # SI-04: activation is reported only once the vector index is verified
+    # to exist. A failed check or an empty SHOW INDEXES result refuses.
+    index_name = spec.kge.vectorindex.name if spec.kge.vectorindex else f"{domain_id}_kge_index"
+    try:
+        rows = await graph_driver.execute_query(
+            "SHOW INDEXES YIELD name WHERE name = $idx RETURN name",
+            parameters={"idx": index_name},
+            database=domain_id,
+        )
+    # broad-except retained (#642): any vector-index check failure becomes ExecutionError naming the index
+    except Exception as exc:
+        msg = f"KGE not activated: vector index check for '{index_name}' failed: {exc}"
+        raise ExecutionError(msg, action="admin", tenant=tenant) from exc
+    if not any(row.get("name") == index_name for row in rows or []):
+        msg = f"KGE not activated: vector index '{index_name}' does not exist in database '{domain_id}'"
+        raise ExecutionError(msg, action="admin", tenant=tenant)
+    return {
+        "status": "kge_activated",
+        "domain_id": domain_id,
+        "embedding_dim": config.embedding_dim,
+        "training_relations": config.training_relations,
+        "model": spec.kge.model,
+        "smoke_test": {"ok": True, "detail": f"vector index '{index_name}' exists"},
+    }
+
+
+async def _admin_kge_status(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    from engine.config.settings import settings as _kge_s
+    from engine.kge.parked import PARKED_DECISION, PARKED_KGE_MODELS, is_parked_model, parked_subsystems_enabled
+
+    domain_id = _bind_admin_domain(tenant, payload, required=False)
+    kge_config_info: dict[str, Any] = {}
+    if domain_id:
+        try:
+            spec = domain_loader.load_domain(domain_id)
+            if spec.kge:
+                kge_config_info = {
+                    "model": spec.kge.model,
+                    "model_parked": is_parked_model(spec.kge.model),
+                    "embeddingdim": spec.kge.embeddingdim,
+                    "training_relations": list(spec.kge.trainingrelations),
+                }
+        # broad-except retained (#642): any kge_status spec load failure is reported in kge_config, not raised
+        except Exception:
+            kge_config_info = {"error": f"Could not load domain '{domain_id}'"}
+    return {
+        "status": "ok",
+        "kge_enabled": _kge_s.kge_enabled,
+        "kge_embedding_dim": _kge_s.kge_embedding_dim,
+        "kge_confidence_threshold": _kge_s.kge_confidence_threshold,
+        "parked": {
+            "decision": PARKED_DECISION,
+            "models": sorted(PARKED_KGE_MODELS),
+            "active": not parked_subsystems_enabled(),
+        },
+        "domain_config": kge_config_info,
+    }
+
+    # --- W6-02: GDPR Erasure Endpoint ---
+
+
+async def _admin_erase_subject(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    from chassis.errors import FeatureNotEnabled
+    from engine.compliance.pii import PIIHandler
+    from engine.config.settings import settings as _gdpr_s
+
+    if not _gdpr_s.gdpr_erasure_enabled:
+        raise FeatureNotEnabled("GDPR Erasure", flag="GDPR_ERASURE_ENABLED", action="admin", tenant=tenant)
+    data_subject_id = _require_key(payload, "data_subject_id", "admin", tenant)
+    domain_id = _bind_admin_domain(tenant, payload, required=False, default=tenant)
+    spec = domain_loader.load_domain(domain_id)
+    # RU-066: the subject property is the domain's declared field, sanitized
+    # before any query (an invalid name raises ValueError here).
+    from engine.utils.security import sanitize_label as _gdpr_label
+
+    subject_property = _gdpr_label(spec.compliance.gdpr_subject_id_field if spec.compliance else "data_subject_id")
+
+    pii_handler = PIIHandler()
+
+    if _gdpr_s.gdpr_dry_run:
+        # Dry-run: compute what WOULD be erased without executing
+        try:
+            count_result = await graph_driver.execute_query(
+                f"MATCH (n {{{subject_property}: $dsid}}) RETURN count(n) AS cnt",
+                parameters={"dsid": data_subject_id},
+                database=domain_id,
+            )
+            node_count = count_result[0]["cnt"] if count_result else 0
+        # broad-except retained (#642): any dry-run node count failure reports node_count -1, not an error
+        except Exception:
+            node_count = -1
+        # RU-066 follow-up: the dry run also scopes the packet step — the
+        # requesting tenant's PacketStore rows gdpr_erase_subject would
+        # delete. None when PacketStore is disabled (packets not erasable,
+        # as in the real summary); -1 when the count fails, like graph_nodes.
+        packet_count: int | None = None
+        if _gdpr_s.packet_store_enabled:
+            try:
+                from engine.packet.packet_store import get_packet_store
+
+                dry_pool = await get_packet_store().get_pool()
+                packet_count = await pii_handler.count_subject_packets(data_subject_id, dry_pool, tenant=tenant)
+            # broad-except retained (#642): any dry-run packet count failure is logged and reports -1
+            except Exception:
+                logger.exception("GDPR dry-run packet-store count failed")
+                packet_count = -1
+        return {
+            "status": "dry_run",
+            "data_subject_id": data_subject_id,
+            "dry_run": True,
+            "would_affect": {"graph_nodes": node_count, "packets": packet_count},
+        }
+
+    # Real erasure. RU-066 / DEC-26: packets live in the PacketStore database,
+    # so its pool is used when PacketStore is enabled; otherwise packets are
+    # reported as not erasable. The erasure is audited in the domain's
+    # ComplianceEngine trail before anything is deleted, and that flush is
+    # strict (RU-066 follow-up): a missing audit pool or a failed flush
+    # raises here, so nothing is deleted without a durable audit entry —
+    # compliance_audit_soft_sink no longer lets the delete proceed.
+    try:
+        packet_pool = None
+        if _gdpr_s.packet_store_enabled:
+            from engine.packet.packet_store import get_packet_store
+
+            packet_pool = await get_packet_store().get_pool()
+        erasure_audit = _get_compliance_engine(spec)
+        erasure_audit.log_pii_erasure(
+            tenant=tenant,
+            data_subject_id=data_subject_id,
+            detail=f"Erasure requested for subject in domain {domain_id} (property {subject_property})",
+        )
+        await erasure_audit.flush_audit_before_erasure()
+        result = await pii_handler.erase_subject(
+            data_subject_id=data_subject_id,
+            graph_driver=graph_driver,
+            db_pool=packet_pool,
+            # DB-STRICT-01: the same domain database the dry-run count above
+            # queries; the driver no longer falls back to 'neo4j'.
+            database=domain_id,
+            subject_property=subject_property,
+            performed_by=tenant,
+            # RU-066 follow-up: packets are erased for this tenant only.
+            tenant=tenant,
+        )
+    # broad-except retained (#642): any erasure failure becomes ExecutionError (failure contract)
+    except Exception as exc:
+        raise ExecutionError(
+            "GDPR erasure failed",
+            action="admin",
+            tenant=tenant,
+            detail=str(exc),
+        ) from exc
+
+    return {
+        "status": "erased",
+        "data_subject_id": data_subject_id,
+        "dry_run": False,
+        "summary": result,
+    }
+
+    # --- W6-03: GDS Job History Exposure ---
+
+
+async def _admin_gds_status(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    domain_id = _bind_admin_domain(tenant, payload, required=True)
+    spec = domain_loader.load_domain(domain_id)
+    scheduler = _get_or_create_scheduler(spec, graph_driver)
+    history = await scheduler.get_job_history()
+    # Summarize per-job last run (prefer job name, fallback to algorithm)
+    last_runs: dict[str, Any] = {}
+    for entry in reversed(history):
+        job_key = entry.get("job") or entry.get("algorithm", "unknown")
+        if job_key not in last_runs:
+            last_runs[job_key] = {
+                "last_run": entry.get("timestamp"),
+                "status": entry.get("status"),
+            }
+    return {
+        "status": "ok",
+        "domain_id": domain_id,
+        "last_runs": last_runs,
+        "history_count": len(history),
+        "recent_history": history[-10:] if len(history) > 10 else history,
+    }
+
+
+async def _admin_gds_trigger(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    domain_id = _bind_admin_domain(tenant, payload, required=True)
+    job_name = _require_key(payload, "job_name", "admin", tenant)
+    spec = domain_loader.load_domain(domain_id)
+    # Validate algorithm name exists in domain spec
+    valid_jobs = {j.name for j in spec.gdsjobs}
+    if job_name not in valid_jobs:
+        raise ValidationError(
+            f"Job '{job_name}' not found in domain spec. Available: {sorted(valid_jobs)}",
+            action="admin",
+            tenant=tenant,
+        )
+    scheduler = _get_or_create_scheduler(spec, graph_driver)
+    result = await scheduler.trigger_job(job_name)
+    return {"status": "triggered", "job": job_name, "result": result}
+
+
+def _gds_health_payload(
+    domain_id: str,
+    policy: Any,
+    algorithms: dict[str, Any],
+    healthy: bool,
+) -> dict[str, Any]:
+    """Shared gds_health envelope for the last-attempt and legacy history paths."""
+    return {
+        "status": "healthy" if healthy else "degraded",
+        "domain_id": domain_id,
+        "max_staleness_hours": int(policy.max_staleness.total_seconds() // 3600),
+        "staleness_per_schedule": policy.per_schedule,
+        "staleness_grace_minutes": int(policy.grace.total_seconds() // 60),
+        "algorithms": algorithms,
+    }
+
+
+def _legacy_gds_algo_health(
+    history: list[dict[str, Any]],
+    jobs: dict[str, Any],
+    spec_jobs: list[Any],
+    now: Any,
+    policy: Any,
+) -> dict[str, Any]:
+    """Per-job health from the most recent history entry, then never-run jobs."""
+    from engine.gds.staleness import job_staleness, parse_history_timestamp
+
+    algo_health: dict[str, Any] = {}
+    for entry in reversed(history):
+        algo = entry.get("job") or entry.get("algorithm", "unknown")
+        if algo in algo_health:
+            continue
+        ts_str = entry.get("timestamp")
+        verdict = job_staleness(jobs.get(algo), parse_history_timestamp(ts_str), now, policy)
+        algo_health[algo] = {
+            "last_run": ts_str,
+            "status": entry.get("status"),
+            "stale": verdict.stale,
+            "stale_after": verdict.deadline.isoformat() if verdict.deadline else None,
+        }
+    for job in spec_jobs:
+        if job.name not in algo_health:
+            algo_health[job.name] = {"last_run": None, "status": "never_run", "stale": True, "stale_after": None}
+    return algo_health
+
+
+async def _admin_gds_health(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    from datetime import UTC, datetime
+
+    from engine.gds.staleness import StalenessPolicy
+
+    domain_id = _bind_admin_domain(tenant, payload, required=True)
+    spec = domain_loader.load_domain(domain_id)
+    scheduler = _get_or_create_scheduler(spec, graph_driver)
+    history = await scheduler.get_job_history()
+    policy = StalenessPolicy.from_settings()
+    jobs = {job.name: job for job in spec.gdsjobs}
+    now = datetime.now(tz=UTC)
+    from engine.config.settings import settings as _gds_health_settings
+
+    if _gds_health_settings.gds_health_last_attempt_enabled:
+        # CEG-NATIVE-CLOSURE-001 F06: latest attempt AND fresh latest success.
+        from engine.gds.staleness import assess_gds_health
+
+        verdicts = assess_gds_health(list(spec.gdsjobs), history, now, policy)
+        algorithms = {name: v.as_dict() for name, v in verdicts.items()}
+        return _gds_health_payload(domain_id, policy, algorithms, all(v.healthy for v in verdicts.values()))
+    algo_health = _legacy_gds_algo_health(history, jobs, list(spec.gdsjobs), now, policy)
+    all_healthy = all(not v.get("stale") for v in algo_health.values())
+    return _gds_health_payload(domain_id, policy, algo_health, all_healthy)
+
+    # --- W6-04: Feature Status ---
+
+
+async def _admin_feature_status(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    from engine.config.settings import settings as _fs
+
+    return {
+        "status": "ok",
+        "feature_gates": {
+            # --- Phase 4 / KGE ---
+            "kge_enabled": _fs.kge_enabled,
+            # --- GDS ---
+            "gds_enabled": _fs.gds_enabled,
+            # --- Pareto ---
+            "pareto_enabled": _fs.pareto_enabled,
+            "pareto_weight_discovery_enabled": _fs.pareto_weight_discovery_enabled,
+            # --- Wave 1: Invariant Hardening ---
+            "domain_strict_validation": _fs.domain_strict_validation,
+            "score_clamp_enabled": _fs.score_clamp_enabled,
+            "strict_null_gates": _fs.strict_null_gates,
+            "param_strict_mode": _fs.param_strict_mode,
+            # --- Wave 7: Explicit Tenant Database Binding (DB-STRICT-01) ---
+            "strict_tenant_database": _fs.strict_tenant_database,
+            "tenant_allowlist_required_in_prod": _fs.tenant_allowlist_required_in_prod,
+            # --- Persistence (PERSIST-01) ---
+            "packet_store_enabled": _fs.packet_store_enabled,
+            # --- Health commercial model (HEALTH-02 / COMM-01 / COMM-02) ---
+            "health_commercial_mode_enabled": _fs.health_commercial_mode_enabled,
+            "health_entitled_tier": _fs.health_entitled_tier,
+            # --- Wave 2: Refinement Scoring ---
+            "feedback_enabled": _fs.feedback_enabled,
+            "confidence_check_enabled": _fs.confidence_check_enabled,
+            "score_normalize": _fs.score_normalize,
+            # --- Wave 6: Dormant Feature Activation ---
+            "gdpr_erasure_enabled": _fs.gdpr_erasure_enabled,
+            "gdpr_dry_run": _fs.gdpr_dry_run,
+            "gds_max_staleness_hours": _fs.gds_max_staleness_hours,
+            "gds_staleness_per_schedule_enabled": _fs.gds_staleness_per_schedule_enabled,
+            # --- Constellation seam (EIE <-> Gate <-> CEG) ---
+            "graph_inference_feedback_enabled": _fs.graph_inference_feedback_enabled,
+            "health_api_enabled": _fs.health_api_enabled,
+            "auto_create_domain_database": _fs.auto_create_domain_database,
+            # --- Domain pack admission (generic; the engine names no domain) ---
+            "unvalidated_domain_packs_enabled": _fs.unvalidated_domain_packs_enabled,
+            "dormant_domain_packs_enabled": _fs.dormant_domain_packs_enabled,
+            # --- CEG-ENRICH-GATE: local enrich property writer ---
+            "enrich_local_writer_enabled": _fs.enrich_local_writer_enabled,
+        },
+    }
+
+    # --- HGKR: Evaluation Endpoint ---
+
+
+async def _admin_evaluate(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    return await _handle_evaluate(tenant, payload, graph_driver, domain_loader)
+
+    # --- S2-08: Auto-generate calibration pairs from outcomes ---
+
+
+async def _admin_generate_calibration_pairs(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    domain_id = _bind_admin_domain(tenant, payload, required=True)
+    spec = domain_loader.load_domain(domain_id)
+
+    # Read recent outcomes with scores (outcome node label is the domain's)
+    outcome_label = _outcome_label(spec, tenant, "admin", "admin generate_calibration_pairs")
+    outcome_cypher = f"""
+    {_MATCH_OUTCOME}{outcome_label})
+    WHERE o.tenant = $tenant AND o.outcome IN ['success', 'failure']
+    RETURN o.match_id AS match_id, o.candidate_id AS candidate_id,
+           o.outcome AS outcome, o.value AS score
+    ORDER BY o.created_at DESC
+    LIMIT 500
+    """
+    try:
+        outcome_records = await graph_driver.execute_query(
+            cypher=outcome_cypher,
+            parameters={"tenant": tenant},
+            database=spec.domain.id,
+        )
+    # broad-except retained (#642): any calibration-pair read failure becomes ExecutionError (failure contract)
+    except Exception as exc:
+        raise ExecutionError(
+            "Failed to read outcomes for calibration pair generation",
+            action="admin",
+            tenant=tenant,
+            detail=str(exc),
+        ) from exc
+
+    from engine.scoring.hgkr_utils import generate_calibration_pairs
+
+    pairs = generate_calibration_pairs(list(outcome_records))
+    return {
+        "status": "calibration_pairs_generated",
+        "total_pairs": len(pairs),
+        "pairs": [
+            {
+                "node_a": p.node_a,
+                "node_b": p.node_b,
+                "expected_range": [p.expected_score_min, p.expected_score_max],
+                "label": p.label,
+            }
+            for p in pairs
+        ],
+    }
+
+    # --- S2-21: Domain density report ---
+
+
+async def _admin_domain_density_report(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    domain_id = _bind_admin_domain(tenant, payload, required=True)
+    spec = domain_loader.load_domain(domain_id)
+
+    # Query graph statistics
+    stats_cypher = """
+    MATCH (n)
+    WITH count(n) AS total_nodes
+    OPTIONAL MATCH ()-[r]-()
+    WITH total_nodes, count(r) / 2 AS total_edges
+    RETURN total_nodes, total_edges
+    """
+    try:
+        stats = await graph_driver.execute_query(
+            cypher=stats_cypher,
+            parameters={},
+            database=spec.domain.id,
+        )
+    # broad-except retained (#642): any density-report read failure becomes ExecutionError (failure contract)
+    except Exception as exc:
+        raise ExecutionError(
+            "Failed to read graph statistics",
+            action="admin",
+            tenant=tenant,
+            detail=str(exc),
+        ) from exc
+
+    total_nodes = stats[0]["total_nodes"] if stats else 0
+    total_edges = stats[0]["total_edges"] if stats else 0
+
+    from engine.scoring.hgkr_utils import DensityReport, generate_density_report
+
+    density_report: DensityReport = generate_density_report(
+        domain_id=domain_id,
+        total_nodes=total_nodes,
+        total_edges=total_edges,
+    )
+    return {
+        "status": "density_report",
+        "domain_id": density_report.domain_id,
+        "total_nodes": density_report.total_nodes,
+        "total_edges": density_report.total_edges,
+        "avg_degree": density_report.avg_degree,
+        "density_class": density_report.density_class,
+        "recommended_sample_size": density_report.recommended_sample_size,
+        "recommendations": density_report.recommendations,
+    }
+
+    # --- S2-23: Auto-tune aggregation strategies ---
+
+
+async def _admin_auto_tune(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    domain_id = _bind_admin_domain(tenant, payload, required=True)
+    spec = domain_loader.load_domain(domain_id)
+
+    from engine.scoring.hgkr_utils import build_ablation_configs
+
+    configs = build_ablation_configs(spec.gdsjobs)
+    return {
+        "status": "auto_tune_configs_generated",
+        "domain_id": domain_id,
+        "total_configs": len(configs),
+        "configs": configs,
+        "instructions": (
+            "Run 'evaluate' subaction with each config's gds_overrides "
+            "to compare AUC across aggregation strategies. Select the "
+            "config with highest AUC and apply to domain spec."
+        ),
+    }
+
+    # --- Milestone 2.2: Pareto Weight Discovery ---
+
+
+def _parsed_discover_dimension_scores(raw_scores: Any) -> dict[str, float] | None:
+    """Parse one stored dimension_scores value; None means the row is skipped."""
+    scores = raw_scores
+    if isinstance(scores, str):
+        try:
+            scores = json.loads(scores)
+        except (ValueError, TypeError):
+            return None
+    if not isinstance(scores, dict):
+        return None
+    try:
+        return {key: float(value) for key, value in scores.items()}
+    except (ValueError, TypeError):
+        return None
+
+
+def _discover_outcome_history(raw_outcomes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Convert Neo4j outcome rows into the weight-discovery history format."""
+    outcome_history: list[dict[str, Any]] = []
+    for rec in raw_outcomes:
+        dimension_scores = _parsed_discover_dimension_scores(rec.get("dimension_scores"))
+        if dimension_scores is None:
+            continue
+        outcome_history.append(
+            {
+                "dimension_scores": dimension_scores,
+                "was_selected": bool(rec.get("was_selected", False)),
+            }
+        )
+    return outcome_history
+
+
+def _discover_weights_success(weight_vectors: list[Any], outcome_history: list[dict[str, Any]]) -> dict[str, Any]:
+    """Serialize discovered Pareto weight vectors for the admin response."""
+    return {
+        "status": "weights_discovered",
+        "discovered_weights": [
+            {
+                "weights": wv.weights,
+                "ndcg_score": round(wv.ndcg_score, 6),
+                "diversity_score": round(wv.diversity_score, 6),
+                "coverage_score": round(wv.coverage_score, 6),
+            }
+            for wv in weight_vectors
+        ],
+        "front_size": len(weight_vectors),
+        "outcome_history_size": len(outcome_history),
+    }
+
+
+async def _admin_discover_weights(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    from chassis.errors import FeatureNotEnabled
+    from engine.config.settings import settings as _pw_settings
+
+    if not _pw_settings.pareto_weight_discovery_enabled:
+        raise FeatureNotEnabled(
+            "Pareto Weight Discovery",
+            flag="PARETO_WEIGHT_DISCOVERY_ENABLED",
+            action="admin",
+            tenant=tenant,
+        )
+
+    domain_id = _bind_admin_domain(tenant, payload, required=True)
+    spec = domain_loader.load_domain(domain_id)
+    n_samples = _discover_weights_n_samples(payload, tenant, _pw_settings)
+
+    if not spec.decision_arbitration or not spec.decision_arbitration.enabled:
+        msg = "Decision arbitration not enabled in domain spec"
+        raise ValidationError(msg, action="admin", tenant=tenant)
+
+    dimension_names = [obj.dimension for obj in spec.decision_arbitration.pareto_config.objectives]
+
+    if not dimension_names:
+        msg = "No Pareto objectives defined in decision_arbitration.pareto_config"
+        raise ValidationError(msg, action="admin", tenant=tenant)
+
+    # Read outcome history from Neo4j (outcome node label is the domain's)
+    outcome_label = _outcome_label(spec, tenant, "admin", "admin discover_weights")
+    outcome_cypher = f"""
+    {_MATCH_OUTCOME}{outcome_label})
+    WHERE o.tenant = $tenant AND o.dimension_scores IS NOT NULL
+    RETURN o.dimension_scores AS dimension_scores,
+           o.was_selected AS was_selected
+    ORDER BY o.created_at DESC
+    LIMIT 1000
+    """
+    try:
+        raw_outcomes = await graph_driver.execute_query(
+            cypher=outcome_cypher,
+            parameters={"tenant": tenant},
+            database=spec.domain.id,
+        )
+    # broad-except retained (#642): any discover_weights read failure becomes ExecutionError (failure contract)
+    except Exception as exc:
+        raise ExecutionError(
+            "Failed to read outcomes for weight discovery",
+            action="admin",
+            tenant=tenant,
+            detail=str(exc),
+        ) from exc
+
+    outcome_history = _discover_outcome_history(list(raw_outcomes))
+    if len(outcome_history) < 10:
+        return {
+            "status": "insufficient_data",
+            "error": "Insufficient outcome history for weight discovery",
+            "min_required": 10,
+            "current_count": len(outcome_history),
+        }
+
+    from engine.scoring.weight_discovery import adaptive_weight_discovery
+
+    # NUM-DIR: rank outcomes with each objective's declared direction.
+    objective_directions = (
+        {obj.dimension: obj.direction for obj in spec.decision_arbitration.pareto_config.objectives}
+        if _pw_settings.pareto_weight_discovery_direction_enabled
+        else None
+    )
+    weight_vectors = await adaptive_weight_discovery(
+        dimension_names=dimension_names,
+        outcome_history=outcome_history,
+        n_samples=n_samples,
+        directions=objective_directions,
+    )
+    return _discover_weights_success(list(weight_vectors), outcome_history)
+
+    # ── CEG-006 / HEALTH-01: AI-readiness health, reachable from an inbound packet
+    # engine/health/api.py implemented three handlers and was imported by
+    # nothing (CEG-006). The trigger that once dispatched enrichment from here
+    # moved to EIE (operator decision 2026-11-15). The canonical route is the
+    # advertised `health-assess` action (handle_health_assess; operator decision
+    # 2026-10-22). The subactions stay on `admin` as the operator surface so a
+    # direct dev call keeps working; both routes share _dispatch_health.
+
+
+async def _admin_health(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    subaction = _require_key(payload, "subaction", "admin", tenant)
+    return await _dispatch_health(tenant, payload, subaction, action="admin")
+
+    # ── EIE-008: hand graph-derived field values back to EIE through Gate ────
+    # EIE advertises and implements `graph-inference-result` end to end and no
+    # code here ever produced one, so the feedback loop the architecture implies
+    # had a consumer and no producer. Flag-gated: it spends EIE budget.
+
+
+async def _admin_emit_inference_feedback(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    from engine.config.settings import settings as _inf_settings
+
+    if not _inf_settings.graph_inference_feedback_enabled:
+        return {
+            "status": "disabled",
+            "message": ("Graph inference feedback is disabled. Set GRAPH_INFERENCE_FEEDBACK_ENABLED=True."),
+        }
+
+    from engine.gate_egress import emit_graph_inference_result
+    from engine.inference_rule_registry import (
+        InferenceContext,
+        authorized_rules,
+        execute_rule,
+    )
+
+    if _inf_settings.graph_inference_trigger_enabled:
+        return await _emit_inference_from_graph(tenant, payload, graph_driver, domain_loader)
+
+    entity = _require_key(payload, "entity", "admin", tenant)
+    entity_id = _require_key(payload, "entity_id", "admin", tenant)
+    domain_id = _bind_admin_domain(tenant, payload, required=False, default=tenant)
+
+    # The domain owns which inference may run for it (plugins.inference_rules).
+    # `rules` absent means "every rule the domain authorizes"; `rules: []`
+    # means "none" and must not silently become "all"; a rule the domain did
+    # not authorize is rejected rather than executed. A non-list is rejected
+    # rather than iterated — a bare string would otherwise be walked
+    # character by character and every char looked up as a rule name.
+    inference_spec = domain_loader.load_domain(domain_id)
+    requested = _requested_inference_rules(payload, authorized_rules(inference_spec), domain_id, tenant)
+
+    context = InferenceContext(
+        tenant_id=tenant,
+        domain_id=domain_id,
+        pass_number=int(payload.get("pass_number", 1)),
+        known_fields=dict(entity),
+        # The domain's declared vocabulary for rules that need one (infer_buyer_persona).
+        rule_parameters=dict(inference_spec.plugins.inference_rule_parameters) if inference_spec.plugins else {},
+    )
+    # Named `inferred`, not `result`: `result` is already bound to a
+    # dict[str, Any] earlier in this function, and reusing it here is a type
+    # error mypy catches (and did).
+    results = [
+        inferred for rule_name in requested if (inferred := execute_rule(rule_name, entity, context)) is not None
+    ]
+    dispatch = await emit_graph_inference_result(
+        tenant=tenant,
+        entity_id=str(entity_id),
+        results=results,
+    )
+    return {
+        "status": "inference_feedback_emitted",
+        "entity_id": entity_id,
+        "rules_run": list(requested),
+        "results_produced": len(results),
+        "dispatch": dispatch,
+    }
+
+
+async def _admin_extensions_report(
+    tenant: str,
+    payload: dict[str, Any],
+    graph_driver: GraphDriver,
+    domain_loader: DomainPackLoader,
+) -> dict[str, Any]:
+    return await _extensions_report(tenant, payload, graph_driver, domain_loader)
+
+
 @_admin_response_contract
 async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Admin: introspection, schema init, GDS trigger, capability delegation."""
@@ -3458,909 +5068,93 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     # CAPABILITY_AUTH_ENABLED=False fail-closed branch inside _enforce_capability.
     _enforce_capability(tenant, "admin", domain_loader.load_domain(tenant))
 
-    if subaction == "list_domains":
-        # Issue #400 F4: one admission pass yields the names and, per tenant,
-        # the digest/version/stage the loader admitted (no path, no content).
-        revisions = domain_loader.list_domain_revisions()
-        return {
-            "domains": [revision["tenant_id"] for revision in revisions],
-            "served_revisions": {revision["tenant_id"]: _admin_served_revision(revision) for revision in revisions},
-        }
-
-    if subaction == "get_domain":
-        domain_id = _bind_admin_domain(tenant, payload, required=True)
-        spec, revision = domain_loader.load_domain_revision(domain_id)
-        return {"domain": spec.model_dump(mode="json"), "served_revision": _admin_served_revision(revision)}
-
-    if subaction == "init_schema":
-        domain_id = _bind_admin_domain(tenant, payload, required=True)
-        spec = domain_loader.load_domain(domain_id)
-        count = await _init_schema(graph_driver, spec)
-        return {"status": "schema_initialized", "constraints_created": count}
-
-    if subaction == "trigger_gds":
-        domain_id = _bind_admin_domain(tenant, payload, required=True)
-        job_name = _require_key(payload, "job_name", "admin", tenant)
-        spec = domain_loader.load_domain(domain_id)
-        scheduler = _get_or_create_scheduler(spec, graph_driver)
-        result = await scheduler.trigger_job(job_name)
-        return {"status": "triggered", "job": job_name, "result": result}
-
-    # --- W2-01: Score Calibration ---
-    if subaction == "calibration_run":
-        domain_id = _bind_admin_domain(tenant, payload, required=True)
-        spec = domain_loader.load_domain(domain_id)
-        from engine.scoring.calibration import ScoreCalibrator
-
-        calibrator = ScoreCalibrator(spec)
-        report = calibrator.generate_calibration_report(domain_id)
-        return {"status": "calibration_report", **report}
-
-    # --- W2-02: Score Feedback ---
-    if subaction == "score_feedback":
-        # The tenant id is the spec id (identity contract 2026-10-22), so the
-        # caller's own pack decides the domain half of the predicate.
-        if not _feedback_effective(domain_loader.load_domain(tenant)):
-            return {"status": "disabled", "message": _FEEDBACK_DISABLED_MESSAGE}
-        domain_id = _bind_admin_domain(tenant, payload, required=True)
-        spec = domain_loader.load_domain(domain_id)
-        # Read recent outcomes from Neo4j. The outcome node label is the domain's
-        # (feedbackloop.outcome_node_label), not a fixed engine vocabulary.
-        outcome_label = _outcome_label(spec, tenant, "admin", "admin score_feedback")
-        from engine.config.settings import settings as _fb_schema_settings
-
-        # RU-006: project the per-dimension scores the writers persist.
-        unified_schema = bool(_fb_schema_settings.outcome_schema_unified)
-        dimension_projection = ", o.dimension_scores AS dimension_scores" if unified_schema else ""
-        outcome_cypher = f"""
-        MATCH (o:{outcome_label})
-        WHERE o.tenant = $tenant
-        RETURN o.outcome AS outcome, o.candidate_id AS candidate_id,
-               o.match_id AS match_id, o.value AS value{dimension_projection}
-        ORDER BY o.created_at DESC
-        LIMIT 500
-        """
-        try:
-            outcome_records = await graph_driver.execute_query(
-                cypher=outcome_cypher,
-                parameters={"tenant": tenant},
-                database=spec.domain.id,
-            )
-        # broad-except retained (#642): any score_feedback read failure becomes ExecutionError (failure contract)
-        except Exception as exc:
-            raise ExecutionError(
-                "Failed to read outcomes for feedback",
-                action="admin",
-                tenant=tenant,
-                detail=str(exc),
-            ) from exc
-
-        from engine.scoring.feedback import OutcomeFeedback
-
-        if unified_schema:
-            from engine.models.outcomes import decode_outcome_map
-
-            outcome_records = [
-                {**rec, "dimension_scores": decode_outcome_map(rec.get("dimension_scores"))} for rec in outcome_records
-            ]
-        feedback = OutcomeFeedback(outcome_records)
-        result = feedback.compute_feedback()
-        return {"status": "feedback_computed", **result}
-
-    if subaction == "apply_weight_proposal":
-        # The tenant id is the spec id (identity contract 2026-10-22), so the
-        # domain whose weights are being applied is the caller's own.
-        if not _feedback_effective(domain_loader.load_domain(tenant)):
-            return {"status": "disabled", "message": _FEEDBACK_DISABLED_MESSAGE}
-        proposed = _require_key(payload, "proposed_weights", "admin", tenant)
-        current = _require_key(payload, "current_weights", "admin", tenant)
-        from engine.scoring.feedback import OutcomeFeedback
-
-        new_weights = OutcomeFeedback.apply_weights(current, proposed)
-        return {"status": "weights_applied", "new_weights": new_weights}
-
-    # ── W3-04: Capability Delegation ────────────────────────────
-    if subaction == "delegate_capability":
-        source_tenant = _require_key(payload, "source_tenant", "admin", tenant)
-        target_tenant = _require_key(payload, "target_tenant", "admin", tenant)
-        domain_id = _require_key(payload, "domain_id", "admin", tenant)
-        actions = _require_key(payload, "actions", "admin", tenant)
-        expires_in = payload.get("expires_in_seconds", 0.0)
-
-        if not all(isinstance(value, str) and value for value in (source_tenant, target_tenant, domain_id)):
-            raise ValidationError(
-                "Capability delegation tenant and domain identifiers must be non-empty strings",
-                action="admin",
-                tenant=tenant,
-            )
-        if source_tenant != tenant:
-            raise ValidationError(
-                "Capability delegation source_tenant must equal the packet tenant",
-                action="admin",
-                tenant=tenant,
-            )
-        if (
-            not isinstance(actions, list)
-            or not actions
-            or not all(isinstance(action, str) and action for action in actions)
-        ):
-            raise ValidationError(
-                "Capability delegation actions must be a non-empty list of capability strings",
-                action="admin",
-                tenant=tenant,
-            )
-        if isinstance(expires_in, bool) or not isinstance(expires_in, (int, float)) or expires_in < 0:
-            raise ValidationError(
-                "Capability delegation expires_in_seconds must be a non-negative number",
-                action="admin",
-                tenant=tenant,
-            )
-
-        validator = get_capability_validator()
-
-        # Only a previously registered, active capability owned by the packet
-        # tenant may delegate. Payload values must never synthesize a root.
-        parent_cap = None
-        for cap in validator._registry.values():
-            if cap.tenant_id == source_tenant and cap.is_active():
-                if all(a in cap.allowed_actions for a in actions):
-                    parent_cap = cap
-                    break
-
-        if parent_cap is None:
-            raise ValidationError(
-                "Capability delegation requires an existing active parent grant owned by the packet tenant",
-                action="admin",
-                tenant=tenant,
-            )
-
-        try:
-            child_cap = validator.derive_capability(
-                parent_cap,
-                scope_restriction={
-                    "domain_id": domain_id,
-                    "allowed_actions": actions,
-                },
-                expires_in_seconds=expires_in,
-                target_tenant=target_tenant,
-            )
-        except PermissionError as exc:
-            raise ValidationError(
-                f"Capability delegation exceeds parent authority: {exc}",
-                action="admin",
-                tenant=tenant,
-            ) from exc
-
-        # Audit the delegation
-        domain_spec_for_audit = domain_loader.load_domain(domain_id) if domain_id != "*" else None
-        compliance_engine = ComplianceEngine(domain_spec_for_audit) if domain_spec_for_audit else None
-        if compliance_engine:
-            compliance_engine.log_admin(tenant=tenant, subaction="delegate_capability")
-        logger.info(
-            "Capability delegated: %s → %s (domain=%s, actions=%s, cap_id=%s)",
-            source_tenant,
-            target_tenant,
-            domain_id,
-            actions,
-            child_cap.capability_id,
-        )
-        return {
-            "status": "delegated",
-            "capability": child_cap.to_dict(),
-            "delegation": {
-                "source_tenant": source_tenant,
-                "target_tenant": target_tenant,
-                "domain_id": domain_id,
-                "actions": actions,
-            },
-        }
-
-    if subaction == "revoke_capability":
-        capability_id = _require_key(payload, "capability_id", "admin", tenant)
-        validator = get_capability_validator()
-        from engine.config.settings import settings as _cap_settings
-
-        # CAP-TENANT-01: a tenant revokes only what it owns or delegated. An
-        # unowned id is refused exactly like an unknown one, before any
-        # mutation, so revoke is not an oracle for other tenants' ids.
-        tenant_bound = bool(_cap_settings.capability_tenant_binding_enabled)
-        owned = not tenant_bound or validator.is_owned_by(capability_id, tenant)
-        revoked = owned and validator.revoke_capability(capability_id)
-        if not revoked:
-            raise ValidationError(
-                f"Capability '{capability_id}' not found in registry",
-                action="admin",
-                tenant=tenant,
-            )
-
-        # Audit the revocation
-        logger.info("Capability revoked: %s (by tenant=%s)", capability_id, tenant)
-        return {
-            "status": "revoked",
-            "capability_id": capability_id,
-            "audit": validator.audit_summary(tenant if tenant_bound else None),
-        }
-
-    if subaction == "capability_audit":
-        validator = get_capability_validator()
-        from engine.config.settings import settings as _cap_settings
-
-        scope = tenant if _cap_settings.capability_tenant_binding_enabled else None
-        return {
-            "status": "audit",
-            "summary": validator.audit_summary(scope),
-        }
-
-    # --- W6-01: KGE Activation Pathway ---
-    if subaction == "trigger_kge":
-        from chassis.errors import FeatureNotEnabled
-        from engine.config.settings import settings as _kge_s
-
-        if not _kge_s.kge_enabled:
-            raise FeatureNotEnabled("KGE", flag="KGE_ENABLED", action="admin", tenant=tenant)
-        domain_id = _bind_admin_domain(tenant, payload, required=True)
-        spec = domain_loader.load_domain(domain_id)
-        if spec.kge is None:
-            raise ValidationError(
-                "Domain spec has no 'kge' section — cannot activate KGE",
-                action="admin",
-                tenant=tenant,
-            )
-        # Validate embedding dimension consistency (W1-01 cross-ref)
-        if spec.kge.embeddingdim != _kge_s.kge_embedding_dim:
-            raise ValidationError(
-                f"Domain spec kge.embeddingdim={spec.kge.embeddingdim} differs from "
-                f"settings.kge_embedding_dim={_kge_s.kge_embedding_dim}",
-                action="admin",
-                tenant=tenant,
-            )
-        # CEG-KGE-PARK: the only implemented model, CompoundE3D, is parked.
-        # Refuse explicitly while parked; never fall back to another model.
-        from engine.kge.parked import (
-            COMPOUND_E3D,
-            PARKED_FLAG,
-            ParkedSubsystemError,
-            construct_compound_e3d,
-        )
-
-        if spec.kge.model != COMPOUND_E3D:
-            raise ValidationError(
-                f"KGE model '{spec.kge.model}' has no implementation in this engine",
-                action="admin",
-                tenant=tenant,
-            )
-        try:
-            model = construct_compound_e3d(spec.kge)  # instantiation validates config
-        except ParkedSubsystemError as exc:
-            raise FeatureNotEnabled(
-                COMPOUND_E3D,
-                flag=PARKED_FLAG,
-                message=str(exc),
-                action="admin",
-                tenant=tenant,
-                detail="parked",
-                context=exc.to_context(),
-            ) from exc
-        config = model.config
-        # SI-04: activation is reported only once the vector index is verified
-        # to exist. A failed check or an empty SHOW INDEXES result refuses.
-        index_name = spec.kge.vectorindex.name if spec.kge.vectorindex else f"{domain_id}_kge_index"
-        try:
-            rows = await graph_driver.execute_query(
-                "SHOW INDEXES YIELD name WHERE name = $idx RETURN name",
-                parameters={"idx": index_name},
-                database=domain_id,
-            )
-        # broad-except retained (#642): any vector-index check failure becomes ExecutionError naming the index
-        except Exception as exc:
-            msg = f"KGE not activated: vector index check for '{index_name}' failed: {exc}"
-            raise ExecutionError(msg, action="admin", tenant=tenant) from exc
-        if not any(row.get("name") == index_name for row in rows or []):
-            msg = f"KGE not activated: vector index '{index_name}' does not exist in database '{domain_id}'"
-            raise ExecutionError(msg, action="admin", tenant=tenant)
-        return {
-            "status": "kge_activated",
-            "domain_id": domain_id,
-            "embedding_dim": config.embedding_dim,
-            "training_relations": config.training_relations,
-            "model": spec.kge.model,
-            "smoke_test": {"ok": True, "detail": f"vector index '{index_name}' exists"},
-        }
-
-    if subaction == "kge_status":
-        from engine.config.settings import settings as _kge_s
-        from engine.kge.parked import PARKED_DECISION, PARKED_KGE_MODELS, is_parked_model, parked_subsystems_enabled
-
-        domain_id = _bind_admin_domain(tenant, payload, required=False)
-        kge_config_info: dict[str, Any] = {}
-        if domain_id:
-            try:
-                spec = domain_loader.load_domain(domain_id)
-                if spec.kge:
-                    kge_config_info = {
-                        "model": spec.kge.model,
-                        "model_parked": is_parked_model(spec.kge.model),
-                        "embeddingdim": spec.kge.embeddingdim,
-                        "training_relations": list(spec.kge.trainingrelations),
-                    }
-            # broad-except retained (#642): any kge_status spec load failure is reported in kge_config, not raised
-            except Exception:
-                kge_config_info = {"error": f"Could not load domain '{domain_id}'"}
-        return {
-            "status": "ok",
-            "kge_enabled": _kge_s.kge_enabled,
-            "kge_embedding_dim": _kge_s.kge_embedding_dim,
-            "kge_confidence_threshold": _kge_s.kge_confidence_threshold,
-            "parked": {
-                "decision": PARKED_DECISION,
-                "models": sorted(PARKED_KGE_MODELS),
-                "active": not parked_subsystems_enabled(),
-            },
-            "domain_config": kge_config_info,
-        }
-
-    # --- W6-02: GDPR Erasure Endpoint ---
-    if subaction == "erase_subject":
-        from chassis.errors import FeatureNotEnabled
-        from engine.compliance.pii import PIIHandler
-        from engine.config.settings import settings as _gdpr_s
-
-        if not _gdpr_s.gdpr_erasure_enabled:
-            raise FeatureNotEnabled("GDPR Erasure", flag="GDPR_ERASURE_ENABLED", action="admin", tenant=tenant)
-        data_subject_id = _require_key(payload, "data_subject_id", "admin", tenant)
-        domain_id = _bind_admin_domain(tenant, payload, required=False, default=tenant)
-        spec = domain_loader.load_domain(domain_id)
-        # RU-066: the subject property is the domain's declared field, sanitized
-        # before any query (an invalid name raises ValueError here).
-        from engine.utils.security import sanitize_label as _gdpr_label
-
-        subject_property = _gdpr_label(spec.compliance.gdpr_subject_id_field if spec.compliance else "data_subject_id")
-
-        pii_handler = PIIHandler()
-
-        if _gdpr_s.gdpr_dry_run:
-            # Dry-run: compute what WOULD be erased without executing
-            try:
-                count_result = await graph_driver.execute_query(
-                    f"MATCH (n {{{subject_property}: $dsid}}) RETURN count(n) AS cnt",
-                    parameters={"dsid": data_subject_id},
-                    database=domain_id,
-                )
-                node_count = count_result[0]["cnt"] if count_result else 0
-            # broad-except retained (#642): any dry-run node count failure reports node_count -1, not an error
-            except Exception:
-                node_count = -1
-            # RU-066 follow-up: the dry run also scopes the packet step — the
-            # requesting tenant's PacketStore rows gdpr_erase_subject would
-            # delete. None when PacketStore is disabled (packets not erasable,
-            # as in the real summary); -1 when the count fails, like graph_nodes.
-            packet_count: int | None = None
-            if _gdpr_s.packet_store_enabled:
-                try:
-                    from engine.packet.packet_store import get_packet_store
-
-                    dry_pool = await get_packet_store().get_pool()
-                    packet_count = await pii_handler.count_subject_packets(data_subject_id, dry_pool, tenant=tenant)
-                # broad-except retained (#642): any dry-run packet count failure is logged and reports -1
-                except Exception:
-                    logger.exception("GDPR dry-run packet-store count failed")
-                    packet_count = -1
-            return {
-                "status": "dry_run",
-                "data_subject_id": data_subject_id,
-                "dry_run": True,
-                "would_affect": {"graph_nodes": node_count, "packets": packet_count},
-            }
-
-        # Real erasure. RU-066 / DEC-26: packets live in the PacketStore database,
-        # so its pool is used when PacketStore is enabled; otherwise packets are
-        # reported as not erasable. The erasure is audited in the domain's
-        # ComplianceEngine trail before anything is deleted, and that flush is
-        # strict (RU-066 follow-up): a missing audit pool or a failed flush
-        # raises here, so nothing is deleted without a durable audit entry —
-        # compliance_audit_soft_sink no longer lets the delete proceed.
-        try:
-            packet_pool = None
-            if _gdpr_s.packet_store_enabled:
-                from engine.packet.packet_store import get_packet_store
-
-                packet_pool = await get_packet_store().get_pool()
-            erasure_audit = _get_compliance_engine(spec)
-            erasure_audit.log_pii_erasure(
-                tenant=tenant,
-                data_subject_id=data_subject_id,
-                detail=f"Erasure requested for subject in domain {domain_id} (property {subject_property})",
-            )
-            await erasure_audit.flush_audit_before_erasure()
-            result = await pii_handler.erase_subject(
-                data_subject_id=data_subject_id,
-                graph_driver=graph_driver,
-                db_pool=packet_pool,
-                # DB-STRICT-01: the same domain database the dry-run count above
-                # queries; the driver no longer falls back to 'neo4j'.
-                database=domain_id,
-                subject_property=subject_property,
-                performed_by=tenant,
-                # RU-066 follow-up: packets are erased for this tenant only.
-                tenant=tenant,
-            )
-        # broad-except retained (#642): any erasure failure becomes ExecutionError (failure contract)
-        except Exception as exc:
-            raise ExecutionError(
-                "GDPR erasure failed",
-                action="admin",
-                tenant=tenant,
-                detail=str(exc),
-            ) from exc
-
-        return {
-            "status": "erased",
-            "data_subject_id": data_subject_id,
-            "dry_run": False,
-            "summary": result,
-        }
-
-    # --- W6-03: GDS Job History Exposure ---
-    if subaction == "gds_status":
-        domain_id = _bind_admin_domain(tenant, payload, required=True)
-        spec = domain_loader.load_domain(domain_id)
-        scheduler = _get_or_create_scheduler(spec, graph_driver)
-        history = await scheduler.get_job_history()
-        # Summarize per-job last run (prefer job name, fallback to algorithm)
-        last_runs: dict[str, Any] = {}
-        for entry in reversed(history):
-            job_key = entry.get("job") or entry.get("algorithm", "unknown")
-            if job_key not in last_runs:
-                last_runs[job_key] = {
-                    "last_run": entry.get("timestamp"),
-                    "status": entry.get("status"),
-                }
-        return {
-            "status": "ok",
-            "domain_id": domain_id,
-            "last_runs": last_runs,
-            "history_count": len(history),
-            "recent_history": history[-10:] if len(history) > 10 else history,
-        }
-
-    if subaction == "gds_trigger":
-        domain_id = _bind_admin_domain(tenant, payload, required=True)
-        job_name = _require_key(payload, "job_name", "admin", tenant)
-        spec = domain_loader.load_domain(domain_id)
-        # Validate algorithm name exists in domain spec
-        valid_jobs = {j.name for j in spec.gdsjobs}
-        if job_name not in valid_jobs:
-            raise ValidationError(
-                f"Job '{job_name}' not found in domain spec. Available: {sorted(valid_jobs)}",
-                action="admin",
-                tenant=tenant,
-            )
-        scheduler = _get_or_create_scheduler(spec, graph_driver)
-        result = await scheduler.trigger_job(job_name)
-        return {"status": "triggered", "job": job_name, "result": result}
-
-    if subaction == "gds_health":
-        from datetime import UTC, datetime
-
-        from engine.gds.staleness import StalenessPolicy, job_staleness, parse_history_timestamp
-
-        domain_id = _bind_admin_domain(tenant, payload, required=True)
-        spec = domain_loader.load_domain(domain_id)
-        scheduler = _get_or_create_scheduler(spec, graph_driver)
-        history = await scheduler.get_job_history()
-        policy = StalenessPolicy.from_settings()
-        jobs = {job.name: job for job in spec.gdsjobs}
-        now = datetime.now(tz=UTC)
-        from engine.config.settings import settings as _gds_health_settings
-
-        if _gds_health_settings.gds_health_last_attempt_enabled:
-            # CEG-NATIVE-CLOSURE-001 F06: latest attempt AND fresh latest success.
-            from engine.gds.staleness import assess_gds_health
-
-            verdicts = assess_gds_health(list(spec.gdsjobs), history, now, policy)
-            return {
-                "status": "healthy" if all(v.healthy for v in verdicts.values()) else "degraded",
-                "domain_id": domain_id,
-                "max_staleness_hours": int(policy.max_staleness.total_seconds() // 3600),
-                "staleness_per_schedule": policy.per_schedule,
-                "staleness_grace_minutes": int(policy.grace.total_seconds() // 60),
-                "algorithms": {name: v.as_dict() for name, v in verdicts.items()},
-            }
-        algo_health: dict[str, Any] = {}
-        # Build per-job health from most recent entry (prefer job name, fallback to algorithm)
-        for entry in reversed(history):
-            algo = entry.get("job") or entry.get("algorithm", "unknown")
-            if algo in algo_health:
-                continue
-            ts_str = entry.get("timestamp")
-            verdict = job_staleness(jobs.get(algo), parse_history_timestamp(ts_str), now, policy)
-            algo_health[algo] = {
-                "last_run": ts_str,
-                "status": entry.get("status"),
-                "stale": verdict.stale,
-                "stale_after": verdict.deadline.isoformat() if verdict.deadline else None,
-            }
-        # Check for algorithms that have never run
-        for job in spec.gdsjobs:
-            if job.name not in algo_health:
-                algo_health[job.name] = {"last_run": None, "status": "never_run", "stale": True, "stale_after": None}
-        all_healthy = all(not v.get("stale") for v in algo_health.values())
-        return {
-            "status": "healthy" if all_healthy else "degraded",
-            "domain_id": domain_id,
-            "max_staleness_hours": int(policy.max_staleness.total_seconds() // 3600),
-            "staleness_per_schedule": policy.per_schedule,
-            "staleness_grace_minutes": int(policy.grace.total_seconds() // 60),
-            "algorithms": algo_health,
-        }
-
-    # --- W6-04: Feature Status ---
-    if subaction == "feature_status":
-        from engine.config.settings import settings as _fs
-
-        return {
-            "status": "ok",
-            "feature_gates": {
-                # --- Phase 4 / KGE ---
-                "kge_enabled": _fs.kge_enabled,
-                # --- GDS ---
-                "gds_enabled": _fs.gds_enabled,
-                # --- Pareto ---
-                "pareto_enabled": _fs.pareto_enabled,
-                "pareto_weight_discovery_enabled": _fs.pareto_weight_discovery_enabled,
-                # --- Wave 1: Invariant Hardening ---
-                "domain_strict_validation": _fs.domain_strict_validation,
-                "score_clamp_enabled": _fs.score_clamp_enabled,
-                "strict_null_gates": _fs.strict_null_gates,
-                "param_strict_mode": _fs.param_strict_mode,
-                # --- Wave 7: Explicit Tenant Database Binding (DB-STRICT-01) ---
-                "strict_tenant_database": _fs.strict_tenant_database,
-                "tenant_allowlist_required_in_prod": _fs.tenant_allowlist_required_in_prod,
-                # --- Persistence (PERSIST-01) ---
-                "packet_store_enabled": _fs.packet_store_enabled,
-                # --- Health commercial model (HEALTH-02 / COMM-01 / COMM-02) ---
-                "health_commercial_mode_enabled": _fs.health_commercial_mode_enabled,
-                "health_entitled_tier": _fs.health_entitled_tier,
-                # --- Wave 2: Refinement Scoring ---
-                "feedback_enabled": _fs.feedback_enabled,
-                "confidence_check_enabled": _fs.confidence_check_enabled,
-                "score_normalize": _fs.score_normalize,
-                # --- Wave 6: Dormant Feature Activation ---
-                "gdpr_erasure_enabled": _fs.gdpr_erasure_enabled,
-                "gdpr_dry_run": _fs.gdpr_dry_run,
-                "gds_max_staleness_hours": _fs.gds_max_staleness_hours,
-                "gds_staleness_per_schedule_enabled": _fs.gds_staleness_per_schedule_enabled,
-                # --- Constellation seam (EIE <-> Gate <-> CEG) ---
-                "graph_inference_feedback_enabled": _fs.graph_inference_feedback_enabled,
-                "health_api_enabled": _fs.health_api_enabled,
-                "auto_create_domain_database": _fs.auto_create_domain_database,
-                # --- Domain pack admission (generic; the engine names no domain) ---
-                "unvalidated_domain_packs_enabled": _fs.unvalidated_domain_packs_enabled,
-                "dormant_domain_packs_enabled": _fs.dormant_domain_packs_enabled,
-                # --- CEG-ENRICH-GATE: local enrich property writer ---
-                "enrich_local_writer_enabled": _fs.enrich_local_writer_enabled,
-            },
-        }
-
-    # --- HGKR: Evaluation Endpoint ---
-    if subaction == "evaluate":
-        return await _handle_evaluate(tenant, payload, graph_driver, domain_loader)
-
-    # --- S2-08: Auto-generate calibration pairs from outcomes ---
-    if subaction == "generate_calibration_pairs":
-        domain_id = _bind_admin_domain(tenant, payload, required=True)
-        spec = domain_loader.load_domain(domain_id)
-
-        # Read recent outcomes with scores (outcome node label is the domain's)
-        outcome_label = _outcome_label(spec, tenant, "admin", "admin generate_calibration_pairs")
-        outcome_cypher = f"""
-        MATCH (o:{outcome_label})
-        WHERE o.tenant = $tenant AND o.outcome IN ['success', 'failure']
-        RETURN o.match_id AS match_id, o.candidate_id AS candidate_id,
-               o.outcome AS outcome, o.value AS score
-        ORDER BY o.created_at DESC
-        LIMIT 500
-        """
-        try:
-            outcome_records = await graph_driver.execute_query(
-                cypher=outcome_cypher,
-                parameters={"tenant": tenant},
-                database=spec.domain.id,
-            )
-        # broad-except retained (#642): any calibration-pair read failure becomes ExecutionError (failure contract)
-        except Exception as exc:
-            raise ExecutionError(
-                "Failed to read outcomes for calibration pair generation",
-                action="admin",
-                tenant=tenant,
-                detail=str(exc),
-            ) from exc
-
-        from engine.scoring.hgkr_utils import generate_calibration_pairs
-
-        pairs = generate_calibration_pairs(list(outcome_records))
-        return {
-            "status": "calibration_pairs_generated",
-            "total_pairs": len(pairs),
-            "pairs": [
-                {
-                    "node_a": p.node_a,
-                    "node_b": p.node_b,
-                    "expected_range": [p.expected_score_min, p.expected_score_max],
-                    "label": p.label,
-                }
-                for p in pairs
-            ],
-        }
-
-    # --- S2-21: Domain density report ---
-    if subaction == "domain_density_report":
-        domain_id = _bind_admin_domain(tenant, payload, required=True)
-        spec = domain_loader.load_domain(domain_id)
-
-        # Query graph statistics
-        stats_cypher = """
-        MATCH (n)
-        WITH count(n) AS total_nodes
-        OPTIONAL MATCH ()-[r]-()
-        WITH total_nodes, count(r) / 2 AS total_edges
-        RETURN total_nodes, total_edges
-        """
-        try:
-            stats = await graph_driver.execute_query(
-                cypher=stats_cypher,
-                parameters={},
-                database=spec.domain.id,
-            )
-        # broad-except retained (#642): any density-report read failure becomes ExecutionError (failure contract)
-        except Exception as exc:
-            raise ExecutionError(
-                "Failed to read graph statistics",
-                action="admin",
-                tenant=tenant,
-                detail=str(exc),
-            ) from exc
-
-        total_nodes = stats[0]["total_nodes"] if stats else 0
-        total_edges = stats[0]["total_edges"] if stats else 0
-
-        from engine.scoring.hgkr_utils import DensityReport, generate_density_report
-
-        density_report: DensityReport = generate_density_report(
-            domain_id=domain_id,
-            total_nodes=total_nodes,
-            total_edges=total_edges,
-        )
-        return {
-            "status": "density_report",
-            "domain_id": density_report.domain_id,
-            "total_nodes": density_report.total_nodes,
-            "total_edges": density_report.total_edges,
-            "avg_degree": density_report.avg_degree,
-            "density_class": density_report.density_class,
-            "recommended_sample_size": density_report.recommended_sample_size,
-            "recommendations": density_report.recommendations,
-        }
-
-    # --- S2-23: Auto-tune aggregation strategies ---
-    if subaction == "auto_tune":
-        domain_id = _bind_admin_domain(tenant, payload, required=True)
-        spec = domain_loader.load_domain(domain_id)
-
-        from engine.scoring.hgkr_utils import build_ablation_configs
-
-        configs = build_ablation_configs(spec.gdsjobs)
-        return {
-            "status": "auto_tune_configs_generated",
-            "domain_id": domain_id,
-            "total_configs": len(configs),
-            "configs": configs,
-            "instructions": (
-                "Run 'evaluate' subaction with each config's gds_overrides "
-                "to compare AUC across aggregation strategies. Select the "
-                "config with highest AUC and apply to domain spec."
-            ),
-        }
-
-    # --- Milestone 2.2: Pareto Weight Discovery ---
-    if subaction == "discover_weights":
-        from chassis.errors import FeatureNotEnabled
-        from engine.config.settings import settings as _pw_settings
-
-        if not _pw_settings.pareto_weight_discovery_enabled:
-            raise FeatureNotEnabled(
-                "Pareto Weight Discovery",
-                flag="PARETO_WEIGHT_DISCOVERY_ENABLED",
-                action="admin",
-                tenant=tenant,
-            )
-
-        domain_id = _bind_admin_domain(tenant, payload, required=True)
-        spec = domain_loader.load_domain(domain_id)
-        n_samples = _discover_weights_n_samples(payload, tenant, _pw_settings)
-
-        if not spec.decision_arbitration or not spec.decision_arbitration.enabled:
-            raise ValidationError(
-                "Decision arbitration not enabled in domain spec",
-                action="admin",
-                tenant=tenant,
-            )
-
-        dimension_names = [obj.dimension for obj in spec.decision_arbitration.pareto_config.objectives]
-
-        if not dimension_names:
-            raise ValidationError(
-                "No Pareto objectives defined in decision_arbitration.pareto_config",
-                action="admin",
-                tenant=tenant,
-            )
-
-        # Read outcome history from Neo4j (outcome node label is the domain's)
-        outcome_label = _outcome_label(spec, tenant, "admin", "admin discover_weights")
-        outcome_cypher = f"""
-        MATCH (o:{outcome_label})
-        WHERE o.tenant = $tenant AND o.dimension_scores IS NOT NULL
-        RETURN o.dimension_scores AS dimension_scores,
-               o.was_selected AS was_selected
-        ORDER BY o.created_at DESC
-        LIMIT 1000
-        """
-        try:
-            raw_outcomes = await graph_driver.execute_query(
-                cypher=outcome_cypher,
-                parameters={"tenant": tenant},
-                database=spec.domain.id,
-            )
-        # broad-except retained (#642): any discover_weights read failure becomes ExecutionError (failure contract)
-        except Exception as exc:
-            raise ExecutionError(
-                "Failed to read outcomes for weight discovery",
-                action="admin",
-                tenant=tenant,
-                detail=str(exc),
-            ) from exc
-
-        # Convert to the format expected by discover_pareto_weights
-        import json as _json
-
-        outcome_history: list[dict[str, Any]] = []
-        for rec in raw_outcomes:
-            ds = rec.get("dimension_scores")
-            if isinstance(ds, str):
-                try:
-                    ds = _json.loads(ds)
-                except (ValueError, TypeError):
-                    continue
-            if not isinstance(ds, dict):
-                continue
-            # A stored outcome with a non-numeric dimension score is malformed;
-            # skip it like the unparseable-JSON case above.
-            try:
-                dimension_scores = {k: float(v) for k, v in ds.items()}
-            except (ValueError, TypeError):
-                continue
-            outcome_history.append(
-                {
-                    "dimension_scores": dimension_scores,
-                    "was_selected": bool(rec.get("was_selected", False)),
-                }
-            )
-
-        if len(outcome_history) < 10:
-            return {
-                "status": "insufficient_data",
-                "error": "Insufficient outcome history for weight discovery",
-                "min_required": 10,
-                "current_count": len(outcome_history),
-            }
-
-        from engine.scoring.weight_discovery import adaptive_weight_discovery
-
-        # NUM-DIR: rank outcomes with each objective's declared direction.
-        objective_directions = (
-            {obj.dimension: obj.direction for obj in spec.decision_arbitration.pareto_config.objectives}
-            if _pw_settings.pareto_weight_discovery_direction_enabled
-            else None
-        )
-        weight_vectors = await adaptive_weight_discovery(
-            dimension_names=dimension_names,
-            outcome_history=outcome_history,
-            n_samples=n_samples,
-            directions=objective_directions,
-        )
-
-        return {
-            "status": "weights_discovered",
-            "discovered_weights": [
-                {
-                    "weights": wv.weights,
-                    "ndcg_score": round(wv.ndcg_score, 6),
-                    "diversity_score": round(wv.diversity_score, 6),
-                    "coverage_score": round(wv.coverage_score, 6),
-                }
-                for wv in weight_vectors
-            ],
-            "front_size": len(weight_vectors),
-            "outcome_history_size": len(outcome_history),
-        }
-
-    # ── CEG-006 / HEALTH-01: AI-readiness health, reachable from an inbound packet
-    # engine/health/api.py implemented three handlers and was imported by
-    # nothing (CEG-006). The trigger that once dispatched enrichment from here
-    # moved to EIE (operator decision 2026-11-15). The canonical route is the
-    # advertised `health-assess` action (handle_health_assess; operator decision
-    # 2026-10-22). The subactions stay on `admin` as the operator surface so a
-    # direct dev call keeps working; both routes share _dispatch_health.
-    if subaction in _HEALTH_SUBACTIONS:
-        return await _dispatch_health(tenant, payload, subaction, action="admin")
-
-    # ── EIE-008: hand graph-derived field values back to EIE through Gate ────
-    # EIE advertises and implements `graph-inference-result` end to end and no
-    # code here ever produced one, so the feedback loop the architecture implies
-    # had a consumer and no producer. Flag-gated: it spends EIE budget.
-    if subaction == "emit_inference_feedback":
-        from engine.config.settings import settings as _inf_settings
-
-        if not _inf_settings.graph_inference_feedback_enabled:
-            return {
-                "status": "disabled",
-                "message": ("Graph inference feedback is disabled. Set GRAPH_INFERENCE_FEEDBACK_ENABLED=True."),
-            }
-
-        from engine.gate_egress import emit_graph_inference_result
-        from engine.inference_rule_registry import (
-            InferenceContext,
-            authorized_rules,
-            execute_rule,
-        )
-
-        if _inf_settings.graph_inference_trigger_enabled:
-            return await _emit_inference_from_graph(tenant, payload, graph_driver, domain_loader)
-
-        entity = _require_key(payload, "entity", "admin", tenant)
-        entity_id = _require_key(payload, "entity_id", "admin", tenant)
-        domain_id = _bind_admin_domain(tenant, payload, required=False, default=tenant)
-
-        # The domain owns which inference may run for it (plugins.inference_rules).
-        # `rules` absent means "every rule the domain authorizes"; `rules: []`
-        # means "none" and must not silently become "all"; a rule the domain did
-        # not authorize is rejected rather than executed. A non-list is rejected
-        # rather than iterated — a bare string would otherwise be walked
-        # character by character and every char looked up as a rule name.
-        inference_spec = domain_loader.load_domain(domain_id)
-        requested = _requested_inference_rules(payload, authorized_rules(inference_spec), domain_id, tenant)
-
-        context = InferenceContext(
-            tenant_id=tenant,
-            domain_id=domain_id,
-            pass_number=int(payload.get("pass_number", 1)),
-            known_fields=dict(entity),
-            # The domain's declared vocabulary for rules that need one (infer_buyer_persona).
-            rule_parameters=dict(inference_spec.plugins.inference_rule_parameters) if inference_spec.plugins else {},
-        )
-        # Named `inferred`, not `result`: `result` is already bound to a
-        # dict[str, Any] earlier in this function, and reusing it here is a type
-        # error mypy catches (and did).
-        results = [
-            inferred for rule_name in requested if (inferred := execute_rule(rule_name, entity, context)) is not None
-        ]
-        dispatch = await emit_graph_inference_result(
-            tenant=tenant,
-            entity_id=str(entity_id),
-            results=results,
-        )
-        return {
-            "status": "inference_feedback_emitted",
-            "entity_id": entity_id,
-            "rules_run": list(requested),
-            "results_produced": len(results),
-            "dispatch": dispatch,
-        }
-
-    if subaction == "extensions_report":
-        return await _extensions_report(tenant, payload, graph_driver, domain_loader)
-
-    raise ValidationError(f"Unknown admin subaction: {subaction!r}", action="admin", tenant=tenant)
+    async def _dispatch_admin_1() -> dict[str, Any] | None:
+        if subaction == "list_domains":
+            return await _admin_list_domains(tenant, payload, graph_driver, domain_loader)
+        if subaction == "get_domain":
+            return await _admin_get_domain(tenant, payload, graph_driver, domain_loader)
+        if subaction == "init_schema":
+            return await _admin_init_schema(tenant, payload, graph_driver, domain_loader)
+        if subaction == "trigger_gds":
+            return await _admin_trigger_gds(tenant, payload, graph_driver, domain_loader)
+        if subaction == "calibration_run":
+            return await _admin_calibration_run(tenant, payload, graph_driver, domain_loader)
+        if subaction == "score_feedback":
+            return await _admin_score_feedback(tenant, payload, graph_driver, domain_loader)
+        return None
+
+    async def _dispatch_admin_2() -> dict[str, Any] | None:
+        if subaction == "apply_weight_proposal":
+            return await _admin_apply_weight_proposal(tenant, payload, graph_driver, domain_loader)
+        if subaction == "delegate_capability":
+            return await _admin_delegate_capability(tenant, payload, graph_driver, domain_loader)
+        if subaction == "revoke_capability":
+            return await _admin_revoke_capability(tenant, payload, graph_driver, domain_loader)
+        if subaction == "capability_audit":
+            return await _admin_capability_audit(tenant, payload, graph_driver, domain_loader)
+        if subaction == "trigger_kge":
+            return await _admin_trigger_kge(tenant, payload, graph_driver, domain_loader)
+        if subaction == "kge_status":
+            return await _admin_kge_status(tenant, payload, graph_driver, domain_loader)
+        return None
+
+    async def _dispatch_admin_3() -> dict[str, Any] | None:
+        if subaction == "erase_subject":
+            return await _admin_erase_subject(tenant, payload, graph_driver, domain_loader)
+        if subaction == "gds_status":
+            return await _admin_gds_status(tenant, payload, graph_driver, domain_loader)
+        if subaction == "gds_trigger":
+            return await _admin_gds_trigger(tenant, payload, graph_driver, domain_loader)
+        if subaction == "gds_health":
+            return await _admin_gds_health(tenant, payload, graph_driver, domain_loader)
+        if subaction == "feature_status":
+            return await _admin_feature_status(tenant, payload, graph_driver, domain_loader)
+        if subaction == "evaluate":
+            return await _admin_evaluate(tenant, payload, graph_driver, domain_loader)
+        return None
+
+    async def _dispatch_admin_4() -> dict[str, Any] | None:
+        if subaction == "generate_calibration_pairs":
+            return await _admin_generate_calibration_pairs(tenant, payload, graph_driver, domain_loader)
+        if subaction == "domain_density_report":
+            return await _admin_domain_density_report(tenant, payload, graph_driver, domain_loader)
+        if subaction == "auto_tune":
+            return await _admin_auto_tune(tenant, payload, graph_driver, domain_loader)
+        if subaction == "discover_weights":
+            return await _admin_discover_weights(tenant, payload, graph_driver, domain_loader)
+        if subaction in _HEALTH_SUBACTIONS:
+            return await _admin_health(tenant, payload, graph_driver, domain_loader)
+        if subaction == "emit_inference_feedback":
+            return await _admin_emit_inference_feedback(tenant, payload, graph_driver, domain_loader)
+        return None
+
+    async def _dispatch_admin_5() -> dict[str, Any] | None:
+        if subaction == "extensions_report":
+            return await _admin_extensions_report(tenant, payload, graph_driver, domain_loader)
+        return None
+
+    dispatched = await _dispatch_admin_1()
+    if dispatched is not None:
+        return dispatched
+
+    dispatched = await _dispatch_admin_2()
+    if dispatched is not None:
+        return dispatched
+
+    dispatched = await _dispatch_admin_3()
+    if dispatched is not None:
+        return dispatched
+
+    dispatched = await _dispatch_admin_4()
+    if dispatched is not None:
+        return dispatched
+
+    dispatched = await _dispatch_admin_5()
+    if dispatched is not None:
+        return dispatched
+
+    msg = f"Unknown admin subaction: {subaction!r}"
+    raise ValidationError(msg, action="admin", tenant=tenant)
 
 
 def _requested_inference_rules(
@@ -4486,8 +5280,6 @@ async def _handle_evaluate(
     There is no ``ablation`` key: dimension ablation is not implemented here,
     and an ``ablation`` value in the payload is ignored.
     """
-    import math
-
     domain_id = _bind_admin_domain(tenant, payload, required=True)
     test_set = _require_key(payload, "test_set", "admin", tenant)
     k = int(payload.get("k", 10))
@@ -4518,81 +5310,22 @@ async def _handle_evaluate(
     total_ndcg = 0.0
 
     for case_idx, case in enumerate(test_set):
-        query = case.get("query", {})
-        match_direction = case.get("match_direction", "")
-        expected_ids = set(case.get("expected_ids", []))
-
-        if not expected_ids:
-            per_case_results.append({"case_index": case_idx, "skipped": True, "reason": "no expected_ids"})
-            continue
-
-        match_payload: dict[str, Any] = {
-            "query": query,
-            "match_direction": match_direction,
-            "top_n": k,
-        }
-        if weight_overrides:
-            match_payload["weights"] = weight_overrides
-
-        try:
-            # RU-003: with the domain bound to the tenant, match runs as the tenant.
-            match_result = await handle_match(
-                tenant if _eval_settings.admin_tenant_bound_domain else domain_id, match_payload
-            )
-        # broad-except retained (#642): one evaluation case's failure is recorded on that case; the others still run
-        except Exception as exc:
-            per_case_results.append({"case_index": case_idx, "error": str(exc)})
-            continue
-
-        # AG-04R GAP-3: gate-exclusion diagnostic rows (ineligible, with failed gates) are never
-        # retrieved results; only the rows match ranked are scored.
-        candidates = [
-            c
-            for c in match_result.get("candidates", [])
-            if not (isinstance(c, dict) and c.get("eligible") is False and c.get("failed_gates"))
-        ]
-        returned_ids = []
-        for c in candidates[:k]:
-            if isinstance(c, dict):
-                cand_node = c.get("candidate", {})
-                if isinstance(cand_node, dict):
-                    returned_ids.append(_candidate_id(cand_node, eval_id_property(match_direction), ""))
-                else:
-                    returned_ids.append("")
-            else:
-                returned_ids.append("")
-
-        # Precision@K: fraction of returned candidates that are relevant
-        relevant_returned = sum(1 for rid in returned_ids if rid in expected_ids)
-        precision = relevant_returned / len(returned_ids) if returned_ids else 0.0
-
-        # Recall@K: fraction of relevant candidates that were returned
-        recall = relevant_returned / len(expected_ids) if expected_ids else 0.0
-
-        # NDCG@K: normalized discounted cumulative gain
-        dcg = 0.0
-        for rank, rid in enumerate(returned_ids, start=1):
-            if rid in expected_ids:
-                dcg += 1.0 / math.log2(rank + 1)
-        # Ideal DCG: all relevant items at top positions
-        ideal_count = min(len(expected_ids), k)
-        idcg = sum(1.0 / math.log2(rank + 1) for rank in range(1, ideal_count + 1))
-        ndcg = dcg / idcg if idcg > 0 else 0.0
-
-        total_precision += precision
-        total_recall += recall
-        total_ndcg += ndcg
-
-        per_case_results.append(
-            {
-                "case_index": case_idx,
-                "precision_at_k": round(precision, 4),
-                "recall_at_k": round(recall, 4),
-                "ndcg_at_k": round(ndcg, 4),
-                "returned_count": len(returned_ids),
-                "relevant_returned": relevant_returned,
-            }
+        case_result, raw_metrics = await _evaluate_one_case(
+            tenant,
+            domain_id,
+            case_idx,
+            case,
+            k,
+            weight_overrides=weight_overrides,
+            eval_id_property=eval_id_property,
+            bound_to_tenant=bool(_eval_settings.admin_tenant_bound_domain),
         )
+        per_case_results.append(case_result)
+        if raw_metrics is None:
+            continue
+        total_precision += raw_metrics["precision"]
+        total_recall += raw_metrics["recall"]
+        total_ndcg += raw_metrics["ndcg"]
 
     evaluated_count = sum(1 for r in per_case_results if "precision_at_k" in r)
     avg_precision = total_precision / evaluated_count if evaluated_count > 0 else 0.0
@@ -4615,6 +5348,271 @@ async def _handle_evaluate(
     }
 
 
+def _evaluate_returned_ids(candidates: list[Any], k: int, id_property: str) -> list[str]:
+    """Declared ids of the first ``k`` ranked candidates."""
+    returned_ids: list[str] = []
+    for candidate in candidates[:k]:
+        if isinstance(candidate, dict):
+            cand_node = candidate.get("candidate", {})
+            if isinstance(cand_node, dict):
+                returned_ids.append(_candidate_id(cand_node, id_property, ""))
+            else:
+                returned_ids.append("")
+        else:
+            returned_ids.append("")
+    return returned_ids
+
+
+def _evaluate_ranking_metrics(returned_ids: list[str], expected_ids: set[Any], k: int) -> dict[str, float]:
+    """Precision@K, recall@K and NDCG@K for one evaluation case."""
+    import math
+
+    relevant_returned = sum(1 for rid in returned_ids if rid in expected_ids)
+    precision = relevant_returned / len(returned_ids) if returned_ids else 0.0
+    recall = relevant_returned / len(expected_ids) if expected_ids else 0.0
+    dcg = 0.0
+    for rank, rid in enumerate(returned_ids, start=1):
+        if rid in expected_ids:
+            dcg += 1.0 / math.log2(rank + 1)
+    ideal_count = min(len(expected_ids), k)
+    idcg = sum(1.0 / math.log2(rank + 1) for rank in range(1, ideal_count + 1))
+    ndcg = dcg / idcg if idcg > 0 else 0.0
+    return {
+        "precision": precision,
+        "recall": recall,
+        "ndcg": ndcg,
+        "relevant_returned": float(relevant_returned),
+    }
+
+
+async def _evaluate_one_case(
+    tenant: str,
+    domain_id: str,
+    case_idx: int,
+    case: dict[str, Any],
+    k: int,
+    *,
+    weight_overrides: dict[str, Any],
+    eval_id_property: Callable[[str], str],
+    bound_to_tenant: bool,
+) -> tuple[dict[str, Any], dict[str, float] | None]:
+    """Run one labeled evaluation case through handle_match and score precision/recall/NDCG."""
+    query = case.get("query", {})
+    match_direction = case.get("match_direction", "")
+    expected_ids = set(case.get("expected_ids", []))
+    if not expected_ids:
+        return {"case_index": case_idx, "skipped": True, "reason": "no expected_ids"}, None
+
+    match_payload: dict[str, Any] = {
+        "query": query,
+        "match_direction": match_direction,
+        "top_n": k,
+    }
+    if weight_overrides:
+        match_payload["weights"] = weight_overrides
+
+    try:
+        # RU-003: with the domain bound to the tenant, match runs as the tenant.
+        match_result = await handle_match(tenant if bound_to_tenant else domain_id, match_payload)
+    # broad-except retained (#642): one evaluation case's failure is recorded on that case; the others still run
+    except Exception as exc:
+        return {"case_index": case_idx, "error": str(exc)}, None
+
+    # AG-04R GAP-3: gate-exclusion diagnostic rows (ineligible, with failed gates) are never
+    # retrieved results; only the rows match ranked are scored.
+    candidates = [
+        c
+        for c in match_result.get("candidates", [])
+        if not (isinstance(c, dict) and c.get("eligible") is False and c.get("failed_gates"))
+    ]
+    returned_ids = _evaluate_returned_ids(candidates, k, eval_id_property(match_direction))
+    metrics = _evaluate_ranking_metrics(returned_ids, expected_ids, k)
+    return {
+        "case_index": case_idx,
+        "precision_at_k": round(metrics["precision"], 4),
+        "recall_at_k": round(metrics["recall"], 4),
+        "ndcg_at_k": round(metrics["ndcg"], 4),
+        "returned_count": len(returned_ids),
+        "relevant_returned": int(metrics["relevant_returned"]),
+    }, metrics
+
+
+def _schema_breaker_refusal(breaker: Any) -> str | None:
+    """Why schema DDL must not be sent while the Neo4j circuit breaker is unhealthy."""
+    if breaker is None:
+        return None
+    import time as _schema_time
+
+    from engine.graph.circuit_breaker import BreakerState as _SchemaBreakerState
+
+    if breaker.state == _SchemaBreakerState.HALF_OPEN:
+        return None
+    metrics = breaker.get_metrics()
+    if breaker.is_open:
+        if _schema_time.monotonic() - metrics.last_state_change_time >= breaker.recovery_timeout:
+            return None
+        return "schema DDL not sent: Neo4j circuit breaker is open"
+    streak = metrics.consecutive_failures
+    if streak > 0 and streak + 1 >= breaker.failure_threshold:
+        return (
+            f"schema DDL not sent: Neo4j circuit breaker at {streak}/{breaker.failure_threshold} "
+            "consecutive failures; one more would open it"
+        )
+    return None
+
+
+async def _schema_ensure(driver: GraphDriver, db: str, cypher: str, breaker: Any, *, strict: bool) -> None:
+    """Run one schema statement, retrying transient deadlocks under strict boot."""
+    import asyncio as _schema_asyncio
+    import random as _schema_random
+
+    from neo4j.exceptions import TransientError as _SchemaTransientError
+
+    attempts = 4 if strict else 1
+    for attempt in range(attempts):
+        refusal = _schema_breaker_refusal(breaker)
+        if refusal is not None:
+            raise RuntimeError(refusal)
+        try:
+            await driver.execute_query(cypher, database=db)
+        # broad-except retained (#642): classifies any schema DDL failure: transient retries, anything else re-raised
+        except Exception as exc:
+            transient = isinstance(exc, _SchemaTransientError) or isinstance(exc.__cause__, _SchemaTransientError)
+            if not transient or attempt == attempts - 1:
+                raise
+            await _schema_asyncio.sleep(_schema_random.uniform(0.05, 0.25) * (attempt + 1))
+        else:
+            return
+
+
+def _schema_required_properties(spec: DomainSpec) -> list[tuple[str, str]]:
+    """Sanitized (label, property) pairs the ontology marks required."""
+    return [
+        (sanitize_label(node.label), sanitize_label(prop.name))
+        for node in spec.ontology.nodes
+        for prop in node.properties
+        if prop.required
+    ]
+
+
+async def _schema_probe_edition(driver: GraphDriver, db: str, breaker: Any, required: list[tuple[str, str]]) -> str:
+    """Neo4j edition string, or empty when the probe is skipped or fails."""
+    probe_refusal = _schema_breaker_refusal(breaker) if required else None
+    if probe_refusal is not None:
+        logger.warning("init_schema: Neo4j edition probe skipped for %s: %s", db, probe_refusal)
+        return ""
+    if not required:
+        return ""
+    try:
+        rows = await driver.execute_query("CALL dbms.components() YIELD edition RETURN edition", database=db)
+        return str(rows[0].get("edition", "")).lower() if rows and isinstance(rows[0], dict) else ""
+    # broad-except retained (#642): any edition-probe failure is logged; schema init continues
+    except Exception as exc:
+        logger.warning("init_schema: Neo4j edition probe failed for %s: %s", db, exc)
+        return ""
+
+
+async def _schema_existence_constraints(
+    driver: GraphDriver,
+    db: str,
+    breaker: Any,
+    required: list[tuple[str, str]],
+    edition: str,
+    *,
+    strict: bool,
+) -> tuple[int, list[str]]:
+    """Create property-existence constraints, skipping them on Community Edition."""
+    if edition == "community":
+        logger.warning(
+            "init_schema: property existence constraints not enforceable on Neo4j community edition (database=%s): %s",
+            db,
+            ", ".join(f"{label}.{name}" for label, name in required),
+        )
+        return 0, []
+    count = 0
+    failed: list[str] = []
+    for label, name in required:
+        safe_label = sanitize_label(label)
+        safe_name = sanitize_label(name)
+        cypher = f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:{safe_label}) REQUIRE n.{safe_name} IS NOT NULL"
+        try:
+            await _schema_ensure(driver, db, cypher, breaker, strict=strict)
+            count += 1
+        # broad-except retained (#642): any existence-constraint failure is logged and listed in failed
+        except Exception as exc:
+            logger.warning("Constraint failed for %s.%s: %s", label, name, exc)
+            failed.append(f"{safe_label}.{safe_name} IS NOT NULL: {type(exc).__name__}: {exc}")
+    return count, failed
+
+
+def _schema_declared_ids(spec: DomainSpec, *, strict: bool) -> set[tuple[str, str]]:
+    """Declared sync identity pairs used for uniqueness under strict boot."""
+    if not (strict and spec.sync):
+        return set()
+    return {
+        (endpoint.targetnode, endpoint.idproperty)
+        for endpoint in spec.sync.endpoints
+        if endpoint.targetnode and endpoint.idproperty
+    }
+
+
+def _schema_id_properties(node: Any, declared_ids: set[tuple[str, str]], *, strict: bool) -> list[Any]:
+    """Properties that receive a uniqueness constraint on ``node``."""
+    if strict:
+        return [p for p in node.properties if (node.label, p.name) in declared_ids]
+    return [p for p in node.properties if p.required and "id" in p.name.lower()]
+
+
+async def _schema_uniqueness_constraints(
+    driver: GraphDriver, spec: DomainSpec, db: str, breaker: Any, *, strict: bool
+) -> tuple[int, list[str]]:
+    """Create uniqueness constraints for declared identity or the admin heuristic."""
+    declared_ids = _schema_declared_ids(spec, strict=strict)
+    count = 0
+    failed: list[str] = []
+    for node in spec.ontology.nodes:
+        label = sanitize_label(node.label)
+        for prop in _schema_id_properties(node, declared_ids, strict=strict):
+            cypher = f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:{label}) REQUIRE n.{sanitize_label(prop.name)} IS UNIQUE"
+            try:
+                await _schema_ensure(driver, db, cypher, breaker, strict=strict)
+                count += 1
+            # broad-except retained (#642): any uniqueness-constraint failure is logged and listed in failed
+            except Exception as exc:
+                logger.warning("Uniqueness constraint failed %s.%s: %s", label, prop.name, exc)
+                failed.append(f"{label}.{prop.name} IS UNIQUE: {type(exc).__name__}: {exc}")
+    return count, failed
+
+
+async def _schema_obligation_constraints(
+    driver: GraphDriver, db: str, breaker: Any, *, strict: bool
+) -> tuple[int, list[str]]:
+    """Create the graph-inference obligation constraint and optional sweep index."""
+    from engine.config.settings import settings as _schema_settings
+
+    if not _schema_settings.graph_inference_trigger_enabled:
+        return 0, []
+    from engine.feedback.graph_inference_trigger import obligation_constraint_cypher, obligation_sweep_index_cypher
+
+    count = 0
+    failed: list[str] = []
+    try:
+        await _schema_ensure(driver, db, obligation_constraint_cypher(), breaker, strict=strict)
+        count += 1
+    # broad-except retained (#642): any obligation-constraint failure is re-raised (strict) or logged and listed
+    except Exception as exc:
+        if not strict:
+            raise
+        logger.warning("Obligation constraint failed in %s: %s", db, exc)
+        failed.append(f"ceg_inference_obligation_key: {type(exc).__name__}: {exc}")
+    try:
+        await _schema_ensure(driver, db, obligation_sweep_index_cypher(), breaker, strict=strict)
+    # broad-except retained (#642): any obligation sweep index failure is logged; the index is optional
+    except Exception as exc:
+        logger.warning("Obligation sweep index failed in %s: %s", db, exc)
+    return count, failed
+
+
 async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = False) -> int:
     """Create Neo4j constraints and indexes from ontology.
 
@@ -4631,166 +5629,20 @@ async def _init_schema(driver: GraphDriver, spec: DomainSpec, *, strict: bool = 
     violates the constraint). ``admin init_schema`` keeps the best-effort default.
     The Community-edition skip applies either way.
     """
-    import asyncio as _schema_asyncio
-    import random as _schema_random
-    import time as _schema_time
-
-    from neo4j.exceptions import TransientError as _SchemaTransientError
-
     db = spec.domain.id
-    count = 0
-    failed: list[str] = []
-
     from engine.graph.circuit_breaker import CircuitBreaker as _SchemaBreaker
 
     _driver_breaker = getattr(driver, "circuit_breaker", None)
     breaker = _driver_breaker if isinstance(_driver_breaker, _SchemaBreaker) else None
-
-    def breaker_refusal() -> str | None:
-        # Every statement init_schema sends (DDL and the edition probe) passes
-        # this check. While the breaker is CLOSED it never extends an existing
-        # failure streak to neo4j_circuit_threshold; a statement from a clean
-        # streak is ordinary traffic (with a threshold of 1 that statement can
-        # open the breaker, as configured). While it is OPEN within its recovery
-        # window nothing is sent. Once the window has passed, or while it is
-        # HALF_OPEN, the statement goes to CircuitBreaker.call(), which admits it
-        # as the recovery probe under its own half-open limit.
-        if breaker is None:
-            return None
-        from engine.graph.circuit_breaker import BreakerState as _SchemaBreakerState
-
-        if breaker.state == _SchemaBreakerState.HALF_OPEN:
-            return None
-        metrics = breaker.get_metrics()
-        if breaker.is_open:
-            if _schema_time.monotonic() - metrics.last_state_change_time >= breaker.recovery_timeout:
-                return None
-            return "schema DDL not sent: Neo4j circuit breaker is open"
-        streak = metrics.consecutive_failures
-        if streak > 0 and streak + 1 >= breaker.failure_threshold:
-            return (
-                f"schema DDL not sent: Neo4j circuit breaker at {streak}/{breaker.failure_threshold} "
-                "consecutive failures; one more would open it"
-            )
-        return None
-
-    async def ensure(cypher: str) -> None:
-        # Concurrent schema DDL from engines booting at once deadlocks in Neo4j
-        # (Neo.TransientError.Transaction.DeadlockDetected); IF NOT EXISTS makes a
-        # retry safe. Schema DDL honors the process-wide Neo4j breaker through
-        # breaker_refusal (the streak carries across statements, so a retry
-        # budget per statement alone is not enough). A refusal is an ordinary
-        # failure of that statement.
-        # Retries run only under strict (boot), which initialises domains one
-        # after another before the engine serves, so no other schema DDL in
-        # this process can overlap it and race the breaker check. Best-effort
-        # (admin) keeps one attempt per statement, as before D8.
-        attempts = 4 if strict else 1
-        for attempt in range(attempts):
-            refusal = breaker_refusal()
-            if refusal is not None:
-                raise RuntimeError(refusal)
-            try:
-                await driver.execute_query(cypher, database=db)
-            # broad-except retained (#642): classifies any schema DDL failure: transient retries, anything else re-raised
-            except Exception as exc:
-                transient = isinstance(exc, _SchemaTransientError) or isinstance(exc.__cause__, _SchemaTransientError)
-                if not transient or attempt == attempts - 1:
-                    raise
-                await _schema_asyncio.sleep(_schema_random.uniform(0.05, 0.25) * (attempt + 1))
-            else:
-                return
-
-    required = [
-        (sanitize_label(node.label), sanitize_label(prop.name))
-        for node in spec.ontology.nodes
-        for prop in node.properties
-        if prop.required
-    ]
-    edition = ""
-    probe_refusal = breaker_refusal() if required else None
-    if probe_refusal is not None:
-        logger.warning("init_schema: Neo4j edition probe skipped for %s: %s", db, probe_refusal)
-    elif required:
-        try:
-            rows = await driver.execute_query("CALL dbms.components() YIELD edition RETURN edition", database=db)
-            edition = str(rows[0].get("edition", "")).lower() if rows and isinstance(rows[0], dict) else ""
-        # broad-except retained (#642): any edition-probe failure is logged; schema init continues
-        except Exception as exc:
-            logger.warning("init_schema: Neo4j edition probe failed for %s: %s", db, exc)
-    if edition == "community":
-        logger.warning(
-            "init_schema: property existence constraints not enforceable on Neo4j community edition (database=%s): %s",
-            db,
-            ", ".join(f"{label}.{name}" for label, name in required),
-        )
-    else:
-        for label, name in required:
-            cypher = f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:{label}) REQUIRE n.{name} IS NOT NULL"
-            try:
-                await ensure(cypher)
-                count += 1
-            # broad-except retained (#642): any existence-constraint failure is logged and listed in failed
-            except Exception as exc:
-                logger.warning("Constraint failed for %s.%s: %s", label, name, exc)
-                failed.append(f"{label}.{name} IS NOT NULL: {type(exc).__name__}: {exc}")
-    # Uniqueness. Strict (boot) creates it only for declared identity: the
-    # ``idproperty`` of a node sync endpoint for that label, the key sync
-    # MERGEs on. A name heuristic would also select non-identity properties
-    # (``valid``, a repeated ``provider_id``) and fail boot on existing data.
-    # Best-effort (admin) keeps the pre-D8 heuristic: required and the name
-    # contains ``id``.
-    declared_ids: set[tuple[str, str]] = set()
-    if strict and spec.sync:
-        declared_ids = {
-            (endpoint.targetnode, endpoint.idproperty)
-            for endpoint in spec.sync.endpoints
-            if endpoint.targetnode and endpoint.idproperty
-        }
-    for node in spec.ontology.nodes:
-        label = sanitize_label(node.label)
-        if strict:
-            id_props = [p for p in node.properties if (node.label, p.name) in declared_ids]
-        else:
-            id_props = [p for p in node.properties if p.required and "id" in p.name.lower()]
-        for prop in id_props:
-            cypher = f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:{label}) REQUIRE n.{sanitize_label(prop.name)} IS UNIQUE"
-            try:
-                await ensure(cypher)
-                count += 1
-            # broad-except retained (#642): any uniqueness-constraint failure is logged and listed in failed
-            except Exception as exc:
-                logger.warning("Uniqueness constraint failed %s.%s: %s", label, prop.name, exc)
-                failed.append(f"{label}.{prop.name} IS UNIQUE: {type(exc).__name__}: {exc}")
-    # A3: one graph-inference obligation per (tenant, entity_type, entity_id), so
-    # two concurrent syncs of one entity cannot MERGE two obligation nodes.
-    # Created only while the trigger that writes those nodes is enabled.
-    from engine.config.settings import settings as _schema_settings
-
-    if _schema_settings.graph_inference_trigger_enabled:
-        from engine.feedback.graph_inference_trigger import obligation_constraint_cypher
-
-        # Propagated, not logged: without the constraint the trigger refuses to
-        # write obligations, so a silent failure would leave it inert. Attempted
-        # before any strict failure is raised; under strict it joins them.
-        try:
-            await ensure(obligation_constraint_cypher())
-            count += 1
-        # broad-except retained (#642): any obligation-constraint failure is re-raised (strict) or logged and listed
-        except Exception as exc:
-            if not strict:
-                raise
-            logger.warning("Obligation constraint failed in %s: %s", db, exc)
-            failed.append(f"ceg_inference_obligation_key: {type(exc).__name__}: {exc}")
-        # M2-L3 (L3-8): the obligation recovery sweep reads a tenant's obligations by status, oldest
-        # evaluation first. An index is inert for every other statement; a failure is logged, never fatal.
-        from engine.feedback.graph_inference_trigger import obligation_sweep_index_cypher
-
-        try:
-            await ensure(obligation_sweep_index_cypher())  # an index, not one of the constraints counted
-        # broad-except retained (#642): any obligation sweep index failure is logged; the index is optional
-        except Exception as exc:
-            logger.warning("Obligation sweep index failed in %s: %s", db, exc)
+    required = _schema_required_properties(spec)
+    edition = await _schema_probe_edition(driver, db, breaker, required)
+    count, failed = await _schema_existence_constraints(driver, db, breaker, required, edition, strict=strict)
+    unique_count, unique_failed = await _schema_uniqueness_constraints(driver, spec, db, breaker, strict=strict)
+    count += unique_count
+    failed.extend(unique_failed)
+    obligation_count, obligation_failed = await _schema_obligation_constraints(driver, db, breaker, strict=strict)
+    count += obligation_count
+    failed.extend(obligation_failed)
     if strict and failed:
         msg = f"init_schema failed for {len(failed)} constraint(s) in database {db}: " + "; ".join(failed)
         raise RuntimeError(msg)
@@ -4976,7 +5828,7 @@ def _build_outcome_write(
     # The outcome node label is the domain's (feedbackloop.outcome_node_label);
     # a pack that declares none is refused here, before any Cypher (Stage 2
     # follow-up), on both the outcomes and the sync-outcome path.
-    outcome_label = _outcome_label(domain_spec, tenant, "outcomes", "an outcome write")
+    outcome_label = _outcome_label(domain_spec, tenant, "outcomes", _OUTCOME_WRITE)
     feedback_props = (
         ",\n        dimension_scores: $dimension_scores,\n        was_selected: $was_selected" if unified else ""
     )
@@ -5278,25 +6130,60 @@ def _preference_history_plan(
     query_entity_id = payload.get("query_entity_id")
     if not _history_settings.outcome_preference_history_enabled or query_entity_id is None:
         return []
+    _validate_query_entity_id(query_entity_id, tenant)
+    fingerprint = payload.get("fingerprint") or {}
+    direction = fingerprint.get("match_direction") if isinstance(fingerprint, dict) else None
+    dimensions = _preference_attention_dimensions(domain_spec, direction, ComputationType)
+    if not dimensions:
+        return []
+    query_label, query_id = _preference_query_identity(domain_spec, direction, tenant)
+    label = sanitize_label(outcome_label)
+    candidate_predicate = _declared_id_predicate(domain_spec, "c", "candidate_id", direction)
+    if candidate_predicate is None:
+        candidate_predicate = "c." + _FALLBACK_CANDIDATE_ID_PROPERTY + " = $candidate_id"
+    ctx = {
+        "tenant": tenant,
+        "outcome_label": outcome_label,
+        "label": label,
+        "query_label": query_label,
+        "query_id": query_id,
+        "candidate_predicate": candidate_predicate,
+        "feedback": domain_spec.feedbackloop,
+        "declared_community": bool(_history_settings.preference_attention_declared_community_enabled),
+    }
+    plan: list[tuple[str, dict[str, Any]]] = []
+    # CEG-03: the complete history write set, property -> (dimension, role, value or source),
+    # so no two dimensions write one property differently.
+    write_set: dict[str, tuple[str, str, str]] = {}
+    for dim in dimensions:
+        plan.append(_preference_dimension_statement(dim, ctx, write_set))
+    return plan
+
+
+def _validate_query_entity_id(query_entity_id: Any, tenant: str) -> None:
+    """Refuse a query_entity_id that is empty, boolean, or outside signed 64-bit."""
     if (
         isinstance(query_entity_id, bool)
         or not isinstance(query_entity_id, str | int)
         or query_entity_id == ""
         or (isinstance(query_entity_id, int) and not _INT64_MIN <= query_entity_id <= _INT64_MAX)
     ):
-        raise ValidationError(
-            "query_entity_id must be a non-empty string or a signed 64-bit integer", action="outcomes", tenant=tenant
-        )
-    fingerprint = payload.get("fingerprint") or {}
-    direction = fingerprint.get("match_direction") if isinstance(fingerprint, dict) else None
-    dimensions = [
+        msg = "query_entity_id must be a non-empty string or a signed 64-bit integer"
+        raise ValidationError(msg, action="outcomes", tenant=tenant)
+
+
+def _preference_attention_dimensions(domain_spec: DomainSpec, direction: Any, computation_type: Any) -> list[Any]:
+    """preference_attention dimensions that apply to the outcome's direction."""
+    return [
         d
         for d in domain_spec.scoring.dimensions
-        if d.computation == ComputationType.PREFERENCEATTENTION
+        if d.computation == computation_type.PREFERENCEATTENTION
         and (direction is None or not d.matchdirections or direction in d.matchdirections)
     ]
-    if not dimensions:
-        return []
+
+
+def _preference_query_identity(domain_spec: DomainSpec, direction: Any, tenant: str) -> tuple[str, str]:
+    """The single query-entity label and its sanitized id property."""
     query_labels = [
         q.label for q in domain_spec.matchentities.queryentity if direction is None or q.matchdirection == direction
     ]
@@ -5308,119 +6195,133 @@ def _preference_history_plan(
             action="outcomes",
             tenant=tenant,
         )
-    query_label = sanitize_label(query_labels[0])
-    query_id = sanitize_label(_candidate_id_property(domain_spec, query_labels[0]))
-    label = sanitize_label(outcome_label)
-    candidate_predicate = _declared_id_predicate(domain_spec, "c", "candidate_id", direction)
-    if candidate_predicate is None:
-        candidate_predicate = "c." + _FALLBACK_CANDIDATE_ID_PROPERTY + " = $candidate_id"
-    feedback = domain_spec.feedbackloop
-    plan: list[tuple[str, dict[str, Any]]] = []
-    # CEG-03: the complete history write set, property -> (dimension, role, value or source),
-    # so no two dimensions write one property differently.
-    write_set: dict[str, tuple[str, str, str]] = {}
+    return sanitize_label(query_labels[0]), sanitize_label(_candidate_id_property(domain_spec, query_labels[0]))
 
-    def _claim(prop: str, name: str, role: str, source: str) -> None:
-        prior = write_set.setdefault(prop, (name, role, source))
-        if prior[1:] == (role, source):
-            return
-        if prior[1] == role == "success":
-            detail = f"declare different success_values ({prior[2]!r}, {source!r}); one would overwrite the other"
-        else:
-            detail = f"would both write it (as {prior[1]} from {prior[2]!r} and as {role} from {source!r})"
+
+def _preference_claim(
+    write_set: dict[str, tuple[str, str, str]],
+    prop: str,
+    name: str,
+    role: str,
+    source: str,
+    *,
+    tenant: str,
+) -> None:
+    """Record one history write, refusing two dimensions that would store the same property differently."""
+    prior = write_set.setdefault(prop, (name, role, source))
+    if prior[1:] == (role, source):
+        return
+    if prior[1] == role == "success":
+        detail = f"declare different success_values ({prior[2]!r}, {source!r}); one would overwrite the other"
+    else:
+        detail = f"would both write it (as {prior[1]} from {prior[2]!r} and as {role} from {source!r})"
+    raise ValidationError(
+        f"preference_attention dimensions {prior[0]!r} and {name!r} both store {role if prior[1] == role else 'outcome'} "
+        f"property {prop!r} but {detail}",
+        action="outcomes",
+        tenant=tenant,
+    )
+
+
+def _preference_success_value(dim: Any, tenant: str) -> str:
+    """The declared success_value the preference_attention reader compares against."""
+    metadata = dim.metadata
+    success_value = metadata.success_value if metadata else None
+    if not isinstance(success_value, str) or not success_value.strip():
         raise ValidationError(
-            f"preference_attention dimensions {prior[0]!r} and {name!r} both store {role if prior[1] == role else 'outcome'} "
-            f"property {prop!r} but {detail}",
+            f"preference_attention dimension {dim.name!r} declares no non-empty success_value, "
+            "so no stored outcome could match the value its reader compares against",
             action="outcomes",
             tenant=tenant,
         )
-
-    for dim in dimensions:
-        metadata = dim.metadata
-        declared_node = metadata.outcome_node if metadata else None
-        if declared_node is not None and declared_node != outcome_label:
-            raise ValidationError(
-                f"preference_attention dimension {dim.name!r} reads outcome node {declared_node!r}, "
-                f"but outcomes are written as {outcome_label!r}",
-                action="outcomes",
-                tenant=tenant,
-            )
-        if not dim.candidateprop:
-            raise ValidationError(
-                f"preference_attention dimension {dim.name!r} declares no candidateprop (its community property)",
-                action="outcomes",
-                tenant=tenant,
-            )
-        relation = sanitize_label((metadata.outcome_relation if metadata else None) or feedback.outcome_edge_type)
-        success_property = sanitize_label((metadata.success_property if metadata else None) or "outcome_type")
-        # The reader (_compile_preference_attention) compares the stored value with
-        # the declared success_value exactly and never defaults it; neither does this.
-        success_value = metadata.success_value if metadata else None
-        if not isinstance(success_value, str) or not success_value.strip():
-            raise ValidationError(
-                f"preference_attention dimension {dim.name!r} declares no non-empty success_value, "
-                "so no stored outcome could match the value its reader compares against",
-                action="outcomes",
-                tenant=tenant,
-            )
-        if success_value in ("failure", "partial"):
-            raise ValidationError(
-                f"preference_attention dimension {dim.name!r} declares success_value {success_value!r}, "
-                "an outcome that is not a success; its history would count non-successes",
-                action="outcomes",
-                tenant=tenant,
-            )
-        if success_property in _PREFERENCE_RESERVED_OUTCOME_FIELDS:
-            raise ValidationError(
-                f"preference_attention dimension {dim.name!r} declares success_property {success_property!r}, "
-                "an outcome identity field the history must not overwrite",
-                action="outcomes",
-                tenant=tenant,
-            )
-        candidate_community = sanitize_label(dim.candidateprop)
-        # The property the reader reads (_compile_preference_attention): the
-        # declared one, or the legacy default with its flag off.
-        if _history_settings.preference_attention_declared_community_enabled:
-            outcome_community = sanitize_label(
-                (metadata.outcome_community_property if metadata else None) or dim.candidateprop
-            )
-        else:
-            # The legacy name the reader falls back to, from the one table that holds it.
-            from engine.config.structural_vocabulary import _LEGACY_DEFAULTS
-
-            outcome_community = _LEGACY_DEFAULTS["community"]
-        if outcome_community in _PREFERENCE_RESERVED_OUTCOME_FIELDS or outcome_community == success_property:
-            raise ValidationError(
-                f"preference_attention dimension {dim.name!r} stores its community in {outcome_community!r}, "
-                "an outcome identity field or its own success property",
-                action="outcomes",
-                tenant=tenant,
-            )
-        _claim(success_property, dim.name, "success", success_value)
-        _claim(outcome_community, dim.name, "community", candidate_community)
-        cypher = (
-            "MATCH (o:" + label + " {outcome_id: $outcome_id})\n"
-            "MATCH (qe:" + query_label + ") WHERE qe." + query_id + " = $query_entity_id\n"
-            "OPTIONAL MATCH (c) WHERE " + candidate_predicate + "\n"
-            "WITH o, qe, head(collect(c)) AS c\n"
-            "MERGE (qe)-[:" + relation + "]->(o)\n"
-            # The community is the observation's snapshot: a replay never moves it.
-            # A success is stored as the dimension's declared success_value, the
-            # value the reader compares against; other outcomes as themselves.
-            "SET o."
-            + success_property
-            + " = CASE WHEN $outcome = 'success' THEN $success_value ELSE $outcome END, o."
-            + outcome_community
-            + " = coalesce(o."
-            + outcome_community
-            + ", c."
-            + candidate_community
-            + ")\n"
-            "RETURN count(o) AS linked"
+    if success_value in ("failure", "partial"):
+        raise ValidationError(
+            f"preference_attention dimension {dim.name!r} declares success_value {success_value!r}, "
+            "an outcome that is not a success; its history would count non-successes",
+            action="outcomes",
+            tenant=tenant,
         )
-        params = {"success_value": success_value, "query_entity_label": query_label, "query_entity_property": query_id}
-        plan.append((dim.name, {"cypher": cypher, "params": params}))
-    return plan
+    return success_value
+
+
+def _preference_outcome_community(dim: Any, metadata: Any, *, declared_community: bool) -> str:
+    """The outcome property that stores the candidate community snapshot."""
+    if declared_community:
+        return sanitize_label((metadata.outcome_community_property if metadata else None) or dim.candidateprop)
+    from engine.config.structural_vocabulary import _LEGACY_DEFAULTS
+
+    return _LEGACY_DEFAULTS["community"]
+
+
+def _preference_dimension_statement(
+    dim: Any, ctx: dict[str, Any], write_set: dict[str, tuple[str, str, str]]
+) -> tuple[str, dict[str, Any]]:
+    """Validate one preference_attention dimension and compile its history write."""
+    tenant = str(ctx["tenant"])
+    metadata = dim.metadata
+    declared_node = metadata.outcome_node if metadata else None
+    if declared_node is not None and declared_node != ctx["outcome_label"]:
+        raise ValidationError(
+            f"preference_attention dimension {dim.name!r} reads outcome node {declared_node!r}, "
+            f"but outcomes are written as {ctx['outcome_label']!r}",
+            action="outcomes",
+            tenant=tenant,
+        )
+    if not dim.candidateprop:
+        raise ValidationError(
+            f"preference_attention dimension {dim.name!r} declares no candidateprop (its community property)",
+            action="outcomes",
+            tenant=tenant,
+        )
+    relation = sanitize_label((metadata.outcome_relation if metadata else None) or ctx["feedback"].outcome_edge_type)
+    success_property = sanitize_label((metadata.success_property if metadata else None) or "outcome_type")
+    success_value = _preference_success_value(dim, tenant)
+    if success_property in _PREFERENCE_RESERVED_OUTCOME_FIELDS:
+        raise ValidationError(
+            f"preference_attention dimension {dim.name!r} declares success_property {success_property!r}, "
+            "an outcome identity field the history must not overwrite",
+            action="outcomes",
+            tenant=tenant,
+        )
+    candidate_community = sanitize_label(dim.candidateprop)
+    outcome_community = sanitize_label(
+        _preference_outcome_community(dim, metadata, declared_community=bool(ctx["declared_community"]))
+    )
+    if outcome_community in _PREFERENCE_RESERVED_OUTCOME_FIELDS or outcome_community == success_property:
+        raise ValidationError(
+            f"preference_attention dimension {dim.name!r} stores its community in {outcome_community!r}, "
+            "an outcome identity field or its own success property",
+            action="outcomes",
+            tenant=tenant,
+        )
+    _preference_claim(write_set, success_property, dim.name, "success", success_value, tenant=tenant)
+    _preference_claim(write_set, outcome_community, dim.name, "community", candidate_community, tenant=tenant)
+    outcome_label = sanitize_label(str(ctx["label"]))
+    query_label = sanitize_label(str(ctx["query_label"]))
+    query_id = sanitize_label(str(ctx["query_id"]))
+    cypher = (
+        _MATCH_OUTCOME + outcome_label + " {outcome_id: $outcome_id})\n"
+        "MATCH (qe:" + query_label + ") WHERE qe." + query_id + " = $query_entity_id\n"
+        "OPTIONAL MATCH (c) WHERE " + ctx["candidate_predicate"] + "\n"
+        "WITH o, qe, head(collect(c)) AS c\n"
+        "MERGE (qe)-[:" + relation + "]->(o)\n"
+        "SET o."
+        + success_property
+        + " = CASE WHEN $outcome = 'success' THEN $success_value ELSE $outcome END, o."
+        + outcome_community
+        + " = coalesce(o."
+        + outcome_community
+        + ", c."
+        + candidate_community
+        + ")\n"
+        "RETURN count(o) AS linked"
+    )
+    params = {
+        "success_value": success_value,
+        "query_entity_label": ctx["query_label"],
+        "query_entity_property": ctx["query_id"],
+    }
+    return dim.name, {"cypher": cypher, "params": params}
 
 
 class _OutcomeWriteRefused(ExpectedWriteOutcome):
@@ -5445,7 +6346,7 @@ def _preference_claim_cypher(outcome_label: str) -> str:
     """
     label = sanitize_label(outcome_label)
     return (
-        "MATCH (o:" + label + " {outcome_id: $outcome_id})\n"
+        _MATCH_OUTCOME + label + " {outcome_id: $outcome_id})\n"
         "WITH o, o.query_entity_id AS prior, o.match_direction AS prior_direction,\n"
         "     o.query_entity_label AS prior_label, o.query_entity_property AS prior_property\n"
         "SET o.query_entity_id = coalesce(prior, $query_entity_id),\n"
@@ -5470,7 +6371,7 @@ def _preference_replay_guard_cypher(outcome_label: str, query_label: str, query_
     query = sanitize_label(query_label)
     query_id = sanitize_label(query_property)
     return (
-        "MATCH (o:" + label + " {outcome_id: $outcome_id})\n"
+        _MATCH_OUTCOME + label + " {outcome_id: $outcome_id})\n"
         "OPTIONAL MATCH (qe:" + query + ") WHERE qe." + query_id + " = $query_entity_id\n"
         "WITH o, collect(qe) AS matched\n"
         "RETURN size(matched) = 1\n"
@@ -5499,9 +6400,9 @@ async def _write_outcome_with_preference_history(
     """
     cypher, parameters = outcome
     first = plan[0][1]["params"]
-    claim = _preference_claim_cypher(_outcome_label(domain_spec, tenant, "outcomes", "an outcome write"))
+    claim = _preference_claim_cypher(_outcome_label(domain_spec, tenant, "outcomes", _OUTCOME_WRITE))
     guard = _preference_replay_guard_cypher(
-        _outcome_label(domain_spec, tenant, "outcomes", "an outcome write"),
+        _outcome_label(domain_spec, tenant, "outcomes", _OUTCOME_WRITE),
         first["query_entity_label"],
         first["query_entity_property"],
     )
@@ -5591,6 +6492,246 @@ async def _write_outcome_with_preference_history(
     return rows, replayed, {"query_entity_id": history["query_entity_id"], "linked_dimensions": linked}
 
 
+def _load_outcomes_spec(domain_loader: DomainPackLoader, tenant: str, binding: dict[str, str] | None) -> DomainSpec:
+    """Load the tenant spec, using the served revision when an outcome cites a binding."""
+    if binding is None:
+        domain_spec = domain_loader.load_domain(tenant)
+        _enforce_capability(tenant, "outcomes", domain_spec)
+        return domain_spec
+    domain_spec, served = domain_loader.load_domain_revision(tenant)
+    _enforce_capability(tenant, "outcomes", domain_spec)
+    if binding["spec_digest"] != f"sha256:{served['sha256']}":
+        raise OutcomeEvaluationMismatchError(
+            "Outcome cites an evaluation whose spec_digest is not the tenant's served revision",
+            action="outcomes",
+            tenant=tenant,
+            detail="outcome_evaluation_spec_mismatch",
+        )
+    return domain_spec
+
+
+async def _ensure_keyed_outcome_constraint(
+    graph_driver: GraphDriver, domain_spec: DomainSpec, tenant: str, *, keyed: bool
+) -> None:
+    """Create the outcome_id uniqueness constraint before a keyed write."""
+    if not keyed:
+        return
+    try:
+        await graph_driver.execute_query(
+            cypher=_outcome_id_constraint_query(_outcome_label(domain_spec, tenant, "outcomes", _OUTCOME_WRITE)),
+            database=domain_spec.domain.id,
+        )
+    # broad-except retained (#642): any outcome write failure becomes ExecutionError (failure contract)
+    except Exception as exc:
+        raise ExecutionError(
+            "Outcome write could not enforce outcome_id uniqueness; nothing written",
+            action="outcomes",
+            tenant=tenant,
+            detail=str(exc),
+        ) from exc
+
+
+async def _execute_outcome_write(
+    graph_driver: GraphDriver,
+    domain_spec: DomainSpec,
+    tenant: str,
+    write: dict[str, Any],
+) -> tuple[list[dict[str, Any]], bool, dict[str, Any] | None]:
+    """Write the outcome, with preference history in the same transaction when planned."""
+    preference_history: dict[str, Any] | None = None
+    replayed = False
+    try:
+        if write["preference_plan"]:
+            write_rows, replayed, preference_history = await _write_outcome_with_preference_history(
+                graph_driver,
+                domain_spec,
+                tenant,
+                outcome=(write["cypher"], write["parameters"]),
+                keyed=write["keyed"],
+                plan=write["preference_plan"],
+                history={
+                    "outcome_id": write["outcome_id"],
+                    "outcome": write["outcome"],
+                    "candidate_id": write["candidate_id"],
+                    "query_entity_id": write["query_entity_id"],
+                },
+            )
+        else:
+            write_rows = await graph_driver.execute_query(
+                cypher=write["cypher"],
+                parameters=write["parameters"],
+                database=domain_spec.domain.id,
+            )
+    except _OutcomeWriteRefused as refused:
+        raise refused.error from None
+    # broad-except retained (#642): any preference-update failure becomes ExecutionError (failure contract)
+    except Exception as exc:
+        raise ExecutionError(
+            "Outcome write failed",
+            action="outcomes",
+            tenant=tenant,
+            detail=str(exc),
+        ) from exc
+    if not write["preference_plan"]:
+        replayed = write["keyed"] and _keyed_outcome_replayed(write_rows, write["parameters"], tenant)
+    return write_rows, replayed, preference_history
+
+
+async def _outcome_counterfactual(
+    graph_driver: GraphDriver,
+    domain_spec: DomainSpec,
+    tenant: str,
+    outcome_id: str,
+    outcome: str,
+    *,
+    replayed: bool,
+    retry_safe: bool,
+) -> None:
+    """Generate counterfactuals for a failure outcome; failures are logged, never raised."""
+    if not (domain_spec.counterfactual.enabled and outcome == "failure" and (not replayed or retry_safe)):
+        return
+    try:
+        from engine.causal.counterfactual import CounterfactualGenerator
+
+        generator = CounterfactualGenerator(
+            counterfactual_spec=domain_spec.counterfactual,
+            graph_driver=graph_driver,
+            domain_id=domain_spec.domain.id,
+            outcome_label=_outcome_label(domain_spec, tenant, "outcomes", "counterfactual generation"),
+        )
+        await generator.generate_for_outcome(outcome_id)
+    # broad-except retained (#642): counterfactual generation is non-fatal for an outcome; any failure is logged
+    except Exception:
+        logger.warning("Counterfactual generation failed for %s", outcome_id, exc_info=True)
+
+
+def _outcome_base_response(
+    outcome_id: str,
+    preference_history: dict[str, Any] | None,
+    *,
+    replayed: bool,
+    create_resulted_in: bool,
+    write_rows: list[dict[str, Any]],
+    unattached_enabled: bool,
+    tenant: str,
+) -> dict[str, Any]:
+    """The recorded-outcome payload before feedback, persistence and causal extras."""
+    response: dict[str, Any] = {"status": "recorded", "outcome_id": outcome_id}
+    if preference_history is not None:
+        response["preference_history"] = preference_history
+    if replayed:
+        response["replayed"] = True
+        logger.info("Outcome replay tenant=%s outcome_id=%s", tenant, outcome_id)
+    elif not create_resulted_in:
+        response["rejected_count"] = 1
+    if unattached_enabled and _outcome_not_attached(write_rows, create_resulted_in, replayed=replayed):
+        response["outcome_not_attached"] = True
+    return response
+
+
+async def _outcome_feedback(
+    graph_driver: GraphDriver,
+    domain_spec: DomainSpec,
+    response: dict[str, Any],
+    outcome_data: dict[str, Any],
+) -> None:
+    """Propagate a recorded outcome through the feedback loop when it is effective."""
+    if not _feedback_effective(domain_spec):
+        return
+    from engine.feedback.convergence import ConvergenceLoop
+
+    loop = ConvergenceLoop(graph_driver, domain_spec)
+    response["feedback"] = await loop.on_outcome_recorded(outcome_data)
+
+
+async def _outcome_persist(
+    payload: dict[str, Any],
+    tenant: str,
+    response: dict[str, Any],
+    recorded: dict[str, Any],
+    *,
+    replayed: bool,
+) -> None:
+    """Link a newly recorded outcome to PacketStore when persistence is enabled."""
+    from engine.config.settings import settings as _outcome_settings
+
+    if not (_outcome_settings.outcome_persistence_enabled and not replayed):
+        return
+    match_packet_id = payload.get("match_packet_id")
+    if match_packet_id:
+        from engine.packet.packet_store import get_packet_store as _get_store
+
+        await _get_store().record_outcome(
+            match_packet_id=match_packet_id,
+            tenant=tenant,
+            outcome_id=recorded["outcome_id"],
+            outcome=recorded["outcome"],
+            match_id=recorded["match_id"],
+            candidate_id=recorded["candidate_id"],
+            value=payload.get("value"),
+            feedback_metadata=response.get("feedback"),
+        )
+        return
+    logger.debug(
+        "W2-02b: outcome_persistence_enabled=True but "
+        "payload.match_packet_id not provided -- PacketStore linkage skipped. "
+        "tenant=%s outcome_id=%s",
+        tenant,
+        recorded["outcome_id"],
+    )
+
+
+async def _outcome_causal_edges(
+    graph_driver: GraphDriver,
+    domain_spec: DomainSpec,
+    recorded: dict[str, Any],
+    *,
+    create_resulted_in: bool,
+) -> None:
+    """Create RESULTED_IN causal edges for a newly recorded outcome."""
+    from engine.causal.causal_compiler import CausalCompiler
+
+    compiler = CausalCompiler(domain_spec)
+    for edge_spec in domain_spec.causal.causal_edges:
+        if edge_spec.edge_type != "RESULTED_IN" or not create_resulted_in:
+            continue
+        edge_cypher = compiler.compile_causal_edge_create(
+            edge_spec,
+            source_id_property=_candidate_id_property(domain_spec, edge_spec.source_label),
+        )
+        try:
+            await graph_driver.execute_query(
+                cypher=edge_cypher,
+                parameters={
+                    "source_id": recorded["candidate_id"],
+                    "target_id": recorded["outcome_id"],
+                    "confidence": 1.0,
+                    "mechanism": f"outcome_{recorded['outcome']}",
+                    "confidence_threshold": edge_spec.confidence_threshold,
+                },
+                database=domain_spec.domain.id,
+            )
+        # broad-except retained (#642): causal edge creation is non-fatal for an outcome; any failure is logged
+        except Exception:
+            logger.warning("Causal edge creation failed for outcome=%s", recorded["outcome_id"], exc_info=True)
+
+
+async def _outcome_attribution(
+    graph_driver: GraphDriver, domain_spec: DomainSpec, outcome_id: str, response: dict[str, Any]
+) -> None:
+    """Attach causal attribution when the domain enables it."""
+    if not domain_spec.causal.attribution_enabled:
+        return
+    from engine.causal.attribution import AttributionCalculator
+
+    attr_calc = AttributionCalculator(graph_driver, domain_spec)
+    try:
+        response["attribution"] = await attr_calc.compute_attribution(outcome_id)
+    # broad-except retained (#642): attribution is non-fatal for an outcome; any failure is logged
+    except Exception:
+        logger.warning("Attribution calculation failed for outcome=%s", outcome_id, exc_info=True)
+
+
 async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Write the domain's outcome node (feedbackloop.outcome_node_label) with match fingerprint and RESULTED_IN edge."""
     graph_driver, domain_loader = _require_deps()
@@ -5607,37 +6748,17 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
             tenant=tenant,
         )
 
-    # OUTCOME-BIND: a binding is checked against the revision loaded with the spec.
     binding = _outcome_binding_request(payload, tenant)
-    if binding is None:
-        domain_spec = domain_loader.load_domain(tenant)
-    else:
-        domain_spec, served = domain_loader.load_domain_revision(tenant)
-    _enforce_capability(tenant, "outcomes", domain_spec)
-    if binding is not None and binding["spec_digest"] != f"sha256:{served['sha256']}":
-        raise OutcomeEvaluationMismatchError(
-            "Outcome cites an evaluation whose spec_digest is not the tenant's served revision",
-            action="outcomes",
-            tenant=tenant,
-            detail="outcome_evaluation_spec_mismatch",
-        )
+    domain_spec = _load_outcomes_spec(domain_loader, tenant, binding)
     from engine.config.settings import settings as _idempotency_settings
 
-    # FEEDBACK-IDEMP-01: a caller-supplied outcome_id is the replay key.
     replay_key = payload.get("outcome_id")
     keyed = bool(_idempotency_settings.outcome_idempotency_enabled) and replay_key is not None
     outcome_id = _validated_outcome_id(replay_key, tenant) if keyed else f"out_{uuid.uuid4().hex[:12]}"
-
-    # R3: Causal validation for RESULTED_IN edge. CEG-FIX-001: a rejection
-    # suppresses the edge in both write paths below; the outcome node is the
-    # observation and is still recorded.
     create_resulted_in = _resulted_in_permitted(domain_spec, payload)
-
-    # R5: Extract match fingerprint from payload
     fingerprint = payload.get("fingerprint", {})
-    # L8 item 3: the preference history is validated before anything is written.
     preference_plan = _preference_history_plan(
-        domain_spec, tenant, payload, _outcome_label(domain_spec, tenant, "outcomes", "an outcome write")
+        domain_spec, tenant, payload, _outcome_label(domain_spec, tenant, "outcomes", _OUTCOME_WRITE)
     )
     try:
         cypher, parameters = _build_outcome_write(
@@ -5655,190 +6776,58 @@ async def handle_outcomes(tenant: str, payload: dict[str, Any]) -> dict[str, Any
         )
     except ValueError as exc:
         raise ValidationError(str(exc), action="outcomes", tenant=tenant) from exc
-    if keyed:
-        try:
-            await graph_driver.execute_query(
-                cypher=_outcome_id_constraint_query(
-                    _outcome_label(domain_spec, tenant, "outcomes", "an outcome write")
-                ),
-                database=domain_spec.domain.id,
-            )
-        # broad-except retained (#642): any outcome write failure becomes ExecutionError (failure contract)
-        except Exception as exc:
-            raise ExecutionError(
-                "Outcome write could not enforce outcome_id uniqueness; nothing written",
-                action="outcomes",
-                tenant=tenant,
-                detail=str(exc),
-            ) from exc
-    preference_history: dict[str, Any] | None = None
-    try:
-        if preference_plan:
-            # L8 item 3: outcome and history commit together or not at all.
-            write_rows, replayed, preference_history = await _write_outcome_with_preference_history(
-                graph_driver,
-                domain_spec,
-                tenant,
-                outcome=(cypher, parameters),
-                keyed=keyed,
-                plan=preference_plan,
-                history={
-                    "outcome_id": outcome_id,
-                    "outcome": outcome,
-                    "candidate_id": candidate_id,
-                    "query_entity_id": payload["query_entity_id"],
-                },
-            )
-        else:
-            write_rows = await graph_driver.execute_query(
-                cypher=cypher,
-                parameters=parameters,
-                database=domain_spec.domain.id,
-            )
-    except _OutcomeWriteRefused as refused:
-        raise refused.error from None
-    # broad-except retained (#642): any preference-update failure becomes ExecutionError (failure contract)
-    except Exception as exc:
-        raise ExecutionError(
-            "Outcome write failed",
-            action="outcomes",
-            tenant=tenant,
-            detail=str(exc),
-        ) from exc
-    if not preference_plan:
-        replayed = keyed and _keyed_outcome_replayed(write_rows, parameters, tenant)
+    await _ensure_keyed_outcome_constraint(graph_driver, domain_spec, tenant, keyed=keyed)
+    write_rows, replayed, preference_history = await _execute_outcome_write(
+        graph_driver,
+        domain_spec,
+        tenant,
+        {
+            "cypher": cypher,
+            "parameters": parameters,
+            "preference_plan": preference_plan,
+            "keyed": keyed,
+            "outcome_id": outcome_id,
+            "outcome": outcome,
+            "candidate_id": candidate_id,
+            "query_entity_id": payload.get("query_entity_id"),
+        },
+    )
 
-    # A replay recorded nothing new: the side effects below ran with the first
-    # write. Only the feedback loop runs again; its propagation claim makes the
-    # boost apply once per outcome_id and lets a retry finish a failed one.
-
-    # R6: Counterfactual generation for negative outcomes. N7b (F10): a replay
-    # reruns it so a failed first run is recovered. Safe only while scenarios
-    # are written under the per-outcome generation claim
-    # (counterfactual_dedupe_and_spec_label): a run that finds the outcome
-    # already generated stores nothing. Flag off: a replay still skips.
-    cf_retry_safe = bool(_idempotency_settings.counterfactual_dedupe_and_spec_label)
-    if domain_spec.counterfactual.enabled and outcome == "failure" and (not replayed or cf_retry_safe):
-        try:
-            from engine.causal.counterfactual import CounterfactualGenerator
-
-            generator = CounterfactualGenerator(
-                counterfactual_spec=domain_spec.counterfactual,
-                graph_driver=graph_driver,
-                domain_id=domain_spec.domain.id,
-                outcome_label=_outcome_label(domain_spec, tenant, "outcomes", "counterfactual generation"),  # RU-075
-            )
-            await generator.generate_for_outcome(outcome_id)
-        # broad-except retained (#642): counterfactual generation is non-fatal for an outcome; any failure is logged
-        except Exception:
-            logger.warning("Counterfactual generation failed for %s", outcome_id, exc_info=True)
+    await _outcome_counterfactual(
+        graph_driver,
+        domain_spec,
+        tenant,
+        outcome_id,
+        outcome,
+        replayed=replayed,
+        retry_safe=bool(_idempotency_settings.counterfactual_dedupe_and_spec_label),
+    )
 
     compliance = _get_compliance_engine(domain_spec)
     if compliance.enabled and not replayed:
         compliance.log_outcome(tenant=tenant, outcome_id=outcome_id, outcome=outcome)
 
-    response: dict[str, Any] = {"status": "recorded", "outcome_id": outcome_id}
-    if preference_history is not None:
-        response["preference_history"] = preference_history
-    if replayed:
-        response["replayed"] = True
-        logger.info("Outcome replay tenant=%s outcome_id=%s", tenant, outcome_id)
-    elif not create_resulted_in:
-        response["rejected_count"] = 1
-    if _idempotency_settings.outcome_unattached_signal_enabled and _outcome_not_attached(
-        write_rows, create_resulted_in, replayed=replayed
-    ):
-        response["outcome_not_attached"] = True
-
-    # Feedback loop: propagate outcome to signal weights and score adjustments
-    # (FEEDBACK-01: same predicate as every other feedback site).
-    if _feedback_effective(domain_spec):
-        from engine.feedback.convergence import ConvergenceLoop
-
-        outcome_data = {
-            "outcome_id": outcome_id,
-            "match_id": match_id,
-            "candidate_id": candidate_id,
-            "outcome": outcome,
-            "value": payload.get("value"),
-        }
-        loop = ConvergenceLoop(graph_driver, domain_spec)
-        feedback_metadata = await loop.on_outcome_recorded(outcome_data)
-        response["feedback"] = feedback_metadata
-
-    # W2-02b: Persist outcome_jsonb to PacketStore (feedback loop substrate linkage).
-    # Dual-gated: settings.outcome_persistence_enabled AND PACKET_STORE_ENABLED=true.
-    # Requires payload.match_packet_id to link outcome back to originating match packet.
-    # Non-fatal: PacketStore.record_outcome() never raises; always returns bool.
-    from engine.config.settings import settings as _outcome_settings
-
-    if _outcome_settings.outcome_persistence_enabled and not replayed:
-        _match_packet_id = payload.get("match_packet_id")
-        if _match_packet_id:
-            from engine.packet.packet_store import get_packet_store as _get_store
-
-            _feedback_meta = response.get("feedback")
-            await _get_store().record_outcome(
-                match_packet_id=_match_packet_id,
-                tenant=tenant,
-                outcome_id=outcome_id,
-                outcome=outcome,
-                match_id=match_id,
-                candidate_id=candidate_id,
-                value=payload.get("value"),
-                feedback_metadata=_feedback_meta,
-            )
-        else:
-            logger.debug(
-                "W2-02b: outcome_persistence_enabled=True but "
-                "payload.match_packet_id not provided -- PacketStore linkage skipped. "
-                "tenant=%s outcome_id=%s",
-                tenant,
-                outcome_id,
-            )
-
-    # Causal edge creation: auto-create causal chain from outcome
+    response = _outcome_base_response(
+        outcome_id,
+        preference_history,
+        replayed=replayed,
+        create_resulted_in=create_resulted_in,
+        write_rows=write_rows,
+        unattached_enabled=bool(_idempotency_settings.outcome_unattached_signal_enabled),
+        tenant=tenant,
+    )
+    recorded = {
+        "outcome_id": outcome_id,
+        "match_id": match_id,
+        "candidate_id": candidate_id,
+        "outcome": outcome,
+        "value": payload.get("value"),
+    }
+    await _outcome_feedback(graph_driver, domain_spec, response, recorded)
+    await _outcome_persist(payload, tenant, response, recorded, replayed=replayed)
     if domain_spec.causal.enabled and not replayed:
-        from engine.causal.causal_compiler import CausalCompiler
-
-        compiler = CausalCompiler(domain_spec)
-        for edge_spec in domain_spec.causal.causal_edges:
-            if edge_spec.edge_type == "RESULTED_IN" and create_resulted_in:
-                # RU-068: the source is the candidate, identified like everywhere
-                # else in handlers; the target (outcome) identity is resolved by
-                # the compiler. The threshold is bound, never interpolated.
-                edge_cypher = compiler.compile_causal_edge_create(
-                    edge_spec,
-                    source_id_property=_candidate_id_property(domain_spec, edge_spec.source_label),
-                )
-                try:
-                    await graph_driver.execute_query(
-                        cypher=edge_cypher,
-                        parameters={
-                            "source_id": candidate_id,
-                            "target_id": outcome_id,
-                            "confidence": 1.0,
-                            "mechanism": f"outcome_{outcome}",
-                            "confidence_threshold": edge_spec.confidence_threshold,
-                        },
-                        database=domain_spec.domain.id,
-                    )
-                # broad-except retained (#642): causal edge creation is non-fatal for an outcome; any failure is logged
-                except Exception:
-                    logger.warning("Causal edge creation failed for outcome=%s", outcome_id, exc_info=True)
-
-        # Compute attribution if enabled
-        if domain_spec.causal.attribution_enabled:
-            from engine.causal.attribution import AttributionCalculator
-
-            attr_calc = AttributionCalculator(graph_driver, domain_spec)
-            try:
-                attribution = await attr_calc.compute_attribution(outcome_id)
-                response["attribution"] = attribution
-            # broad-except retained (#642): attribution is non-fatal for an outcome; any failure is logged
-            except Exception:
-                logger.warning("Attribution calculation failed for outcome=%s", outcome_id, exc_info=True)
-
+        await _outcome_causal_edges(graph_driver, domain_spec, recorded, create_resulted_in=create_resulted_in)
+        await _outcome_attribution(graph_driver, domain_spec, outcome_id, response)
     return response
 
 
@@ -6158,24 +7147,38 @@ def _enrich_sync_owned_properties(domain_spec: DomainSpec, label: str) -> frozen
     return frozenset(owned)
 
 
+def _enrich_matchset_owned(domain_spec: DomainSpec, label: str, endpoint: SyncEndpointSpec) -> set[str]:
+    """UNWINDMATCHSET ownership: declared updated fields, ``updated_at``, and provenance companions."""
+    updated_fields = endpoint.fieldsupdated or []
+    owned = {*updated_fields, "updated_at"}
+    from engine.config.settings import settings as _provenance_settings
+
+    if not _provenance_settings.sync_provenance_precedence_enabled:
+        return owned
+    # A governed field's provenance companion is written with it (#351 revision).
+    from engine.sync.row_contract import provenance_companion, provenance_governed
+
+    node = next((n for n in domain_spec.ontology.nodes if n.label == label), None)
+    governed = provenance_governed(node.properties) if node is not None else frozenset()
+    owned.update(provenance_companion(field) for field in updated_fields if field in governed)
+    return owned
+
+
+def _enrich_merge_owned(domain_spec: DomainSpec, label: str, endpoint: SyncEndpointSpec) -> set[str]:
+    """MERGE / full-row ownership: declared node properties plus the endpoint's row keys."""
+    owned = _enrich_declared_properties(domain_spec, label)
+    owned.update(endpoint.fieldsupdated or [])
+    owned.update(edge.field for edge in endpoint.taxonomyedges or [])
+    owned.update(child.field for child in endpoint.childsync or [])
+    return owned
+
+
 def _enrich_node_endpoint_owned(domain_spec: DomainSpec, label: str, endpoint: SyncEndpointSpec) -> set[str]:
     """Properties one node sync endpoint targeting ``label`` writes (see the caller's rules)."""
     if endpoint.batchstrategy == SyncStrategy.UNWINDMATCHSET and endpoint.fieldsupdated:
-        owned = {*endpoint.fieldsupdated, "updated_at"}
-        from engine.config.settings import settings as _provenance_settings
-
-        if _provenance_settings.sync_provenance_precedence_enabled:
-            # A governed field's provenance companion is written with it (#351 revision).
-            from engine.sync.row_contract import provenance_companion, provenance_governed
-
-            node = next((n for n in domain_spec.ontology.nodes if n.label == label), None)
-            governed = provenance_governed(node.properties) if node is not None else frozenset()
-            owned.update(provenance_companion(field) for field in endpoint.fieldsupdated if field in governed)
+        owned = _enrich_matchset_owned(domain_spec, label, endpoint)
     else:
-        owned = _enrich_declared_properties(domain_spec, label)
-        owned.update(endpoint.fieldsupdated or [])
-        owned.update(edge.field for edge in endpoint.taxonomyedges or [])
-        owned.update(child.field for child in endpoint.childsync or [])
+        owned = _enrich_merge_owned(domain_spec, label, endpoint)
     if endpoint.idproperty:
         owned.add(endpoint.idproperty)
     return owned

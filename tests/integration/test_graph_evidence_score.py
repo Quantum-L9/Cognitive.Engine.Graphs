@@ -272,8 +272,9 @@ async def test_replay_is_idempotent_and_a_conflicting_revision_is_refused(graph:
     assert len(await _edges(graph, TENANT_A)) == 1
     assert await _score(graph, TENANT_A) == first_score
 
+    _s5778_arg5 = _edge_row(TENANT_A, confidence=0.99, source_revision="rev-other")
     with pytest.raises(ValidationError, match="provenance is not overwritten"):
-        await _sync_edges(TENANT_A, _edge_row(TENANT_A, confidence=0.99, source_revision="rev-other"))
+        await _sync_edges(TENANT_A, _s5778_arg5)
     [edge] = await _edges(graph, TENANT_A)
     assert edge["props"]["confidence"] == 0.8
     assert edge["props"]["source_revision"] == "rev-2026-10-25"
@@ -309,10 +310,10 @@ async def test_invalid_relationship_rows_write_nothing(
     graph: GraphDriver, row_overrides: dict[str, Any], match: str
 ) -> None:
     await _seed_nodes(TENANT_A)
+    _s5778_arg4 = _edge_row(TENANT_A, evidence_ref="evidence:ok")
+    _s5778_arg3 = _edge_row(TENANT_A, **row_overrides)
     with pytest.raises(ValidationError, match=match):
-        await _sync_edges(
-            TENANT_A, _edge_row(TENANT_A, evidence_ref="evidence:ok"), _edge_row(TENANT_A, **row_overrides)
-        )
+        await _sync_edges(TENANT_A, _s5778_arg4, _s5778_arg3)
     assert await _edges(graph, TENANT_A) == []
 
 
@@ -381,16 +382,18 @@ async def test_tenant_cannot_link_or_read_another_tenants_graph(graph: GraphDriv
     await _sync_edges(TENANT_B, _edge_row(TENANT_B))
 
     # B's ids do not exist in A's database: refused, nothing written.
+    _s5778_arg2 = _edge_row(TENANT_A, from_id=b["subjects"][0], to_id=b["object"])
     with pytest.raises(ValidationError, match="exactly one existing node"):
-        await _sync_edges(TENANT_A, _edge_row(TENANT_A, from_id=b["subjects"][0], to_id=b["object"]))
+        await _sync_edges(TENANT_A, _s5778_arg2)
     # A node in A's database stamped for another tenant is never an endpoint.
     await graph.execute_write(
         cypher="CREATE (:Affineur {affineur_id: $id, _tenant: $other})",
         parameters={"id": "creamery.affineur:foreign", "other": TENANT_B},
         database=TENANT_A,
     )
+    _s5778_arg1 = _edge_row(TENANT_A, to_id="creamery.affineur:foreign")
     with pytest.raises(ValidationError, match="outside this tenant"):
-        await _sync_edges(TENANT_A, _edge_row(TENANT_A, to_id="creamery.affineur:foreign"))
+        await _sync_edges(TENANT_A, _s5778_arg1)
     assert await _edges(graph, TENANT_A) == []
 
     # Scoring A with B's subject ref reads A's database only: abstains, no B evidence.
