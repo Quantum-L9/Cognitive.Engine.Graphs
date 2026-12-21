@@ -48,6 +48,49 @@ def _dcg(relevances: list[float]) -> float:
     return sum(rel / math.log2(i + 2) for i, rel in enumerate(relevances))
 
 
+def _forward_ndcg(
+    abstract_ranking: list[str],
+    concrete_ranking: list[str],
+    abstract_pos: dict[str, int],
+) -> float:
+    """NDCG of the concrete ranking against the abstract ranking."""
+    n = len(abstract_ranking)
+    # NDCG: relevance based on position in abstract ranking
+    # float() of int arithmetic (list length minus list index): cannot raise.
+    relevances_actual = [float(n - abstract_pos[cid]) if cid in abstract_pos else 0.0 for cid in concrete_ranking]
+    if _abstract_basis():
+        ideal_relevances = [float(n - i) for i in range(min(n, len(concrete_ranking)))]
+    else:
+        ideal_relevances = sorted(relevances_actual, reverse=True)
+    idcg = _dcg(ideal_relevances)
+    return min(1.0, _dcg(relevances_actual) / idcg) if idcg > 0 else 0.0
+
+
+def _kendall_tau(concrete_ranking: list[str], abstract_pos: dict[str, int]) -> float:
+    """Kendall-tau on elements common to both rankings."""
+    common = [cid for cid in concrete_ranking if cid in abstract_pos]
+    concordant = discordant = 0
+    for i in range(len(common)):
+        for j in range(i + 1, len(common)):
+            if abstract_pos[common[i]] < abstract_pos[common[j]]:
+                concordant += 1
+            elif abstract_pos[common[i]] > abstract_pos[common[j]]:
+                discordant += 1
+    total_pairs = concordant + discordant
+    return (concordant - discordant) / total_pairs if total_pairs > 0 else 0.0
+
+
+def _misranked_pairs(abstract_ranking: list[str], concrete_ranking: list[str]) -> list[tuple[str, str]]:
+    """Abstract pairs whose concrete order is reversed."""
+    concrete_pos: dict[str, int] = {cid: i for i, cid in enumerate(concrete_ranking)}
+    misranked: list[tuple[str, str]] = []
+    for i, a in enumerate(abstract_ranking):
+        for b in abstract_ranking[i + 1 :]:
+            if a in concrete_pos and b in concrete_pos and concrete_pos[a] > concrete_pos[b]:
+                misranked.append((a, b))
+    return misranked
+
+
 @dataclass
 class CalibrationResult:
     """Result for a single calibration pair check."""
@@ -315,38 +358,10 @@ class ScoreCalibrator:
         if not abstract_ranking or not concrete_ranking:
             return ForwardSimReport(ndcg=0.0, kendall_tau=0.0, diverged=True, misranked_pairs=[])
 
-        n = len(abstract_ranking)
         abstract_pos: dict[str, int] = {cid: i for i, cid in enumerate(abstract_ranking)}
-
-        # NDCG: relevance based on position in abstract ranking
-        # float() of int arithmetic (list length minus list index): cannot raise.
-        relevances_actual = [float(n - abstract_pos[cid]) if cid in abstract_pos else 0.0 for cid in concrete_ranking]
-        if _abstract_basis():
-            ideal_relevances = [float(n - i) for i in range(min(n, len(concrete_ranking)))]
-        else:
-            ideal_relevances = sorted(relevances_actual, reverse=True)
-        idcg = _dcg(ideal_relevances)
-        ndcg = min(1.0, _dcg(relevances_actual) / idcg) if idcg > 0 else 0.0
-
-        # Kendall-tau on common elements
-        common = [cid for cid in concrete_ranking if cid in abstract_pos]
-        concordant = discordant = 0
-        for i in range(len(common)):
-            for j in range(i + 1, len(common)):
-                if abstract_pos[common[i]] < abstract_pos[common[j]]:
-                    concordant += 1
-                elif abstract_pos[common[i]] > abstract_pos[common[j]]:
-                    discordant += 1
-        total_pairs = concordant + discordant
-        tau = (concordant - discordant) / total_pairs if total_pairs > 0 else 0.0
-
-        # Misranked pairs
-        concrete_pos: dict[str, int] = {cid: i for i, cid in enumerate(concrete_ranking)}
-        misranked: list[tuple[str, str]] = []
-        for i, a in enumerate(abstract_ranking):
-            for b in abstract_ranking[i + 1 :]:
-                if a in concrete_pos and b in concrete_pos and concrete_pos[a] > concrete_pos[b]:
-                    misranked.append((a, b))
+        ndcg = _forward_ndcg(abstract_ranking, concrete_ranking, abstract_pos)
+        tau = _kendall_tau(concrete_ranking, abstract_pos)
+        misranked = _misranked_pairs(abstract_ranking, concrete_ranking)
 
         drift_threshold = 0.05
         return ForwardSimReport(

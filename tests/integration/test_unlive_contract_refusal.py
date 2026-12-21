@@ -213,8 +213,9 @@ async def test_an_enriched_batch_is_refused_and_changes_nothing(
     assert {props["line_id"] for _, _, props in before["lines"]} == {"A", "B"}
     unlive.clear()
     row, where = enriched(kind, site, 2)
+    _s5778_arg1 = odoo(f"{site}-other", 1, title="other")
     with pytest.raises(TwoWriterContractNotLiveError) as refused:
-        await sync(TWOWRITER, "sites", odoo(f"{site}-other", 1, title="other"), row)
+        await sync(TWOWRITER, "sites", _s5778_arg1, row)
     assert str(refused.value) == (
         f"Sync refused, nothing written: {REASON}: row 1 carries enriched provenance ({where})"
     )

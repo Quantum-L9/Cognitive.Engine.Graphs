@@ -75,14 +75,18 @@ def test_hostile_yaml_cli_fails_without_traceback(tmp_path: Path, data: bytes) -
     results, code = validate_spec(path)
     assert code == 1
     assert results[0]["status"] == "FAIL"
+    _s5778_arg6 = str(tmp_path)
+    _s5778_arg7 = owner.DomainPackLoader(_s5778_arg6)
     with pytest.raises((owner.DomainSpecError, owner.DomainNotFoundError)):
-        owner.DomainPackLoader(str(tmp_path)).load_domain("acme")
+        _s5778_arg7.load_domain("acme")
 
 
 def test_cli_loader_same_withholding_reason(tmp_path: Path) -> None:
     path = source(tmp_path, draft().replace(b"name: acme", b"name: acme\n  activation: dormant"))
+    _s5778_arg4 = str(tmp_path)
+    _s5778_arg5 = owner.DomainPackLoader(_s5778_arg4)
     with pytest.raises(owner.DomainNotFoundError) as err:
-        owner.DomainPackLoader(str(tmp_path)).load_domain("acme")
+        _s5778_arg5.load_domain("acme")
     results, code = validate_spec(path)
     assert code == 1
     assert results[0]["message"] == str(err.value)
@@ -91,7 +95,7 @@ def test_cli_loader_same_withholding_reason(tmp_path: Path) -> None:
 def test_cli_uses_per_direction_weight_semantics(tmp_path: Path) -> None:
     # PlasticOS is a multi-direction fixture; summing all directions is incorrect.
     path = DESIGN_PACKS_ROOT / "plasticos" / "spec.yaml"
-    assert owner.DomainPackLoader(str(DESIGN_PACKS_ROOT)).load_domain("plasticos").domain.version == "1.6.0"
+    assert owner.DomainPackLoader(str(DESIGN_PACKS_ROOT)).load_domain("plasticos").domain.version == "1.7.0"
     assert validate_spec(path)[1] == 0
 
 
@@ -189,8 +193,9 @@ def test_receipt_mode_requires_explicit_production_root(tmp_path: Path, monkeypa
     monkeypatch.delenv("DOMAIN_SPECS_PATH", raising=False)
     with pytest.raises(owner.DomainSpecError, match="root"):
         owner.DomainPackLoader()
+    _s5778_arg3 = str(tmp_path / "missing")
     with pytest.raises(owner.DomainSpecError, match="root"):
-        owner.DomainPackLoader(str(tmp_path / "missing"))
+        owner.DomainPackLoader(_s5778_arg3)
 
 
 @pytest.mark.parametrize("version", ["1.0.0", "1.0.0-seed", "1.0.0-proposed", "1.0.0-reviewed", "1.0.0-production"])
@@ -204,8 +209,10 @@ def test_runtime_stage_flag_parity(
     results, code = validate_spec(path)
     refused = stage_flag and version.rsplit("-", 1)[-1] not in {"reviewed", "production"}
     if refused:
+        _s5778_arg1 = str(tmp_path)
+        _s5778_arg2 = owner.DomainPackLoader(_s5778_arg1)
         with pytest.raises(owner.DomainSpecError) as err:
-            owner.DomainPackLoader(str(tmp_path)).load_domain("acme")
+            _s5778_arg2.load_domain("acme")
         assert code == 1
         assert results[0]["message"] == str(err.value)
     else:

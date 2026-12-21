@@ -50,6 +50,19 @@ logger = logging.getLogger(__name__)
 # Floor for a TransE residual norm when normalising it into a unit gradient.
 _NORM_EPS = 1e-12
 
+
+def _unique_entities_and_relations(
+    triples: list[tuple[str, str, str]],
+) -> tuple[set[str], set[str]]:
+    """Unique entity ids and relation types from training triples."""
+    entities: set[str] = set()
+    relations: set[str] = set()
+    for h, r, t in triples:
+        entities.update([h, t])
+        relations.add(r)
+    return entities, relations
+
+
 # Lower bound for a learned Scale factor (Scale requires factor > 0).
 _MIN_SCALE = 1e-3
 # KGE-036: a negative is redrawn at most this many times when the draw is a
@@ -593,6 +606,7 @@ class CompoundE3D:
         tenant: str,
         domain_id: str,
         spec: Any,
+        *,
         receipt: Any,
         scores: list[dict[str, Any]],
     ) -> int:

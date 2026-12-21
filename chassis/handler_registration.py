@@ -17,9 +17,10 @@ effect that chassis/actions.py performs on the legacy path.
 The audited request is the ingress TransportPacket the SDK hands the handler,
 never a reconstruction: Gate owns its packet_id, trace_id, correlation_id and
 lineage root, and the audited response derives from it (CEG-FIX-002).
-``ingress_packet_audit_enabled=False`` restores the reconstructed request;
+    ``ingress_packet_audit_enabled=False`` restores the reconstructed request;
 with ``trace_root_continuity_enabled`` (CEG #441) that reconstruction carries
-the inbound packet's trace_id instead of a fresh uuid4 root.
+the inbound packet's trace_id instead of a fresh uuid4 root. Every return
+path stays packet-aware so the SDK dispatch form does not change with the flag.
 """
 
 from __future__ import annotations
@@ -50,6 +51,30 @@ _ENGINE_VERSION = __version__  # CONTRACT-ENVELOPE: the one engine version sourc
 _RESPONDING_NODE = "graph-engine"
 
 
+async def _audit_cancelled_handler(request_packet: TransportPacket, start: float) -> None:
+    """Record a cancelled handler call when the cancel-audit flag is on."""
+    # The SDK cancels a handler that exceeds its timeout. CancelledError
+    # is not an Exception, so without this branch the cancelled call
+    # left no audit pair (RU-086). Record it, shielded from a second
+    # cancellation (persist is bounded by the pool's command_timeout),
+    # then always re-raise the cancellation.
+    if not settings.packet_audit_on_cancel_enabled:
+        return
+    try:
+        response_packet = deflate_egress(
+            request=request_packet,
+            engine_data={"error": "handler_cancelled"},
+            status="failed",
+            processing_ms=(time.time() - start) * 1000,
+            engine_version=_ENGINE_VERSION,
+            responding_node=_RESPONDING_NODE,
+        )
+        await asyncio.shield(_persist(request_packet, response_packet))
+    # broad-except retained (#642): cancel-path audit persist; logged, the cancel is re-raised
+    except Exception as audit_exc:
+        logger.warning("Cancelled-handler audit failed (non-fatal): %s", audit_exc)
+
+
 def _with_packet_audit(
     action: str,
     fn: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
@@ -71,25 +96,7 @@ def _with_packet_audit(
             engine_data = await fn(tenant, payload)
             status = "success"
         except asyncio.CancelledError:
-            # The SDK cancels a handler that exceeds its timeout. CancelledError
-            # is not an Exception, so without this branch the cancelled call
-            # left no audit pair (RU-086). Record it, shielded from a second
-            # cancellation (persist is bounded by the pool's command_timeout),
-            # then always re-raise the cancellation.
-            if settings.packet_audit_on_cancel_enabled:
-                try:
-                    response_packet = deflate_egress(
-                        request=request_packet,
-                        engine_data={"error": "handler_cancelled"},
-                        status="failed",
-                        processing_ms=(time.time() - start) * 1000,
-                        engine_version=_ENGINE_VERSION,
-                        responding_node=_RESPONDING_NODE,
-                    )
-                    await asyncio.shield(_persist(request_packet, response_packet))
-                # broad-except retained (#642): cancel-path audit persist; logged, the cancel is re-raised
-                except Exception as audit_exc:
-                    logger.warning("Cancelled-handler audit failed (non-fatal): %s", audit_exc)
+            await _audit_cancelled_handler(request_packet, start)
             raise
         # broad-except retained (#642): any engine handler failure; persists the failed audit pair, then re-raises
         except Exception:
@@ -150,7 +157,14 @@ def _with_packet_audit(
         continued.__name__ = f"{action}_with_packet_audit"
         return continued
 
-    async def reconstructed(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
+    async def reconstructed(
+        tenant: str,
+        payload: dict[str, Any],
+        packet: TransportPacket | None = None,
+    ) -> dict[str, Any]:
+        # Flag-off still reconstructs. The packet argument keeps every return
+        # path on the SDK's 3-arg form so cancel tests and CodeQL agree.
+        del packet
         request_packet = inflate_ingress(
             action=action,
             payload=payload,

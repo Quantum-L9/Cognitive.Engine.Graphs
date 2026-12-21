@@ -55,11 +55,11 @@ RUN mkdir -p /app/domains
 
 # Entrypoint
 COPY scripts/entrypoint.sh /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh \
+    && groupadd -r l9 && useradd -r -g l9 -d /app -s /sbin/nologin l9 \
+    && chown -R l9:l9 /app
 
 # Non-root user
-RUN groupadd -r l9 && useradd -r -g l9 -d /app -s /sbin/nologin l9 \
-    && chown -R l9:l9 /app
 USER l9
 
 EXPOSE 8000

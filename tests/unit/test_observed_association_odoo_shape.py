@@ -341,8 +341,9 @@ async def test_c03_a_key_differing_in_any_one_field_is_rejected_before_any_graph
     install: Any, field: str, value: Any
 ) -> None:
     driver = install()
+    _s5778_arg4 = odoo_row(observed_association={**ODOO_KEY, field: value})
     with pytest.raises(ObservedAssociationRejectedError, match="is not declared by this endpoint's observedfrom"):
-        await _sync(odoo_row(observed_association={**ODOO_KEY, field: value}))
+        await _sync(_s5778_arg4)
     driver.execute_query.assert_not_awaited()
     driver.execute_write.assert_not_awaited()
 
@@ -358,8 +359,9 @@ async def test_c04_a_missing_endpoint_node_is_refused_and_nothing_is_merged(
 ) -> None:
     tx = _Tx([check])
     install(tx)
+    _s5778_arg3 = odoo_row()
     with pytest.raises(ValidationError, match=rf"endpoints must each resolve to exactly one existing node {counts}"):
-        await _sync(odoo_row())
+        await _sync(_s5778_arg3)
     assert len(tx.statements) == 1
 
 
@@ -367,8 +369,9 @@ async def test_c04_a_missing_endpoint_node_is_refused_and_nothing_is_merged(
 async def test_an_endpoint_held_by_another_tenant_in_the_same_database_is_refused(install: Any) -> None:
     tx = _Tx([_check(from_any=2)])
     install(tx)
+    _s5778_arg2 = odoo_row()
     with pytest.raises(ValidationError, match="resolves to a node outside this tenant"):
-        await _sync(odoo_row())
+        await _sync(_s5778_arg2)
     assert len(tx.statements) == 1
 
 
@@ -379,7 +382,8 @@ async def test_c05_an_id_outside_the_namespace_is_refused_before_any_graph_io(
     install: Any, field: str, record_id: str
 ) -> None:
     driver = install()
+    _s5778_arg1 = odoo_row(**{field: record_id})
     with pytest.raises(ValidationError, match=f"{field} .* is not a graph ref res.partner:<id>"):
-        await _sync(odoo_row(**{field: record_id}))
+        await _sync(_s5778_arg1)
     driver.execute_query.assert_not_awaited()
     driver.execute_write.assert_not_awaited()

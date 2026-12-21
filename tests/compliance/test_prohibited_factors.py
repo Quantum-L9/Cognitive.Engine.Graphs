@@ -246,8 +246,9 @@ class TestFullPropertyCoverage:
         from engine.compliance.engine import ComplianceEngine
 
         engine = ComplianceEngine(_mortgage_spec())
+        _s5778_arg3 = _gate(**gate_fields)
         with pytest.raises(ValueError, match="prohibited field") as exc_info:
-            engine.validate_gates([_gate(**gate_fields)])
+            engine.validate_gates([_s5778_arg3])
         assert "'g'" in str(exc_info.value)
 
     def test_literal_queryparam_is_not_a_field_name(self) -> None:
@@ -269,8 +270,9 @@ class TestFullPropertyCoverage:
         from engine.compliance.engine import ComplianceEngine
 
         engine = ComplianceEngine(_mortgage_spec())
+        _s5778_arg2 = _dim(**dim_fields)
         with pytest.raises(ValueError, match="prohibited field") as exc_info:
-            engine.validate_scoring([_dim(**dim_fields)])
+            engine.validate_scoring([_s5778_arg2])
         assert "'d'" in str(exc_info.value)
         assert named in str(exc_info.value)
 
@@ -314,5 +316,6 @@ class TestFullPropertyCoverage:
         validator.validate_scoring_dimension(_dim(candidateprop="age"))
         validator.validate_sync_row({"Race": "x", "kids": [{"race": "y"}]})
         # legacy: exact-case candidateprop/queryparam still block
+        _s5778_arg1 = _gate(type="threshold", candidateprop="race", queryparam="x")
         with pytest.raises(ValueError, match="prohibited field 'race'"):
-            validator.validate_gate(_gate(type="threshold", candidateprop="race", queryparam="x"))
+            validator.validate_gate(_s5778_arg1)

@@ -32,8 +32,8 @@
   "fixtures": {
     "plasticos": {
       "path": "domains/plasticos/spec.yaml",
-      "git_blob_sha1": "c5e70041686ce8c1c4a85f49734ea0a90ba068d3",
-      "sha256": "94f6f11db73f3e092a24472bb05153d57c64cf2a508fcc7134b57045e8c0341f",
+      "git_blob_sha1": "190ac6d2ab09ee3ac670d7b05157a4b9b7d5ad4f",
+      "sha256": "82e571a72f170684ba515620e7309dc44432fccc5b815935bb76103e0a85cf31",
       "verdicts": {
         "default": {
           "flags": [],

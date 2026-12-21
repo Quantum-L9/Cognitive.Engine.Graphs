@@ -81,31 +81,55 @@ def _load_domain_fields(
         domains_path / f"{vertical}_spec.yaml",
     ]
     for spec_path in candidates:
-        if spec_path.exists():
-            with spec_path.open() as fh:
-                raw = yaml.safe_load(fh)
-            if raw and "ontology" in raw:
-                fields: list[str] = []
-                nodes = raw["ontology"].get("nodes", [])
-                if isinstance(nodes, dict):
-                    node_list: list[dict[str, object]] = []
-                    for group in nodes.values():
-                        if isinstance(group, list):
-                            node_list.extend(group)
-                    nodes = node_list
-                for node in nodes:
-                    for prop in node.get("properties", []):
-                        name = prop.get("name", "")
-                        if name:
-                            fields.append(name)
-                logger.info(
-                    "vertical_fields_loaded",
-                    vertical=vertical,
-                    field_count=len(fields),
-                    source=str(spec_path),
-                )
-                return fields
+        fields = _fields_from_spec_path(spec_path, vertical)
+        if fields is not None:
+            return fields
     return []
+
+
+def _ontology_nodes(raw_nodes: object) -> list[dict[str, object]]:
+    """Ontology nodes as a list, flattening a dict-of-lists layout."""
+    if not isinstance(raw_nodes, dict):
+        return raw_nodes  # type: ignore[return-value]
+    node_list: list[dict[str, object]] = []
+    for group in raw_nodes.values():
+        if isinstance(group, list):
+            node_list.extend(group)
+    return node_list
+
+
+def _property_names(nodes: list[dict[str, object]]) -> list[str]:
+    """Property names declared on ontology nodes."""
+    fields: list[str] = []
+    for node in nodes:
+        properties = node.get("properties", [])
+        if not isinstance(properties, list):
+            continue
+        for prop in properties:
+            if not isinstance(prop, dict):
+                continue
+            name = prop.get("name", "")
+            if isinstance(name, str) and name:
+                fields.append(name)
+    return fields
+
+
+def _fields_from_spec_path(spec_path: Path, vertical: str) -> list[str] | None:
+    """Property names from one candidate spec path, or None when the file is absent or empty."""
+    if not spec_path.exists():
+        return None
+    with spec_path.open() as fh:
+        raw = yaml.safe_load(fh)
+    if not raw or "ontology" not in raw:
+        return None
+    fields = _property_names(_ontology_nodes(raw["ontology"].get("nodes", [])))
+    logger.info(
+        "vertical_fields_loaded",
+        vertical=vertical,
+        field_count=len(fields),
+        source=str(spec_path),
+    )
+    return fields
 
 
 def discover_vertical_fields(

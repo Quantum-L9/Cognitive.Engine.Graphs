@@ -45,7 +45,7 @@ async def test_the_detector_counts_exactly_the_stored_strings_and_writes_nothing
     from engine.handlers import handle_sync
     from engine.health.temporal_storage_audit import audit_temporal_storage
 
-    batch = [_facility("a"), _facility("b")]
+    batch = [_facility("res.partner:a"), _facility("res.partner:b")]
     assert (await handle_sync(PLASTICOS, {"entity_type": "facilities", "batch": batch}))["status"] == "success"
     stored = (await graph_driver.execute_query(_COUNT_STRINGS, database=PLASTICOS))[0]
     assert stored["dated"] == 2

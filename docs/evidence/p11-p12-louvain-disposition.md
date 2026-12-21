@@ -231,3 +231,22 @@ code, but it is off.
 | B. Neutralize the dimension in the pack | `w_community` weight 0, or drop the dimension | No engine change. Loses the real match/mismatch signal for transacting facilities. |
 | C. Do not run Louvain for this pack | Same as P-11 option D | Every facility scores 0.5, so there is no delta and no signal. |
 | D. Gate G3 on a measured re-run | Re-run M2-L8 L8-3 against the deployed pack's declared bias (0.92) and flags | Evidence only: decides whether the 0.5→0.2 delta is acceptable for UP-9, and changes nothing. |
+
+---
+
+## Addendum 2026-12-20 (LANE-D): P-11 option B is implemented, default off
+
+Everything above describes `main` @ `19423dc7` and is unchanged. Since then:
+
+- `gds_projection_qualified_evidence_enabled` (default `False`) implements fix option
+  P-11 B. With it on, a relationship whose `polarity` is not `positive` or whose
+  `assertion_status` is not `observed` is not projected. `docs/FEATURE_GATES.md`,
+  "GDS qualified-evidence projection (LANE-D)".
+- The rows "Negative" and "`assertion_status`" of the Q2 table therefore read
+  "projected" by default and "left out with `gds_projection_qualified_evidence_enabled`".
+- `test_no_flag_combination_filters_polarity_or_weights_edges` still holds with the
+  new flag off. `test_qualified_flag_filters_polarity_and_status_in_every_combination_and_never_weights`
+  pins the flag on.
+- Edges are still unweighted in every mode (Q3 unchanged).
+- P-12 was re-measured on the PlasticOS pack with its declared bias 0.92 (option P-12 D):
+  `docs/evidence/lane-d-relationship-intelligence.md`.

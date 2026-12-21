@@ -35,9 +35,37 @@ from engine.kge.ensemble import (
     VariantScore,
 )
 from engine.kge.parked import require_unparked
-from engine.scoring.pareto import ParetoCandidate, compute_pareto_front
+from engine.scoring.pareto import _dominates
 
 logger = logging.getLogger(__name__)
+
+
+def _ensemble_objectives(result: EnsembleResult) -> dict[str, float]:
+    """Three-objective vector for Pareto dominance."""
+    return {
+        "final_score": result.final_score,
+        "min_confidence": _min_confidence(result),
+        "weight_entropy": _weight_entropy(result),
+    }
+
+
+def _non_dominated_ensemble_results(all_results: list[EnsembleResult]) -> list[EnsembleResult]:
+    """O(n²) strict Pareto front over the three ensemble objectives."""
+    obj_dicts = [_ensemble_objectives(result) for result in all_results]
+    dims = list(_OBJ_KEYS)
+    n = len(all_results)
+    dominated_flags = [False] * n
+    for i in range(n):
+        if dominated_flags[i]:
+            continue
+        for j in range(n):
+            if i == j or dominated_flags[j]:
+                continue
+            if _dominates(obj_dicts[j], obj_dicts[i], dims):
+                dominated_flags[i] = True
+                break
+    return [result for idx, result in enumerate(all_results) if not dominated_flags[idx]]
+
 
 # Strategy identifiers — must match the StrEnum values in ensemble.py
 _STRATEGIES: tuple[FusionStrategy, ...] = (
@@ -135,6 +163,22 @@ class ParetoEnsembleController(EnsembleController):
         ParetoEnsembleResult
         """
         require_unparked("KGE Pareto ensemble")
+        all_results = self._strategy_results(scores)
+        if not all_results:
+            return ParetoEnsembleResult(all_results=[], pareto_front=[])
+        pareto_front = _non_dominated_ensemble_results(all_results)
+        logger.info(
+            "Pareto ensemble: %d/%d strategies on front",
+            len(pareto_front),
+            len(all_results),
+        )
+        return ParetoEnsembleResult(
+            all_results=all_results,
+            pareto_front=pareto_front,
+        )
+
+    def _strategy_results(self, scores: list[VariantScore]) -> list[EnsembleResult]:
+        """Run every fusion strategy; a failing strategy is skipped."""
         all_results: list[EnsembleResult] = []
         for strategy in _STRATEGIES:
             try:
@@ -148,35 +192,4 @@ class ParetoEnsembleController(EnsembleController):
                     strategy,
                     exc_info=True,
                 )
-
-        if not all_results:
-            return ParetoEnsembleResult(all_results=[], pareto_front=[])
-
-        # Build objective dicts for dominance comparison
-        obj_dicts: list[dict[str, float]] = []
-        for r in all_results:
-            obj_dicts.append(
-                {
-                    "final_score": r.final_score,
-                    "min_confidence": _min_confidence(r),
-                    "weight_entropy": _weight_entropy(r),
-                }
-            )
-
-        candidates = [
-            ParetoCandidate(candidate_id=str(index), dimension_scores=objectives)
-            for index, objectives in enumerate(obj_dicts)
-        ]
-        front_ids = {int(candidate.candidate_id) for candidate in compute_pareto_front(candidates, dimension_names=list(_OBJ_KEYS)).non_dominated}
-        pareto_front = [r for idx, r in enumerate(all_results) if idx in front_ids]
-
-        logger.info(
-            "Pareto ensemble: %d/%d strategies on front",
-            len(pareto_front),
-            n,
-        )
-
-        return ParetoEnsembleResult(
-            all_results=all_results,
-            pareto_front=pareto_front,
-        )
+        return all_results
