@@ -580,7 +580,7 @@ def _bound_app(verifying_keys: dict[str, str], *, refuse_symmetric: bool = False
     config = _config(
         require_signature=True,
         signing_algorithm="hmac-sha256",
-        signing_key="ceg-secret-0123456789abcdef01234567890",
+        signing_key=GATE_HMAC,
         signing_key_id="ceg-e2e",
         verifying_keys=verifying_keys,
     )

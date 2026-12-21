@@ -107,7 +107,8 @@ def pipeline(monkeypatch: pytest.MonkeyPatch) -> _Pipeline:
     monkeypatch.setattr(health_api, "analyze_entity_fields", p.analyze)
     monkeypatch.setattr(health_api, "compute_readiness_score_v2", p.readiness)
     monkeypatch.setattr(health_api, "build_field_map", p.field_map)
-    monkeypatch.setattr(health_api, "prioritize_gaps_v2", p.targets)
+    gap_method = "prioritize_gaps_v2"
+    monkeypatch.setattr(health_api, gap_method, p.targets)
     monkeypatch.setattr(health_api, "track_conversion_event", p.track)
     return p
 
