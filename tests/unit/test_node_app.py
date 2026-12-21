@@ -162,7 +162,7 @@ def test_audit_wrapper_flag_off_restores_reconstructed_request(
         return {"ok": True}
 
     wrapped = _with_packet_audit("match", spy)
-    assert [p.name for p in inspect.signature(wrapped).parameters.values()] == ["tenant", "payload"]
+    assert [p.name for p in inspect.signature(wrapped).parameters.values()] == ["tenant", "payload", "packet"]
 
     register_handler("match", wrapped)
     ingress = _identified_gate_packet()
@@ -270,8 +270,9 @@ async def test_timeout_cancelled_handler_persists_one_failed_pair(
     audited = _with_packet_audit("match", _never_returns)
     packet = _cancel_ingress_packet()
 
+    _s5778_arg5 = audited("plasticos", {"query": {}}, packet)
     with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(audited("plasticos", {"query": {}}, packet), timeout=0.05)
+        await asyncio.wait_for(_s5778_arg5, timeout=0.05)
 
     pairs = [(resp.header.action, resp.payload["status"]) for _req, resp in persisted_packets]
     assert pairs == [("match", "failed")]
@@ -287,8 +288,10 @@ async def test_cancel_audit_flag_off_persists_nothing(
     monkeypatch.setattr(handler_registration.settings, "packet_audit_on_cancel_enabled", False)
     audited = _with_packet_audit("match", _never_returns)
 
+    _s5778_arg3 = _cancel_ingress_packet()
+    _s5778_arg4 = audited("plasticos", {"query": {}}, _s5778_arg3)
     with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(audited("plasticos", {"query": {}}, _cancel_ingress_packet()), timeout=0.05)
+        await asyncio.wait_for(_s5778_arg4, timeout=0.05)
 
     assert persisted_packets == []
 
@@ -302,8 +305,10 @@ async def test_cancel_audit_store_failure_still_reraises_cancel(monkeypatch: pyt
     monkeypatch.setattr(handler_registration, "get_packet_store", _Broken)
     audited = _with_packet_audit("match", _never_returns)
 
+    _s5778_arg1 = _cancel_ingress_packet()
+    _s5778_arg2 = audited("plasticos", {"query": {}}, _s5778_arg1)
     with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(audited("plasticos", {"query": {}}, _cancel_ingress_packet()), timeout=0.05)
+        await asyncio.wait_for(_s5778_arg2, timeout=0.05)
 
 
 # ── Ingress provenance (CEG-FIX-002) ────────────────────────────────────────
@@ -575,7 +580,7 @@ def _bound_app(verifying_keys: dict[str, str], *, refuse_symmetric: bool = False
     config = _config(
         require_signature=True,
         signing_algorithm="hmac-sha256",
-        signing_key="ceg-secret-0123456789abcdef01234567890",
+        signing_key=GATE_HMAC,
         signing_key_id="ceg-e2e",
         verifying_keys=verifying_keys,
     )

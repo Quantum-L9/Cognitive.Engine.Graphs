@@ -19,14 +19,15 @@
 set -euo pipefail
 
 ENV_FILE="${1:-.github/env.template}"
+RULE="━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo "Universal CI/CD Pack — Repository Variable Setup"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo ""
 
 # ── Check dependencies ──
-if [ ! -f "$ENV_FILE" ]; then
+if [[ ! -f "$ENV_FILE" ]]; then
   echo "❌ File not found: $ENV_FILE"
   echo ""
   echo "Usage: $0 [path-to-env-file]"
@@ -47,7 +48,7 @@ fi
 # ── Get repository info ──
 REPO=$(gh repo view --json nameWithOwner -q '.nameWithOwner' 2>/dev/null || echo "")
 
-if [ -z "$REPO" ]; then
+if [[ -z "$REPO" ]]; then
   echo "❌ Not in a GitHub repository or gh not authenticated."
   echo ""
   echo "Authenticate: gh auth login"
@@ -57,7 +58,7 @@ fi
 echo "📦 Target Repository: $REPO"
 echo "📄 Config File:       $ENV_FILE"
 echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo ""
 
 COUNT=0
@@ -74,7 +75,7 @@ while IFS= read -r line; do
     VALUE="${BASH_REMATCH[2]}"
 
     # Skip if no value
-    if [ -z "$VALUE" ]; then
+    if [[ -z "$VALUE" ]]; then
       SKIPPED=$((SKIPPED + 1))
       continue
     fi
@@ -91,9 +92,9 @@ while IFS= read -r line; do
 done < "$ENV_FILE"
 
 echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo "✅ Setup Complete"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+echo "$RULE"
 echo ""
 echo "📊 Results:"
 echo "   Variables Set: $COUNT"

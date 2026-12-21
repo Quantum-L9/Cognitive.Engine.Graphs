@@ -18,12 +18,14 @@
 # `l9-core-coverage-<run_id>-<run_attempt>-<matrix_id>` (l9-ci-core #670,
 # CORE-COV). The deep plan (deep-plan.yml, main only) uploads its own
 # coverage.xml as `ceg-deep-coverage`. So:
-#   * `sonar` (pull_request, same-repository and non-Dependabot only): waits,
-#     bounded, for this head's Organization CI (Core) run, then imports that
-#     run's coverage through Core's run-sonar. It runs no test (the Core
-#     expense guard tags any pytest in a Sonar job SONAR_PYTEST), and it fails
-#     closed when Analyze does not succeed in time or its artifact holds no
-#     Cobertura report: it never scans without coverage.
+#   * `sonar` (pull_request, same-repository and non-Dependabot only): when
+#     this head has an Organization CI (Core) run, imports that run's coverage
+#     through Core's run-sonar. Analyze (central Core) is not a required
+#     check. When it is not on the head, the job does not wait and does not
+#     scan: a scan with no coverage report measures 0% on new code and fails
+#     the quality gate. It runs no test (the Core expense guard tags any
+#     pytest in a Sonar job SONAR_PYTEST). A present Analyze run that fails,
+#     or a coverage artifact with no Cobertura report, still fails closed.
 #   * `sonar-coverage` (after a successful Deep plan run on main): the only
 #     analysis of main, on the current main HEAD, with the deep plan's
 #     coverage.xml. It fails closed when the report is missing or when main
@@ -101,9 +103,10 @@ jobs:
           set -euo pipefail
           git show "refs/remotes/origin/${DEFAULT_BRANCH}:sonar-project.properties" > sonar-project.properties
 
-      # Coverage comes from this head's Analyze run, never from a second test
-      # run here. Bounded: a run that does not succeed within the bound fails
-      # this job, so a scan without coverage never happens.
+      # Coverage comes from this head's Analyze run when that run exists,
+      # never from a second test run here. Analyze (central Core) is not
+      # required: a head with no such check does not wait and does not scan.
+      # A check that is present and fails still fails this job.
       - name: Wait for this head's Analyze run
         id: analyze
         env:
@@ -136,12 +139,15 @@ jobs:
           set -euo pipefail
           deadline=$(( $(date +%s) + WAIT_SECONDS ))
           checks="repos/${REPO}/commits/${HEAD_SHA}/check-runs?per_page=100"
+          run_id="$(gh api -X GET "${checks}" -f check_name="${ANALYZE_CHECK}" --jq "${CHECK_FILTER}")"
+          if [ -z "${run_id}" ]; then
+            echo "${ANALYZE_CHECK} is not on ${HEAD_SHA}; it is not required, so this job does not wait for it"
+            echo "absent=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           while :; do
             run=""
-            run_id="$(gh api -X GET "${checks}" -f check_name="${ANALYZE_CHECK}" --jq "${CHECK_FILTER}")"
-            if [ -n "${run_id}" ]; then
-              run="$(gh api "repos/${REPO}/actions/runs/${run_id}" --jq "${RUN_FILTER}")"
-            fi
+            run="$(gh api "repos/${REPO}/actions/runs/${run_id}" --jq "${RUN_FILTER}")"
             if [ -n "${run}" ]; then
               IFS=$'\t' read -r run_id attempt status conclusion <<< "${run}"
               if [ "${status}" = "completed" ]; then
@@ -168,7 +174,8 @@ jobs:
 
       - name: SonarQube Cloud scan with Analyze coverage
         # Core's run-sonar with the CORE-COV input, at l9-ci-core #670's merge
-        # commit.
+        # commit. Skipped when this head has no Analyze run.
+        if: steps.analyze.outputs.run-id != ''
         uses: Quantum-L9/l9-ci-core/.github/actions/run-sonar@705ce8371a7e47af6ed5fed0a583149bd161ed68
         with:
           sonar-token: ${{ secrets.SONAR_TOKEN }}

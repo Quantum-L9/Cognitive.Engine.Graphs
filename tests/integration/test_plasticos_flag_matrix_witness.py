@@ -181,8 +181,9 @@ async def test_flags_off_enriched_row_is_refused_and_writes_nothing(design_pack_
     before_node = await facility(graph_driver, "fm-r")
     before_lines = await lines(graph_driver, "fm-r")
 
+    _s5778_arg1 = eie_row("fm-r")
     with pytest.raises(TwoWriterContractNotLiveError, match="two_writer_contract_not_live: row 0"):
-        await sync(eie_row("fm-r"), EIE_NODE)
+        await sync(_s5778_arg1, EIE_NODE)
 
     assert await facility(graph_driver, "fm-r") == before_node
     assert await lines(graph_driver, "fm-r") == before_lines

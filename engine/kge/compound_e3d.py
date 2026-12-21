@@ -49,6 +49,19 @@ logger = logging.getLogger(__name__)
 # Floor for a TransE residual norm when normalising it into a unit gradient.
 _NORM_EPS = 1e-12
 
+
+def _unique_entities_and_relations(
+    triples: list[tuple[str, str, str]],
+) -> tuple[set[str], set[str]]:
+    """Unique entity ids and relation types from training triples."""
+    entities: set[str] = set()
+    relations: set[str] = set()
+    for h, r, t in triples:
+        entities.update([h, t])
+        relations.add(r)
+    return entities, relations
+
+
 # Lower bound for a learned Scale factor (Scale requires factor > 0).
 _MIN_SCALE = 1e-3
 
@@ -154,47 +167,12 @@ class CompoundE3D:
             epochs,
         )
 
-        # Collect unique entities and relations
-        entities: set[str] = set()
-        relations: set[str] = set()
-        for h, r, t in triples:
-            entities.update([h, t])
-            relations.add(r)
-
-        rng = np.random.default_rng()
-
-        # Initialize embeddings (Xavier uniform)
-        bound = np.sqrt(6.0 / self.dim)
-        for eid in entities:
-            if eid not in self._entity_embeddings:
-                self._entity_embeddings[eid] = rng.uniform(-bound, bound, size=self.dim)
-        for rid in relations:
-            if rid not in self._relation_embeddings:
-                self._relation_embeddings[rid] = rng.uniform(-bound, bound, size=self.dim)
+        entities, relations = _unique_entities_and_relations(triples)
+        rng = np.random.default_rng(0)
+        self._init_missing_embeddings(entities, relations, rng)
         # Per-relation operator cascades, trained jointly with the embeddings.
         self._build_relation_operators(sorted(relations), rng)
-
-        # Simplified training loop (production: replace with PyTorch optim)
-        entity_list = list(entities)
-        losses: list[float] = []
-        # Shuffle a local copy each epoch; the caller's list is never reordered
-        # (CEG-COR-113).
-        order = list(triples)
-        for _ in range(epochs):
-            epoch_loss = 0.0
-            rng.shuffle(order)
-            for h, r, t in order:
-                pos_score = self._distance(h, r, t)
-                # Negative sampling — index the list so the type stays str
-                neg_t = entity_list[int(rng.integers(len(entity_list)))]
-                neg_score = self._distance(h, r, neg_t)
-                loss = max(0.0, self.config.margin + pos_score - neg_score)
-                epoch_loss += loss
-                # SGD step along the gradient of the margin loss
-                # L = margin + d(h, r, t) - d(h, r, t') (CEG-COR-049, RU-119).
-                if loss > 0:
-                    self._margin_sgd_step(h, r, t, neg_t)
-            losses.append(epoch_loss / max(len(triples), 1))
+        losses = self._train_epochs(triples, entities, epochs, rng)
 
         self._trained = True
         return {
@@ -204,6 +182,61 @@ class CompoundE3D:
             "num_entities": len(entities),
             "num_relations": len(relations),
         }
+
+    def _init_missing_embeddings(
+        self,
+        entities: set[str],
+        relations: set[str],
+        rng: np.random.Generator,
+    ) -> None:
+        """Xavier-uniform embeddings for entities and relations that have none."""
+        bound = np.sqrt(6.0 / self.dim)
+        for eid in entities:
+            if eid not in self._entity_embeddings:
+                self._entity_embeddings[eid] = rng.uniform(-bound, bound, size=self.dim)
+        for rid in relations:
+            if rid not in self._relation_embeddings:
+                self._relation_embeddings[rid] = rng.uniform(-bound, bound, size=self.dim)
+
+    def _train_epochs(
+        self,
+        triples: list[tuple[str, str, str]],
+        entities: set[str],
+        epochs: int,
+        rng: np.random.Generator,
+    ) -> list[float]:
+        """Simplified training loop; returns per-epoch mean margin loss."""
+        entity_list = list(entities)
+        losses: list[float] = []
+        # Shuffle a local copy each epoch; the caller's list is never reordered
+        # (CEG-COR-113).
+        order = list(triples)
+        for _ in range(epochs):
+            losses.append(self._train_one_epoch(order, entity_list, triples, rng))
+        return losses
+
+    def _train_one_epoch(
+        self,
+        order: list[tuple[str, str, str]],
+        entity_list: list[str],
+        triples: list[tuple[str, str, str]],
+        rng: np.random.Generator,
+    ) -> float:
+        """One shuffled epoch of margin-loss SGD; returns the mean loss."""
+        epoch_loss = 0.0
+        rng.shuffle(order)
+        for h, r, t in order:
+            pos_score = self._distance(h, r, t)
+            # Negative sampling — index the list so the type stays str
+            neg_t = entity_list[int(rng.integers(len(entity_list)))]
+            neg_score = self._distance(h, r, neg_t)
+            loss = max(0.0, self.config.margin + pos_score - neg_score)
+            epoch_loss += loss
+            # SGD step along the gradient of the margin loss
+            # L = margin + d(h, r, t) - d(h, r, t') (CEG-COR-049, RU-119).
+            if loss > 0:
+                self._margin_sgd_step(h, r, t, neg_t)
+        return epoch_loss / max(len(triples), 1)
 
     def _build_relation_operators(self, relations: list[str], rng: np.random.Generator) -> None:
         """Build the CompoundE3D operator cascade for each relation that has none.

@@ -19,6 +19,8 @@ from engine.config.schema import GateType, NullBehavior
 
 logger = logging.getLogger(__name__)
 
+AND_JOINER = " AND "
+
 
 class NullHandler:
     """Manages NULL semantics per gate type."""
@@ -68,7 +70,7 @@ class NullHandler:
         if not conditions:
             return ""
 
-        null_check = " AND ".join(conditions)
+        null_check = AND_JOINER.join(conditions)
 
         if null_behavior == NullBehavior.PASS:
             # If any value is NULL, pass the gate (OR gate logic)
@@ -121,7 +123,7 @@ class NullHandler:
             null_conditions.append(f"{query_param} IS NOT NULL")
 
         if null_conditions:
-            null_clause = " AND ".join(null_conditions)
+            null_clause = AND_JOINER.join(null_conditions)
             return f"({null_clause} AND ({gate_cypher}))"
         return gate_cypher
 
@@ -148,6 +150,6 @@ class NullHandler:
                 return f"({null_clause} OR ({gate_cypher}))"
             return gate_cypher
         if operands:
-            null_clause = " AND ".join(f"{ref} IS NOT NULL" for ref in operands)
+            null_clause = AND_JOINER.join(f"{ref} IS NOT NULL" for ref in operands)
             return f"({null_clause} AND ({gate_cypher}))"
         return gate_cypher

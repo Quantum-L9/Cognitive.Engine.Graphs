@@ -99,6 +99,10 @@ async def test_anything_else_propagates_as_the_same_object(exc: Exception) -> No
 # ── engine/config/units.py (UnitConverter._eval_formula) ──────────────────
 
 
+def _eval_formula_as_float(formula: str) -> float:
+    return float(safe_eval(formula, {"value": 3.0}))
+
+
 @pytest.mark.parametrize(
     ("formula", "expected"),
     [
@@ -114,7 +118,7 @@ async def test_anything_else_propagates_as_the_same_object(exc: Exception) -> No
 )
 def test_every_formula_failure_is_caught_and_leaves_the_value(formula: str, expected: Any) -> None:
     with pytest.raises(expected):
-        float(safe_eval(formula, {"value": 3.0}))
+        _eval_formula_as_float(formula)
     assert UnitConverter()._eval_formula(formula, 3.0) == 3.0
 
 
@@ -129,8 +133,9 @@ def test_an_unexpected_formula_error_now_propagates(monkeypatch: pytest.MonkeyPa
         raise RuntimeError("evaluator defect")
 
     monkeypatch.setattr(units, "safe_eval", boom)
+    _s5778_arg3 = UnitConverter()
     with pytest.raises(RuntimeError, match="evaluator defect"):
-        UnitConverter()._eval_formula("value * 2", 3.0)
+        _s5778_arg3._eval_formula("value * 2", 3.0)
 
 
 def test_a_valid_formula_still_converts() -> None:
@@ -178,8 +183,9 @@ def test_strict_mode_still_raises_parameter_resolution_error(
     expression: str, query: dict[str, Any], expected: type, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(settings, "param_strict_mode", True)
+    _s5778_arg2 = _resolver(expression)
     with pytest.raises(ParameterResolutionError, match="derived") as raised:
-        _resolver(expression).resolve_parameters(query)
+        _s5778_arg2.resolve_parameters(query)
     assert isinstance(raised.value.__cause__, expected)
 
 
@@ -189,8 +195,9 @@ def test_an_unexpected_resolver_error_now_propagates(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(settings, "param_strict_mode", False)
     monkeypatch.setattr(resolver_module, "safe_eval", boom)
+    _s5778_arg1 = _resolver("a + 1")
     with pytest.raises(RuntimeError, match="evaluator defect"):
-        _resolver("a + 1").resolve_parameters({"a": 1})
+        _s5778_arg1.resolve_parameters({"a": 1})
 
 
 def test_a_valid_expression_still_resolves(monkeypatch: pytest.MonkeyPatch) -> None:
