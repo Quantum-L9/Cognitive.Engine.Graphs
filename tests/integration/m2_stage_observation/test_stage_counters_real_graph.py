@@ -108,15 +108,15 @@ def _zero(keys: tuple[str, ...], **counts: int) -> dict[str, int]:
 @pytest.mark.asyncio
 async def test_p05_each_obligation_transition_is_counted_by_stage(stage_gate: StageGate, plasticos_rules: None) -> None:
     """emit→accepted, emit→partial, a send failure left pending, no_findings and unchanged: each its own counter."""
-    await _settled_sync(_row("s-acc", credit_score=700))  # two findings, both queued: accepted
+    await _settled_sync(_row("res.partner:s-acc", credit_score=700))  # two findings, both queued: accepted
     stage_gate.short = True
-    await _settled_sync(_row("s-part", credit_score=700))  # two findings, one queued: partial
+    await _settled_sync(_row("res.partner:s-part", credit_score=700))  # two findings, one queued: partial
     stage_gate.short = False
     stage_gate.refuse = True
-    await _settled_sync(_row("s-fail"))  # Gate refuses: the send failure stays pending
+    await _settled_sync(_row("res.partner:s-fail"))  # Gate refuses: the send failure stays pending
     stage_gate.refuse = False
-    await _settled_sync(_row("s-none", postal_code=None))  # no rule fires: no_findings
-    await _settled_sync(_row("s-acc", credit_score=700))  # identical resync: unchanged
+    await _settled_sync(_row("res.partner:s-none", postal_code=None))  # no rule fires: no_findings
+    await _settled_sync(_row("res.partner:s-acc", credit_score=700))  # identical resync: unchanged
     assert len(stage_gate.sent) == 3, stage_gate.sent
 
     stages = await _stages(PLASTICOS)
