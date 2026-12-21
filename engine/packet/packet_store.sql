@@ -243,25 +243,30 @@ ALTER TABLE lineage_graph ENABLE ROW LEVEL SECURITY;
 
 -- Tenant isolation: each product/tenant sees only its own packets
 -- current_setting('app.current_tenant') set by chassis on each connection
+CREATE OR REPLACE FUNCTION app_current_tenant()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+AS $$ SELECT current_setting('app.current_tenant', true) $$;
 
 DROP POLICY IF EXISTS tenant_isolation_select ON packet_store;
 CREATE POLICY tenant_isolation_select ON packet_store
     FOR SELECT USING (
-        actor_tenant = current_setting('app.current_tenant', true)
-        OR originator_tenant = current_setting('app.current_tenant', true)
-        OR on_behalf_of = current_setting('app.current_tenant', true)
+        actor_tenant = app_current_tenant()
+        OR originator_tenant = app_current_tenant()
+        OR on_behalf_of = app_current_tenant()
     );
 
 DROP POLICY IF EXISTS tenant_isolation_insert ON packet_store;
 CREATE POLICY tenant_isolation_insert ON packet_store
     FOR INSERT WITH CHECK (
-        actor_tenant = current_setting('app.current_tenant', true)
+        actor_tenant = app_current_tenant()
     );
 
 DROP POLICY IF EXISTS tenant_isolation_delete ON packet_store;
 CREATE POLICY tenant_isolation_delete ON packet_store
     FOR DELETE USING (
-        actor_tenant = current_setting('app.current_tenant', true)
+        actor_tenant = app_current_tenant()
     );
 
 -- Packets are immutable except for the outcome_jsonb annotation (RU-081,
@@ -271,9 +276,9 @@ CREATE POLICY tenant_isolation_delete ON packet_store
 DROP POLICY IF EXISTS tenant_isolation_update_outcome ON packet_store;
 CREATE POLICY tenant_isolation_update_outcome ON packet_store
     FOR UPDATE USING (
-        actor_tenant = current_setting('app.current_tenant', true)
+        actor_tenant = app_current_tenant()
     ) WITH CHECK (
-        actor_tenant = current_setting('app.current_tenant', true)
+        actor_tenant = app_current_tenant()
     );
 
 -- Hop trace inherits packet tenant isolation
@@ -282,8 +287,8 @@ CREATE POLICY hop_tenant ON hop_trace
     FOR ALL USING (
         packet_id IN (
             SELECT packet_id FROM packet_store
-            WHERE actor_tenant = current_setting('app.current_tenant', true)
-               OR originator_tenant = current_setting('app.current_tenant', true)
+            WHERE actor_tenant = app_current_tenant()
+               OR originator_tenant = app_current_tenant()
         )
     );
 
@@ -291,15 +296,15 @@ CREATE POLICY hop_tenant ON hop_trace
 DROP POLICY IF EXISTS deleg_tenant ON delegation_chain;
 CREATE POLICY deleg_tenant ON delegation_chain
     FOR ALL USING (
-        delegator = current_setting('app.current_tenant', true)
-        OR delegatee = current_setting('app.current_tenant', true)
+        delegator = app_current_tenant()
+        OR delegatee = app_current_tenant()
     );
 
 -- Audit log: tenant sees only its own audit entries
 DROP POLICY IF EXISTS audit_tenant ON packet_audit_log;
 CREATE POLICY audit_tenant ON packet_audit_log
     FOR SELECT USING (
-        tenant = current_setting('app.current_tenant', true)
+        tenant = app_current_tenant()
     );
 
 -- Audit log: insert-only, no delete/update
@@ -311,8 +316,8 @@ CREATE POLICY audit_insert ON packet_audit_log
 DROP POLICY IF EXISTS lineage_tenant ON lineage_graph;
 CREATE POLICY lineage_tenant ON lineage_graph
     FOR ALL USING (
-        parent_id IN (SELECT packet_id FROM packet_store WHERE actor_tenant = current_setting('app.current_tenant', true))
-        OR child_id IN (SELECT packet_id FROM packet_store WHERE actor_tenant = current_setting('app.current_tenant', true))
+        parent_id IN (SELECT packet_id FROM packet_store WHERE actor_tenant = app_current_tenant())
+        OR child_id IN (SELECT packet_id FROM packet_store WHERE actor_tenant = app_current_tenant())
     );
 
 -- ════════════════════════════════════════════════════════════════
@@ -364,9 +369,21 @@ DECLARE
     v_id UUID;
     v_hash TEXT;
     v_tenant TEXT;
+    v_address JSONB;
+    v_tenant_obj JSONB;
+    v_security JSONB;
+    v_observability JSONB;
+    v_lineage JSONB;
+    v_governance JSONB;
 BEGIN
     v_hash   := p_envelope->>'content_hash';
-    v_tenant := p_envelope->'tenant'->>'actor';
+    v_tenant_obj := p_envelope->'tenant';
+    v_tenant := v_tenant_obj->>'actor';
+    v_address := p_envelope->'address';
+    v_security := p_envelope->'security';
+    v_observability := p_envelope->'observability';
+    v_lineage := p_envelope->'lineage';
+    v_governance := p_envelope->'governance';
 
     SELECT packet_id INTO v_id
     FROM packet_store
@@ -374,7 +391,7 @@ BEGIN
 
     IF v_id IS NOT NULL THEN
         INSERT INTO packet_audit_log (packet_id, tenant, action, actor, detail)
-        VALUES (v_id, v_tenant, 'DEDUP_SKIP', p_envelope->'address'->>'source_node', 'Duplicate content hash');
+        VALUES (v_id, v_tenant, 'DEDUP_SKIP', v_address->>'source_node', 'Duplicate content hash');
         RETURN v_id;
     END IF;
 
@@ -394,40 +411,40 @@ BEGIN
         p_envelope->>'packet_type',
         p_envelope->>'action',
         COALESCE(p_envelope->>'schema_version', '3.0.0'),
-        p_envelope->'address'->>'source_node',
-        p_envelope->'address'->>'destination_node',
-        p_envelope->'address'->>'reply_to',
-        p_envelope->'tenant'->>'actor',
-        p_envelope->'tenant'->>'on_behalf_of',
-        COALESCE(p_envelope->'tenant'->>'originator', p_envelope->'tenant'->>'actor'),
-        p_envelope->'tenant'->>'org_id',
-        p_envelope->'tenant'->>'user_id',
+        v_address->>'source_node',
+        v_address->>'destination_node',
+        v_address->>'reply_to',
+        v_tenant_obj->>'actor',
+        v_tenant_obj->>'on_behalf_of',
+        COALESCE(v_tenant_obj->>'originator', v_tenant_obj->>'actor'),
+        v_tenant_obj->>'org_id',
+        v_tenant_obj->>'user_id',
         p_envelope,
         v_hash,
-        COALESCE(p_envelope->'security'->>'hash_algorithm', 'sha256'),
-        p_envelope->'security'->>'signature',
-        p_envelope->'security'->>'signing_key_id',
-        COALESCE(p_envelope->'security'->>'classification', 'internal'),
-        COALESCE(p_envelope->'security'->>'encryption_status', 'plaintext'),
-        p_envelope->'observability'->>'trace_id',
-        p_envelope->'observability'->>'span_id',
-        p_envelope->'observability'->>'correlation_id',
+        COALESCE(v_security->>'hash_algorithm', 'sha256'),
+        v_security->>'signature',
+        v_security->>'signing_key_id',
+        COALESCE(v_security->>'classification', 'internal'),
+        COALESCE(v_security->>'encryption_status', 'plaintext'),
+        v_observability->>'trace_id',
+        v_observability->>'span_id',
+        v_observability->>'correlation_id',
         COALESCE(
-            (SELECT array_agg(elem::UUID) FROM jsonb_array_elements_text(p_envelope->'lineage'->'parent_ids') AS elem),
+            (SELECT array_agg(elem::UUID) FROM jsonb_array_elements_text(v_lineage->'parent_ids') AS elem),
             '{}'
         ),
-        (p_envelope->'lineage'->>'root_id')::UUID,
-        COALESCE((p_envelope->'lineage'->>'generation')::INT, 0),
-        p_envelope->'lineage'->>'derivation_type',
-        p_envelope->'governance'->>'intent',
+        (v_lineage->>'root_id')::UUID,
+        COALESCE((v_lineage->>'generation')::INT, 0),
+        v_lineage->>'derivation_type',
+        v_governance->>'intent',
         COALESCE(
-            (SELECT array_agg(elem) FROM jsonb_array_elements_text(p_envelope->'governance'->'compliance_tags') AS elem),
+            (SELECT array_agg(elem) FROM jsonb_array_elements_text(v_governance->'compliance_tags') AS elem),
             '{}'
         ),
-        (p_envelope->'governance'->>'retention_days')::INT,
-        COALESCE((p_envelope->'governance'->>'redaction_applied')::BOOLEAN, FALSE),
-        COALESCE((p_envelope->'governance'->>'audit_required')::BOOLEAN, FALSE),
-        p_envelope->'governance'->>'data_subject_id',
+        (v_governance->>'retention_days')::INT,
+        COALESCE((v_governance->>'redaction_applied')::BOOLEAN, FALSE),
+        COALESCE((v_governance->>'audit_required')::BOOLEAN, FALSE),
+        v_governance->>'data_subject_id',
         COALESCE(
             (SELECT array_agg(elem) FROM jsonb_array_elements_text(p_envelope->'tags') AS elem),
             '{}'
@@ -439,11 +456,11 @@ BEGIN
     -- auto-populate lineage_graph
     INSERT INTO lineage_graph (parent_id, child_id, generation, derivation_type)
     SELECT unnest(COALESCE(
-        (SELECT array_agg(elem::UUID) FROM jsonb_array_elements_text(p_envelope->'lineage'->'parent_ids') AS elem),
+        (SELECT array_agg(elem::UUID) FROM jsonb_array_elements_text(v_lineage->'parent_ids') AS elem),
         '{}'::UUID[]
     )), v_id,
-    COALESCE((p_envelope->'lineage'->>'generation')::INT, 0),
-    p_envelope->'lineage'->>'derivation_type';
+    COALESCE((v_lineage->>'generation')::INT, 0),
+    v_lineage->>'derivation_type';
 
     -- auto-populate hop_trace
     INSERT INTO hop_trace (packet_id, node_id, action, entered_at, exited_at, status, signature, seq)
@@ -468,7 +485,7 @@ BEGIN
 
     -- audit log
     INSERT INTO packet_audit_log (packet_id, tenant, action, actor)
-    VALUES (v_id, v_tenant, 'INSERT', p_envelope->'address'->>'source_node');
+    VALUES (v_id, v_tenant, 'INSERT', v_address->>'source_node');
 
     RETURN v_id;
 END;

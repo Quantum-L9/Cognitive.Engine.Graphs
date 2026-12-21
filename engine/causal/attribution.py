@@ -157,37 +157,8 @@ class AttributionCalculator:
             raise ValueError(msg)
 
         depth = int(max_depth or self._spec.causal.chain_depth_limit)
-        outcome_label = sanitize_label(outcome_node_label(self._spec, "causal attribution"))
-
-        # Build edge pattern from causal spec
-        edge_types = [sanitize_label(e.edge_type) for e in self._spec.causal.causal_edges]
-        if edge_types:
-            edge_pattern = "|".join(edge_types)
-            rel_pattern = f"[:{edge_pattern}*1..{depth}]"
-        else:
-            rel_pattern = f"[*1..{depth}]"
-
-        # Trace backward from outcome to find contributing touchpoints. Per-edge
-        # ages (in days) are computed in Cypher for the temporal-decay refinement;
-        # a missing created_at coalesces to now -> age 0 -> no decay (NULL-safe).
-        # SI-27: with causal_attribution_time_ordered on, order-dependent
-        # models read each touchpoint's declared event timestamp.
         time_ordered = settings.causal_attribution_time_ordered and model in _ORDERED_MODELS
-        timestamp_column = (
-            f"       {self._touchpoint_timestamp_expression()} AS touchpoint_ts,\n" if time_ordered else ""
-        )
-        cypher = (
-            f"MATCH (outcome:{outcome_label} {{outcome_id: $outcome_id}})\n"
-            f"MATCH path = (touchpoint)-{rel_pattern}->(outcome)\n"
-            # WITHDRAWN-READERS: a path over a withdrawn edge attributes nothing (before distance/depth).
-            + (f"WHERE {live_path('path')}\n" if withdrawn_edges_excluded() else "")
-            + f"RETURN {self._touchpoint_id_expression()} AS touchpoint_id,\n"
-            f"{timestamp_column}"
-            f"       length(path) AS distance,\n"
-            f"       [r IN relationships(path) | r.confidence] AS confidences,\n"
-            f"       [r IN relationships(path) | duration.inDays(coalesce(r.created_at, datetime()), datetime()).days] AS ages_days\n"
-            f"ORDER BY distance ASC"
-        )
+        cypher = self._attribution_cypher(depth, time_ordered)
 
         results = await self._driver.execute_query(
             cypher,
@@ -196,9 +167,7 @@ class AttributionCalculator:
         )
 
         if not results:
-            if time_ordered:
-                return {"touchpoints": {}, "model": model, "chain_depth": 0, "untimestamped_touchpoints": 0}
-            return {"touchpoints": {}, "model": model, "chain_depth": 0}
+            return _empty_attribution(model, time_ordered)
 
         retained = _unique_touchpoint_rows(results)
         untimestamped = 0
@@ -223,24 +192,36 @@ class AttributionCalculator:
         # attribution weights still sum to 1.0. Flag off -> weights unchanged.
         if self._spec.causal.temporal_decay_enabled:
             halflife = settings.decay_transaction_halflife
-            ages_by_touchpoint: dict[str, float] = {}
-            for r in retained:
-                tp_id = r["touchpoint_id"]
-                if not tp_id:
-                    continue
-                ages = [a for a in (r.get("ages_days") or []) if a is not None]
-                # A touchpoint's chain is only as fresh as its oldest link.
-                if not ages:
-                    ages_by_touchpoint[tp_id] = 0.0
-                else:
-                    try:
-                        ages_by_touchpoint[tp_id] = float(max(ages))
-                    except (TypeError, ValueError):
-                        ages_by_touchpoint[tp_id] = 0.0
+            ages_by_touchpoint = _ages_by_touchpoint(retained)
             response["touchpoints"] = self._apply_temporal_decay(touchpoints, ages_by_touchpoint, halflife)
             response["temporal_decay"] = {"enabled": True, "halflife_days": halflife}
 
         return response
+
+    def _attribution_cypher(self, depth: int, time_ordered: bool) -> str:
+        """Backward-trace Cypher for attribution; labels and types are sanitized."""
+        outcome_label = sanitize_label(outcome_node_label(self._spec, "causal attribution"))
+        rel_pattern = _causal_rel_pattern(self._spec.causal.causal_edges, depth)
+        # Trace backward from outcome to find contributing touchpoints. Per-edge
+        # ages (in days) are computed in Cypher for the temporal-decay refinement;
+        # a missing created_at coalesces to now -> age 0 -> no decay (NULL-safe).
+        # SI-27: with causal_attribution_time_ordered on, order-dependent
+        # models read each touchpoint's declared event timestamp.
+        timestamp_column = (
+            f"       {self._touchpoint_timestamp_expression()} AS touchpoint_ts,\n" if time_ordered else ""
+        )
+        return (
+            f"MATCH (outcome:{outcome_label} {{outcome_id: $outcome_id}})\n"
+            f"MATCH path = (touchpoint)-{rel_pattern}->(outcome)\n"
+            # WITHDRAWN-READERS: a path over a withdrawn edge attributes nothing (before distance/depth).
+            + (f"WHERE {live_path('path')}\n" if withdrawn_edges_excluded() else "")
+            + f"RETURN {self._touchpoint_id_expression()} AS touchpoint_id,\n"
+            f"{timestamp_column}"
+            f"       length(path) AS distance,\n"
+            f"       [r IN relationships(path) | r.confidence] AS confidences,\n"
+            f"       [r IN relationships(path) | duration.inDays(coalesce(r.created_at, datetime()), datetime()).days] AS ages_days\n"
+            f"ORDER BY distance ASC"
+        )
 
     def _touchpoint_id_expression(self) -> str:
         """The touchpoint's identity, per label (PO-04 / RU-068).
@@ -314,41 +295,15 @@ class AttributionCalculator:
         if n == 0:
             return {}
 
-        weights: dict[str, float] = {}
-
         if model == "first_touch":
-            # All credit to the first touchpoint
-            weights[touchpoint_ids[0]] = 1.0
-            for tp_id in touchpoint_ids[1:]:
-                weights[tp_id] = 0.0
-
-        elif model == "last_touch":
-            # All credit to the last touchpoint
-            for tp_id in touchpoint_ids[:-1]:
-                weights[tp_id] = 0.0
-            weights[touchpoint_ids[-1]] = 1.0
-
-        elif model == "linear":
-            # Equal credit to all touchpoints
-            equal_weight = 1.0 / n
-            for tp_id in touchpoint_ids:
-                weights[tp_id] = round(equal_weight, 6)
-
-        elif model == "position_based":
-            # 40% first, 40% last, 20% distributed among middle
-            if n == 1:
-                weights[touchpoint_ids[0]] = 1.0
-            elif n == 2:
-                weights[touchpoint_ids[0]] = 0.5
-                weights[touchpoint_ids[1]] = 0.5
-            else:
-                weights[touchpoint_ids[0]] = 0.4
-                weights[touchpoint_ids[-1]] = 0.4
-                middle_weight = 0.2 / (n - 2)
-                for tp_id in touchpoint_ids[1:-1]:
-                    weights[tp_id] = round(middle_weight, 6)
-
-        return weights
+            return _first_touch_weights(touchpoint_ids)
+        if model == "last_touch":
+            return _last_touch_weights(touchpoint_ids)
+        if model == "linear":
+            return _linear_weights(touchpoint_ids)
+        if model == "position_based":
+            return _position_based_weights(touchpoint_ids)
+        return {}
 
     @staticmethod
     def _apply_temporal_decay(
@@ -372,3 +327,76 @@ class AttributionCalculator:
         if total <= 0:
             return weights
         return {tp_id: round(value / total, 6) for tp_id, value in decayed.items()}
+
+
+def _causal_rel_pattern(causal_edges: list[Any], depth: int) -> str:
+    """Variable-length relationship pattern from sanitized causal edge types."""
+    edge_types = [sanitize_label(e.edge_type) for e in causal_edges]
+    if not edge_types:
+        return f"[*1..{depth}]"
+    return f"[:{'|'.join(edge_types)}*1..{depth}]"
+
+
+def _empty_attribution(model: str, time_ordered: bool) -> dict[str, Any]:
+    """Empty attribution payload when the trace query returns no rows."""
+    if time_ordered:
+        return {"touchpoints": {}, "model": model, "chain_depth": 0, "untimestamped_touchpoints": 0}
+    return {"touchpoints": {}, "model": model, "chain_depth": 0}
+
+
+def _oldest_link_age(ages_days: object) -> float:
+    """A touchpoint's chain is only as fresh as its oldest link; missing ages are 0.0."""
+    raw_ages = ages_days if isinstance(ages_days, list) else []
+    ages = [a for a in raw_ages if a is not None]
+    if not ages:
+        return 0.0
+    try:
+        return float(max(ages))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _ages_by_touchpoint(rows: list[dict[str, Any]]) -> dict[str, float]:
+    """Oldest causal-link age per touchpoint id."""
+    ages_by_touchpoint: dict[str, float] = {}
+    for row in rows:
+        tp_id = row["touchpoint_id"]
+        if not tp_id:
+            continue
+        ages_by_touchpoint[tp_id] = _oldest_link_age(row.get("ages_days"))
+    return ages_by_touchpoint
+
+
+def _first_touch_weights(touchpoint_ids: list[str]) -> dict[str, float]:
+    """All credit to the first touchpoint."""
+    weights = {touchpoint_ids[0]: 1.0}
+    for tp_id in touchpoint_ids[1:]:
+        weights[tp_id] = 0.0
+    return weights
+
+
+def _last_touch_weights(touchpoint_ids: list[str]) -> dict[str, float]:
+    """All credit to the last touchpoint."""
+    weights = dict.fromkeys(touchpoint_ids[:-1], 0.0)
+    weights[touchpoint_ids[-1]] = 1.0
+    return weights
+
+
+def _linear_weights(touchpoint_ids: list[str]) -> dict[str, float]:
+    """Equal credit to all touchpoints."""
+    equal_weight = 1.0 / len(touchpoint_ids)
+    return {tp_id: round(equal_weight, 6) for tp_id in touchpoint_ids}
+
+
+def _position_based_weights(touchpoint_ids: list[str]) -> dict[str, float]:
+    """40% first, 40% last, 20% distributed among middle."""
+    n = len(touchpoint_ids)
+    if n == 1:
+        return {touchpoint_ids[0]: 1.0}
+    if n == 2:
+        return {touchpoint_ids[0]: 0.5, touchpoint_ids[1]: 0.5}
+    weights = {touchpoint_ids[0]: 0.4, touchpoint_ids[-1]: 0.4}
+    middle_weight = 0.2 / (n - 2)
+    for tp_id in touchpoint_ids[1:-1]:
+        weights[tp_id] = round(middle_weight, 6)
+    return weights

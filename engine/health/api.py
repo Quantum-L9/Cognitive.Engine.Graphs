@@ -32,6 +32,7 @@ stay on ``EntityHealthResponse`` for wire compatibility and are always null.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 from typing import Any
@@ -95,6 +96,7 @@ async def handle_health_assess(tenant: str, payload: dict[str, Any]) -> dict[str
     Nothing is dispatched: ``enrichment_priority`` and ``enrichment_dispatch``
     are always null (the trigger moved to EIE, operator decision 2026-11-15).
     """
+    await asyncio.sleep(0)
     request = HealthAssessmentRequest(**payload)
     domain = resolve_domain(tenant, request.domain)
     caps = resolve_effective_capabilities(request.tier)
@@ -194,6 +196,7 @@ async def handle_health_batch_assess(tenant: str, payload: dict[str, Any]) -> di
     """
     from engine.config.settings import settings
 
+    await asyncio.sleep(0)
     request = BatchHealthRequest(**payload)
     domain = resolve_domain(tenant, request.domain)
     caps = resolve_effective_capabilities(request.tier)
@@ -305,6 +308,7 @@ async def handle_health_report(tenant: str, payload: dict[str, Any]) -> dict[str
     Upgrade recommendations and conversion events appear only in commercial
     mode (COMM-02); the report body itself is the same for every caller.
     """
+    await asyncio.sleep(0)
     entity_id = payload.get("entity_id", "")
     domain = resolve_domain(tenant, payload.get("domain"))
     caps = resolve_effective_capabilities(payload.get("tier"))

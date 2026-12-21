@@ -45,6 +45,83 @@ def _finite_contribution(value: object) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def _absolute_score_total(dim_scores: dict[str, Any]) -> float:
+    """Sum of absolute finite contributions."""
+    total = 0.0
+    for value in dim_scores.values():
+        number = _finite_contribution(value)
+        if number is not None:
+            total += abs(number)
+    return total
+
+
+def _monoculture_flag(
+    idx: int,
+    candidate: dict[str, Any],
+    threshold: float,
+) -> dict[str, Any] | None:
+    """Monoculture flag for one candidate, or None when no dimension dominates."""
+    dim_scores = candidate.get("dimension_scores", {})
+    if not isinstance(dim_scores, dict) or not dim_scores:
+        return None
+    total = _absolute_score_total(dim_scores)
+    if total <= 0:
+        return None
+    for dim, score in dim_scores.items():
+        number = _finite_contribution(score)
+        if number is None:
+            continue
+        contribution = abs(number) / total
+        if contribution > threshold:
+            return {
+                "candidate_index": idx,
+                "dominant_dimension": dim,
+                "contribution": round(contribution, 4),
+                "flag": FLAG_MONOCULTURE,
+            }
+    return None
+
+
+def _low_agreement_flag(idx: int, confidence: float, threshold: float) -> dict[str, Any] | None:
+    """Low-agreement flag when confidence is below the threshold."""
+    if confidence >= threshold:
+        return None
+    return {
+        "candidate_index": idx,
+        "confidence": round(confidence, 4),
+        "threshold": threshold,
+        "flag": FLAG_LOW_DIMENSIONAL_AGREEMENT,
+    }
+
+
+def _agreement_from_dimension_scores(dim_scores: dict[str, Any]) -> float | None:
+    """Cross-dimensional agreement from finite scores, or None when fewer than two values."""
+    if not isinstance(dim_scores, dict) or len(dim_scores) < 2:
+        return None
+    values: list[float] = [v for v in (_finite_contribution(raw) for raw in dim_scores.values()) if v is not None]
+    if len(values) < 2:
+        return None
+    mean_val = sum(values) / len(values)
+    std_dev = (sum((v - mean_val) ** 2 for v in values) / len(values)) ** 0.5
+    agreement = max(0.0, 1.0 - 2.0 * std_dev)
+    return float(agreement)
+
+
+def _agreement_flag(
+    idx: int,
+    candidate: dict[str, Any],
+    agreement_threshold: float,
+) -> dict[str, Any] | None:
+    """Low-agreement flag for one candidate, or None when agreement is sufficient or unknown."""
+    cd_conf = _finite_contribution(candidate.get("cross_dimensional_confidence"))
+    if cd_conf is not None:
+        return _low_agreement_flag(idx, cd_conf, agreement_threshold)
+    agreement = _agreement_from_dimension_scores(candidate.get("dimension_scores", {}))
+    if agreement is None:
+        return None
+    return _low_agreement_flag(idx, agreement, agreement_threshold)
+
+
 class ConfidenceChecker:
     """Check confidence bounds on scoring results.
 
@@ -72,34 +149,9 @@ class ConfidenceChecker:
         """
         flags: list[dict[str, Any]] = []
         for idx, candidate in enumerate(candidates):
-            dim_scores = candidate.get("dimension_scores", {})
-            if not isinstance(dim_scores, dict) or not dim_scores:
-                continue
-
-            total = 0.0
-            for value in dim_scores.values():
-                number = _finite_contribution(value)
-                if number is not None:
-                    total += abs(number)
-            if total <= 0:
-                continue
-
-            for dim, score in dim_scores.items():
-                number = _finite_contribution(score)
-                if number is None:
-                    continue
-                contribution = abs(number) / total
-                if contribution > self.monoculture_threshold:
-                    flags.append(
-                        {
-                            "candidate_index": idx,
-                            "dominant_dimension": dim,
-                            "contribution": round(contribution, 4),
-                            "flag": FLAG_MONOCULTURE,
-                        }
-                    )
-                    break  # one flag per candidate
-
+            flag = _monoculture_flag(idx, candidate, self.monoculture_threshold)
+            if flag is not None:
+                flags.append(flag)
         return flags
 
     def check_ensemble_divergence(
@@ -164,43 +216,9 @@ class ConfidenceChecker:
         """
         flags: list[dict[str, Any]] = []
         for idx, candidate in enumerate(candidates):
-            # Check for pre-computed cross-dimensional confidence
-            cd_conf = _finite_contribution(candidate.get("cross_dimensional_confidence"))
-            if cd_conf is not None:
-                if cd_conf < agreement_threshold:
-                    flags.append(
-                        {
-                            "candidate_index": idx,
-                            "confidence": round(cd_conf, 4),
-                            "threshold": agreement_threshold,
-                            "flag": FLAG_LOW_DIMENSIONAL_AGREEMENT,
-                        }
-                    )
-                continue
-
-            # Fallback: compute agreement from dimension_scores if available
-            dim_scores = candidate.get("dimension_scores", {})
-            if not isinstance(dim_scores, dict) or len(dim_scores) < 2:
-                continue
-
-            values = [v for v in (_finite_contribution(raw) for raw in dim_scores.values()) if v is not None]
-            if len(values) < 2:
-                continue
-
-            mean_val = sum(values) / len(values)
-            std_dev = (sum((v - mean_val) ** 2 for v in values) / len(values)) ** 0.5
-            agreement = max(0.0, 1.0 - 2.0 * std_dev)
-
-            if agreement < agreement_threshold:
-                flags.append(
-                    {
-                        "candidate_index": idx,
-                        "confidence": round(agreement, 4),
-                        "threshold": agreement_threshold,
-                        "flag": FLAG_LOW_DIMENSIONAL_AGREEMENT,
-                    }
-                )
-
+            flag = _agreement_flag(idx, candidate, agreement_threshold)
+            if flag is not None:
+                flags.append(flag)
         return flags
 
     def annotate_candidates(self, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:

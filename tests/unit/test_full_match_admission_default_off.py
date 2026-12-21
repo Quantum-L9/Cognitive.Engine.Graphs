@@ -119,5 +119,6 @@ def test_exclusion_validation_off_compiles_the_legacy_fragment_and_on_refuses_it
     gate = next(g for g in spec.gates if g.name == "blacklist_exclusion")
     assert GateCompiler(spec).compile(gate) == "NOT EXISTS { MATCH (candidate)-[:BLACKLISTEDLENDER]->() }"
     monkeypatch.setattr(loader_module.settings, "exclusion_endpoint_validation", True)
+    _s5778_arg1 = GateCompiler(spec)
     with pytest.raises(ValueError, match="blacklist_exclusion"):
-        GateCompiler(spec).compile(gate)
+        _s5778_arg1.compile(gate)

@@ -81,44 +81,18 @@ class GraphLifecycle(LifecycleHook):
     async def startup(self) -> None:
         from engine.gds.scheduler import GDSScheduler
 
-        logger.info("GraphLifecycle.startup → connecting Neo4j")
-
-        self._graph_driver = GraphDriver(
-            uri=settings.neo4j_uri,
-            username=settings.neo4j_username,
-            password=settings.neo4j_password,
-        )
-        try:
-            await self._graph_driver.connect()
-            self._neo4j_connected = True
-            logger.info("GraphLifecycle.startup → Neo4j connected")
-        # broad-except retained (#642): Neo4j unreachable at startup must not stop the container
-        except Exception as exc:
-            # Neo4j unreachable at startup — container comes up anyway.
-            # Health endpoint will report neo4j=error:connection_failed.
-            # The driver retries on first query; no need to crash here.
-            logger.warning("GraphLifecycle.startup → Neo4j unavailable: %s", exc)
-
+        await self._connect_neo4j()
         self._domain_loader = DomainPackLoader(
             config_path=str(settings.domains_root),
         )
+        await self._connect_postgres_pool()
 
-        # W4-04: Optional Postgres pool for ComplianceEngine audit-flush persistence.
-        # Soft dependency — None (disabled flush) if DSN unset or Postgres unreachable.
-        if settings.postgres_dsn:
-            try:
-                import asyncpg
-
-                self._db_pool = await asyncpg.create_pool(dsn=settings.postgres_dsn, min_size=1, max_size=5)
-                logger.info("GraphLifecycle.startup → Postgres audit pool connected")
-            # broad-except retained (#642): any audit-pool failure leaves the pool unset; startup continues
-            except Exception as exc:
-                logger.warning("GraphLifecycle.startup → Postgres audit pool unavailable: %s", exc)
-                self._db_pool = None
-        else:
-            logger.info("POSTGRES_DSN not set — compliance audit flush disabled")
-
-        init_dependencies(self._graph_driver, self._domain_loader, db_pool=self._db_pool)
+        graph_driver = self._graph_driver
+        domain_loader = self._domain_loader
+        if graph_driver is None or domain_loader is None:
+            msg = "GraphLifecycle.startup requires a graph driver and domain loader"
+            raise RuntimeError(msg)
+        init_dependencies(graph_driver, domain_loader, db_pool=self._db_pool)
 
         # D37 (M-P22): refuse the precedence-only half-configuration over a line_provenance domain.
         self._check_line_provenance_configuration()
@@ -127,40 +101,8 @@ class GraphLifecycle(LifecycleHook):
         if settings.init_schema_at_boot_enabled:
             await self._init_domain_schemas()
 
-        # SDK participation is the default (L9-PARTICIPATION-01). The CEG loop
-        # runs only when an operator turns that flag off.
-        if not settings.sdk_participation_enabled:
-            from engine.gate_registration import register_node_with_gate, reregister_with_gate_forever
-
-            await register_node_with_gate()
-            if settings.gate_reregistration_enabled and settings.gate_reregistration_interval_seconds > 0:
-                self._gate_reregistration_task = asyncio.create_task(
-                    reregister_with_gate_forever(settings.gate_reregistration_interval_seconds)
-                )
-
-        # Start GDS schedulers for all loaded domains (if GDS enabled).
-        # RU-007: with gds_shared_scheduler_registry each started scheduler is
-        # registered in EngineState.gds_schedulers (init_dependencies ran above),
-        # the one registry admin gds_* reuses and EngineState.shutdown stops.
-        if settings.gds_enabled:
-            for domain_id in self._domain_loader.list_domains():
-                try:
-                    spec = self._domain_loader.load_domain(domain_id)
-                    if spec.gdsjobs and self._start_domain_scheduler(domain_id, spec, GDSScheduler):
-                        logger.info(
-                            "GDS scheduler started for domain=%s (%d jobs)",
-                            domain_id,
-                            len(spec.gdsjobs),
-                        )
-                # broad-except retained (#642): one domain's scheduler failing must not stop startup
-                except Exception as exc:
-                    logger.warning(
-                        "Failed to start GDS scheduler for domain=%s: %s",
-                        domain_id,
-                        exc,
-                    )
-        else:
-            logger.info("GDS disabled via settings.gds_enabled=False — skipping scheduler startup")
+        await self._register_with_gate_if_needed()
+        self._start_gds_schedulers(GDSScheduler)
 
         # W4-04: Start periodic compliance audit flush task
         self._compliance_flush_task = asyncio.create_task(self._compliance_flush_loop())
@@ -181,6 +123,87 @@ class GraphLifecycle(LifecycleHook):
             start_recovery(self._graph_driver, self._domain_loader)
 
         logger.info("GraphLifecycle.startup complete")
+
+    async def _connect_neo4j(self) -> None:
+        """Connect the graph driver; an unreachable Neo4j does not stop the container."""
+        logger.info("GraphLifecycle.startup → connecting Neo4j")
+        self._graph_driver = GraphDriver(
+            uri=settings.neo4j_uri,
+            username=settings.neo4j_username,
+            password=settings.neo4j_password,
+        )
+        try:
+            await self._graph_driver.connect()
+            self._neo4j_connected = True
+            logger.info("GraphLifecycle.startup → Neo4j connected")
+        # broad-except retained (#642): Neo4j unreachable at startup must not stop the container
+        except Exception as exc:
+            # Neo4j unreachable at startup — container comes up anyway.
+            # Health endpoint will report neo4j=error:connection_failed.
+            # The driver retries on first query; no need to crash here.
+            logger.warning("GraphLifecycle.startup → Neo4j unavailable: %s", exc)
+
+    async def _connect_postgres_pool(self) -> None:
+        """Optional Postgres pool for ComplianceEngine audit-flush persistence."""
+        # W4-04: Optional Postgres pool for ComplianceEngine audit-flush persistence.
+        # Soft dependency — None (disabled flush) if DSN unset or Postgres unreachable.
+        if not settings.postgres_dsn:
+            logger.info("POSTGRES_DSN not set — compliance audit flush disabled")
+            return
+        try:
+            import asyncpg
+
+            self._db_pool = await asyncpg.create_pool(dsn=settings.postgres_dsn, min_size=1, max_size=5)
+            logger.info("GraphLifecycle.startup → Postgres audit pool connected")
+        # broad-except retained (#642): any audit-pool failure leaves the pool unset; startup continues
+        except Exception as exc:
+            logger.warning("GraphLifecycle.startup → Postgres audit pool unavailable: %s", exc)
+            self._db_pool = None
+
+    async def _register_with_gate_if_needed(self) -> None:
+        """SDK participation is the default; the CEG loop runs only when that flag is off."""
+        if not settings.sdk_participation_enabled:
+            from engine.gate_registration import register_node_with_gate, reregister_with_gate_forever
+
+            await register_node_with_gate()
+            if settings.gate_reregistration_enabled and settings.gate_reregistration_interval_seconds > 0:
+                self._gate_reregistration_task = asyncio.create_task(
+                    reregister_with_gate_forever(settings.gate_reregistration_interval_seconds)
+                )
+            return
+
+    def _start_gds_schedulers(self, scheduler_cls: Any) -> None:
+        """Start GDS schedulers for all loaded domains when GDS is enabled."""
+        # RU-007: with gds_shared_scheduler_registry each started scheduler is
+        # registered in EngineState.gds_schedulers (init_dependencies ran above),
+        # the one registry admin gds_* reuses and EngineState.shutdown stops.
+        if not settings.gds_enabled:
+            logger.info("GDS disabled via settings.gds_enabled=False — skipping scheduler startup")
+            return
+        if self._domain_loader is None:
+            return
+        for domain_id in self._domain_loader.list_domains():
+            self._start_one_gds_scheduler(domain_id, scheduler_cls)
+
+    def _start_one_gds_scheduler(self, domain_id: str, scheduler_cls: Any) -> None:
+        """Start one domain's GDS scheduler; a failure is logged and startup continues."""
+        if self._domain_loader is None:
+            return
+        try:
+            spec = self._domain_loader.load_domain(domain_id)
+            if spec.gdsjobs and self._start_domain_scheduler(domain_id, spec, scheduler_cls):
+                logger.info(
+                    "GDS scheduler started for domain=%s (%d jobs)",
+                    domain_id,
+                    len(spec.gdsjobs),
+                )
+        # broad-except retained (#642): one domain's scheduler failing must not stop startup
+        except Exception as exc:
+            logger.warning(
+                "Failed to start GDS scheduler for domain=%s: %s",
+                domain_id,
+                exc,
+            )
 
     def _check_line_provenance_configuration(self) -> None:
         """D37 (M-P22): fail startup on precedence on, writer-scoped line delete off, and a
@@ -241,7 +264,7 @@ class GraphLifecycle(LifecycleHook):
             # broad-except retained (#642): any init_schema failure is recorded per domain (D8)
             except Exception as exc:
                 failures[domain_id] = f"{type(exc).__name__}: {exc}"
-                logger.error("D8: init_schema at boot failed for domain=%s: %s", domain_id, exc)
+                logger.exception("D8: init_schema at boot failed for domain=%s", domain_id)
                 continue
             logger.info("D8: init_schema at boot for domain=%s (%d constraints ensured)", domain_id, count)
         if failures:
@@ -387,17 +410,10 @@ class GraphLifecycle(LifecycleHook):
         # W4-04: Cancel compliance flush task
         if self._compliance_flush_task is not None:
             self._compliance_flush_task.cancel()
-            if settings.boot_cancellation_propagates:
-                # gather() absorbs the cancelled task's CancelledError, so shutdown
-                # continues; a cancellation of shutdown itself still propagates.
-                await asyncio.gather(self._compliance_flush_task, return_exceptions=True)
-            else:
-                try:
-                    await self._compliance_flush_task
-                except asyncio.CancelledError:
-                    # Previous behavior: swallowed, so shutdown continues even
-                    # when shutdown itself was the task being cancelled.
-                    pass
+            # gather() absorbs the cancelled task's CancelledError, so shutdown
+            # continues; a cancellation of shutdown itself still propagates.
+            # python:S7497: CancelledError is never swallowed on either flag path.
+            await asyncio.gather(self._compliance_flush_task, return_exceptions=True)
             self._compliance_flush_task = None
             logger.info("W4-04: Compliance flush task stopped")
 
@@ -426,17 +442,12 @@ class GraphLifecycle(LifecycleHook):
             try:
                 await asyncio.sleep(interval)
                 state = get_state()
-                for domain_id, ce in list(state.compliance_engines.items()):
+                for domain_id, ce in tuple(state.compliance_engines.items()):
                     try:
                         await ce.flush_audit()
                     # broad-except retained (#642): one domain's flush failure must not stop the loop
                     except Exception as exc:
                         logger.warning("Compliance flush failed for domain=%s: %s", domain_id, exc)
-            except asyncio.CancelledError:
-                if settings.boot_cancellation_propagates:
-                    # Let the task end as cancelled; shutdown() awaits it via gather().
-                    raise
-                break
             # broad-except retained (#642): the flush loop must survive any iteration error
             except Exception as exc:
                 logger.warning("Compliance flush loop error: %s", exc)

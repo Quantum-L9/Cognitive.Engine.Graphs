@@ -36,17 +36,35 @@ def declared_id_property(domain_spec: DomainSpec, label: str) -> str:
 
     if not settings.spec_declared_candidate_id:
         return FALLBACK_ID_PROPERTY
-    sync = getattr(domain_spec, "sync", None)
-    if sync:
-        for endpoint in sync.endpoints:
-            if endpoint.targetnode == label and endpoint.idproperty:
-                return sanitize_label(endpoint.idproperty)
-    for node in domain_spec.ontology.nodes:
-        if node.label == label:
-            for prop in node.properties:
-                if prop.required:
-                    return sanitize_label(prop.name)
+    sync_prop = _sync_id_property(domain_spec, label)
+    if sync_prop is not None:
+        return sync_prop
+    required_prop = _required_id_property(domain_spec, label)
+    if required_prop is not None:
+        return required_prop
     return FALLBACK_ID_PROPERTY
+
+
+def _sync_id_property(domain_spec: DomainSpec, label: str) -> str | None:
+    """The sync endpoint id property for ``label``, sanitized, or None."""
+    sync = getattr(domain_spec, "sync", None)
+    if not sync:
+        return None
+    for endpoint in sync.endpoints:
+        if endpoint.targetnode == label and endpoint.idproperty:
+            return sanitize_label(endpoint.idproperty)
+    return None
+
+
+def _required_id_property(domain_spec: DomainSpec, label: str) -> str | None:
+    """The node's first required property for ``label``, sanitized, or None."""
+    for node in domain_spec.ontology.nodes:
+        if node.label != label:
+            continue
+        for prop in node.properties:
+            if prop.required:
+                return sanitize_label(prop.name)
+    return None
 
 
 def node_id_property(domain_spec: DomainSpec, label: str) -> str:
