@@ -112,7 +112,7 @@ def _replace_current(folder: Path, pointer: DomainCurrent) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         path.chmod(0o444)
-        os.replace(path, target)  # noqa: PTH105 — explicit atomic switch, fault-injected in tests
+        os.replace(path, target)  # noqa: PTH105  # NOSONAR
         _fsync_dir(folder)
     finally:
         path.unlink(missing_ok=True)
@@ -200,7 +200,7 @@ def publish_pack(
                 _write_immutable(staging / "receipt.json", _json_bytes(receipt))
                 _fsync_dir(staging)
                 staging.chmod(0o555)
-                os.rename(staging, destination)  # noqa: PTH104 — atomic complete revision installation
+                os.rename(staging, destination)  # noqa: PTH104  # NOSONAR
                 _fsync_dir(revisions)
             finally:
                 if staging.exists():

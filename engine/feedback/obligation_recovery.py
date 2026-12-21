@@ -278,31 +278,45 @@ async def run_pass(
             continue
         if progress is not None:
             progress["tenant"] = tenant
-        try:
-            domain_spec = domain_loader.load_domain(domain_id)
-            if not trigger.trigger_active(settings, domain_spec):
-                continue
-            report = RecoveryPass(tenant=tenant)
-            await sweep_obligations(driver, domain_spec, tenant=tenant, limit=limit, cursors=cursors, report=report)
-            await reconcile_evaluations(driver, domain_spec, tenant=tenant, limit=limit, cursors=cursors, report=report)
-        except asyncio.CancelledError:
-            raise
-        except _recoverable():  # one tenant's operational failure never stops the others (#642)
-            logger.warning(
-                "graph inference recovery: pass failed for tenant=%s; next pass retries", tenant, exc_info=True
-            )
+        report = await _recover_one_tenant(driver, domain_loader, domain_id, tenant, limit=limit, cursors=cursors)
+        if report is None:
             continue
-        if report.retried or report.emitted:
-            logger.info(
-                "graph inference recovery tenant=%s retried=%d evaluated=%d emitted=%d dispositions=%s",
-                tenant,
-                report.retried,
-                report.evaluated,
-                report.emitted,
-                report.dispositions,
-            )
         reports.append(report)
     return reports
+
+
+async def _recover_one_tenant(
+    driver: Any,
+    domain_loader: Any,
+    domain_id: Any,
+    tenant: str,
+    *,
+    limit: int,
+    cursors: dict[tuple[str, str, str], Any],
+) -> RecoveryPass | None:
+    """Sweep and reconcile one tenant; operational failures are retried next pass."""
+    try:
+        domain_spec = domain_loader.load_domain(domain_id)
+        if not trigger.trigger_active(settings, domain_spec):
+            return None
+        report = RecoveryPass(tenant=tenant)
+        await sweep_obligations(driver, domain_spec, tenant=tenant, limit=limit, cursors=cursors, report=report)
+        await reconcile_evaluations(driver, domain_spec, tenant=tenant, limit=limit, cursors=cursors, report=report)
+    except asyncio.CancelledError:
+        raise
+    except _recoverable():  # one tenant's operational failure never stops the others (#642)
+        logger.warning("graph inference recovery: pass failed for tenant=%s; next pass retries", tenant, exc_info=True)
+        return None
+    if report.retried or report.emitted:
+        logger.info(
+            "graph inference recovery tenant=%s retried=%d evaluated=%d emitted=%d dispositions=%s",
+            tenant,
+            report.retried,
+            report.evaluated,
+            report.emitted,
+            report.dispositions,
+        )
+    return report
 
 
 async def recovery_loop(driver: Any, domain_loader: Any) -> None:

@@ -15,6 +15,8 @@ All in Settings class, controllable via env vars. Contract 21: every behavioral 
 | kge_enabled | False | KGE embedding scoring dimension |
 | pareto_enabled | True | Multi-objective Pareto-optimal scoring |
 | pareto_weight_discovery_enabled | False | Learned weight trade-offs from outcomes |
+| pareto_n_samples_bounds_enabled | True | NUM-N0: admin `discover_weights` `n_samples` defaults to `pareto_n_samples` and must be an integer in `[1, pareto_n_samples_max]` (1000), else ValidationError; off restores `int(payload.get("n_samples", 50))` |
+| pareto_weight_discovery_direction_enabled | True | NUM-DIR: `discover_weights` negates a `minimize` objective when ranking outcomes; off restores maximise-all |
 
 ## Wave 1 — Invariant Hardening
 | Flag | Default | Purpose |
@@ -222,3 +224,10 @@ settings and the boot assertion over them were retired (Stage 2).
 | Flag | Default | Effect |
 |---|---|---|
 | trace_root_continuity_enabled | True | CEG never starts a second root trace: the SDK audit wrapper's reconstructed request (`ingress_packet_audit_enabled=False`) carries the inbound packet's trace_id; `/v1/execute` uses body trace_id → `X-Trace-ID` → W3C `traceparent` trace-id, assigns a logged root only when none is supplied, and returns it in `X-Trace-ID`; off restores the uuid4 roots |
+
+## Lane D relationship intelligence (FEATURE_GATES "GDS qualified-evidence projection")
+
+| Flag | Default | Effect |
+|---|---|---|
+| gds_projection_qualified_evidence_enabled | False | A `louvain` job projects only positive, observed relationship evidence (Cypher projection; an edge with neither property is projected as before). Off: negative, reported and inferred evidence shape communities |
+| gds_node_similarity_tenant_scoped_enabled | False | A `nodeSimilarity` job runs once per tenant: only that tenant's nodes are compared, the swap touches that tenant's relationships only and stamps `_tenant`, and the Louvain evidence switches apply. This job's earlier cross-tenant relationships are deleted. Off: one database-wide run. Needs `gds_node_similarity_enabled`. FEATURE_GATES "GDS tenant-scoped node similarity (LANE-D)" |

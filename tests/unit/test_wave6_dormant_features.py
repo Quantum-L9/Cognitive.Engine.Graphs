@@ -594,12 +594,13 @@ class TestEraseSubject:
 
         monkeypatch.setattr(settings, "compliance_audit_soft_sink", True)
         recorder = _ErasureRecorder()
+        _s5778_arg2 = recorder.audit_pool(fail=True)
         with pytest.raises(ExecutionError, match="GDPR erasure failed") as exc_info:
             await recorder.run(
                 monkeypatch,
                 subject_field="customer_id",
                 subject_id="cust-42",
-                audit_pool=recorder.audit_pool(fail=True),
+                audit_pool=_s5778_arg2,
             )
         assert "audit sink unavailable" in str(exc_info.value.detail)
         assert recorder.sql == []
@@ -1094,8 +1095,9 @@ class TestPiiEraseSubjectTenantScope:
         from engine.compliance.pii import PIIHandler
 
         pool = _FakeErasePool()
+        _s5778_arg1 = PIIHandler()
         with pytest.raises(ValueError, match="tenant"):
-            await PIIHandler().erase_subject("subj-1", db_pool=pool, tenant=tenant)
+            await _s5778_arg1.erase_subject("subj-1", db_pool=pool, tenant=tenant)
         assert pool.calls == []
 
     @pytest.mark.asyncio

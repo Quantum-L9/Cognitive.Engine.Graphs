@@ -28,7 +28,7 @@ import json
 import logging
 import os
 import re
-from typing import Any, TypeVar
+from typing import Any
 
 import structlog
 from pydantic import BaseModel, Field, field_validator
@@ -38,8 +38,6 @@ from engine.security.llm import sanitize_llm_input, track_llm_usage
 
 logger = logging.getLogger(__name__)
 _slog = structlog.get_logger(__name__)
-T = TypeVar("T", bound=BaseModel)
-
 
 # ── Output Schemas ───────────────────────────────────────────
 
@@ -55,24 +53,34 @@ _WRITE_CLAUSE_RE = re.compile(
 _LINE_BREAK_RE = re.compile(r"[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]")
 
 
+def _quoted_literal_end(query: str, i: int, quote: str) -> int:
+    """End index of a quoted string starting at ``i``, or -1 if unterminated."""
+    j = i + 1
+    while j < len(query):
+        if query[j] == "\\":
+            j += 2
+        elif query[j] == quote:
+            return j + 1
+        else:
+            j += 1
+    return -1
+
+
+def _backtick_literal_end(query: str, i: int) -> int:
+    """End index of a backtick identifier starting at ``i``, or -1 if unterminated."""
+    j = query.find("`", i + 1)
+    while j != -1 and query.startswith("``", j):
+        j = query.find("`", j + 2)
+    return j + 1 if j != -1 else -1
+
+
 def _literal_end(query: str, i: int) -> int:
     """End index of the literal, quoted identifier or comment opening at ``i``; -1 if none or unterminated."""
     ch = query[i]
     if ch in "'\"":
-        j = i + 1
-        while j < len(query):
-            if query[j] == "\\":
-                j += 2
-            elif query[j] == ch:
-                return j + 1
-            else:
-                j += 1
-        return -1
+        return _quoted_literal_end(query, i, ch)
     if ch == "`":
-        j = query.find("`", i + 1)
-        while j != -1 and query.startswith("``", j):
-            j = query.find("`", j + 2)
-        return j + 1 if j != -1 else -1
+        return _backtick_literal_end(query, i)
     if query.startswith("//", i):
         m = _LINE_BREAK_RE.search(query, i + 2)
         return m.start() if m else len(query)
@@ -161,7 +169,7 @@ class CodeGenOutput(BaseModel):
 # ── Validation helper ────────────────────────────────────────
 
 
-def validate_llm_json(raw: str, schema: type[T]) -> T:
+def validate_llm_json[T: BaseModel](raw: str, schema: type[T]) -> T:
     """Parse raw LLM string into a validated Pydantic model."""
     try:
         data = json.loads(raw)

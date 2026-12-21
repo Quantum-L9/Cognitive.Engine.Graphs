@@ -219,6 +219,18 @@ class Settings(BaseSettings):
     pareto_enabled: bool = True
     pareto_n_samples: int = 50
     pareto_weight_discovery_enabled: bool = False  # off until outcome data flows
+    # NUM-N0: admin discover_weights read ``n_samples`` from the payload with no
+    # bound (an O(n^2) Pareto filter in the thread pool) and an uncaught error
+    # for a non-integer. On (hardening): the default is ``pareto_n_samples`` and
+    # an integer in [1, ``pareto_n_samples_max``] is required, else a
+    # ValidationError. Off restores ``int(payload.get("n_samples", 50))``.
+    pareto_n_samples_bounds_enabled: bool = True
+    pareto_n_samples_max: int = 1000
+    # NUM-DIR: discover_weights scalarised every arbitration objective as
+    # maximised, so a ``direction: minimize`` objective rewarded higher cost.
+    # On (correctness): a minimised objective's score is negated when a weight
+    # vector ranks outcomes, matching ``_dominates``. Off restores maximise-all.
+    pareto_weight_discovery_direction_enabled: bool = True
     # SI-06: handle_match cut to top_n in Cypher, then ran decision_arbitration's
     # Pareto filter on the cut list as metadata only, so a dominated candidate
     # could hold a top_n slot a non-dominated one lost. On (and the spec declares
@@ -1238,6 +1250,25 @@ class Settings(BaseSettings):
     # Louvain projection (a Cypher projection; tenant-scoped when the flag above is
     # on). Off: expired relationships are projected as before. Same section.
     gds_projection_evidence_filter_enabled: bool = False
+    # LANE-D (relationship intelligence; EIE P-11 fix option B; default-off): only
+    # positive, observed relationship evidence shapes a Louvain community. A
+    # relationship whose `polarity` is not "positive" or whose `assertion_status`
+    # is not "observed" is left out of the projection (a Cypher projection, as the
+    # two flags above). A relationship carrying neither property (not written by
+    # relationship evidence sync) is projected as before. Off: negative, reported
+    # and inferred evidence are projected, byte for byte. FEATURE_GATES "GDS
+    # qualified-evidence projection (LANE-D)".
+    gds_projection_qualified_evidence_enabled: bool = False
+    # LANE-D (facility similarity; default-off): a `nodeSimilarity` job runs once per
+    # tenant. Only nodes carrying that tenant's `_tenant` are compared, over a Cypher
+    # projection that honours the three evidence switches above and
+    # `withdrawn_edges_excluded_enabled`; the swap deletes and writes that tenant's
+    # relationships only and stamps `_tenant` on each. A relationship this job wrote
+    # between nodes of different tenants, or to a node with no tenant, is deleted.
+    # Off: one database-wide projection and swap, byte for byte. Needs
+    # `gds_node_similarity_enabled`. FEATURE_GATES "GDS tenant-scoped node
+    # similarity (LANE-D)".
+    gds_node_similarity_tenant_scoped_enabled: bool = False
     # RU-101 / CEG-COR-059..061: entity resolution threads and validates the
     # batch threshold, verifies each member against the chosen canonical,
     # MERGEs RESOLVED_FROM (at most one per pair, no cycles) and skips batch

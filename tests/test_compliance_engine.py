@@ -145,13 +145,15 @@ def _mortgage_engine() -> ComplianceEngine:
     ],
 )
 def test_check_sync_request_rejects_blocked_key_at_any_depth(row: dict) -> None:
+    _s5778_arg3 = _mortgage_engine()
     with pytest.raises(ValueError, match="prohibited field"):
-        _mortgage_engine().check_sync_request(tenant="t", entity_type="Borrower", batch=[row])
+        _s5778_arg3.check_sync_request(tenant="t", entity_type="Borrower", batch=[row])
 
 
 def test_check_sync_request_error_names_field_not_value() -> None:
+    _s5778_arg2 = _mortgage_engine()
     with pytest.raises(ValueError) as exc_info:
-        _mortgage_engine().check_sync_request(
+        _s5778_arg2.check_sync_request(
             tenant="t", entity_type="Borrower", batch=[{"entity_id": "b1", "Race": "secret-value"}]
         )
     assert "Race" in str(exc_info.value)
@@ -314,8 +316,9 @@ def test_no_violation_audit_when_flag_off(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setattr(settings, "prohibited_factor_violation_audit", False)
     engine = ComplianceEngine(_mortgage_spec_audit())
     engine._audit.flush_sync()
+    _s5778_arg1 = GateSpec.model_validate({"name": "g", "type": "threshold", "candidateprop": "age"})
     with pytest.raises(ValueError):
-        engine.validate_gates([GateSpec.model_validate({"name": "g", "type": "threshold", "candidateprop": "age"})])
+        engine.validate_gates([_s5778_arg1])
     assert _denied(engine) == []
 
 

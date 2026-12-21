@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from typing import cast
+from typing import Any, cast
 
 import structlog
 import yaml
@@ -152,95 +152,24 @@ def compile_intake(
 
     # Phase 2: Vertical discovery (vertical_standard) — keyword table is the caller's
     vertical = discover_vertical_fields(business_profile, spec=spec, vertical_keywords=vertical_keywords)
-    vertical_additions: list[FieldMapping] = []
-    for field_name in vertical.vertical_fields:
-        if field_name not in matched_names:
-            # Find the node label for this field
-            node_label = _find_node_label(field_name, spec)
-            if node_label:
-                mapping = FieldMapping(
-                    crm_field_name=f"[vertical:{vertical.vertical_name}]",
-                    canonical_name=field_name,
-                    origin=FieldOrigin.VERTICAL_STANDARD,
-                    node_label=node_label,
-                    is_gate_critical=field_name in gate_critical,
-                    scoring_weight=scoring_weights.get(field_name, 0.0),
-                )
-                vertical_additions.append(mapping)
-                field_origins[field_name] = FieldOrigin.VERTICAL_STANDARD
-                matched_names.add(field_name)
-
+    vertical_additions = _vertical_additions(
+        vertical, spec, matched_names, field_origins, gate_critical, scoring_weights=scoring_weights
+    )
     all_mappings.extend(vertical_additions)
 
     # Phase 3: Inference derivation (l9_enrichable) — derivation graph is the caller's
-    enrichable_additions: list[FieldMapping] = []
-    for target, sources in (derivation_graph or {}).items():
-        if target not in matched_names:
-            # Check if all source fields are available
-            if all(s in matched_names for s in sources):
-                node_label = _find_node_label(target, spec)
-                if node_label:
-                    mapping = FieldMapping(
-                        crm_field_name=f"[derived:{'+'.join(sources)}]",
-                        canonical_name=target,
-                        origin=FieldOrigin.L9_ENRICHABLE,
-                        node_label=node_label,
-                        derived_from=list(sources),
-                        is_gate_critical=target in gate_critical,
-                        scoring_weight=scoring_weights.get(target, 0.0),
-                    )
-                    enrichable_additions.append(mapping)
-                    field_origins[target] = FieldOrigin.L9_ENRICHABLE
-                    matched_names.add(target)
-
+    enrichable_additions = _enrichable_additions(
+        derivation_graph, spec, matched_names, field_origins, gate_critical, scoring_weights=scoring_weights
+    )
     all_mappings.extend(enrichable_additions)
 
-    # Check for ambiguous CRM fields
-    ambiguous_flags: list[str] = []
-    for crm_name in crm_fields if isinstance(crm_fields, list) else crm_fields.keys():
-        resolutions = _check_ambiguous(crm_name, ambiguity_patterns)
-        if resolutions:
-            ambiguous_flags.append(f"{crm_name} → {resolutions}")
-            logger.warning(
-                "ambiguous_field",
-                crm_field=crm_name,
-                possible_resolutions=resolutions,
-            )
-
-    # Validate l9_enrichable fields have derived_from
-    for mapping in enrichable_additions:
-        if not mapping.derived_from:
-            logger.error(
-                "enrichable_without_derivation",
-                field=mapping.canonical_name,
-            )
-
-    # Auto-propose gates and scoring
-    gate_proposals: list[dict[str, str]] = []
-    scoring_proposals: list[str] = []
-    for mapping in all_mappings:
-        prop = _find_property(mapping.canonical_name, spec)
-        if prop:
-            gate_type = _propose_gate_type(prop)
-            if gate_type and not mapping.is_gate_critical:
-                gate_proposals.append({"field": mapping.canonical_name, "gate_type": gate_type.value})
-            if _propose_scoring(prop) and math.isclose(mapping.scoring_weight, 0.0, abs_tol=1e-9):
-                scoring_proposals.append(mapping.canonical_name)
+    ambiguous_flags = _ambiguous_crm_flags(crm_fields, ambiguity_patterns)
+    _log_enrichable_without_derivation(enrichable_additions)
+    gate_proposals, scoring_proposals = _auto_proposals(all_mappings, spec)
 
     # Build YAML output
     domain_yaml = _build_domain_yaml(all_mappings, spec, gate_proposals, scoring_proposals)
-
-    # Build scan with updated missing_standard
-    updated_scan = ScanResult(
-        matched=scan.matched,
-        unmatched=scan.unmatched,
-        missing_critical=scan.missing_critical,
-        missing_scoring=scan.missing_scoring,
-        missing_standard=[f for f in vertical.vertical_fields if f not in {m.canonical_name for m in scan.matched}]
-        if not vertical.discovery_suggested
-        else [],
-        coverage_pct=scan.coverage_pct,
-    )
+    updated_scan = _updated_scan(scan, vertical)
 
     logger.info(
         "intake_compiled",
@@ -266,6 +195,138 @@ def compile_intake(
 
 
 # ── Helpers ────────────────────────────────────────────────
+
+
+def _vertical_additions(
+    vertical: Any,
+    spec: DomainSpec,
+    matched_names: set[str],
+    field_origins: dict[str, str],
+    gate_critical: set[str],
+    *,
+    scoring_weights: dict[str, float],
+) -> list[FieldMapping]:
+    """Vertical-standard mappings for fields the CRM scan did not already match."""
+    additions: list[FieldMapping] = []
+    for field_name in vertical.vertical_fields:
+        if field_name in matched_names:
+            continue
+        node_label = _find_node_label(field_name, spec)
+        if not node_label:
+            continue
+        additions.append(
+            FieldMapping(
+                crm_field_name=f"[vertical:{vertical.vertical_name}]",
+                canonical_name=field_name,
+                origin=FieldOrigin.VERTICAL_STANDARD,
+                node_label=node_label,
+                is_gate_critical=field_name in gate_critical,
+                scoring_weight=scoring_weights.get(field_name, 0.0),
+            )
+        )
+        field_origins[field_name] = FieldOrigin.VERTICAL_STANDARD
+        matched_names.add(field_name)
+    return additions
+
+
+def _enrichable_additions(
+    derivation_graph: DerivationGraph | None,
+    spec: DomainSpec,
+    matched_names: set[str],
+    field_origins: dict[str, str],
+    gate_critical: set[str],
+    *,
+    scoring_weights: dict[str, float],
+) -> list[FieldMapping]:
+    """l9_enrichable mappings whose source fields are already matched."""
+    additions: list[FieldMapping] = []
+    for target, sources in (derivation_graph or {}).items():
+        if target in matched_names:
+            continue
+        if not all(s in matched_names for s in sources):
+            continue
+        node_label = _find_node_label(target, spec)
+        if not node_label:
+            continue
+        additions.append(
+            FieldMapping(
+                crm_field_name=f"[derived:{'+'.join(sources)}]",
+                canonical_name=target,
+                origin=FieldOrigin.L9_ENRICHABLE,
+                node_label=node_label,
+                derived_from=list(sources),
+                is_gate_critical=target in gate_critical,
+                scoring_weight=scoring_weights.get(target, 0.0),
+            )
+        )
+        field_origins[target] = FieldOrigin.L9_ENRICHABLE
+        matched_names.add(target)
+    return additions
+
+
+def _ambiguous_crm_flags(
+    crm_fields: dict[str, str] | list[str],
+    ambiguity_patterns: AmbiguityPatterns | None,
+) -> list[str]:
+    """Ambiguous CRM field names and their possible resolutions."""
+    flags: list[str] = []
+    for crm_name in crm_fields if isinstance(crm_fields, list) else crm_fields.keys():
+        resolutions = _check_ambiguous(crm_name, ambiguity_patterns)
+        if not resolutions:
+            continue
+        flags.append(f"{crm_name} → {resolutions}")
+        logger.warning(
+            "ambiguous_field",
+            crm_field=crm_name,
+            possible_resolutions=resolutions,
+        )
+    return flags
+
+
+def _log_enrichable_without_derivation(mappings: list[FieldMapping]) -> None:
+    """Log enrichable mappings that lack a derived_from list."""
+    for mapping in mappings:
+        if not mapping.derived_from:
+            logger.error(
+                "enrichable_without_derivation",
+                field=mapping.canonical_name,
+            )
+
+
+def _auto_proposals(
+    mappings: list[FieldMapping],
+    spec: DomainSpec,
+) -> tuple[list[dict[str, str]], list[str]]:
+    """Gate and scoring proposals for compiled mappings."""
+    gate_proposals: list[dict[str, str]] = []
+    scoring_proposals: list[str] = []
+    for mapping in mappings:
+        prop = _find_property(mapping.canonical_name, spec)
+        if not prop:
+            continue
+        gate_type = _propose_gate_type(prop)
+        if gate_type and not mapping.is_gate_critical:
+            gate_proposals.append({"field": mapping.canonical_name, "gate_type": gate_type.value})
+        if _propose_scoring(prop) and math.isclose(mapping.scoring_weight, 0.0, abs_tol=1e-9):
+            scoring_proposals.append(mapping.canonical_name)
+    return gate_proposals, scoring_proposals
+
+
+def _updated_scan(scan: ScanResult, vertical: Any) -> ScanResult:
+    """Scan result with missing_standard filled from vertical discovery."""
+    missing_standard = (
+        [f for f in vertical.vertical_fields if f not in {m.canonical_name for m in scan.matched}]
+        if not vertical.discovery_suggested
+        else []
+    )
+    return ScanResult(
+        matched=scan.matched,
+        unmatched=scan.unmatched,
+        missing_critical=scan.missing_critical,
+        missing_scoring=scan.missing_scoring,
+        missing_standard=missing_standard,
+        coverage_pct=scan.coverage_pct,
+    )
 
 
 def _find_node_label(field_name: str, spec: DomainSpec) -> str | None:

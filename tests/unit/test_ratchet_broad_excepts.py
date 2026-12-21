@@ -71,8 +71,9 @@ def test_an_unexpected_compiler_error_propagates(monkeypatch: pytest.MonkeyPatch
         raise RuntimeError("a compiler bug, not a refusal")
 
     monkeypatch.setattr(ScoringAssembler, "_compile_dimension", _bug)
+    _s5778_arg4 = _spec()
     with pytest.raises(RuntimeError, match="compiler bug"):
-        _dimension_candidate_reads(_spec())
+        _dimension_candidate_reads(_s5778_arg4)
 
 
 # --- engine/graph/driver.py GraphDriver.query_failures; engine/gds/scheduler.py _drop_projection (#665)
@@ -204,8 +205,9 @@ async def test_an_unexpected_failure_stops_the_loop_and_says_so(
     from engine.feedback import obligation_recovery
 
     domain_loader, swept = _recovery_world(monkeypatch, RuntimeError("a bug in tenant a's pass"))
+    _s5778_arg3 = MagicMock()
     with caplog.at_level(logging.ERROR, logger=obligation_recovery.logger.name), pytest.raises(RuntimeError):
-        await obligation_recovery.recovery_loop(MagicMock(), domain_loader)
+        await obligation_recovery.recovery_loop(_s5778_arg3, domain_loader)
     (record,) = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert "recovery loop stopped" in record.getMessage()
     assert "tenant=a" in record.getMessage()
@@ -239,10 +241,12 @@ async def test_an_operational_failure_keeps_the_loop_running(
 
     monkeypatch.setattr(obligation_recovery, "run_pass", _run_pass)
     monkeypatch.setattr(obligation_recovery.asyncio, "sleep", _no_sleep)
+    _s5778_arg2 = MagicMock()
+    _s5778_arg1 = MagicMock()
     with (
         caplog.at_level(logging.WARNING, logger=obligation_recovery.logger.name),
         pytest.raises(asyncio.CancelledError),
     ):
-        await obligation_recovery.recovery_loop(MagicMock(), MagicMock())
+        await obligation_recovery.recovery_loop(_s5778_arg2, _s5778_arg1)
     assert passes == 2
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR]  # a cancellation is not a stop

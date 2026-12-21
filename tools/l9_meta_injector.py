@@ -1172,6 +1172,13 @@ FILE_REGISTRY: list[FileMeta] = [
         "engine-team",
     ),
     FileMeta(
+        "tests/unit/test_discover_weights_hardening.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "pareto", "weight-discovery", "admin"],
+        "engine-team",
+    ),
+    FileMeta(
         "tests/property/test_pareto_equivalence_property.py",
         "engine-specific",
         ["test"],
@@ -1573,7 +1580,7 @@ def inject_meta(content: str, meta: FileMeta, engine: str) -> str:
     # --- TOML ---
     if ftype == "toml":
         block = format_toml_block(meta, engine)
-        cleaned = re.sub(r"\n?\[tool\.l9_meta\].*?(?=\n\[|\Z)", "", content, flags=re.DOTALL).rstrip() + "\n"
+        cleaned = re.sub(r"\n?\[tool\.l9_meta\](?:.+?)(?=\n\[|\Z)", "", content, flags=re.DOTALL).rstrip() + "\n"
         return cleaned + block + "\n"
 
     # --- Markdown ---
@@ -1659,26 +1666,41 @@ def _raw_header(content: str, path: str) -> dict[str, Any] | None:
             return None
         return dict(table) if isinstance(table, dict) else None
 
-    if ftype == "markdown":
-        spans = _fenced_spans(content)
-        match = next(
-            (m for m in RE_HTML_META.finditer(content) if not any(a <= m.start() < b for a, b in spans)),
-            None,
-        )
-        lines = _header_lines(match.group(0)) if match else None
-    elif ftype == "python":
-        try:
-            tree = ast.parse(content)
-        except SyntaxError:
-            return None
-        docstring = ast.get_docstring(tree, clean=False)
-        match = RE_PY_DOCSTRING_META.search(docstring) if docstring else None
-        lines = _header_lines(match.group(0)) if match else None
-    else:
-        match = RE_COMMENT_META.search(content)
-        lines = [re.sub(r"^[ \t]*#[ \t]?", "", ln) for ln in _header_lines(match.group(0))] if match else None
+    lines = _header_field_lines(content, ftype)
     if lines is None:
         return None
+    return _parse_header_fields(lines)
+
+
+def _header_field_lines(content: str, ftype: str) -> list[str] | None:
+    if ftype == "markdown":
+        return _markdown_header_lines(content)
+    if ftype == "python":
+        return _python_header_lines(content)
+    match = RE_COMMENT_META.search(content)
+    return [re.sub(r"^[ \t]*#[ \t]?", "", ln) for ln in _header_lines(match.group(0))] if match else None
+
+
+def _markdown_header_lines(content: str) -> list[str] | None:
+    spans = _fenced_spans(content)
+    match = next(
+        (m for m in RE_HTML_META.finditer(content) if not any(a <= m.start() < b for a, b in spans)),
+        None,
+    )
+    return _header_lines(match.group(0)) if match else None
+
+
+def _python_header_lines(content: str) -> list[str] | None:
+    try:
+        tree = ast.parse(content)
+    except SyntaxError:
+        return None
+    docstring = ast.get_docstring(tree, clean=False)
+    match = RE_PY_DOCSTRING_META.search(docstring) if docstring else None
+    return _header_lines(match.group(0)) if match else None
+
+
+def _parse_header_fields(lines: list[str]) -> dict[str, Any]:
     fields: dict[str, Any] = {}
     for line in lines:
         key, sep, value = line.partition(":")
@@ -1741,9 +1763,10 @@ EXCLUDED_PATTERNS: dict[str, str] = {
         "ADR's explicit-validator carve-out and stays checked (see is_excluded). It also keeps the "
         "digest-pinned audit evidence under docs/kge-audit/ byte-for-byte"
     ),
-    "reports/end-session/**": (
-        "generated: session and governance handoff reports written on every publish by "
-        "the governance post-publish hook, which emits no header"
+    "reports/**": (
+        "root reports/ is documentation and generated handoff material, not code-quality scope. "
+        "Root-anchored: a nested reports/ directory stays in scope. A reports/ file registered in "
+        "FILE_REGISTRY stays checked (see is_excluded)"
     ),
     "chassis/Dockerfile.chassis": (
         'protected infrastructure file (Dockerfile*); its header declares engine: "*" for the '
@@ -2214,44 +2237,7 @@ def main(argv: list[str] | None = None) -> int:
     eligible = sorted(set(registry) | {p for p in candidates if in_scope(p) and not is_excluded(p)})
 
     for rel in eligible:
-        fpath = root / rel
-        fm = registry.get(rel)
-        if not fpath.is_file():
-            print(f"  MISSING  {rel}")
-            counts["MISSING"] += 1
-            continue
-        try:
-            content = fpath.read_text(encoding="utf-8")
-            if fm is None:
-                found = read_header(content, rel, engine)
-                if found is None:
-                    if headerless_allowed(rel):
-                        counts["EXEMPT"] += 1
-                    else:
-                        state = "untracked" if rel in untracked else "tracked"
-                        print(f"  NOHEADER {rel}  ({state}, no L9_META header; register it and run --apply)")
-                        counts["NOHEADER"] += 1
-                    continue
-                if isinstance(found, str):
-                    print(f"  INVALID  {rel}  ({found})")
-                    counts["INVALID"] += 1
-                    continue
-                fm = found
-            new_content = inject_meta(content, fm, engine)
-            if new_content == content:
-                print(f"  SKIP     {rel}  (already has correct meta)")
-                counts["SKIP"] += 1
-                continue
-            if args.apply:
-                fpath.write_text(new_content, encoding="utf-8")
-                print(f"  UPDATED  {rel}")
-                counts["UPDATED"] += 1
-            else:
-                print(f"  PENDING  {rel}  (dry-run)")
-                counts["PENDING"] += 1
-        except Exception as e:
-            print(f"  ERROR    {rel}  ({e})")
-            counts["ERROR"] += 1
+        _process_eligible_file(root, rel, registry, untracked, engine, apply=args.apply, counts=counts)
 
     failures = sum(counts[k] for k in FAILING_STATUSES)
     print(f"\n{'=' * 60}")
@@ -2267,6 +2253,81 @@ def main(argv: list[str] | None = None) -> int:
         print("\n  >>> PASS")
     print(f"{'=' * 60}")
     return 1 if failures else 0
+
+
+def _process_eligible_file(
+    root: Path,
+    rel: str,
+    registry: dict[str, FileMeta],
+    untracked: set[str],
+    engine: str,
+    *,
+    apply: bool,
+    counts: dict[str, int],
+) -> None:
+    fpath = root / rel
+    fm = registry.get(rel)
+    if not fpath.is_file():
+        print(f"  MISSING  {rel}")
+        counts["MISSING"] += 1
+        return
+    try:
+        _apply_or_report_header(fpath, rel, fm, untracked, engine, apply=apply, counts=counts)
+    except Exception as e:
+        print(f"  ERROR    {rel}  ({e})")
+        counts["ERROR"] += 1
+
+
+def _apply_or_report_header(
+    fpath: Path,
+    rel: str,
+    fm: FileMeta | None,
+    untracked: set[str],
+    engine: str,
+    *,
+    apply: bool,
+    counts: dict[str, int],
+) -> None:
+    content = fpath.read_text(encoding="utf-8")
+    if fm is None:
+        fm = _resolve_unregistered_header(content, rel, engine, untracked, counts)
+        if fm is None:
+            return
+    new_content = inject_meta(content, fm, engine)
+    if new_content == content:
+        print(f"  SKIP     {rel}  (already has correct meta)")
+        counts["SKIP"] += 1
+        return
+    if apply:
+        fpath.write_text(new_content, encoding="utf-8")
+        print(f"  UPDATED  {rel}")
+        counts["UPDATED"] += 1
+        return
+    print(f"  PENDING  {rel}  (dry-run)")
+    counts["PENDING"] += 1
+
+
+def _resolve_unregistered_header(
+    content: str,
+    rel: str,
+    engine: str,
+    untracked: set[str],
+    counts: dict[str, int],
+) -> FileMeta | None:
+    found = read_header(content, rel, engine)
+    if found is None:
+        if headerless_allowed(rel):
+            counts["EXEMPT"] += 1
+        else:
+            state = "untracked" if rel in untracked else "tracked"
+            print(f"  NOHEADER {rel}  ({state}, no L9_META header; register it and run --apply)")
+            counts["NOHEADER"] += 1
+        return None
+    if isinstance(found, str):
+        print(f"  INVALID  {rel}  ({found})")
+        counts["INVALID"] += 1
+        return None
+    return found
 
 
 if __name__ == "__main__":

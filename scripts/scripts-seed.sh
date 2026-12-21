@@ -38,7 +38,9 @@ echo "🌱 Seeding ${DOMAIN} from ${SEED_DIR}"
 # envelope is served by the legacy chassis (L9_CHASSIS=legacy, dev/local/test);
 # the default SDK chassis accepts only Gate-authored packets on /v1/execute.
 sync_request() {
-  python3 - "$DOMAIN" "$1" "$2" <<'PY'
+  local entity="$1"
+  local path="$2"
+  python3 - "$DOMAIN" "$entity" "$path" <<'PY'
 import json
 import sys
 
