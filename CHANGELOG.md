@@ -17,6 +17,13 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.5.1] - 2026-12-21 — Post-convergence maintenance release
+
+Patch release of the current merged main line after v2.5.0. This release aligns the
+engine, chassis, Gate registration, and package version authorities at 2.5.1; it
+contains no new feature or activation change.
+
+
 ## [2.5.0] - 2026-12-09 — First tagged release
 
 First tagged release of the engine (`v2.5.0`), cut from main at the close of the
