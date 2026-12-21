@@ -50,7 +50,7 @@ GDS API: ``gds.nodeSimilarity.write(graphName, configuration)`` with
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from engine.config.schema import GDSJobSpec, GDSNodeSimilaritySpec
@@ -144,6 +144,63 @@ RETURN relationships_deleted, relationships_written
 """
 
 
+def _tenant_clear_staging_cypher(staging_edge: str) -> str:
+    """LANE-D: delete the staging relationships a crashed run left on ``$tenant``'s nodes."""
+    stage = sanitize_label(staging_edge)
+    return f"""
+MATCH (a)-[s:{stage}]->()
+WHERE a._tenant = $tenant
+DELETE s
+RETURN count(s) AS staging_deleted
+"""
+
+
+def _tenant_swap_cypher(write_edge: str, staging_edge: str, write_property: str) -> str:
+    """LANE-D: the swap of ``_swap_cypher`` for one tenant.
+
+    Deletes the relationships this job wrote from ``$tenant``'s nodes, then
+    promotes the staged relationships whose two ends both carry ``$tenant`` and
+    stamps ``_tenant`` on each. Another tenant's relationships are not matched.
+    """
+    edge = sanitize_label(write_edge)
+    stage = sanitize_label(staging_edge)
+    prop = sanitize_label(write_property)
+    return f"""
+CALL {{
+  MATCH (a)-[old:{edge}]->()
+  WHERE old.{OWNER_PROPERTY} = $job_id AND a._tenant = $tenant
+  DELETE old
+  RETURN count(old) AS relationships_deleted
+}}
+CALL {{
+  MATCH (a)-[s:{stage}]->(b)
+  WHERE a._tenant = $tenant AND b._tenant = $tenant
+  CREATE (a)-[r:{edge}]->(b)
+  SET r.{prop} = s.{prop}, r.{OWNER_PROPERTY} = $job_id, r._tenant = $tenant
+  DELETE s
+  RETURN count(r) AS relationships_written
+}}
+RETURN relationships_deleted, relationships_written
+"""
+
+
+def unscoped_output_cleanup_cypher(write_edge: str) -> str:
+    """LANE-D: delete this job's relationships that no tenant-scoped run could have written.
+
+    A database-wide run (the flag off) can join nodes of two tenants or a node
+    with no tenant. No tenant's swap matches every such relationship, so the
+    scoped run removes them first.
+    """
+    edge = sanitize_label(write_edge)
+    return f"""
+MATCH (a)-[old:{edge}]->(b)
+WHERE old.{OWNER_PROPERTY} = $job_id
+  AND (a._tenant IS NULL OR b._tenant IS NULL OR a._tenant <> b._tenant)
+DELETE old
+RETURN count(old) AS relationships_deleted
+"""
+
+
 @dataclass(frozen=True)
 class NodeSimilarityPlan:
     """The parameterized statements one ``nodeSimilarity`` job run executes."""
@@ -221,4 +278,31 @@ def build_node_similarity_plan(job_spec: GDSJobSpec) -> NodeSimilarityPlan:
             "edge_types": edge_types,
             "config": config,
         },
+    )
+
+
+def build_tenant_node_similarity_plan(
+    job_spec: GDSJobSpec,
+    *,
+    tenant: str,
+    graph_name: str,
+    project_cypher: str,
+    projection_params: dict[str, Any],
+) -> NodeSimilarityPlan:
+    """LANE-D: the plan of ``build_node_similarity_plan`` for one tenant.
+
+    The caller supplies the tenant's projection statement and its parameters
+    (``engine/gds/scheduler.py`` builds both, as it does for Louvain) and a
+    projection name unique to the job and tenant. The write statement and its
+    bounds are the database-wide plan's; the staging clear and the swap match
+    ``$tenant``'s nodes only.
+    """
+    plan = build_node_similarity_plan(job_spec)
+    return replace(
+        plan,
+        graph_name=graph_name,
+        project_cypher=project_cypher,
+        clear_staging_cypher=_tenant_clear_staging_cypher(plan.staging_edge),
+        swap_cypher=_tenant_swap_cypher(plan.write_edge, plan.staging_edge, plan.write_property),
+        params={**plan.params, **projection_params, "graph_name": graph_name, "tenant": tenant},
     )
