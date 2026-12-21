@@ -89,6 +89,24 @@ CREATE TABLE IF NOT EXISTS packet_store (
 -- brings an existing database up to date.
 ALTER TABLE packet_store ADD COLUMN IF NOT EXISTS outcome_jsonb JSONB;
 
+-- The query_id of a stored match response, read by
+-- PacketStore.get_match_response(): an outcome cites the query_id the engine
+-- returned from the match, and the packet id a consumer holds is never a row
+-- here. It is a column, not an index on the envelope, because the engine
+-- connects as l9_product: under RLS PostgreSQL uses a clause as an index
+-- condition only when its operator is leakproof, and the jsonb operators
+-- (@>, ->, ->>) are not, so neither idx_ps_envelope nor an expression index
+-- can serve that role's lookup. Plain text equality can. Set only by the
+-- packet_store_match_query_id trigger below, from the envelope itself.
+-- A nullable column without a default is a catalog-only change: no table
+-- rewrite on re-apply. Rows stored before this column stay NULL and are not
+-- found; an operator may backfill them (as the owner, in batches) with
+--   UPDATE packet_store
+--   SET match_query_id = envelope->'payload'->'data'->>'query_id'
+--   WHERE action = 'match' AND packet_type = 'response' AND match_query_id IS NULL
+--     AND envelope->'payload'->'data'->>'query_id' ~ '^q_[0-9a-f]{12}$';
+ALTER TABLE packet_store ADD COLUMN IF NOT EXISTS match_query_id TEXT;
+
 -- ════════════════════════════════════════════════════════════════
 --  LINEAGE GRAPH (materialized derivation chains)
 -- ════════════════════════════════════════════════════════════════
@@ -174,12 +192,44 @@ CREATE INDEX IF NOT EXISTS idx_ps_data_subject     ON packet_store (data_subject
 CREATE INDEX IF NOT EXISTS idx_ps_tags             ON packet_store USING GIN (tags);
 CREATE INDEX IF NOT EXISTS idx_ps_compliance       ON packet_store USING GIN (compliance_tags);
 CREATE INDEX IF NOT EXISTS idx_ps_envelope         ON packet_store USING GIN (envelope jsonb_path_ops);
+CREATE INDEX IF NOT EXISTS idx_ps_match_query      ON packet_store (actor_tenant, match_query_id) WHERE match_query_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_ht_packet           ON hop_trace (packet_id, seq);
 CREATE INDEX IF NOT EXISTS idx_dc_packet           ON delegation_chain (packet_id, seq);
 CREATE INDEX IF NOT EXISTS idx_pal_packet          ON packet_audit_log (packet_id);
 CREATE INDEX IF NOT EXISTS idx_pal_tenant          ON packet_audit_log (tenant, timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_lg_child            ON lineage_graph (child_id);
+
+-- ════════════════════════════════════════════════════════════════
+--  MATCH QUERY ID (derived on insert)
+-- ════════════════════════════════════════════════════════════════
+
+-- match_query_id is always what the stored envelope says, never what a caller
+-- supplies: the trigger overwrites it on every insert. Only a successful match
+-- response carries a query_id; every other packet gets NULL. Only the shape
+-- the engine mints (q_ + 12 hex, engine/packet/packet_store.py
+-- MATCH_QUERY_ID_PATTERN) is stored, so the index entry is bounded and no
+-- envelope content can make an insert fail.
+CREATE OR REPLACE FUNCTION packet_store_match_query_id()
+RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    v_query_id TEXT;
+BEGIN
+    NEW.match_query_id := NULL;
+    IF NEW.action = 'match' AND NEW.packet_type = 'response' THEN
+        v_query_id := NEW.envelope->'payload'->'data'->>'query_id';
+        IF v_query_id ~ '^q_[0-9a-f]{12}$' THEN
+            NEW.match_query_id := v_query_id;
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS packet_store_match_query_id ON packet_store;
+CREATE TRIGGER packet_store_match_query_id
+    BEFORE INSERT ON packet_store
+    FOR EACH ROW EXECUTE FUNCTION packet_store_match_query_id();
 
 -- ════════════════════════════════════════════════════════════════
 --  ROW-LEVEL SECURITY

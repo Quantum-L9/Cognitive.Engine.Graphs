@@ -25,8 +25,15 @@ RG-108 (RU-081 / CEG-COR-041, DEC-31 option 1): the DDL ships the
 UPDATE grant on only that column for l9_product, and a tenant-scoped FOR UPDATE
 policy, so the envelope and every other packet column stay non-updatable.
 
+The DDL also ships what PacketStore.get_match_response() reads: the
+``match_query_id`` column, the insert trigger that derives it from the
+envelope, and its index. The column is a plain nullable one (no table rewrite
+on re-apply) and the lookup needs no jsonb operator, which an ``l9_product``
+connection could not use as an index condition under RLS.
+
 The apply-twice proof and the record_outcome proof against a real PostgreSQL
-are tests/integration/test_packet_store_pg.py (RG-107, RG-109).
+are tests/integration/test_packet_store_pg.py (RG-107, RG-109), with the
+get_match_response proof beside them.
 """
 
 from __future__ import annotations
@@ -68,6 +75,7 @@ _EXPECTED_INDEXES = {
     "idx_ps_tags",
     "idx_ps_compliance",
     "idx_ps_envelope",
+    "idx_ps_match_query",
     "idx_ht_packet",
     "idx_dc_packet",
     "idx_pal_packet",
@@ -85,7 +93,9 @@ _EXPECTED_POLICIES = {
     ("lineage_tenant", "lineage_graph"),
     ("tenant_isolation_update_outcome", "packet_store"),
 }
+_EXPECTED_TRIGGERS = {("packet_store_match_query_id", "packet_store")}
 _EXPECTED_FUNCTIONS = {
+    "packet_store_match_query_id",
     "app_current_tenant",
     "insert_packet_idempotent",
     "gdpr_erase_subject",
@@ -119,6 +129,16 @@ class TestPacketStoreDdlIsReRunnable:
             )
             assert drop is not None, f"CREATE POLICY {name} ON {table} has no preceding DROP POLICY IF EXISTS"
 
+    def test_every_create_trigger_is_preceded_by_drop_trigger_if_exists(self) -> None:
+        for match in re.finditer(r"\bCREATE\s+TRIGGER\s+(\w+)\s+[^;]*?\bON\s+(\w+)", _SQL, re.IGNORECASE):
+            name, table = match.group(1), match.group(2)
+            drop = re.search(
+                rf"\bDROP\s+TRIGGER\s+IF\s+EXISTS\s+{name}\s+ON\s+{table}\s*;",
+                _SQL[: match.start()],
+                re.IGNORECASE,
+            )
+            assert drop is not None, f"CREATE TRIGGER {name} ON {table} has no preceding DROP TRIGGER IF EXISTS"
+
     def test_script_is_one_transaction(self) -> None:
         statements = [s.strip() for s in re.split(r";\s*\n", _SQL) if s.strip()]
         assert statements[0].upper() == "BEGIN", f"first statement is {statements[0]!r}, expected BEGIN"
@@ -141,6 +161,10 @@ class TestPacketStoreDdlFreshSchemaUnchanged:
     def test_policies(self) -> None:
         policies = set(re.findall(r"\bCREATE\s+POLICY\s+(\w+)\s+ON\s+(\w+)", _SQL, re.IGNORECASE))
         assert policies == _EXPECTED_POLICIES
+
+    def test_triggers(self) -> None:
+        triggers = set(re.findall(r"\bCREATE\s+TRIGGER\s+(\w+)\s+[^;]*?\bON\s+(\w+)", _SQL, re.IGNORECASE))
+        assert triggers == _EXPECTED_TRIGGERS
 
     def test_functions(self) -> None:
         functions = set(re.findall(r"\bCREATE\s+OR\s+REPLACE\s+FUNCTION\s+(\w+)", _SQL, re.IGNORECASE))
@@ -195,6 +219,72 @@ class TestPacketStoreDdlOutcomeColumn:
     def test_no_update_on_audit_log(self) -> None:
         assert not re.search(r"\bON\s+packet_audit_log\s+FOR\s+UPDATE\b", _SQL, re.IGNORECASE)
         assert not re.search(r"\bGRANT\s+[^;]*UPDATE[^;]*\bON\s+packet_audit_log\b", _SQL, re.IGNORECASE)
+
+
+class TestPacketStoreDdlMatchQueryId:
+    """What get_match_response() needs: a derived column an l9_product connection can index."""
+
+    def _function_body(self) -> str:
+        match = re.search(
+            r"\bCREATE\s+OR\s+REPLACE\s+FUNCTION\s+packet_store_match_query_id\s*\(\s*\)(?P<rest>.*?)\$\$;",
+            _SQL,
+            re.IGNORECASE | re.DOTALL,
+        )
+        assert match is not None
+        return match.group("rest")
+
+    def test_column_is_added_without_a_table_rewrite(self) -> None:
+        """Nullable, no DEFAULT, not GENERATED: a catalog-only change on re-apply."""
+        statement = re.search(
+            r"\bALTER\s+TABLE\s+packet_store\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+match_query_id\s+([^;]*);",
+            _SQL,
+            re.IGNORECASE,
+        )
+        assert statement is not None
+        assert statement.group(1).strip().upper() == "TEXT"
+
+    def test_index_serves_the_tenant_scoped_equality_lookup(self) -> None:
+        index = re.search(r"\bCREATE\s+INDEX\s+IF\s+NOT\s+EXISTS\s+idx_ps_match_query\s+ON\s+([^;]*);", _SQL, re.I)
+        assert index is not None
+        definition = re.sub(r"\s+", " ", index.group(1)).strip()
+        assert definition == "packet_store (actor_tenant, match_query_id) WHERE match_query_id IS NOT NULL"
+
+    def test_lookup_predicates_are_the_indexed_columns(self) -> None:
+        """The SELECT filters on the two indexed columns, by equality, and on nothing inside the envelope."""
+        from engine.packet.packet_store import _SELECT_MATCH_RESPONSE_SQL
+
+        where = re.sub(r"\s+", " ", _SELECT_MATCH_RESPONSE_SQL.split("WHERE", 1)[1])
+        assert "actor_tenant = $1" in where
+        assert "match_query_id = $2" in where
+        assert "envelope" not in where
+
+    def test_trigger_runs_before_every_insert(self) -> None:
+        trigger = re.search(r"\bCREATE\s+TRIGGER\s+packet_store_match_query_id\s+([^;]*);", _SQL, re.IGNORECASE)
+        assert trigger is not None
+        definition = re.sub(r"\s+", " ", trigger.group(1)).strip()
+        assert definition == (
+            "BEFORE INSERT ON packet_store FOR EACH ROW EXECUTE FUNCTION packet_store_match_query_id()"
+        )
+
+    def test_trigger_overwrites_whatever_the_insert_supplied(self) -> None:
+        """The column is derived from the envelope; a caller-supplied value never survives."""
+        body = self._function_body()
+        reset = body.index("NEW.match_query_id := NULL;")
+        assert reset < body.index("IF NEW.action")
+        assert re.search(r"NEW\.action\s*=\s*'match'\s+AND\s+NEW\.packet_type\s*=\s*'response'", body)
+        assert "NEW.envelope->'payload'->'data'->>'query_id'" in body
+
+    def test_trigger_stores_only_the_query_id_shape_the_engine_reads(self) -> None:
+        """One shape in the trigger, in the documented backfill and in the reader."""
+        from engine.packet.packet_store import MATCH_QUERY_ID_PATTERN
+
+        assert re.findall(r"~\s*'([^']*)'", self._function_body()) == [MATCH_QUERY_ID_PATTERN]
+        backfill = re.findall(r"^--.*~\s*'([^']*)'", _SQL_PATH.read_text(), re.MULTILINE)
+        assert backfill == [MATCH_QUERY_ID_PATTERN]
+
+    def test_no_new_privilege_for_the_column(self) -> None:
+        """l9_product still updates outcome_jsonb only; match_query_id is written by the trigger alone."""
+        assert not re.search(r"\bUPDATE\s*\([^)]*match_query_id", _SQL, re.IGNORECASE)
 
 
 class TestPacketStoreDdlGdprEraseTenantScoped:

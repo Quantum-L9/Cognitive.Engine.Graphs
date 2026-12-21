@@ -71,6 +71,7 @@ All in Settings class, controllable via env vars. Contract 21: every behavioral 
 | health_absent_confidence_counts_enabled | True | Readiness counts a populated field unless an explicit confidence < 0.70 discounts it; batch/report forward `field_confidences`; blocking_fields = uncounted gate fields (RU-108 / CEG-COR-044); off restores None→0 coercion |
 | health_range_gate_fields_enabled | True | Health marks every candidate property a gate reads (candidateprop, candidateprop_min/max/start/end) gate-critical (RU-109 / CEG-COR-045); off restores candidateprop only |
 | health_blocked_score_scale_enabled | True | A blocked readiness (gate completeness < 0.50) scores the 60% gate component `round(gc*60, 2)`, keeping readiness monotonic (RU-110 / CEG-COR-046); off restores `gc*100` |
+| health_compiler_field_alignment_enabled | False | WP2.1: health credits a scoring dimension's weight to the stored candidate properties the scoring compiler reads (`ScoringAssembler.dimension_source`: geodecay's longitude, weightedrate's confidence, the compiler default; nothing for customcypher or an alias source), so `health-assess` and a match's `evidence_gaps` name the same fields; moves per-field `scoring_weight` and what derives from it (tier, target priority, scoring coverage, readiness), never gate-critical fields; off = declared `candidateprop` only, output byte-identical (FEATURE_GATES "Health compiler field alignment") |
 
 ## Domain Pack Admission (generic; the engine names no domain)
 | Flag | Default | Purpose |

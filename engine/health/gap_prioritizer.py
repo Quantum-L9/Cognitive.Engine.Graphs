@@ -20,6 +20,7 @@ import logging
 from typing import Any
 
 from engine.config.schema import DomainSpec
+from engine.health.domain_field_mapper import scoring_field_resolver
 from engine.health.field_health import EnrichmentTarget, FieldHealth
 
 logger = logging.getLogger(__name__)
@@ -126,10 +127,19 @@ def get_field_importance(field_name: str, domain_spec: DomainSpec) -> float:
 
     # Check scoring weight
     if domain_spec.scoring and domain_spec.scoring.dimensions:
-        for dim in domain_spec.scoring.dimensions:
-            prop_name = dim.candidateprop or ""
-            if prop_name == field_name:
-                importance += dim.defaultweight
+        from engine.config.settings import settings
+
+        if settings.health_compiler_field_alignment_enabled:
+            # WP2.1: the properties the scoring compiler reads for the dimension (scoring_field_resolver).
+            credited_fields = scoring_field_resolver(domain_spec)
+            for dim in domain_spec.scoring.dimensions:
+                if field_name in credited_fields(dim):
+                    importance += dim.defaultweight
+        else:
+            for dim in domain_spec.scoring.dimensions:
+                prop_name = dim.candidateprop or ""
+                if prop_name == field_name:
+                    importance += dim.defaultweight
 
     return importance
 
