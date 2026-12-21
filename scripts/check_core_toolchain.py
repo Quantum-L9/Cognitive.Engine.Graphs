@@ -128,26 +128,41 @@ def check_pre_commit(
     errors: list[str] = []
     repos = config.get("repos", [])
     for tool in core_tools["tools"]:
-        for url in tool["ecosystems"].get("pre-commit", []):
-            for repo in (r for r in repos if same_repository(r.get("repo", ""), url)):
-                if tool["ecosystems"].get("uv"):
-                    # On PyPI too: run the installed Core tool, not a second pinned copy.
-                    errors.append(f".pre-commit-config.yaml pins {url}; run {tool['name']} as a local system hook")
-                elif tool["name"] not in lock:
-                    errors.append(f".pre-commit-config.yaml pins {url}, but Core's lock names no {tool['name']}")
-                else:
-                    version = lock[tool["name"]]
-                    expected = resolve_tag(url, version)
-                    if repo.get("rev") != expected:
-                        errors.append(
-                            f".pre-commit-config.yaml {url} rev {repo.get('rev')} is not Core's "
-                            f"{tool['name']} {version} ({expected})"
-                        )
+        errors.extend(_pre_commit_tool_errors(tool, repos, lock, resolve_tag))
     local = {hook["id"]: hook for repo in repos if repo.get("repo") == "local" for hook in repo.get("hooks", [])}
     for hook_id in ("ruff", "ruff-format", "mypy"):
         if local.get(hook_id, {}).get("language") != "system":
             errors.append(f".pre-commit-config.yaml hook {hook_id} must be repo: local, language: system")
     return errors
+
+
+def _pre_commit_tool_errors(
+    tool: dict[str, Any], repos: list[Any], lock: dict[str, str], resolve_tag: TagResolver
+) -> list[str]:
+    errors: list[str] = []
+    for url in tool["ecosystems"].get("pre-commit", []):
+        for repo in (r for r in repos if same_repository(r.get("repo", ""), url)):
+            error = _pre_commit_pin_error(tool, url, repo, lock, resolve_tag)
+            if error is not None:
+                errors.append(error)
+    return errors
+
+
+def _pre_commit_pin_error(
+    tool: dict[str, Any], url: str, repo: dict[str, Any], lock: dict[str, str], resolve_tag: TagResolver
+) -> str | None:
+    if tool["ecosystems"].get("uv"):
+        # On PyPI too: run the installed Core tool, not a second pinned copy.
+        return f".pre-commit-config.yaml pins {url}; run {tool['name']} as a local system hook"
+    if tool["name"] not in lock:
+        return f".pre-commit-config.yaml pins {url}, but Core's lock names no {tool['name']}"
+    version = lock[tool["name"]]
+    expected = resolve_tag(url, version)
+    if repo.get("rev") != expected:
+        return (
+            f".pre-commit-config.yaml {url} rev {repo.get('rev')} is not Core's {tool['name']} {version} ({expected})"
+        )
+    return None
 
 
 def check_uv_bootstrap(text: str, lock: dict[str, str]) -> list[str]:

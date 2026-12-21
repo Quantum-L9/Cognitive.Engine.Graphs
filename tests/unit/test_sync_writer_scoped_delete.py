@@ -292,8 +292,9 @@ def test_the_generator_refuses_without_its_prerequisites(
 ) -> None:
     contract = SyncRowContract.from_spec(spec, endpoint)
     monkeypatch.setattr(settings, missing, False)
+    _s5778_arg1 = SyncGenerator(spec)
     with pytest.raises(ValueError, match=missing):
-        SyncGenerator(spec)._generate_writer_scoped_merge(endpoint, contract)
+        _s5778_arg1._generate_writer_scoped_merge(endpoint, contract)
 
 
 def test_a_non_merge_endpoint_declaring_the_marker_is_an_admission_defect(

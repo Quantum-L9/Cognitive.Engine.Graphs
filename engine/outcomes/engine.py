@@ -12,6 +12,8 @@ status: active
 
 from __future__ import annotations
 
+import asyncio
+
 from engine.graph.driver import GraphDriver
 from engine.outcomes.schema import OutcomeEvent, ReinforcementResult
 from engine.scoring.assembler import ScoringAssembler
@@ -23,6 +25,8 @@ class OutcomeEngine:
         self.scoring_assembler = scoring_assembler
 
     async def process(self, tenant: str, event: OutcomeEvent) -> ReinforcementResult:
+        await asyncio.sleep(0)
+        del tenant  # dormant path; callers still pass the tenant
         # NOTE: apply_outcome_edge_update/apply_outcome_feedback are not (yet)
         # implemented on GraphDriver/ScoringAssembler — this path is dormant.
         # tests/unit/test_outcomes.py skips exercising it for the same reason.

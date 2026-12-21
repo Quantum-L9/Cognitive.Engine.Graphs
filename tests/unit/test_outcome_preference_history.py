@@ -281,15 +281,17 @@ async def test_a_pack_without_preference_attention_writes_no_history() -> None:
 @pytest.mark.parametrize("bad", ["", True, 1.5, {"id": 1}, 2**63, -(2**63) - 1])
 async def test_a_malformed_query_entity_id_is_refused_before_anything_is_written(bad: Any) -> None:
     graph = _wire(_spec(), _Graph())
+    _s5778_arg20 = _payload(query_entity_id=bad)
     with pytest.raises(ValidationError, match="query_entity_id"):
-        await handle_outcomes(TENANT, _payload(query_entity_id=bad))
+        await handle_outcomes(TENANT, _s5778_arg20)
     assert graph.calls == []
 
 
 async def test_an_outcome_node_the_writer_does_not_write_is_refused_before_anything_is_written() -> None:
     graph = _wire(_spec(_raw(outcome_node="LaunchResult")), _Graph())
+    _s5778_arg19 = _payload()
     with pytest.raises(ValidationError, match="reads outcome node 'LaunchResult'"):
-        await handle_outcomes(TENANT, _payload())
+        await handle_outcomes(TENANT, _s5778_arg19)
     assert graph.calls == []
 
 
@@ -297,8 +299,9 @@ async def test_an_ambiguous_query_entity_label_is_refused() -> None:
     raw = copy.deepcopy(_raw())
     raw["matchentities"]["queryentity"].append({"label": "OrbitClass", "matchdirection": DIRECTION})
     graph = _wire(_spec(raw), _Graph())
+    _s5778_arg18 = _payload()
     with pytest.raises(ValidationError, match="one query entity label"):
-        await handle_outcomes(TENANT, _payload())
+        await handle_outcomes(TENANT, _s5778_arg18)
     assert graph.calls == []
 
 
@@ -321,8 +324,9 @@ async def test_the_outcome_and_its_history_commit_in_one_transaction() -> None:
 
 async def test_a_history_failure_fails_the_whole_write_so_a_plain_retry_is_a_first_write() -> None:
     graph = _wire(_spec(), _Graph(fail_history=True))
+    _s5778_arg17 = _payload()
     with pytest.raises(ExecutionError, match="Outcome write failed"):
-        await handle_outcomes(TENANT, _payload())
+        await handle_outcomes(TENANT, _s5778_arg17)
     # Everything ran in the one transaction that failed (a real driver rolls it back),
     # so no outcome is left committed without its history and nothing after it ran.
     assert graph.transactions == 1
@@ -332,8 +336,9 @@ async def test_a_history_failure_fails_the_whole_write_so_a_plain_retry_is_a_fir
 async def test_a_replay_naming_another_query_entity_is_refused() -> None:
     graph = _wire(_spec(), _Graph())
     await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+    _s5778_arg16 = _payload(outcome_id="out-1", query_entity_id="window-2")
     with pytest.raises(ValidationError, match="already recorded for another query entity"):
-        await handle_outcomes(TENANT, _payload(outcome_id="out-1", query_entity_id="window-2"))
+        await handle_outcomes(TENANT, _s5778_arg16)
     # The unchanged replay is accepted and re-links the same entity.
     result = await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
     assert result["preference_history"]["query_entity_id"] == "window-1"
@@ -372,8 +377,9 @@ async def test_a_success_is_stored_as_the_declared_success_value() -> None:
 @pytest.mark.parametrize("bad", ["failure", "partial"])
 async def test_a_success_value_naming_a_non_success_is_refused_before_anything_is_written(bad: str) -> None:
     graph = _wire(_spec(_raw(success_value=bad)), _Graph())
+    _s5778_arg15 = _payload()
     with pytest.raises(ValidationError, match="not a success"):
-        await handle_outcomes(TENANT, _payload())
+        await handle_outcomes(TENANT, _s5778_arg15)
     assert graph.calls == []
 
 
@@ -382,15 +388,17 @@ async def test_a_success_property_naming_an_outcome_identity_field_is_refused_be
     reserved: str,
 ) -> None:
     graph = _wire(_spec(_raw(success_property=reserved)), _Graph())
+    _s5778_arg14 = _payload()
     with pytest.raises(ValidationError, match="outcome identity field"):
-        await handle_outcomes(TENANT, _payload())
+        await handle_outcomes(TENANT, _s5778_arg14)
     assert graph.calls == []
 
 
 async def test_a_community_property_naming_an_outcome_identity_field_is_refused_before_anything_is_written() -> None:
     graph = _wire(_spec(_raw(outcome_community_property="match_id")), _Graph())
+    _s5778_arg13 = _payload()
     with pytest.raises(ValidationError, match="outcome identity field"):
-        await handle_outcomes(TENANT, _payload())
+        await handle_outcomes(TENANT, _s5778_arg13)
     assert graph.calls == []
 
 
@@ -411,8 +419,9 @@ def _with_second_dimension(raw: dict[str, Any], **metadata: Any) -> dict[str, An
 
 async def test_two_dimensions_sharing_a_success_property_with_different_values_are_refused() -> None:
     graph = _wire(_spec(_with_second_dimension(_raw(), success_value="approved")), _Graph())
+    _s5778_arg12 = _payload()
     with pytest.raises(ValidationError, match="different success_values"):
-        await handle_outcomes(TENANT, _payload())
+        await handle_outcomes(TENANT, _s5778_arg12)
     assert graph.calls == []
 
 
@@ -430,8 +439,9 @@ async def test_a_missing_or_empty_success_value_is_refused_before_anything_is_wr
     if missing is None:
         del raw["scoring"]["dimensions"][-1]["metadata"]["success_value"]
     graph = _wire(_spec(raw), _Graph())
+    _s5778_arg11 = _payload()
     with pytest.raises(ValidationError, match="no non-empty success_value"):
-        await handle_outcomes(TENANT, _payload())
+        await handle_outcomes(TENANT, _s5778_arg11)
     assert graph.calls == []
 
 
@@ -442,8 +452,9 @@ async def test_a_replay_cannot_add_a_query_entity_to_an_outcome_recorded_without
     await handle_outcomes(TENANT, first)
     assert graph.bound == {}
 
+    _s5778_arg10 = _payload(outcome_id="out-1", query_entity_id="window-2")
     with pytest.raises(ValidationError, match="recorded without a query entity"):
-        await handle_outcomes(TENANT, _payload(outcome_id="out-1", query_entity_id="window-2"))
+        await handle_outcomes(TENANT, _s5778_arg10)
     assert graph.bound == {}
     assert _history(graph) == []
 
@@ -493,8 +504,9 @@ def test_every_property_an_outcome_writer_sets_is_reserved(keyed: bool) -> None:
 )
 async def test_a_success_property_naming_any_outcome_owned_property_is_refused(owned: str) -> None:
     graph = _wire(_spec(_raw(success_property=owned, success_value="won")), _Graph())
+    _s5778_arg9 = _payload()
     with pytest.raises(ValidationError, match="outcome identity field"):
-        await handle_outcomes(TENANT, _payload())
+        await handle_outcomes(TENANT, _s5778_arg9)
     assert graph.calls == []
 
 
@@ -515,8 +527,9 @@ async def test_one_dimensions_community_property_cannot_be_anothers_success_prop
     raw["scoring"]["dimensions"].append(_dimension("other", success_property="cluster_seen"))
     raw["scoring"]["dimensions"][-2]["metadata"]["outcome_community_property"] = "cluster_seen"
     graph = _wire(_spec(raw), _Graph())
+    _s5778_arg8 = _payload()
     with pytest.raises(ValidationError, match="would both write it"):
-        await handle_outcomes(TENANT, _payload())
+        await handle_outcomes(TENANT, _s5778_arg8)
     assert graph.calls == []
 
 
@@ -528,8 +541,9 @@ async def test_one_community_property_fed_from_two_candidate_properties_is_refus
         _dimension("by_region", candidateprop="region_id", outcome_community_property="community_id")
     )
     graph = _wire(_spec(raw), _Graph())
+    _s5778_arg7 = _payload()
     with pytest.raises(ValidationError, match="would both write it"):
-        await handle_outcomes(TENANT, _payload())
+        await handle_outcomes(TENANT, _s5778_arg7)
     assert graph.calls == []
 
 
@@ -554,8 +568,9 @@ async def test_a_replay_whose_query_entity_resolves_under_another_label_is_refus
     await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
     # The same local id bound under another label: another entity.
     graph.bound["out-1"] = ("OrbitClass", "window-1", "window_id")
+    _s5778_arg6 = _payload(outcome_id="out-1")
     with pytest.raises(ValidationError, match="already recorded for another query entity"):
-        await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+        await handle_outcomes(TENANT, _s5778_arg6)
     assert graph.bound["out-1"] == ("OrbitClass", "window-1", "window_id")
 
 
@@ -573,8 +588,9 @@ async def test_a_keyed_replay_of_a_legacy_binding_is_refused_and_writes_no_histo
     # from graph evidence, so the replay fails closed and changes nothing.
     graph.bound["out-1"] = legacy
     links, calls = {k: set(v) for k, v in graph.links.items()}, len(graph.calls)
+    _s5778_arg5 = _payload(outcome_id="out-1")
     with pytest.raises(ValidationError, match="before its query entity's label and id property were stored"):
-        await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+        await handle_outcomes(TENANT, _s5778_arg5)
     assert not [c for c in graph.calls[calls:] if "MERGE (qe)" in c[0]]
     assert graph.links == links
     assert graph.bound["out-1"] == legacy
@@ -616,8 +632,9 @@ async def test_a_replay_under_another_direction_sharing_the_label_is_refused() -
     graph = _wire(_spec(_express_direction(_raw())), _Graph())
     await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
     before = len(_history(graph))
+    _s5778_arg4 = _payload(outcome_id="out-1", fingerprint={"match_direction": "express"})
     with pytest.raises(ValidationError, match="under match direction 'window_to_depot'"):
-        await handle_outcomes(TENANT, _payload(outcome_id="out-1", fingerprint={"match_direction": "express"}))
+        await handle_outcomes(TENANT, _s5778_arg4)
     assert len(_history(graph)) == before
     # A same-direction replay is still accepted.
     replay = await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
@@ -630,8 +647,9 @@ async def test_a_replay_into_a_direction_without_a_history_plan_is_refused() -> 
     graph = _wire(_spec(raw), _Graph())
     await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
     calls = len(graph.calls)
+    _s5778_arg3 = _payload(outcome_id="out-1", fingerprint={"match_direction": "express"})
     with pytest.raises(ValidationError, match="under match direction 'window_to_depot'"):
-        await handle_outcomes(TENANT, _payload(outcome_id="out-1", fingerprint={"match_direction": "express"}))
+        await handle_outcomes(TENANT, _s5778_arg3)
     assert not [c for c in graph.calls[calls:] if "MERGE (qe)" in c[0] or "AS prior" in c[0]]
 
 
@@ -647,8 +665,9 @@ async def test_a_replay_whose_id_property_moved_is_refused() -> None:
     # The first write resolved window-1 through LaunchWindow.window_id; a revision that
     # moved the id to another property resolves the same value to another node.
     graph.bound["out-1"] = ("LaunchWindow", "window-1", "external_id")
+    _s5778_arg2 = _payload(outcome_id="out-1")
     with pytest.raises(ValidationError, match="already recorded for another query entity"):
-        await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+        await handle_outcomes(TENANT, _s5778_arg2)
     assert graph.bound["out-1"] == ("LaunchWindow", "window-1", "external_id")
 
 
@@ -679,8 +698,9 @@ async def test_a_replay_whose_query_entity_is_ambiguous_is_refused_before_any_hi
     await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
     links, calls = {k: set(v) for k, v in graph.links.items()}, len(graph.calls)
     graph.guard = verdict
+    _s5778_arg1 = _payload(outcome_id="out-1")
     with pytest.raises(ValidationError, match="does not resolve to exactly one node"):
-        await handle_outcomes(TENANT, _payload(outcome_id="out-1"))
+        await handle_outcomes(TENANT, _s5778_arg1)
     assert not [c for c in graph.calls[calls:] if "MERGE (qe)" in c[0]]
     assert graph.links == links
 

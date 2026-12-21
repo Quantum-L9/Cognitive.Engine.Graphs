@@ -225,3 +225,10 @@ settings and the boot assertion over them were retired (Stage 2).
 | Flag | Default | Effect |
 |---|---|---|
 | trace_root_continuity_enabled | True | CEG never starts a second root trace: the SDK audit wrapper's reconstructed request (`ingress_packet_audit_enabled=False`) carries the inbound packet's trace_id; `/v1/execute` uses body trace_id → `X-Trace-ID` → W3C `traceparent` trace-id, assigns a logged root only when none is supplied, and returns it in `X-Trace-ID`; off restores the uuid4 roots |
+
+## Lane D relationship intelligence (FEATURE_GATES "GDS qualified-evidence projection")
+
+| Flag | Default | Effect |
+|---|---|---|
+| gds_projection_qualified_evidence_enabled | False | A `louvain` job projects only positive, observed relationship evidence (Cypher projection; an edge with neither property is projected as before). Off: negative, reported and inferred evidence shape communities |
+| gds_node_similarity_tenant_scoped_enabled | False | A `nodeSimilarity` job runs once per tenant: only that tenant's nodes are compared, the swap touches that tenant's relationships only and stamps `_tenant`, and the Louvain evidence switches apply. This job's earlier cross-tenant relationships are deleted. Off: one database-wide run. Needs `gds_node_similarity_enabled`. FEATURE_GATES "GDS tenant-scoped node similarity (LANE-D)" |

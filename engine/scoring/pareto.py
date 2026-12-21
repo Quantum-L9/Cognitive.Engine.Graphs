@@ -112,25 +112,48 @@ def _dominates(
     """
     at_least_one_strict = False
     for d in dims:
-        va = _finite_score(a.get(d, 0.0))
-        vb = _finite_score(b.get(d, 0.0))
-        if directions is not None and directions.get(d) == _MINIMIZE:
-            if va is not None:
-                va = -va
-            if vb is not None:
-                vb = -vb
-        if va is None and vb is None:
-            continue
-        if va is None:
+        outcome = _dominance_on_dimension(a, b, d, directions)
+        if outcome is None:
             return False
-        if vb is None:
-            at_least_one_strict = True
-            continue
-        if va < vb:
-            return False
-        if va > vb:
+        if outcome:
             at_least_one_strict = True
     return at_least_one_strict
+
+
+def _oriented_scores(
+    a: dict[str, float],
+    b: dict[str, float],
+    dim: str,
+    directions: Mapping[str, str] | None,
+) -> tuple[float | None, float | None]:
+    """Finite scores for one dimension, negated when that dimension is minimised."""
+    va = _finite_score(a.get(dim, 0.0))
+    vb = _finite_score(b.get(dim, 0.0))
+    if directions is not None and directions.get(dim) == _MINIMIZE:
+        if va is not None:
+            va = -va
+        if vb is not None:
+            vb = -vb
+    return va, vb
+
+
+def _dominance_on_dimension(
+    a: dict[str, float],
+    b: dict[str, float],
+    dim: str,
+    directions: Mapping[str, str] | None,
+) -> bool | None:
+    """Per-dimension dominance: True if A is strictly better, False if tied, None if A loses."""
+    va, vb = _oriented_scores(a, b, dim, directions)
+    if va is None and vb is None:
+        return False
+    if va is None:
+        return None
+    if vb is None:
+        return True
+    if va < vb:
+        return None
+    return va > vb
 
 
 # ── Core Pareto front computation ────────────────────────────────────────────
@@ -267,7 +290,19 @@ def compute_pareto_front(
     dims = _front_dimensions(candidates, dimension_names)
     matrix = _encode_objectives([c.dimension_scores for c in candidates], dims, directions)
     dominated_flags = _dominated_mask(matrix)
+    non_dominated, dominated_list = _partition_by_dominance(candidates, dominated_flags)
+    return ParetoFront(
+        non_dominated=non_dominated,
+        dominated=dominated_list,
+        dimension_names=dims,
+    )
 
+
+def _partition_by_dominance(
+    candidates: list[ParetoCandidate],
+    dominated_flags: list[bool],
+) -> tuple[list[ParetoCandidate], list[ParetoCandidate]]:
+    """Split candidates into non-dominated and dominated lists, resetting the flag on the front."""
     non_dominated: list[ParetoCandidate] = []
     dominated_list: list[ParetoCandidate] = []
     for idx, cand in enumerate(candidates):
@@ -277,12 +312,7 @@ def compute_pareto_front(
         else:
             cand.is_dominated = False
             non_dominated.append(cand)
-
-    return ParetoFront(
-        non_dominated=non_dominated,
-        dominated=dominated_list,
-        dimension_names=dims,
-    )
+    return non_dominated, dominated_list
 
 
 def non_dominated_ranks(
@@ -386,6 +416,7 @@ def _evaluate_weight_vector(
     A minimised dimension contributes its negated score, so a lower value ranks
     higher, as in ``_dominates``. ``None`` maximises every dimension.
     """
+    del ema_alpha
     diversity = _shannon_entropy(w)
     coverage = _coverage(w)
 
@@ -604,6 +635,7 @@ def discover_pareto_weights(
 
     front = [wv for idx, wv in enumerate(weight_vectors) if not dominated_flags[idx]]
     front.sort(key=lambda wv: wv.ndcg_score, reverse=True)
+    n_total = len(weight_vectors)
 
     n_front = len(front)
     pct_pruned = round((1.0 - n_front / n_total) * 100, 1) if n_total else 0.0
@@ -615,3 +647,58 @@ def discover_pareto_weights(
     )
 
     return front
+
+
+def _dirichlet_weight_samples(
+    dimension_names: list[str],
+    current_weights: dict[str, float],
+    n_samples: int,
+    seed: int,
+) -> np.ndarray:
+    """Baseline weight row plus ``n_samples - 1`` Dirichlet samples."""
+    rng = np.random.default_rng(seed)
+    k = len(dimension_names)
+    alpha = np.ones(k, dtype=np.float64)
+    raw_samples = rng.dirichlet(alpha, size=max(n_samples - 1, 0))
+    baseline_arr = np.array(
+        [current_weights.get(d, 1.0 / k) for d in dimension_names],
+        dtype=np.float64,
+    )
+    bsum = baseline_arr.sum()
+    if bsum > 0:
+        baseline_arr /= bsum
+    else:
+        baseline_arr = np.ones(k, dtype=np.float64) / k
+    return np.vstack([baseline_arr.reshape(1, -1), raw_samples])
+
+
+def _weight_vector_dominates(left: WeightVector, right: WeightVector) -> bool:
+    """True when ``left`` is at least as good as ``right`` on every objective and strictly better on one."""
+    objectives = ("ndcg_score", "diversity_score", "coverage_score")
+    all_geq = True
+    any_strict = False
+    for obj in objectives:
+        a_val = getattr(left, obj)
+        b_val = getattr(right, obj)
+        if a_val < b_val:
+            all_geq = False
+            break
+        if a_val > b_val:
+            any_strict = True
+    return all_geq and any_strict
+
+
+def _non_dominated_weight_vectors(weight_vectors: list[WeightVector]) -> list[WeightVector]:
+    """Pareto-filter on (ndcg, diversity, coverage) — all maximised."""
+    n_total = len(weight_vectors)
+    dominated_flags = [False] * n_total
+    for i in range(n_total):
+        if dominated_flags[i]:
+            continue
+        for j in range(n_total):
+            if i == j or dominated_flags[j]:
+                continue
+            if _weight_vector_dominates(weight_vectors[j], weight_vectors[i]):
+                dominated_flags[i] = True
+                break
+    return [wv for idx, wv in enumerate(weight_vectors) if not dominated_flags[idx]]

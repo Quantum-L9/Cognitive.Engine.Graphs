@@ -102,8 +102,10 @@ def test_integrity_tamper_no_cache_fallback(tmp_path: Path, monkeypatch: pytest.
 def test_publisher_cannot_use_runtime_overrides(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(owner.settings, "unvalidated_domain_packs_enabled", True)
     monkeypatch.setattr(owner.settings, "dormant_domain_packs_enabled", True)
+    _s5778_arg9 = draft()
+    _s5778_arg10 = _s5778_arg9.replace(b"name: acme", b"name: acme\n  activation: dormant")
     with pytest.raises(owner.DomainNotFoundError, match="dormant"):
-        publish(tmp_path, draft().replace(b"name: acme", b"name: acme\n  activation: dormant"))
+        publish(tmp_path, _s5778_arg10)
 
 
 def test_atomic_pointer_failure_preserves_previous(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -119,8 +121,9 @@ def test_atomic_pointer_failure_preserves_previous(tmp_path: Path, monkeypatch: 
         real_replace(src, dst)
 
     monkeypatch.setattr(publisher.os, "replace", fail_pointer)
+    _s5778_arg8 = draft("1.1.0-reviewed")
     with pytest.raises(OSError, match="interruption"):
-        publish(tmp_path, draft("1.1.0-reviewed"))
+        publish(tmp_path, _s5778_arg8)
     assert (tmp_path / "store" / "acme" / "current.json").read_bytes() == old
     assert (tmp_path / "store" / "acme" / "revisions" / first["sha256"]).exists()
 
@@ -207,8 +210,10 @@ def test_every_native_path_component_rejects_symlinks(
     moved = path.with_name(path.name + ".original")
     path.rename(moved)
     path.symlink_to(moved, target_is_directory=moved.is_dir())
+    _s5778_arg6 = str(root)
+    _s5778_arg7 = owner.DomainPackLoader(_s5778_arg6)
     with pytest.raises(owner.DomainSpecError, match="symlink"):
-        owner.DomainPackLoader(str(root)).load_domain("acme")
+        _s5778_arg7.load_domain("acme")
 
 
 def test_atomic_concurrent_readers_observe_complete_revisions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -270,8 +275,10 @@ def test_hostile_native_approval_records(tmp_path: Path, monkeypatch: pytest.Mon
     if record == "duplicate-json":
         text = text[:-1] + ', "approval_ref": "another"}'
     path.write_text(text)
+    _s5778_arg4 = str(tmp_path / "store")
+    _s5778_arg5 = owner.DomainPackLoader(_s5778_arg4)
     with pytest.raises(owner.DomainSpecError):
-        owner.DomainPackLoader(str(tmp_path / "store")).load_domain("acme")
+        _s5778_arg5.load_domain("acme")
 
 
 @pytest.mark.parametrize("component", ["input", "root", "tenant", "current", "revision"])
@@ -293,6 +300,9 @@ def test_publisher_refuses_symlink_inputs_and_store_tamper(tmp_path: Path, compo
     moved = target.with_name(target.name + ".original")
     target.rename(moved)
     target.symlink_to(moved, target_is_directory=moved.is_dir())
+    _s5778_arg1 = draft()
+    _s5778_arg2 = hashlib.sha256(_s5778_arg1)
+    _s5778_arg3 = _s5778_arg2.hexdigest()
     with pytest.raises(owner.DomainSpecError, match="symlink"):
         publish_pack(
             input_path,
@@ -300,5 +310,5 @@ def test_publisher_refuses_symlink_inputs_and_store_tamper(tmp_path: Path, compo
             tenant_id="acme",
             reviewed_by="Test Reviewer",
             approval_ref="test-only:approval",
-            reviewed_input_sha256=hashlib.sha256(draft()).hexdigest(),
+            reviewed_input_sha256=_s5778_arg3,
         )

@@ -165,8 +165,10 @@ async def test_a_relationship_with_endpoints_outside_their_namespaces_is_refused
     driver, _ = graph
     await handle_sync(TENANT, {"entity_type": "aging-caves", "batch": [{"cave_id": ref} for ref in CAVES]})
     await handle_sync(TENANT, {"entity_type": "affineurs", "batch": [{"affineur_id": AFFINEUR}]})
+    _s5778_arg2 = _row(from_id="101")
     with pytest.raises(ValidationError, match="from_id"):
-        await handle_sync(TENANT, {"entity_type": "tended-by", "batch": [_row(from_id="101")]})
+        await handle_sync(TENANT, {"entity_type": "tended-by", "batch": [_s5778_arg2]})
+    _s5778_arg1 = _row(to_id=CAVES[1])
     with pytest.raises(ValidationError, match="to_id"):
-        await handle_sync(TENANT, {"entity_type": "tended-by", "batch": [_row(to_id=CAVES[1])]})
+        await handle_sync(TENANT, {"entity_type": "tended-by", "batch": [_s5778_arg1]})
     assert await _count(driver, "MATCH ()-[r]->() RETURN count(r) AS n") == 0

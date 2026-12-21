@@ -46,7 +46,7 @@ jobs:
           # Allow chassis imports ONLY in engine/handlers.py
           violations=$(grep -rl "from fastapi import\|import fastapi" engine/ --include="*.py" | grep -v "engine/handlers.py" || true)
           if [ -n "$violations" ]; then
-            echo "ERROR: FastAPI imports found in engine/ (only handlers.py allowed):"
-            echo "$violations"
+            echo "ERROR: FastAPI imports found in engine/ (only handlers.py allowed):" >&2
+            echo "$violations" >&2
             exit 1
           fi

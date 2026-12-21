@@ -368,14 +368,46 @@ def _shipped_specs() -> list[Path]:
     return sorted([*DESIGN_PACKS_ROOT.glob("*/spec.yaml"), *SYNTHETIC_DOMAINS_ROOT.glob("*/spec.yaml")])
 
 
-def test_shipped_specs_still_validate_and_declare_no_mapping() -> None:
+# The one admitted mapping (EIE G3, OD-28/OD-29 of 2026-12-20): the PlasticOS design pack names
+# its Facility ref namespace and one closed-load association. Any other declaration in a shipped
+# spec is new, and this test is where it has to be named.
+ADMITTED_MAPPINGS: dict[str, dict[str, tuple[tuple[tuple[str, str, str, str, int], ...] | None, str | None]]] = {
+    "plasticos": {
+        "/v1/sync/facilities": (None, "res.partner"),
+        "/v1/sync/transacted-with": ((("odoo", "res_partner", "res_partner", "PLASTICOS_LOAD", 1),), None),
+    },
+}
+
+
+def _declared_mapping(spec: DomainSpec) -> dict[str, tuple[Any, str | None]]:
+    declared: dict[str, tuple[Any, str | None]] = {}
+    for endpoint in spec.sync.endpoints if spec.sync else []:
+        if endpoint.observedfrom is None and endpoint.refnamespace is None:
+            continue
+        keys = (
+            None
+            if endpoint.observedfrom is None
+            else tuple(
+                (k.provider, k.fromobjecttype, k.toobjecttype, k.associationcategory, k.associationtypeid)
+                for k in endpoint.observedfrom
+            )
+        )
+        declared[endpoint.path] = (keys, endpoint.refnamespace)
+    return declared
+
+
+def test_shipped_specs_still_validate_and_declare_only_the_admitted_mapping() -> None:
     specs = _shipped_specs()
     assert specs, "no shipped specs found"
+    seen: set[str] = set()
     for path in specs:
         spec = DomainSpec.model_validate(yaml.safe_load(path.read_text()))
-        for endpoint in spec.sync.endpoints if spec.sync else []:
-            assert (endpoint.observedfrom, endpoint.refnamespace) == (None, None), path
+        admitted = ADMITTED_MAPPINGS.get(path.parent.name, {}) if path.is_relative_to(DESIGN_PACKS_ROOT) else {}
+        assert _declared_mapping(spec) == admitted, path
+        if admitted:
+            seen.add(path.parent.name)
         assert all(edge.evidencerelevance is None for edge in spec.ontology.edges), path
+    assert seen == set(ADMITTED_MAPPINGS), "an admitted mapping is declared by no shipped spec"
 
 
 # ── D-8 / D-8b / C-T12 / C-T13: approved relevance ─────────────────────────────

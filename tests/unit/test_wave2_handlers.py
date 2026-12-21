@@ -20,7 +20,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from engine.config.settings import settings
 from engine.handlers import handle_admin, handle_sync, init_dependencies
+
+# Flags are set on the real settings object with ``patch.object``; the object in
+# ``engine.config.settings`` is never replaced. A module first imported while it
+# is replaced (``engine.causal`` is, lazily, by the outcome sync path) binds the
+# replacement at import and keeps it for the rest of the process.
 
 
 def _make_graph_driver() -> MagicMock:
@@ -127,9 +133,7 @@ class TestScoreFeedbackSubaction:
         loader = _make_domain_loader()
         init_dependencies(driver, loader)
 
-        with patch("engine.config.settings.settings") as mock_settings:
-            mock_settings.l9_env = "test"
-            mock_settings.feedback_enabled = True
+        with patch.object(settings, "l9_env", "test"), patch.object(settings, "feedback_enabled", True):
             result = await handle_admin(
                 "test_domain",
                 {
@@ -169,9 +173,7 @@ class TestApplyWeightProposal:
         loader = _make_domain_loader()
         init_dependencies(driver, loader)
 
-        with patch("engine.config.settings.settings") as mock_settings:
-            mock_settings.l9_env = "test"
-            mock_settings.feedback_enabled = True
+        with patch.object(settings, "l9_env", "test"), patch.object(settings, "feedback_enabled", True):
             result = await handle_admin(
                 "test_tenant",
                 {
@@ -218,9 +220,7 @@ class TestOutcomeSyncType:
         loader = _make_domain_loader()
         init_dependencies(driver, loader)
 
-        with patch("engine.config.settings.settings") as mock_settings:
-            mock_settings.l9_env = "test"
-            mock_settings.feedback_enabled = True
+        with patch.object(settings, "l9_env", "test"), patch.object(settings, "feedback_enabled", True):
             result = await handle_sync(
                 "test_tenant",
                 {
@@ -242,9 +242,7 @@ class TestOutcomeSyncType:
         loader = _make_domain_loader()
         init_dependencies(driver, loader)
 
-        with patch("engine.config.settings.settings") as mock_settings:
-            mock_settings.l9_env = "test"
-            mock_settings.feedback_enabled = True
+        with patch.object(settings, "l9_env", "test"), patch.object(settings, "feedback_enabled", True):
             result = await handle_sync(
                 "test_tenant",
                 {
@@ -278,16 +276,13 @@ class TestFeedbackPredicate:
 
         spec = MagicMock()
         spec.feedbackloop.enabled = domain_flag
-        with patch("engine.config.settings.settings") as mock_settings:
-            mock_settings.feedback_enabled = global_flag
+        with patch.object(settings, "feedback_enabled", global_flag):
             assert _feedback_effective(spec) is expected
 
     @pytest.mark.asyncio
     async def test_global_on_domain_off_keeps_admin_feedback_disabled(self) -> None:
         init_dependencies(_make_graph_driver(), _make_domain_loader(domain_feedback=False))
-        with patch("engine.config.settings.settings") as mock_settings:
-            mock_settings.l9_env = "test"
-            mock_settings.feedback_enabled = True
+        with patch.object(settings, "l9_env", "test"), patch.object(settings, "feedback_enabled", True):
             feedback = await handle_admin("test_domain", {"subaction": "score_feedback", "domain_id": "test_domain"})
             applied = await handle_admin(
                 "test_tenant",
@@ -306,9 +301,7 @@ class TestFeedbackPredicate:
         from engine.handlers import ValidationError
 
         init_dependencies(_make_graph_driver(), _make_domain_loader(domain_feedback=False))
-        with patch("engine.config.settings.settings") as mock_settings:
-            mock_settings.l9_env = "test"
-            mock_settings.feedback_enabled = True
+        with patch.object(settings, "l9_env", "test"), patch.object(settings, "feedback_enabled", True):
             with pytest.raises(ValidationError, match="No sync endpoints configured"):
                 await handle_sync(
                     "test_tenant",
@@ -406,8 +399,6 @@ class TestSyncMatchSetCount:
 
     @pytest.mark.asyncio
     async def test_flag_off_reports_batch_length(self, monkeypatch):
-        from engine.config.settings import settings
-
         monkeypatch.setattr(settings, "sync_count_from_write_result", False)
         driver = _make_graph_driver()
         init_dependencies(driver, _make_domain_loader(_match_set_spec()))

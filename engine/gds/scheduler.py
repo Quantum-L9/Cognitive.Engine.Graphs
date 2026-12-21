@@ -49,7 +49,10 @@ from engine.gds.node_similarity import (
     NODE_SIMILARITY_ALGORITHM,
     NODE_SIMILARITY_ALGORITHMS,
     OWNER_PROPERTY,
+    NodeSimilarityPlan,
     build_node_similarity_plan,
+    build_tenant_node_similarity_plan,
+    unscoped_output_cleanup_cypher,
 )
 from engine.gds.staleness import next_fire_after
 from engine.graph.driver import GraphDriver
@@ -140,6 +143,38 @@ def projection_evidence_predicates(rel: str) -> list[str]:
     return [f"({rel}.expires_at IS NULL OR datetime({rel}.expires_at) > datetime($as_of))"]
 
 
+# LANE-D: the evidence a community may be built from, bound as ``$parameters`` (C-009).
+QUALIFIED_EVIDENCE_PARAMS: dict[str, str] = {
+    "qualified_polarity": "positive",
+    "qualified_assertion_status": "observed",
+}
+
+
+def qualified_evidence_only() -> bool:
+    """Whether a Louvain projection keeps only positive, observed evidence (LANE-D flag)."""
+    from engine.config.settings import settings
+
+    return bool(settings.gds_projection_qualified_evidence_enabled)
+
+
+def qualified_evidence_predicates(rel: str) -> list[str]:
+    """Conditions a relationship's evidence must meet to shape a community (LANE-D, P-11 option B).
+
+    Relationship evidence sync writes ``polarity`` and ``assertion_status`` on
+    every edge it creates (``engine/sync/generator.py`` ``validate_relationship_batch``).
+    Scoring already admits only positive evidence
+    (``engine/scoring/evidence_priority.py`` ``_contribution``); this is the same
+    rule for the projection. An edge that carries neither property was not
+    written by relationship evidence sync and keeps today's handling. The two
+    values are ``QUALIFIED_EVIDENCE_PARAMS``, which the caller binds.
+    """
+    variable = sanitize_label(rel)
+    return [
+        f"({variable}.polarity IS NULL OR {variable}.polarity = $qualified_polarity)",
+        f"({variable}.assertion_status IS NULL OR {variable}.assertion_status = $qualified_assertion_status)",
+    ]
+
+
 def louvain_tenant_cypher(job_spec: GDSJobSpec) -> str:
     """Every ``_tenant`` value among the job's projected nodes, with its node count (null included)."""
     return (
@@ -148,11 +183,16 @@ def louvain_tenant_cypher(job_spec: GDSJobSpec) -> str:
     )
 
 
-def louvain_projection_cypher(job_spec: GDSJobSpec, *, tenant_scoped: bool, evidence_filter: bool) -> str:
+def louvain_projection_cypher(
+    job_spec: GDSJobSpec, *, tenant_scoped: bool, evidence_filter: bool, shared_targets: bool = False
+) -> str:
     """Cypher aggregation projection of the job's labels and types, optionally per tenant and evidence state.
 
     Tenant-scoped: the source and target carry ``_tenant = $tenant`` and a
     relationship's own ``_tenant``, when present, is the same tenant.
+    ``shared_targets`` (LANE-D, nodeSimilarity) drops the condition on the
+    target: the node a tenant's relationship points at may be reference data
+    child sync stamped for another tenant, and it only identifies a neighbour.
     """
     labels = job_spec.projection.nodelabels
     types = job_spec.projection.edgetypes
@@ -162,11 +202,15 @@ def louvain_projection_cypher(job_spec: GDSJobSpec, *, tenant_scoped: bool, evid
         rel_where.insert(0, "type(r) IN $edge_types")
     if tenant_scoped:
         source_where.append("source._tenant = $tenant")
-        rel_where += ["target._tenant = $tenant", "(r._tenant IS NULL OR r._tenant = $tenant)"]
+        if not shared_targets:
+            rel_where.append("target._tenant = $tenant")
+        rel_where.append("(r._tenant IS NULL OR r._tenant = $tenant)")
     if evidence_filter:
         rel_where += projection_evidence_predicates("r")
     if withdrawn_edges_excluded():
         rel_where.append(live_edge("r"))  # WITHDRAWN-READERS: a withdrawn edge shapes no community
+    if qualified_evidence_only():
+        rel_where += qualified_evidence_predicates("r")  # LANE-D: nor does negative or unobserved evidence
     data_config = (
         f"{{sourceNodeLabels: {_projected_labels('source', labels)}, "
         f"targetNodeLabels: {_projected_labels('target', labels)}, relationshipType: type(r)}}"
@@ -209,6 +253,70 @@ def tenant_community_base(tenant: str) -> int:
 def tenant_projection_name(job_name: str, tenant: str) -> str:
     """Unique per (job, tenant); the tenant id enters only as a digest."""
     return f"{sanitize_label(job_name)}_graph_t{hashlib.sha256(tenant.encode()).hexdigest()[:16]}"
+
+
+def _algorithm_dag_edges(
+    jobs: list[GDSJobSpec], job_map: dict[str, GDSJobSpec]
+) -> tuple[dict[str, int], dict[str, list[str]]]:
+    in_degree: dict[str, int] = {j.algorithm: 0 for j in jobs}
+    dependents: dict[str, list[str]] = defaultdict(list)
+    for job in jobs:
+        deps = job.depends_on if job.depends_on else []
+        for dep in deps:
+            if dep in job_map:
+                in_degree[job.algorithm] += 1
+                dependents[dep].append(job.algorithm)
+            else:
+                logger.warning(
+                    "Job '%s' depends on unknown algorithm '%s'; ignoring dependency",
+                    job.name,
+                    dep,
+                )
+    return in_degree, dependents
+
+
+def _job_dag_edges(job_map: dict[str, GDSJobSpec], names: list[str]) -> tuple[dict[str, int], dict[str, list[str]]]:
+    by_algorithm: dict[str, list[str]] = defaultdict(list)
+    for name in names:
+        by_algorithm[job_map[name].algorithm].append(name)
+    in_degree: dict[str, int] = dict.fromkeys(names, 0)
+    dependents: dict[str, list[str]] = defaultdict(list)
+    for name in names:
+        job = job_map[name]
+        for dep in job.depends_on or []:
+            providers = by_algorithm.get(dep)
+            if not providers:
+                logger.warning(
+                    "Job '%s' depends on unknown algorithm '%s'; ignoring dependency",
+                    job.name,
+                    dep,
+                )
+                continue
+            for provider in providers:
+                in_degree[name] += 1
+                dependents[provider].append(name)
+    return in_degree, dependents
+
+
+def _kahn_waves(
+    job_map: dict[str, GDSJobSpec],
+    in_degree: dict[str, int],
+    dependents: dict[str, list[str]],
+    *,
+    order: dict[str, int] | None = None,
+) -> list[list[GDSJobSpec]]:
+    waves: list[list[GDSJobSpec]] = []
+    queue = [key for key, deg in in_degree.items() if deg == 0]
+    while queue:
+        waves.append([job_map[key] for key in queue])
+        next_queue: list[str] = []
+        for key in queue:
+            for dependent in dependents[key]:
+                in_degree[dependent] -= 1
+                if in_degree[dependent] == 0:
+                    next_queue.append(dependent)
+        queue = sorted(next_queue, key=order.__getitem__) if order is not None else next_queue
+    return waves
 
 
 class GDSScheduler:
@@ -446,48 +554,16 @@ class GDSScheduler:
             return GDSScheduler._build_execution_dag_by_job(jobs)
 
         job_map: dict[str, GDSJobSpec] = {j.algorithm: j for j in jobs}
-        in_degree: dict[str, int] = {j.algorithm: 0 for j in jobs}
-        dependents: dict[str, list[str]] = defaultdict(list)
-
-        for job in jobs:
-            deps = job.depends_on if job.depends_on else []
-            for dep in deps:
-                if dep in job_map:
-                    in_degree[job.algorithm] += 1
-                    dependents[dep].append(job.algorithm)
-                else:
-                    logger.warning(
-                        "Job '%s' depends on unknown algorithm '%s'; ignoring dependency",
-                        job.name,
-                        dep,
-                    )
-
-        # Kahn's algorithm: process nodes with in-degree 0 in waves
-        waves: list[list[GDSJobSpec]] = []
-        queue = [alg for alg, deg in in_degree.items() if deg == 0]
-
-        while queue:
-            waves.append([job_map[alg] for alg in queue])
-            next_queue: list[str] = []
-            for alg in queue:
-                for dep_alg in dependents[alg]:
-                    in_degree[dep_alg] -= 1
-                    if in_degree[dep_alg] == 0:
-                        next_queue.append(dep_alg)
-            queue = next_queue
-
-        # Detect cycles: any remaining nodes with in_degree > 0
+        in_degree, dependents = _algorithm_dag_edges(jobs, job_map)
+        waves = _kahn_waves(job_map, in_degree, dependents)
         placed = {alg for wave in waves for alg in [j.algorithm for j in wave]}
-        all_algs = {j.algorithm for j in jobs}
-        cycle_members = all_algs - placed
-
+        cycle_members = {j.algorithm for j in jobs} - placed
         if cycle_members:
             logger.error(
                 "Circular dependency detected among GDS jobs: %s. Placing in fallback wave.",
                 sorted(cycle_members),
             )
             waves.append([job_map[alg] for alg in sorted(cycle_members)])
-
         return waves
 
     @staticmethod
@@ -505,40 +581,9 @@ class GDSScheduler:
         for job in jobs:
             job_map[job.name] = job
         names = list(job_map)
-        by_algorithm: dict[str, list[str]] = defaultdict(list)
-        for name in names:
-            by_algorithm[job_map[name].algorithm].append(name)
-
-        in_degree: dict[str, int] = dict.fromkeys(names, 0)
-        dependents: dict[str, list[str]] = defaultdict(list)
-        for name in names:
-            job = job_map[name]
-            for dep in job.depends_on or []:
-                providers = by_algorithm.get(dep)
-                if not providers:
-                    logger.warning(
-                        "Job '%s' depends on unknown algorithm '%s'; ignoring dependency",
-                        job.name,
-                        dep,
-                    )
-                    continue
-                for provider in providers:
-                    in_degree[name] += 1
-                    dependents[provider].append(name)
-
+        in_degree, dependents = _job_dag_edges(job_map, names)
         order = {name: idx for idx, name in enumerate(names)}
-        waves: list[list[GDSJobSpec]] = []
-        queue = [name for name in names if in_degree[name] == 0]
-        while queue:
-            waves.append([job_map[name] for name in queue])
-            next_queue: list[str] = []
-            for name in queue:
-                for dependent in dependents[name]:
-                    in_degree[dependent] -= 1
-                    if in_degree[dependent] == 0:
-                        next_queue.append(dependent)
-            queue = sorted(next_queue, key=order.__getitem__)
-
+        waves = _kahn_waves(job_map, in_degree, dependents, order=order)
         placed = {job.name for wave in waves for job in wave}
         cycle_members = [name for name in names if name not in placed]
         if cycle_members:
@@ -547,7 +592,6 @@ class GDSScheduler:
                 sorted(cycle_members),
             )
             waves.append([job_map[name] for name in sorted(cycle_members)])
-
         return waves
 
     @staticmethod
@@ -737,34 +781,7 @@ class GDSScheduler:
         result: dict[str, Any] = {}
 
         try:
-            # S2-15: Multi-run stability averaging
-            runs = max(1, getattr(job_spec, "stability_runs", 1))
-            if runs > 1 and job_spec.algorithm == "louvain":
-                result = await self._run_stable_louvain(job_spec, runs)
-            else:
-                algo = job_spec.algorithm
-                if algo == "louvain":
-                    result = await self._run_louvain(job_spec)
-                elif algo == "cooccurrence":
-                    result = await self._run_cooccurrence(job_spec)
-                elif algo == "reinforcement":
-                    result = await self._run_reinforcement(job_spec)
-                elif algo == "temporalrecency":
-                    result = await self._run_temporal_recency(job_spec)
-                elif algo == "geoproximity":
-                    result = await self._run_geoproximity(job_spec)
-                elif algo == "equipmentsync":
-                    result = await self._run_equipment_sync(job_spec)
-                elif algo == "feedback_recalculation":
-                    result = await self._run_feedback_recalculation(job_spec)
-                elif algo == "causal_chain_scoring":
-                    result = await self._run_causal_chain_scoring(job_spec)
-                elif algo in NODE_SIMILARITY_ALGORITHMS:
-                    result = await self._run_node_similarity(job_spec)
-                else:
-                    # Barrier off only: with it on, _refusal stopped this job first.
-                    logger.warning(f"Unknown algorithm: {algo}")
-                    result = {"status": "skipped", "reason": f"unknown algorithm: {algo}"}
+            result = await self._run_algorithm(job_spec)
 
             duration = (_now() - start).total_seconds()
             logger.info(f"Completed job {job_spec.name} in {duration:.2f}s")
@@ -778,6 +795,31 @@ class GDSScheduler:
             result = {"status": "failed", "error": str(e)}
 
         return await self._record(job_spec, result, _now, seq)
+
+    async def _run_algorithm(self, job_spec: GDSJobSpec) -> dict[str, Any]:
+        # S2-15: Multi-run stability averaging
+        runs = max(1, getattr(job_spec, "stability_runs", 1))
+        if runs > 1 and job_spec.algorithm == "louvain":
+            return await self._run_stable_louvain(job_spec, runs)
+        algo = job_spec.algorithm
+        runners = {
+            "louvain": self._run_louvain,
+            "cooccurrence": self._run_cooccurrence,
+            "reinforcement": self._run_reinforcement,
+            "temporalrecency": self._run_temporal_recency,
+            "geoproximity": self._run_geoproximity,
+            "equipmentsync": self._run_equipment_sync,
+            "feedback_recalculation": self._run_feedback_recalculation,
+            "causal_chain_scoring": self._run_causal_chain_scoring,
+        }
+        runner = runners.get(algo)
+        if runner is not None:
+            return await runner(job_spec)
+        if algo in NODE_SIMILARITY_ALGORITHMS:
+            return await self._run_node_similarity(job_spec)
+        # Barrier off only: with it on, _refusal stopped this job first.
+        logger.warning(f"Unknown algorithm: {algo}")
+        return {"status": "skipped", "reason": f"unknown algorithm: {algo}"}
 
     async def _record(self, job_spec: GDSJobSpec, result: dict[str, Any], _now: Any, seq: int) -> dict[str, Any]:
         """Append one attempt to the history; the latest-started attempt sets the provider state."""
@@ -866,6 +908,7 @@ class GDSScheduler:
             settings.gds_tenant_scoped_projection_enabled
             or settings.gds_projection_evidence_filter_enabled
             or withdrawn_edges_excluded()
+            or qualified_evidence_only()  # LANE-D: a native projection cannot test polarity either
         ):
             return await self._run_projected_louvain(
                 job_spec,
@@ -1032,9 +1075,15 @@ class GDSScheduler:
         }
         if evidence_filter:
             params["as_of"] = datetime.now(tz=UTC).isoformat()
+        qualified = qualified_evidence_only()
+        if qualified:
+            params.update(QUALIFIED_EVIDENCE_PARAMS)
 
         if not tenant_scoped:
-            return await self._run_database_louvain(job_spec, project_cypher, params, db)
+            outcome = await self._run_database_louvain(job_spec, project_cypher, params, db)
+            if qualified:
+                outcome["qualified_evidence"] = True  # LANE-D: the run's own witness of the filter
+            return outcome
 
         tenants, excluded = await self._louvain_tenants(job_spec, db)
         if not tenants:
@@ -1064,6 +1113,8 @@ class GDSScheduler:
             "tenant_results": per_tenant,
             "evidence_filter": evidence_filter,
         }
+        if qualified:
+            result["qualified_evidence"] = True  # LANE-D
         if errors:
             result["status"] = "partial" if per_tenant else "failed"
             result["error"] = f"{len(errors)} tenant run(s) failed"
@@ -1149,8 +1200,36 @@ class GDSScheduler:
                 "reason": "gds_node_similarity_enabled is off; nodeSimilarity job not run",
             }
 
+        if settings.gds_node_similarity_tenant_scoped_enabled:
+            return await self._run_tenant_scoped_node_similarity(job_spec)
+
         plan = build_node_similarity_plan(job_spec)
         db = self.domain_spec.domain.id
+        data, swap = await self._run_similarity_plan(plan, db)
+        deleted = swap.get("relationships_deleted", 0)
+        logger.info(
+            "nodeSimilarity %s: %s nodes compared, %s relationships written, %s replaced",
+            job_spec.name,
+            data.get("nodesCompared"),
+            data.get("relationshipsWritten"),
+            deleted,
+        )
+        return {
+            "algorithm": NODE_SIMILARITY_ALGORITHM,
+            "nodes_compared": data.get("nodesCompared"),
+            "relationships_written": swap.get("relationships_written", 0),
+            "relationships_deleted": deleted,
+            "write_edge": plan.write_edge,
+            "write_property": plan.write_property,
+            "top_k": plan.config["topK"],
+        }
+
+    async def _run_similarity_plan(self, plan: NodeSimilarityPlan, db: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Run one plan's statements in order; returns the write row and the swap row.
+
+        The previous result survives any failure before the swap, and the
+        projection is always dropped.
+        """
         try:
             await self.graph_driver.execute_query(plan.pre_drop_cypher, parameters=plan.params, database=db)
         # broad-except retained (#642): pre-drop via execute_query (open set); only absent-graph is ignored
@@ -1175,24 +1254,121 @@ class GDSScheduler:
             # broad-except retained (#642): cleanup drop after the run; any driver failure is logged only
             except Exception:
                 logger.exception("Failed to drop projected graph '%s'", plan.graph_name)
+        return data, swap
 
-        deleted = swap.get("relationships_deleted", 0)
-        logger.info(
-            "nodeSimilarity %s: %s nodes compared, %s relationships written, %s replaced",
-            job_spec.name,
-            data.get("nodesCompared"),
-            data.get("relationshipsWritten"),
-            deleted,
+    async def _similarity_tenants(self, job_spec: GDSJobSpec, db: str) -> tuple[list[str], int, int]:
+        """LANE-D: the tenants to compare, how many the allowlist excludes, and the unattributed node count.
+
+        Tenants are the distinct string ``_tenant`` of the job's projected
+        nodes, narrowed to ``EngineState``'s tenant allowlist when one is
+        configured. A projected node with no string ``_tenant`` is in no
+        tenant's projection as a compared node; it is counted, never compared.
+        """
+        from engine.state import get_state
+
+        found = await self.graph_driver.execute_query(louvain_tenant_cypher(job_spec), parameters={}, database=db)
+        unattributed = sum(int(row["nodes"]) for row in found if not isinstance(row.get("tenant"), str))
+        tenants = sorted({row["tenant"] for row in found if isinstance(row.get("tenant"), str)})
+        allowlist = get_state().tenant_allowlist
+        if allowlist is None:
+            return tenants, 0, unattributed
+        allowed = [tenant for tenant in tenants if tenant in allowlist]
+        return allowed, len(tenants) - len(allowed), unattributed
+
+    async def _run_tenant_scoped_node_similarity(self, job_spec: GDSJobSpec) -> dict[str, Any]:
+        """LANE-D: ``gds.nodeSimilarity.write`` once per tenant, over that tenant's qualified evidence.
+
+        Each tenant gets its own projection (its nodes as compared nodes; the
+        evidence switches Louvain honours), its own staging clear and its own
+        swap, so no relationship joins two tenants and one tenant's failure
+        leaves the others written: the job is ``partial``; all failing is
+        ``failed``. This job's earlier relationships that cross tenants are
+        deleted first.
+        """
+        from engine.config.settings import settings
+
+        db = self.domain_spec.domain.id
+        base = build_node_similarity_plan(job_spec)  # a job missing a field fails before any read
+        evidence_filter = bool(settings.gds_projection_evidence_filter_enabled)
+        project_cypher = louvain_projection_cypher(
+            job_spec, tenant_scoped=True, evidence_filter=evidence_filter, shared_targets=True
         )
-        return {
+        projection_params: dict[str, Any] = {}
+        if evidence_filter:
+            projection_params["as_of"] = datetime.now(tz=UTC).isoformat()
+        qualified = qualified_evidence_only()
+        if qualified:
+            projection_params.update(QUALIFIED_EVIDENCE_PARAMS)
+
+        tenants, excluded, unattributed = await self._similarity_tenants(job_spec, db)
+        if not tenants:
+            reason = f"no allowlisted tenant among the projected nodes ({excluded} excluded)"
+            logger.info("nodeSimilarity %s: %s", job_spec.name, reason)
+            return {
+                "status": "skipped",
+                "reason": reason,
+                "tenants": 0,
+                "tenants_excluded": excluded,
+                "unattributed_nodes": unattributed,
+            }
+
+        cleaned = await self.graph_driver.execute_query(
+            unscoped_output_cleanup_cypher(base.write_edge), parameters={"job_id": job_spec.name}, database=db
+        )
+        per_tenant: list[dict[str, Any]] = []
+        errors: dict[str, str] = {}
+        for tenant in tenants:
+            plan = build_tenant_node_similarity_plan(
+                job_spec,
+                tenant=tenant,
+                graph_name=tenant_projection_name(job_spec.name, tenant),
+                project_cypher=project_cypher,
+                projection_params=projection_params,
+            )
+            try:
+                data, swap = await self._run_similarity_plan(plan, db)
+            # broad-except retained (#642): one tenant's nodeSimilarity failure is recorded; other tenants still run
+            except Exception as exc:
+                logger.exception("nodeSimilarity %s: tenant run failed", job_spec.name)
+                errors[tenant] = str(exc)
+                continue
+            per_tenant.append(
+                {
+                    "tenant": tenant,
+                    "nodes_compared": data.get("nodesCompared"),
+                    "relationships_written": swap.get("relationships_written", 0),
+                    "relationships_deleted": swap.get("relationships_deleted", 0),
+                }
+            )
+
+        result: dict[str, Any] = {
             "algorithm": NODE_SIMILARITY_ALGORITHM,
-            "nodes_compared": data.get("nodesCompared"),
-            "relationships_written": swap.get("relationships_written", 0),
-            "relationships_deleted": deleted,
-            "write_edge": plan.write_edge,
-            "write_property": plan.write_property,
-            "top_k": plan.config["topK"],
+            "nodes_compared": sum(int(t["nodes_compared"] or 0) for t in per_tenant),
+            "relationships_written": sum(int(t["relationships_written"]) for t in per_tenant),
+            "relationships_deleted": sum(int(t["relationships_deleted"]) for t in per_tenant),
+            "unscoped_relationships_deleted": (cleaned[0] if cleaned else {}).get("relationships_deleted", 0),
+            "write_edge": base.write_edge,
+            "write_property": base.write_property,
+            "top_k": base.config["topK"],
+            "tenant_scoped": True,
+            "tenants": len(per_tenant),
+            "tenants_excluded": excluded,
+            "unattributed_nodes": unattributed,
+            "tenant_results": per_tenant,
+            "evidence_filter": evidence_filter,
         }
+        if qualified:
+            result["qualified_evidence"] = True
+        if errors:
+            result["status"] = "partial" if per_tenant else "failed"
+            result["error"] = f"{len(errors)} tenant run(s) failed"
+            result["tenant_errors"] = errors
+        logger.info(
+            "nodeSimilarity %s (tenant-scoped): %s",
+            job_spec.name,
+            {k: result[k] for k in ("relationships_written", "tenants")},
+        )
+        return result
 
     async def _run_cooccurrence(self, job_spec: GDSJobSpec) -> dict[str, Any]:
         """Build co-occurrence edges from bipartite projection.
@@ -1745,6 +1921,7 @@ class GDSScheduler:
 
     async def _run_feedback_recalculation(self, job_spec: GDSJobSpec) -> dict[str, Any]:
         """Recalculate dimension weights based on accumulated outcomes."""
+        del job_spec  # algorithm dispatch always passes the job spec
         from engine.feedback.signal_weights import SignalWeightCalculator, learned_weights_applied
 
         calculator = SignalWeightCalculator(self.graph_driver, self.domain_spec)
@@ -1827,25 +2004,11 @@ class GDSScheduler:
             (1 - modularity range) and ``consensus`` (always False).
         """
         logger.info(f"Running stable Louvain with {runs} runs for {job_spec.name}")
-        all_results: list[dict[str, Any]] = []
-
-        partial = False
-        for i in range(runs):
-            try:
-                result = await self._run_louvain(job_spec)
-            # broad-except retained (#642): one failed stability run is skipped; the others still decide
-            except Exception as e:
-                logger.warning(f"Stability run {i + 1}/{runs} failed: {e}")
-                continue
-            # M2-L8: the tenant-scoped path reports a status instead of raising; the native path never does.
-            status = result.get("status")
-            if status == "skipped":
-                return result
-            if status == "failed":
-                logger.warning(f"Stability run {i + 1}/{runs} failed: {result.get('error')}")
-                continue
-            partial = partial or status == "partial"
-            all_results.append(result)
+        collected = await self._collect_stability_runs(job_spec, runs)
+        if "results" not in collected:
+            return collected
+        all_results = collected["results"]
+        partial = collected["partial"]
 
         if not all_results:
             return {"status": "failed", "error": "All stability runs failed"}
@@ -1869,6 +2032,27 @@ class GDSScheduler:
             # Labels on the graph are the last successful run's, not a consensus.
             "consensus": False,
         } | ({"status": "partial", "error": "a stability run left a tenant unwritten"} if partial else {})
+
+    async def _collect_stability_runs(self, job_spec: GDSJobSpec, runs: int) -> dict[str, Any]:
+        all_results: list[dict[str, Any]] = []
+        partial = False
+        for i in range(runs):
+            try:
+                result = await self._run_louvain(job_spec)
+            # broad-except retained (#642): one failed stability run is skipped; the others still decide
+            except Exception as e:
+                logger.warning(f"Stability run {i + 1}/{runs} failed: {e}")
+                continue
+            # M2-L8: the tenant-scoped path reports a status instead of raising; the native path never does.
+            status = result.get("status")
+            if status == "skipped":
+                return result
+            if status == "failed":
+                logger.warning(f"Stability run {i + 1}/{runs} failed: {result.get('error')}")
+                continue
+            partial = partial or status == "partial"
+            all_results.append(result)
+        return {"results": all_results, "partial": partial}
 
     # ── Lifecycle ──────────────────────────────────────────
 

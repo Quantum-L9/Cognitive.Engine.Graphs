@@ -163,6 +163,16 @@ errors). `engine/boot.py` (Ask-First lifecycle) and the parked modules
 `tests/unit/test_broad_except_retained_engine.py` keeps D1-D23's markers and
 per-file counts true.
 
+### 2026-12-20: LANE-D (1 site)
+
+Line number is of the `except` line on the branch that adds it (stacked on #807).
+
+| # | File:line | Function | What the catch isolates | Why the reaching exceptions can't be enumerated | Handler |
+|---|---|---|---|---|---|
+| D24 | `engine/gds/scheduler.py:1333` | `GDSScheduler._run_tenant_scoped_node_similarity` | One tenant's nodeSimilarity run | The per-tenant run and its driver calls (D7, D8); other tenants must still run | log, record the tenant's error, continue |
+
+The same test keeps D24's marker and the `engine/gds/scheduler.py` count (12) true.
+
 ## 2026-12-05: EXCEPTS-HANDLERS slice C: handlers.py (37 sites)
 
 Every `except Exception` in `engine/handlers.py`. Line numbers are of the `except` line on the

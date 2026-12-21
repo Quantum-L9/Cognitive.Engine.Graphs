@@ -94,8 +94,9 @@ async def _stored(graph: GraphDriver) -> dict[str, object]:
 
 
 async def test_a_fraction_before_the_last_component_is_refused_and_nothing_is_written(graph: GraphDriver) -> None:
+    _s5778_arg1 = _depot("d-bad", "P1.5DT1H")
     with pytest.raises(SyncRowRejectedError, match="not an ISO-8601 duration"):
-        await handle_sync(TENANT, {"entity_type": "orbital-depots", "batch": [_depot("d-bad", "P1.5DT1H")]})
+        await handle_sync(TENANT, {"entity_type": "orbital-depots", "batch": [_s5778_arg1]})
     assert await _stored(graph) == {}
 
 
