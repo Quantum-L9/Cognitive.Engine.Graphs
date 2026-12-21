@@ -62,10 +62,10 @@ def test_temporal_materializer_has_disjoint_chronological_splits_and_manifest_ca
 
 
 def test_temporal_materializer_rejects_tenant_and_candidate_leakage(manifest: TemporalBenchmarkManifest) -> None:
-    bad_tenant = events() + [TemporalTriple("bad", "other", "2025-01-01T00:00:00+00:00", "a", "R", "b")]
+    bad_tenant = [*events(), TemporalTriple("bad", "other", "2025-01-01T00:00:00+00:00", "a", "R", "b")]
     with pytest.raises(ValueError, match="authorized tenant"):
         materialize_temporal_splits(bad_tenant, manifest)
-    bad_entity = events() + [TemporalTriple("bad", "tenant-a", "2025-01-01T00:00:00+00:00", "a", "R", "future")]
+    bad_entity = [*events(), TemporalTriple("bad", "tenant-a", "2025-01-01T00:00:00+00:00", "a", "R", "future")]
     with pytest.raises(ValueError, match="candidate universe"):
         materialize_temporal_splits(bad_entity, manifest)
 
@@ -89,7 +89,7 @@ def test_transe_replay_is_deterministic_and_filtered_evaluation_is_available(
 def test_manifest_requires_authorization_and_strict_cutoff_order() -> None:
     with pytest.raises(ValueError, match="authorized manifest"):
         TemporalBenchmarkManifest(
-            tenant="t",
+            tenant="tenant-a",
             dataset_id="d",
             snapshot_id="s",
             train_cutoff="2025-01-01T00:00:00+00:00",
@@ -100,7 +100,7 @@ def test_manifest_requires_authorization_and_strict_cutoff_order() -> None:
         )
     with pytest.raises(ValueError, match="train_cutoff"):
         TemporalBenchmarkManifest(
-            tenant="t",
+            tenant="tenant-a",
             dataset_id="d",
             snapshot_id="s",
             train_cutoff="2025-01-02T00:00:00+00:00",

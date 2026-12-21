@@ -613,7 +613,7 @@ class CompoundE3D:
         """Write model-owned scores through the authoritative lifecycle seam."""
         from engine.kge.lifecycle import write_scores
 
-        return await write_scores(graph_driver, tenant, domain_id, spec, receipt, scores)
+        return await write_scores(graph_driver, tenant, domain_id, spec, receipt=receipt, scores=scores)
 
     # ------------------------------------------------------------------
     # Internal

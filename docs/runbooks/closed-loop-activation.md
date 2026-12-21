@@ -1,0 +1,254 @@
+# Runbook: closed-loop activation (CEG learning from outcomes)
+
+Turns on, in order, the flags that let CEG attach the scoring context it served to
+an outcome, learn weight candidates from those outcomes, and admit or revert a
+candidate by an approver's decision. Every flag named here ships off (or ships
+on where stated) and is switched per environment; nothing in this runbook is run
+by an agent.
+
+Sources: `docs/campaigns/closed-loop-intelligence-12-20-26/REPORT.md` ("Operator
+actions"), `docs/FEATURE_GATES.md` (WP3 "Outcome fingerprint from the recorded
+match", §34 "Approved admission", "Outcome id constraint ensure"),
+`engine/packet/packet_store.sql` (the `match_query_id` backfill).
+
+Each step lists the switch, a verification to run before the next step, and how to
+turn it back. Stop at the first verification that does not hold.
+
+Environment variables are case-insensitive (`engine/config/settings.py`,
+`case_sensitive=False`); they are written here in upper case.
+
+## Preconditions
+
+- CEG at a release that contains #836 (Gate actor scope of the recorded-match read
+  and outcome linkage) and #837 (`outcome_id` constraint ensure). Without #836 a
+  Gate-routed outcome whose packet actor is not its organization finds no recorded
+  match (`scoring_context: none`). Verify on the deployed image:
+  `grep -c _SELECT_MATCH_RESPONSE_FOR_ACTOR_SQL engine/packet/packet_store.py` prints a
+  non-zero count, and `grep -c outcome_id_constraint_ensure_enabled engine/config/settings.py`
+  prints a non-zero count.
+- A PostgreSQL 16 database for the PacketStore and its owner role.
+- Neo4j 5.18. The admission and outcome constraints are node property uniqueness
+  constraints. The Neo4j Cypher manual does not mark them Enterprise-only (it marks
+  existence constraints so); every test ran on Neo4j 5.18 Enterprise, so Community is
+  NOT RUN. (Correction: an earlier campaign note suggested these constraints need
+  Enterprise; #826's description as merged states the accurate position above.)
+
+## 1. PacketStore on
+
+Switch: `PACKET_STORE_ENABLED=true`, `PACKET_STORE_DSN=<dsn>` on every CEG instance
+that serves `match` and `outcomes` for the tenant.
+
+Verify (PostgreSQL, as the owner), after one match:
+
+```sql
+SELECT count(*) FROM packet_store
+WHERE action = 'match' AND packet_type = 'response' AND created_at > now() - interval '10 minutes';
+```
+
+Expect at least 1. Back: `PACKET_STORE_ENABLED=false`.
+
+## 2. Re-apply `engine/packet/packet_store.sql`
+
+Run the file as the owner against the PacketStore database. It is idempotent; it
+adds the `match_query_id` column (catalog-only, no table rewrite), its insert
+trigger and `idx_ps_match_query`.
+
+Verify:
+
+```sql
+SELECT
+  (SELECT count(*) FROM information_schema.columns
+    WHERE table_name = 'packet_store' AND column_name = 'match_query_id') AS column_present,
+  (SELECT count(*) FROM pg_trigger WHERE tgname = 'packet_store_match_query_id') AS trigger_present,
+  (SELECT count(*) FROM pg_indexes WHERE indexname = 'idx_ps_match_query') AS index_present;
+```
+
+Expect `1, 1, 1`. After one new match, its row has `match_query_id` set:
+
+```sql
+SELECT match_query_id FROM packet_store
+WHERE action = 'match' AND packet_type = 'response'
+ORDER BY created_at DESC LIMIT 1;
+```
+
+Back: none needed (the column is nullable and read only under the WP3 flag).
+
+## 3. Backfill older match responses (batched)
+
+Rows stored before step 2 have a null `match_query_id` and are not found. Backfill
+them as the owner, in batches, repeating until a batch updates 0 rows (the
+statement is the one documented beside the column in `packet_store.sql`, bounded):
+
+```sql
+UPDATE packet_store
+SET match_query_id = envelope->'payload'->'data'->>'query_id'
+WHERE packet_id IN (
+  SELECT packet_id FROM packet_store
+  WHERE action = 'match' AND packet_type = 'response' AND match_query_id IS NULL
+    AND envelope->'payload'->'data'->>'query_id' ~ '^q_[0-9a-f]{12}$'
+  LIMIT 10000
+);
+```
+
+Verify:
+
+```sql
+SELECT count(*) FROM packet_store
+WHERE action = 'match' AND packet_type = 'response' AND match_query_id IS NULL
+  AND envelope->'payload'->'data'->>'query_id' ~ '^q_[0-9a-f]{12}$';
+```
+
+Expect 0. Back: none needed.
+
+## 4. Record effective weights at match time
+
+Switch: `MATCH_EVALUATION_COORDINATES_ENABLED=true` (and keep
+`MATCH_DIMENSION_PROJECTION` on, its shipped value). Without it an outcome still
+gets the served scores but no recorded weights.
+
+Verify: a new match response's `scoring_meta.weights_used` is present in the stored
+row:
+
+```sql
+SELECT envelope->'payload'->'data'->'scoring_meta'->'weights_used' IS NOT NULL AS weights_recorded
+FROM packet_store WHERE action = 'match' AND packet_type = 'response'
+ORDER BY created_at DESC LIMIT 1;
+```
+
+Back: `MATCH_EVALUATION_COORDINATES_ENABLED=false`.
+
+## 5. Ensure the `outcome_id` constraint without a per-write schema statement
+
+Switch: `OUTCOME_ID_CONSTRAINT_ENSURE_ENABLED=true`, before any client sends
+`outcome_id` concurrently to a new domain database. Off, concurrent first keyed
+outcomes can deadlock on the schema lock and lose the outcome (#837).
+
+Verify (Neo4j, the tenant's database), after one keyed outcome:
+
+```cypher
+SHOW CONSTRAINTS YIELD name WHERE name STARTS WITH 'ceg_outcome_id_' RETURN name;
+```
+
+Expect one row. Back: `OUTCOME_ID_CONSTRAINT_ENSURE_ENABLED=false`.
+
+## 6. Outcome linkage to the PacketStore
+
+Switch: `OUTCOME_PERSISTENCE_ENABLED=true`.
+
+Verify, after one outcome citing a stored match:
+
+```sql
+SELECT outcome_jsonb->>'outcome_id' FROM packet_store
+WHERE outcome_jsonb IS NOT NULL ORDER BY created_at DESC LIMIT 1;
+```
+
+Back: `OUTCOME_PERSISTENCE_ENABLED=false`.
+
+## 7. Outcome scoring context from the recorded match (WP3)
+
+Only after steps 1 to 6 hold, and only on a release with #836.
+
+Switch: `OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED=true`.
+
+Verify: send one outcome with `match_id` and `candidate_id` of a candidate the match
+served, and no fingerprint. The reply carries `scoring_context: "recorded"`, and:
+
+```cypher
+MATCH (o {outcome_id: $outcome_id})
+RETURN o.scoring_context_source, o.scoring_context_match_packet_id, o.scoring_context_weights_recorded;
+```
+
+Expect `ceg_recorded_match`, the match row's `packet_id`, `true`. For a Gate-routed
+caller, also confirm the stored row's actor and organization:
+
+```sql
+SELECT actor_tenant, org_id FROM packet_store WHERE packet_id = $match_packet_id::uuid;
+```
+
+A reply of `none` for a served candidate means the row was not found: check steps
+2 and 3 and the release (#836). Back:
+`OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED=false`.
+
+## 8. Gate and the consumers
+
+From the campaign report, in this order:
+
+1. Gate: grant `outcomes` to the Odoo key (a Gate grant; the operator's).
+2. CEG `MATCH_EVIDENCE_GAP_FIELDS_ENABLED=true` (with `MATCH_CONSUMER_CONTRACT_ENABLED`,
+   shipped on) before any Odoo run relies on named fields. Verify: each ranked row of a
+   new match carries `evidence_gaps`.
+3. EIE `L9_ENRICHMENT_SWEEP_FOCUS_FIELDS_ENABLED=true` before Odoo
+   `plasticos.gate.sweep_focus_fields_enabled`, or EIE rejects every focused candidate
+   as `invalid_candidate`. Verify: a focused sweep's stats carry
+   `targets_dropped_unfocused`.
+4. Odoo `plasticos.gate.match_rematch_auto_enabled` only after the rematch has been
+   watched by hand.
+
+Back: each switch off, in reverse order.
+
+## 9. Weight admission (WP5)
+
+### Preflight: one `DimensionWeight` per dimension
+
+Before the first admission in a tenant database:
+
+```cypher
+MATCH (dw:DimensionWeight)
+WITH dw.tenant AS tenant, dw.dimension AS dimension, count(*) AS nodes
+WHERE nodes > 1
+RETURN tenant, dimension, nodes;
+```
+
+Expect no rows. With a row, the identity constraint
+`ceg_dimension_weight_identity` cannot be created and every admission is refused
+until the duplicates are repaired (by the operator; no tool here merges them).
+
+### Switch
+
+`LEARNED_WEIGHT_ADMISSION_ENABLED=true`. `LEARNED_WEIGHT_AUTO_APPLY_ENABLED` and
+`FEEDBACK_BOOST_PROPAGATION_ENABLED` stay off.
+
+### Admit (approver's decision, per candidate)
+
+`admin` action, payload:
+
+```json
+{"subaction": "apply_weight_proposal",
+ "recalculation_id": "<id>", "dimensions": ["<dimension>"],
+ "approver": "<name>", "reason": "<why>"}
+```
+
+The caller needs `admin:write`; `approver` and `reason` are statements of the
+caller, not an authenticated identity.
+
+Verify: the reply is `weights_admitted` with `persisted: true`, and:
+
+```cypher
+MATCH (c:DimensionWeightChange {change_id: $change_id})
+RETURN c.change_kind, c.dimension, c.prior_weight, c.new_weight;
+SHOW CONSTRAINTS YIELD name
+WHERE name IN ['ceg_dimension_weight_identity', 'ceg_weight_admission_key'] RETURN name;
+```
+
+Expect `admission` rows with the candidate's weights, and both constraints. The next
+match's `scoring_meta.weights_used` reflects the admitted multipliers.
+
+### Revert
+
+```json
+{"subaction": "apply_weight_proposal",
+ "revert_recalculation_id": "<id>", "dimensions": ["<dimension>"],
+ "approver": "<name>", "reason": "<why>"}
+```
+
+Verify: `weights_reverted`, a `DimensionWeightChange` with `change_kind: 'revert'`,
+and the next match's `weights_used` equal to those before the admission.
+
+Back: `LEARNED_WEIGHT_ADMISSION_ENABLED=false` (the subaction's recalculation forms
+then answer `disabled`; admitted weights stay until reverted).
+
+## Order at a glance
+
+1 PacketStore → 2 DDL → 3 backfill → 4 evaluation coordinates → 5 `outcome_id`
+constraint ensure → 6 outcome persistence → 7 recorded-match scoring context (after
+#836) → 8 Gate and consumers → 9 weight admission (preflight first).

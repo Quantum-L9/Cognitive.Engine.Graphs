@@ -580,8 +580,11 @@ class BeamSearchEngine:
         if not settings.kge_enabled:
             raise KGEDisabledError("BeamSearchEngine.search refused: kge_enabled is False")
 
-        # E-02 Guard: ensure model is set before inspecting embeddings.
-        if self.model is None:
+        # E-02 Guard: ensure model is set before inspecting embeddings. A caller can
+        # still pass None despite the annotation; the optional local keeps the guard
+        # a reachable statement for the type checker.
+        model: CompoundE3D | None = self.model
+        if model is None:
             msg = (
                 "BeamSearch: config.model must be set before running search. "
                 "Assign a trained CompoundE3D instance to config.model."

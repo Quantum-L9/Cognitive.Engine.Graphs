@@ -16,6 +16,7 @@ Run from a CEG checkout (read-only; nothing is written to it):
 | run_qualification.py | E1/E2/E4/E9 dry run |
 | run_icp.py | E3 ICP dry run |
 | test_harness_witnesses.py | harness correctness (must pass) |
+| test_ceg_root_witnesses.py | CEG_ROOT is validated before sys.path and the revision is read without a shell (must pass; code-scanning #1334) |
 | test_repair_dependency_witnesses.py | parking controls (must pass) + 13 strict-xfail repair witnesses |
 | receipts/ | e1_full, e1_replay_h0/h7, e3_icp receipts and logs |
 

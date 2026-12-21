@@ -104,7 +104,8 @@ def evaluate_value_matrix(
         elif set(indexed) != universe:
             raise ValueQualificationError("all models must use the identical query/candidate universe")
         normalized[name] = indexed
-    assert universe is not None
+    if universe is None:  # unreachable: models is non-empty and every model sets or matches the universe
+        raise ValueQualificationError("at least one model is required")
     labels_complete = all(
         row.outcome_success is not None for indexed in normalized.values() for row in indexed.values()
     )
