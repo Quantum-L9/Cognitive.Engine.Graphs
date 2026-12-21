@@ -68,10 +68,29 @@ def _normalized(items: list[tuple[str, tuple[str, ...], str]]) -> list[tuple[str
     return sorted((n, e, ",".join(sorted(s.split(",")))) for n, e, s in items)
 
 
+def _declared_marker(spec: str, extra: str | None) -> str:
+    own = Requirement(spec).marker
+    if extra is None:
+        return "" if own is None else str(own)
+    return f"extra == '{extra}'" if own is None else f"{own} and extra == '{extra}'"
+
+
 def test_lock_resolves_the_project_dependencies_of_pyproject() -> None:
-    declared = _normalized([_from_pyproject(s) for s in _pyproject()["project"]["dependencies"]])
-    locked = _normalized([_from_lock(e) for e in _root_package()["metadata"]["requires-dist"]])
-    assert declared == locked, "uv.lock is stale: run `uv lock` after editing [project].dependencies"
+    # requires-dist holds [project].dependencies and every optional extra, the
+    # latter marked `extra == '<name>'`; both are compared, markers included.
+    project = _pyproject()["project"]
+    declared = [(*_from_pyproject(s), _declared_marker(s, None)) for s in project["dependencies"]]
+    declared += [
+        (*_from_pyproject(s), _declared_marker(s, extra))
+        for extra, specs in project.get("optional-dependencies", {}).items()
+        for s in specs
+    ]
+    root = _root_package()
+    locked = [(*_from_lock(e), e.get("marker", "")) for e in root["metadata"]["requires-dist"]]
+    assert sorted((n, e, ",".join(sorted(s.split(","))), m) for n, e, s, m in declared) == sorted(
+        (n, e, ",".join(sorted(s.split(","))), m) for n, e, s, m in locked
+    ), "uv.lock is stale: run `uv lock` after editing [project].dependencies or optional-dependencies"
+    assert sorted(project.get("optional-dependencies", {})) == sorted(root["metadata"].get("provides-extras", []))
 
 
 def test_lock_resolves_every_dependency_group_of_pyproject() -> None:

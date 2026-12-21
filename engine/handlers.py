@@ -2532,6 +2532,11 @@ def _match_precut_limit(domain_spec: DomainSpec, top_n: int) -> tuple[bool, int]
         from engine.scoring.pareto_integrator import precut_pool_limit
 
         fetch_limit = precut_pool_limit(top_n)
+    # Joint selection binds the same bounded pool. Pre-cut takes precedence when both are on.
+    if _match_settings.joint_selection_enabled and not precut_active:
+        from engine.scoring.pareto_integrator import precut_pool_limit
+
+        fetch_limit = precut_pool_limit(top_n)
     return precut_active, fetch_limit
 
 
@@ -2677,6 +2682,23 @@ def _pareto_dimension_scores(row: dict[str, Any], *, project_dimensions: bool) -
     return {k: float(v) for k, v in source.items() if k not in ("candidate", "score") and isinstance(v, (int, float))}
 
 
+def _match_apply_joint(results: list[Any], ctx: dict[str, Any]) -> list[Any]:
+    """Optional joint selection on the fetched pool. Pre-cut takes precedence."""
+    from engine.config.settings import settings as _match_settings
+
+    if ctx["precut_active"] or not results or not _match_settings.joint_selection_enabled:
+        return results
+    from engine.scoring.joint_selection import select_rows
+
+    selected, _joint_record = select_rows(
+        list(results),
+        id_key=_candidate_id_property(ctx["domain_spec"], ctx["candidate_labels"][0]),
+        top_n=ctx["top_n"],
+        time_limit=_match_settings.joint_selection_time_limit_seconds,
+    )
+    return selected
+
+
 def _match_pareto_front(results: list[Any], ctx: dict[str, Any], id_property: str) -> Any:
     """Recompute Pareto front metadata from the returned rows."""
     from engine.config.settings import settings as _settings
@@ -2741,6 +2763,7 @@ def _match_python_arbitration(
 def _match_rank_results(results: list[Any], ctx: dict[str, Any]) -> tuple[list[Any], Any]:
     """Pre-cut, Pareto front, and Python arbitration after the match query."""
     results, precut_meta = _match_apply_precut(results, ctx)
+    results = _match_apply_joint(results, ctx)
     pareto_metadata = ctx["pareto_metadata"]
     if not results:
         return results, pareto_metadata

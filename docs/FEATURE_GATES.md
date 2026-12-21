@@ -61,6 +61,7 @@ independently of the code default.
 | Weight Discovery Sample Bounds | `PARETO_N_SAMPLES_BOUNDS_ENABLED` (`pareto_n_samples_bounds_enabled`) | `True` | unset | active (hardening, NUM-N0); admin `discover_weights` defaults `n_samples` to `pareto_n_samples` (50) and refuses anything but an integer in `[1, pareto_n_samples_max]` (`PARETO_N_SAMPLES_MAX`, 1000) with a `ValidationError`; off restores `int(payload.get("n_samples", 50))` — see §36 |
 | Weight Discovery Objective Direction | `PARETO_WEIGHT_DISCOVERY_DIRECTION_ENABLED` (`pareto_weight_discovery_direction_enabled`) | `True` | unset | active (correctness, NUM-DIR); `discover_weights` ranks outcomes with each `decision_arbitration` objective's `direction`, negating a `minimize` objective's score as `_dominates` does; off restores maximise-all — see §36 |
 | Pareto Pre-cut Arbitration | `PARETO_PRECUT_ENABLED` (`pareto_precut_enabled`) | `False` | unset | dormant (opt-in, SI-06); with declared `decision_arbitration` objectives, match orders a bounded pool by Pareto front before the `top_n` cut; see §36 |
+| Joint Selection (SciPy MILP) | `JOINT_SELECTION_ENABLED` (`joint_selection_enabled`), `JOINT_SELECTION_TIME_LIMIT_SECONDS` | `False`, `1.0` | unset | dormant (opt-in, MATH-BUILD); needs the optional `solver` extra; match selects `top_n` from the bounded pool jointly, else the default cut plus a logged fallback reason; see "Joint selection (MATH-BUILD)" |
 | Arbitration Constraints in Cypher | `MATCH_ARBITRATION_IN_CYPHER_ENABLED` (`match_arbitration_in_cypher_enabled`) | `True` | unset | active (hardening, ND-ARB / D4); `decision_arbitration` hard constraints are a `WHERE` and soft penalties rescale `score` in the match Cypher, before `ORDER BY` / `LIMIT`; no Python post-cut pass — see §36a |
 | Match Identity Tie-break | `MATCH_CANDIDATE_TIEBREAK_ENABLED` (`match_candidate_tiebreak_enabled`) | `True` | unset | active (hardening, ND-TIE / D4); final `ORDER BY` breaks score ties on the declared candidate identity, path collapse ordered by projected dimensions — see §36a |
 | Arbitration Unknown Fails Constraint | `ARBITRATION_UNKNOWN_FAILS_CONSTRAINT_ENABLED` (`arbitration_unknown_fails_constraint_enabled`) | `True` | unset | active (hardening, SCR-03 / SCR-04, rule Q2); a missing / null / non-numeric / NaN constrained value fails the constraint (hard rejects, soft penalises) and a penalty never raises a score — see §36a |
@@ -4585,3 +4586,38 @@ Recovery:
 
 Witness: `tests/unit/test_ratchet_broad_excepts.py`. Each site is tested with an operational failure and with an
 unexpected one. The tests also cover tenant isolation for every operational type and the ERROR log on a stop.
+
+## Joint selection (MATH-BUILD, cg-drain-12-16)
+
+**State**: Dormant. Development is authorized; this is not a production default.
+
+**Flag**: `JOINT_SELECTION_ENABLED` (`joint_selection_enabled`, default `False`). The solve time
+limit is `JOINT_SELECTION_TIME_LIMIT_SECONDS` (`joint_selection_time_limit_seconds`, default
+`1.0`, at most `30`).
+
+**Dependency**: SciPy, from the optional `solver` extra (`pyproject.toml`
+`[project.optional-dependencies]`). No install profile installs it. SciPy is imported only inside a solve in
+`engine/scoring/joint_selection.py`, so the engine imports and runs without it.
+
+With the flag on, and the SI-06 pre-cut not active (the pre-cut takes precedence when both are on):
+- `handle_match` binds the bounded pool (`precut_pool_limit(top_n)`).
+- `select_rows` solves a binary MILP that picks `top_n` rows maximising the sum of their composite
+  scores. It uses `x`/`y` with all three conjunction inequalities, and validates the input first.
+- An independent checker re-prices the selection.
+- The kept rows stay in pool order.
+- A missing score is held out as missing evidence, never treated as zero.
+
+Fallback: when SciPy is absent, the solve hits its time or node limit, the problem is infeasible, the solver errors,
+the checker rejects the result or the input is invalid, the response is the query's own cut (`pool[:top_n]`). The
+`joint_selection` log record carries `fallback_reason`: `scipy_absent`, `time_limit`, `infeasible`,
+`solver_error`, `checker_rejected`, `invalid_input` or `empty_input`.
+
+The response schema is unchanged. The record goes to the log only.
+
+Rollback: set `JOINT_SELECTION_ENABLED=false` (the default). The query then binds `$top_n = top_n`, as before.
+
+Witness: `tests/unit/test_joint_selection.py` runs without SciPy. It covers validation, the checker, every fallback
+reason and an engine import with SciPy unimportable. `tests/unit/test_joint_selection_milp.py` runs with the
+extra installed. It covers the pack-04 cases, the conjunction ablation and agreement with brute force.
+`tests/unit/test_joint_selection_seam.py` checks that flag off is identical to main, and that flag on returns a
+checker-verified selection or the default cut.
