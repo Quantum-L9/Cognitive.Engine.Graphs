@@ -45,7 +45,9 @@ SELECT count(*) FROM packet_store
 WHERE action = 'match' AND packet_type = 'response' AND created_at > now() - interval '10 minutes';
 ```
 
-Expect at least 1. Back: `PACKET_STORE_ENABLED=false`.
+Expect at least 1. The match must be Gate-routed, and the CEG log must hold zero `PacketStore.persist failed` lines: CEG v2.5.1 (`d7a9a12f`) loses every Gate-routed match (foreign lineage parent) and must not be used to activate the loop.
+
+Back: `PACKET_STORE_ENABLED=false`.
 
 ## 2. Re-apply `engine/packet/packet_store.sql`
 
