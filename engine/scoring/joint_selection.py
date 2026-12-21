@@ -179,11 +179,18 @@ def check(p: Problem, selection: list[str]) -> dict[str, Any]:
     by_id = {c.id: c for c in p.candidates}
     bad: list[str] = [f"unknown id {s}" for s in sel if s not in by_id]
     bad += [f"{s} ineligible" for s in sel if s in by_id and by_id[s].eligible is False]
+    unknown = [
+        s for s in sel if s in by_id and (by_id[s].eligible is None or by_id[s].utility is None)
+    ]
+    bad += [f"{s} unknown evidence" for s in unknown]
     # known terms only: a missing utility or interaction is never priced as zero evidence
     terms: list[float] = [u for s in sel if s in by_id and (u := by_id[s].utility) is not None]
     terms += [v for q in p.interactions if q.a in sel and q.b in sel and (v := q.value) is not None]
-    use = {n: math.fsum(by_id[s].cost[n] for s in sel if s in by_id) for n in p.budgets}
-    bad += [f"budget {n}" for n, v in use.items() if v > p.budgets[n] + 1e-9 * max(1.0, p.budgets[n])]
+    if unknown:
+        use: dict[str, float | None] = dict.fromkeys(p.budgets)
+    else:
+        use = {n: math.fsum(by_id[s].cost[n] for s in sel if s in by_id) for n in p.budgets}
+        bad += [f"budget {n}" for n, v in use.items() if v > p.budgets[n] + 1e-9 * max(1.0, p.budgets[n])]
     hi = len(p.candidates) if p.max_selected is None else p.max_selected
     if not p.min_selected <= len(sel) <= hi:
         bad.append("cardinality")
@@ -230,13 +237,18 @@ class _Model:
         idx = {cid: k for k, cid in enumerate(order)}
         by_id = {c.id: c for c in p.candidates}
         forced = set(p.forced) | ({force} if force else set())
-        out = {c.id for c in p.candidates if c.eligible is False}
-        out |= {c.id for c in p.candidates if (c.eligible is None or c.utility is None) and c.id not in forced}
+        out = {c.id for c in p.candidates if c.eligible is False or c.eligible is None or c.utility is None}
         n = len(order)
         utilities: list[float] = []
         for cid in order:
             utility = by_id[cid].utility
-            utilities.append(0.0 if utility is None else utility)
+            if utility is None:
+                if cid not in out:
+                    msg = f"unknown utility for selectable candidate {cid}"
+                    raise JointSelectionInputError("MISSING_FORCED_EVIDENCE", msg)
+                utilities.append(0.0)
+            else:
+                utilities.append(utility)
         self.u = np.array(utilities)
         self.ys = sorted(
             (idx[q.a], idx[q.b], q.value) if idx[q.a] < idx[q.b] else (idx[q.b], idx[q.a], q.value)
@@ -259,7 +271,10 @@ class _Model:
             for q in p.interactions
             if q.value is None and not {q.a, q.b} <= forced
         ]
-        rows += [({idx[f]: 1}, 1, 1) for f in sorted(forced)]
+        known_forced = {
+            f for f in forced if by_id[f].utility is not None and by_id[f].eligible is not None
+        }
+        rows += [({idx[f]: 1}, 1, 1) for f in sorted(known_forced)]
         rows += [({idx[x]: 1}, 0, 0) for x in sorted(out)]
         self.rows, self.nv = rows, n + len(self.ys)
         self.c = -np.concatenate([self.u, np.array([J for _, _, J in self.ys])])

@@ -25,7 +25,8 @@ dependencies = [
     "constellation-node-sdk",
 ]
 
-# Optional extras: never installed by the runtime, ci or full profiles. `solver`
+# Optional extras: never installed by the runtime or ci profiles. The full
+# profile installs every group and the `solver` extra. `solver`
 # backs the default-off joint-selection provider (engine/scoring/joint_selection.py,
 # JOINT_SELECTION_ENABLED); without it the provider falls back with reason
 # `scipy_absent`. Pinned to the 1.18 series: the provider's status mapping reads
