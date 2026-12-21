@@ -35,6 +35,36 @@ def _pii_recursive() -> bool:
     return bool(settings.pii_redaction_recursive)
 
 
+def _declared_pii_fields(pii_cfg: Any) -> tuple[list[str], str | None]:
+    """Declared PII fields and handling when the section is present and enabled."""
+    if pii_cfg is None or getattr(pii_cfg, "enabled", False) is not True:
+        return [], None
+    declared = [*getattr(pii_cfg, "fields", []), *getattr(pii_cfg, "candidatefields", [])]
+    return declared, str(getattr(pii_cfg, "handling", "hash"))
+
+
+def _legacy_additional_pii(pii_cfg: Any) -> dict[str, tuple[PIICategory, PIISensitivity]]:
+    """Legacy additional_fields map; PIISpec never declared this attribute."""
+    if not pii_cfg:
+        return {}
+    if hasattr(pii_cfg, "additional_fields") and isinstance(pii_cfg.additional_fields, dict):
+        return pii_cfg.additional_fields
+    return {}
+
+
+def _pii_handler_for(pii_cfg: Any) -> tuple[PIIHandler, str | None]:
+    """PII handler and declared handling for the active PII flags."""
+    from engine.config.settings import settings
+
+    # RU-064: the declared compliance.pii handling applies when the section is
+    # present and enabled (and list traversal, RU-062, is on so declared
+    # candidate fields inside `candidates[*]` are reachable).
+    if settings.pii_declared_fields_enforced and settings.pii_redaction_recursive:
+        declared, handling = _declared_pii_fields(pii_cfg)
+        return PIIHandler(declared_fields=declared), handling
+    return PIIHandler(additional_pii_fields=_legacy_additional_pii(pii_cfg)), None
+
+
 class ComplianceEngine:
     """Orchestrates all compliance checks for a domain."""
 
@@ -47,23 +77,7 @@ class ComplianceEngine:
 
         compliance = getattr(domain_spec, "compliance", None)
         pii_cfg = getattr(compliance, "pii", None) if compliance else None
-        # RU-064: the declared compliance.pii handling applies when the section is
-        # present and enabled (and list traversal, RU-062, is on so declared
-        # candidate fields inside `candidates[*]` are reachable).
-        self._pii_handling: str | None = None
-        if settings.pii_declared_fields_enforced and settings.pii_redaction_recursive:
-            declared: list[str] = []
-            if pii_cfg is not None and getattr(pii_cfg, "enabled", False) is True:
-                declared = [*getattr(pii_cfg, "fields", []), *getattr(pii_cfg, "candidatefields", [])]
-                self._pii_handling = str(getattr(pii_cfg, "handling", "hash"))
-            self._pii = PIIHandler(declared_fields=declared)
-        else:
-            # Legacy: probe a `compliance.pii.additional_fields` attribute PIISpec never had.
-            additional_pii: dict[str, tuple[PIICategory, PIISensitivity]] = {}
-            if pii_cfg:
-                if hasattr(pii_cfg, "additional_fields") and isinstance(pii_cfg.additional_fields, dict):
-                    additional_pii = pii_cfg.additional_fields
-            self._pii = PIIHandler(additional_pii_fields=additional_pii)
+        self._pii, self._pii_handling = _pii_handler_for(pii_cfg)
         # RU-062: list-reaching response redaction is the domain's opt-in
         # (`compliance.pii.enabled`, PIISpec default False).
         self._pii_opted_in = pii_cfg is not None and getattr(pii_cfg, "enabled", False) is True

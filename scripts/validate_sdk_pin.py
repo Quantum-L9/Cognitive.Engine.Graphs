@@ -63,20 +63,32 @@ def check_text(rel: str, text: str) -> list[str]:
     if FORBIDDEN_FORK in text:
         errors.append(f"{rel}: {FORBIDDEN_FORK} remains")
     if rel == LOCK_FILE:
-        match = LOCK_REFERENCE_RE.search(text)
-        if match is None:
-            errors.append(f"{rel}: constellation-node-sdk source block missing")
-        else:
-            reference, resolved = match.group(1), match.group(2)
-            if reference != MAJOR_TAG:
-                errors.append(f"{rel}: reference={reference!r} (want {MAJOR_TAG!r})")
-            if not SHA_RE.fullmatch(resolved):
-                errors.append(f"{rel}: resolved commit is not a SHA")
+        errors.extend(_lock_pin_errors(rel, text))
     else:
-        if MAJOR_TAG not in text:
-            errors.append(f"{rel}: missing moving major tag {MAJOR_TAG}")
-        if SHA_RE.search(text):
-            errors.append(f"{rel}: immutable SHA pin leftover")
+        errors.extend(_manifest_pin_errors(rel, text))
+    return errors
+
+
+def _lock_pin_errors(rel: str, text: str) -> list[str]:
+    errors: list[str] = []
+    match = LOCK_REFERENCE_RE.search(text)
+    if match is None:
+        errors.append(f"{rel}: constellation-node-sdk source block missing")
+        return errors
+    reference, resolved = match.group(1), match.group(2)
+    if reference != MAJOR_TAG:
+        errors.append(f"{rel}: reference={reference!r} (want {MAJOR_TAG!r})")
+    if not SHA_RE.fullmatch(resolved):
+        errors.append(f"{rel}: resolved commit is not a SHA")
+    return errors
+
+
+def _manifest_pin_errors(rel: str, text: str) -> list[str]:
+    errors: list[str] = []
+    if MAJOR_TAG not in text:
+        errors.append(f"{rel}: missing moving major tag {MAJOR_TAG}")
+    if SHA_RE.search(text):
+        errors.append(f"{rel}: immutable SHA pin leftover")
     return errors
 
 

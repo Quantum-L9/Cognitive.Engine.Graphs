@@ -37,6 +37,8 @@ from typing import Any
 import yaml
 from pydantic import ValidationError
 
+_JSON_GLOB = "*.json"
+
 try:
     from jsonschema import Draft202012Validator
 except ImportError:  # CI unit env may omit optional requirements-dev extras
@@ -263,7 +265,7 @@ def _negative_entry(path: Path, models: dict[str, type], contract: Any) -> dict[
 
 def fixture_domain(fixtures_root: Path) -> str:
     """The single domain every positive fixture names; a hard failure otherwise."""
-    examples = sorted((fixtures_root / "examples").glob("*.json"))
+    examples = sorted((fixtures_root / "examples").glob(_JSON_GLOB))
     if not examples:
         raise ValueError(f"no positive fixtures under {fixtures_root / 'examples'}")
     domains = {str(_load_fixture(path).get("domain")) for path in examples}
@@ -312,8 +314,8 @@ def validate_fixtures(fixtures_root: Path, contract: Any) -> tuple[list[dict[str
     aliases = {"sync-projection-tombstone": "sync-projection.schema.yaml"}
     examples = fixtures_root / "examples"
     negatives_dir = fixtures_root / "negative_examples"
-    positives = [_positive_entry(path, models, aliases, contract) for path in sorted(examples.glob("*.json"))]
-    negatives = [_negative_entry(path, models, contract) for path in sorted(negatives_dir.glob("*.json"))]
+    positives = [_positive_entry(path, models, aliases, contract) for path in sorted(examples.glob(_JSON_GLOB))]
+    negatives = [_negative_entry(path, models, contract) for path in sorted(negatives_dir.glob(_JSON_GLOB))]
     return positives, negatives
 
 

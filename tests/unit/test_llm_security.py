@@ -63,8 +63,9 @@ class TestStrictOutputValidation:
     def test_strict_rejects_extra_field(self) -> None:
         from engine.security.llm import validate_llm_output
 
+        _s5778_arg1 = self._schema()
         with pytest.raises(ValueError, match="unexpected field"):
-            validate_llm_output('{"nodes": ["a"], "count": 1, "admin": true}', self._schema(), strict=True)
+            validate_llm_output('{"nodes": ["a"], "count": 1, "admin": true}', _s5778_arg1, strict=True)
 
     def test_non_strict_allows_extra_field(self) -> None:
         from engine.security.llm import validate_llm_output

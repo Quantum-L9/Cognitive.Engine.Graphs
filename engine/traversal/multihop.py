@@ -331,48 +331,54 @@ class MultiHopTraverser:
         # Process each vertex in current queue
         current_level = list(queue)
         for vertex_id in current_level:
-            # Fetch outgoing edges
-            edges = await self._fetcher.get_outgoing_edges(vertex_id)
-            if not edges:
+            selected_edge, llm_calls = await self._select_hop_edge(vertex_id, llm_calls, query_embedding, query_text)
+            if selected_edge is None:
                 continue
-
-            # Select best edge
-            selected_edge: TraversalEdge | None = None
-
-            if self._mode == ReasoningMode.SIMILARITY:
-                # query_embedding is guaranteed non-None here: traverse() raises
-                # ValueError at entry if mode is SIMILARITY and query_embedding is None.
-                selected_edge = self._select_by_similarity(
-                    query_embedding,  # type: ignore[arg-type]
-                    edges,
-                )
-            elif self._mode == ReasoningMode.LLM:
-                if llm_calls >= self._max_llm_calls:
-                    # Fall back to similarity when LLM budget exhausted
-                    if query_embedding is not None:
-                        selected_edge = self._select_by_similarity(query_embedding, edges)
-                    else:
-                        selected_edge = edges[0] if edges else None
-                else:
-                    selected_edge = self._select_by_llm(query_text, vertex_id, edges)
-                    llm_calls += 1
-
-            if selected_edge is not None:
-                target = selected_edge.target_id
-                visit_counts[target] += 1
-                if target not in visited_order:
-                    visited_order.append(target)
-                next_queue.append(target)
-
-                hop_audit["expansions"].append(
-                    {
-                        "from": vertex_id,
-                        "to": target,
-                        "edge_question": selected_edge.question[:100],
-                    }
-                )
+            target = selected_edge.target_id
+            visit_counts[target] += 1
+            if target not in visited_order:
+                visited_order.append(target)
+            next_queue.append(target)
+            hop_audit["expansions"].append(
+                {
+                    "from": vertex_id,
+                    "to": target,
+                    "edge_question": selected_edge.question[:100],
+                }
+            )
 
         return next_queue, hop_audit, llm_calls
+
+    async def _select_hop_edge(
+        self,
+        vertex_id: str,
+        llm_calls: int,
+        query_embedding: np.ndarray | None,
+        query_text: str,
+    ) -> tuple[TraversalEdge | None, int]:
+        """Fetch outgoing edges and select one; returns the updated LLM call count."""
+        edges = await self._fetcher.get_outgoing_edges(vertex_id)
+        if not edges:
+            return None, llm_calls
+        if self._mode == ReasoningMode.SIMILARITY:
+            # query_embedding is guaranteed non-None here: traverse() raises
+            # ValueError at entry if mode is SIMILARITY and query_embedding is None.
+            return self._select_by_similarity(query_embedding, edges), llm_calls  # type: ignore[arg-type]
+        if self._mode != ReasoningMode.LLM:
+            return None, llm_calls
+        if llm_calls >= self._max_llm_calls:
+            return self._llm_budget_fallback(query_embedding, edges), llm_calls
+        return self._select_by_llm(query_text, vertex_id, edges), llm_calls + 1
+
+    def _llm_budget_fallback(
+        self,
+        query_embedding: np.ndarray | None,
+        edges: list[TraversalEdge],
+    ) -> TraversalEdge | None:
+        """Similarity selection when the LLM budget is exhausted, else the first edge."""
+        if query_embedding is not None:
+            return self._select_by_similarity(query_embedding, edges)
+        return edges[0] if edges else None
 
     def _select_by_similarity(
         self,

@@ -152,26 +152,42 @@ def parse_ledger_source(source: str) -> dict[str, str]:
     ``ValueError``: the history check must never pass on an entry it could not read.
     """
     for node in ast.parse(source).body:
-        target = node.target if isinstance(node, ast.AnnAssign) else None
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            target = node.targets[0]
-        if not (isinstance(target, ast.Name) and target.id == LEDGER_NAME):
-            continue
-        value = node.value if isinstance(node, ast.Assign | ast.AnnAssign) else None
-        if isinstance(value, ast.Call) and len(value.args) == 1 and not value.keywords:
-            value = value.args[0]
-        try:
-            ledger = ast.literal_eval(value) if value is not None else None
-        except ValueError as exc:
-            msg = f"{LEDGER_NAME} is not a literal mapping"
-            raise ValueError(msg) from exc
-        if not isinstance(ledger, dict) or not all(
-            isinstance(key, str) and isinstance(item, str) for key, item in ledger.items()
-        ):
-            msg = f"{LEDGER_NAME} is not a mapping of str to str"
-            raise ValueError(msg)
-        return dict(ledger)
+        ledger = _ledger_from_node(node)
+        if ledger is not None:
+            return ledger
     return {}
+
+
+def _ledger_target(node: ast.AST) -> ast.expr | None:
+    if isinstance(node, ast.AnnAssign):
+        return node.target
+    if isinstance(node, ast.Assign) and len(node.targets) == 1:
+        return node.targets[0]
+    return None
+
+
+def _ledger_literal(node: ast.AST) -> object:
+    value = node.value if isinstance(node, ast.Assign | ast.AnnAssign) else None
+    if isinstance(value, ast.Call) and len(value.args) == 1 and not value.keywords:
+        value = value.args[0]
+    try:
+        return ast.literal_eval(value) if value is not None else None
+    except ValueError as exc:
+        msg = f"{LEDGER_NAME} is not a literal mapping"
+        raise ValueError(msg) from exc
+
+
+def _ledger_from_node(node: ast.AST) -> dict[str, str] | None:
+    target = _ledger_target(node)
+    if not (isinstance(target, ast.Name) and target.id == LEDGER_NAME):
+        return None
+    ledger = _ledger_literal(node)
+    if not isinstance(ledger, dict) or not all(
+        isinstance(key, str) and isinstance(item, str) for key, item in ledger.items()
+    ):
+        msg = f"{LEDGER_NAME} is not a mapping of str to str"
+        raise ValueError(msg)
+    return dict(ledger)
 
 
 def ledger_history_defects(published: Mapping[str, str], current: Mapping[str, str]) -> list[str]:

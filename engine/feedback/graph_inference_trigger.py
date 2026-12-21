@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 OBLIGATION_LABEL = "CegInferenceObligation"
 OBLIGATION_CONSTRAINT_NAME = "ceg_inference_obligation_key"
+_OBLIGATION_KEY = "{tenant: $tenant, entity_type: $label, entity_id: $entity_id}"
 # Bounded: one trigger evaluates at most this many entities from one sync batch.
 MAX_TRIGGER_ENTITIES = 500
 # Bounded: background deliveries alive at once; beyond it obligations stay pending.
@@ -673,9 +674,7 @@ async def claim_send(
     """
     cypher = (
         "// ceg:inference:claim_send\n"
-        "MATCH "
-        + _pattern("o", OBLIGATION_LABEL, "{tenant: $tenant, entity_type: $label, entity_id: $entity_id}")
-        + "\n"
+        "MATCH " + _pattern("o", OBLIGATION_LABEL, _OBLIGATION_KEY) + "\n"
         "SET o._ceg_lock = true REMOVE o._ceg_lock\n"
         "WITH o\n"
         "WHERE o.pending_key = $pending_key\n"
@@ -732,9 +731,7 @@ async def _record_delivery_ordered(
     """
     cypher = (
         "// ceg:inference:record_delivery\n"
-        "MATCH "
-        + _pattern("o", OBLIGATION_LABEL, "{tenant: $tenant, entity_type: $label, entity_id: $entity_id}")
-        + "\n"
+        "MATCH " + _pattern("o", OBLIGATION_LABEL, _OBLIGATION_KEY) + "\n"
         "SET o._ceg_lock = true REMOVE o._ceg_lock\n"
         "SET o.last_sent_key = CASE WHEN $sent_outputs_digest IS NULL THEN o.last_sent_key ELSE $pending_key END,\n"
         "    o.last_sent_outputs_digest = coalesce($sent_outputs_digest, o.last_sent_outputs_digest)\n"
@@ -796,7 +793,7 @@ async def record_delivery(
     cypher = (
         "// ceg:inference:record_delivery\n"
         "MATCH "
-        + _pattern("o", OBLIGATION_LABEL, "{tenant: $tenant, entity_type: $label, entity_id: $entity_id}")
+        + _pattern("o", OBLIGATION_LABEL, _OBLIGATION_KEY)
         + "\n"
         + "SET o.last_sent_key = CASE WHEN $sent_outputs_digest IS NULL THEN o.last_sent_key ELSE $pending_key END,\n"
         "    o.last_sent_outputs_digest = coalesce($sent_outputs_digest, o.last_sent_outputs_digest)\n"
@@ -989,6 +986,49 @@ def _count_stages(tenant: str, group: str, counts: Mapping[str, int]) -> None:
     get_state().count_inference_stages(tenant, group, counts)
 
 
+def _evaluate_one_entity(
+    report: TriggerReport,
+    *,
+    tenant: str,
+    domain_spec: Any,
+    entity_id: Any,
+    props: Any,
+    prior: Any,
+    rules: Sequence[str],
+    ref_prefix: str,
+) -> dict[str, Any] | None:
+    """Evaluate one entity into a persistable row, or None when nothing is written."""
+    if props is None:
+        report.count(DECISION_NOT_FOUND)
+        return None
+    report.evaluated += 1
+    evaluation = evaluate_entity(tenant=tenant, domain_spec=domain_spec, entity_id=entity_id, props=props, rules=rules)
+    if evaluation.skipped:
+        report.skipped[entity_id] = evaluation.skipped
+    decision = decide(prior, evaluation)
+    retracting: list[dict[str, Any]] = []
+    if retraction_enabled() and decision in (DECISION_NO_FINDINGS, DECISION_EMIT):
+        # M2-L3 Half A: an accepted finding that lost all support goes out as a retract element.
+        retracting = retractions(prior, evaluation, props, rules)
+        if retracting and decision == DECISION_NO_FINDINGS:
+            decision = DECISION_RETRACT
+    report.count(decision)
+    if decision == DECISION_UNCHANGED:
+        return None
+    row, pending = _evaluation_row(
+        tenant=tenant,
+        ref_prefix=ref_prefix,
+        entity_id=entity_id,
+        prior=prior or {},
+        evaluation=evaluation,
+        decision=decision,
+        retracting=retracting,
+    )
+    if pending is not None:
+        report.pending.append(pending)
+    return row
+
+
 async def evaluate_and_record(
     driver: Any,
     domain_spec: Any,
@@ -1021,38 +1061,18 @@ async def evaluate_and_record(
     entity_ref_prefix = sanitize_label(label)
     rows: list[dict[str, Any]] = []
     for entity_id in unique_ids:
-        props = entities.get(entity_id)
-        if props is None:
-            report.count(DECISION_NOT_FOUND)
-            continue
-        report.evaluated += 1
-        evaluation = evaluate_entity(
-            tenant=tenant, domain_spec=domain_spec, entity_id=entity_id, props=props, rules=to_run
-        )
-        if evaluation.skipped:
-            report.skipped[entity_id] = evaluation.skipped
-        decision = decide(priors.get(entity_id), evaluation)
-        retracting: list[dict[str, Any]] = []
-        if retraction_enabled() and decision in (DECISION_NO_FINDINGS, DECISION_EMIT):
-            # M2-L3 Half A: an accepted finding that lost all support goes out as a retract element.
-            retracting = retractions(priors.get(entity_id), evaluation, props, to_run)
-            if retracting and decision == DECISION_NO_FINDINGS:
-                decision = DECISION_RETRACT
-        report.count(decision)
-        if decision == DECISION_UNCHANGED:
-            continue
-        row, pending = _evaluation_row(
+        row = _evaluate_one_entity(
+            report,
             tenant=tenant,
-            ref_prefix=entity_ref_prefix,
+            domain_spec=domain_spec,
             entity_id=entity_id,
-            prior=priors.get(entity_id) or {},
-            evaluation=evaluation,
-            decision=decision,
-            retracting=retracting,
+            props=entities.get(entity_id),
+            prior=priors.get(entity_id),
+            rules=to_run,
+            ref_prefix=entity_ref_prefix,
         )
-        if pending is not None:
-            report.pending.append(pending)
-        rows.append(row)
+        if row is not None:
+            rows.append(row)
     written = await record_evaluations(driver, domain_spec, tenant=tenant, label=label, rows=rows)
     reconciled = _reconcile_written(report, rows, written)
     _count_stages(tenant, "decisions", reconciled.decisions)
@@ -1127,6 +1147,39 @@ async def deliver(
     _count_stages(tenant, "dispositions", {status: 1})
     # D31: anything but "not configured" / "skipped" may have left CEG, so it is recorded as sent.
     sent = settings.graph_inference_content_key_enabled and status not in (STATUS_BLOCKED, "skipped")
+    await _record_delivery_disposition(
+        driver,
+        domain_spec,
+        tenant=tenant,
+        label=label,
+        pending=pending,
+        ordered=ordered,
+        claim_id=claim_id,
+        seq=seq,
+        status=status,
+        detail=detail,
+        wire_key=wire_key,
+        sent=sent,
+    )
+    return {**dispatch, "delivery_status": status, "delivery_detail": detail}
+
+
+async def _record_delivery_disposition(
+    driver: Any,
+    domain_spec: Any,
+    *,
+    tenant: str,
+    label: str,
+    pending: PendingDelivery,
+    ordered: bool,
+    claim_id: Any,
+    seq: int,
+    status: str,
+    detail: str,
+    wire_key: str | None,
+    sent: bool,
+) -> None:
+    """Persist the delivery disposition; a record failure leaves the obligation pending."""
     try:
         if ordered and claim_id is not None:
             after = await _record_delivery_ordered(
@@ -1161,7 +1214,6 @@ async def deliver(
     except Exception:
         # Sent but unrecorded: stays pending; a same-key retry is deduped.
         logger.warning("graph inference: delivery disposition not recorded for %s", pending.pending_key, exc_info=True)
-    return {**dispatch, "delivery_status": status, "delivery_detail": detail}
 
 
 def _watch_deferred(driver: Any, domain_spec: Any, *, tenant: str, label: str, entity_id: str) -> None:

@@ -141,7 +141,7 @@ def _looks_like_absent_database(exc: Exception) -> bool:
     return any(marker in message for marker in _DATABASE_ABSENT_MARKERS)
 
 
-class ExpectedWriteOutcome(Exception):  # noqa: N818 - an outcome, not an error of the store
+class ExpectedWriteOutcome(Exception):  # noqa: N818  # NOSONAR
     """A write the server answered and the caller refuses: not an outage.
 
     Raised from inside a write transaction function to roll it back (for example
@@ -156,7 +156,7 @@ def _is_expected_write_outcome(exc: Exception) -> bool:
     return isinstance(exc, ConstraintError | ExpectedWriteOutcome)
 
 
-class _BreakerNeutral(BaseException):
+class _BreakerNeutral(BaseException):  # NOSONAR
     """An outcome that is neither a success nor a failure of the server.
 
     ``CircuitBreaker.call`` records an ``Exception`` as a failure and a return as
@@ -526,7 +526,7 @@ class GraphDriver:
         )
 
     @classmethod
-    def _translate_query_failure(cls, exc: Exception, database: str) -> Exception:
+    def _translate_query_failure(cls, exc: Exception, database: str) -> BaseException:
         """The exception a failed statement leaves the driver as.
 
         An absent tenant database becomes ``DatabaseNotProvisionedError``. D8: a
@@ -553,7 +553,7 @@ class GraphDriver:
         return ExecutionError(msg, action="graph_query", tenant=database, detail=getattr(exc, "code", None))
 
     @staticmethod
-    def _translate_absent_database(exc: Exception, database: str) -> Exception:
+    def _translate_absent_database(exc: Exception, database: str) -> BaseException:
         """Name the missing database and the command that provides it, else pass the error through."""
         if _looks_like_absent_database(exc) and database not in _BUILTIN_DATABASES:
             msg = (
