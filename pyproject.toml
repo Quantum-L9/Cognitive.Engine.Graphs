@@ -26,6 +26,14 @@ dependencies = [
     "constellation-node-sdk",
 ]
 
+# Optional extras: never installed by the runtime, ci or full profiles. `solver`
+# backs the default-off joint-selection provider (engine/scoring/joint_selection.py,
+# JOINT_SELECTION_ENABLED); without it the provider falls back with reason
+# `scipy_absent`. Pinned to the 1.18 series: the provider's status mapping reads
+# HiGHS messages verified on SciPy 1.18.1.
+[project.optional-dependencies]
+solver = ["scipy>=1.18.1,<1.19"]
+
 # One lock (uv.lock) resolves the project and every group together; install
 # profiles select groups (tools/deps/install_locked.sh). Core-owned tools (pip,
 # pre-commit, ruff, mypy, pytest, semgrep) are declared nowhere here: they are
