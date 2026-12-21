@@ -16,7 +16,7 @@ knows the ``outcomes`` shape on the Odoo side (IB-Odoo_19 ADR-137). It is
 loaded from the Odoo checkout, never copied here, the way the match-response
 witness loads Odoo's mapper (``tests/fixtures/match_response_contract.py``).
 Without that checkout, or with one that predates the module, there is nothing
-to witness and each test returns.
+to witness: each test skips as NOT_RUN rather than returning success.
 """
 
 from __future__ import annotations
@@ -54,6 +54,16 @@ def _odoo_outcomes() -> ModuleType | None:
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def _require_odoo_outcomes() -> ModuleType:
+    """The Odoo outcomes module, or skip: a missing checkout is not a passing witness."""
+    odoo = _odoo_outcomes()
+    if odoo is None:
+        pytest.skip(
+            "NOT_RUN: Odoo plasticos_gate/services/gate_outcomes.py is absent, so this consumer witness does not pass"
+        )
+    return odoo
 
 
 class _OutcomeGraph:
@@ -102,9 +112,7 @@ def _payload(odoo: ModuleType, event_kind: str, offer_id: int = 88) -> dict[str,
 
 
 async def test_an_accepted_offer_from_odoo_is_recorded_as_a_success(plasticos_graph: _OutcomeGraph) -> None:
-    odoo = _odoo_outcomes()
-    if odoo is None:
-        return
+    odoo = _require_odoo_outcomes()
     payload = _payload(odoo, odoo.EVENT_OFFER_ACCEPTED)
 
     result = await handle_outcomes("plasticos", payload)
@@ -125,9 +133,7 @@ async def test_an_accepted_offer_from_odoo_is_recorded_as_a_success(plasticos_gr
 
 
 async def test_a_declined_offer_from_odoo_is_recorded_as_a_failure(plasticos_graph: _OutcomeGraph) -> None:
-    odoo = _odoo_outcomes()
-    if odoo is None:
-        return
+    odoo = _require_odoo_outcomes()
     payload = _payload(odoo, odoo.EVENT_OFFER_DECLINED, offer_id=89)
 
     result = await handle_outcomes("plasticos", payload)
@@ -139,9 +145,7 @@ async def test_a_declined_offer_from_odoo_is_recorded_as_a_failure(plasticos_gra
 
 
 async def test_every_outcome_odoo_can_send_is_one_the_handler_accepts(plasticos_graph: _OutcomeGraph) -> None:
-    odoo = _odoo_outcomes()
-    if odoo is None:
-        return
+    odoo = _require_odoo_outcomes()
     sent = [kind for kind in odoo.EVENT_KINDS if odoo.outcome_for_event(kind)]
     assert sent, "Odoo sends at least one commercial event"
     for offer_id, kind in enumerate(sent, start=1):
