@@ -17,6 +17,20 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.5.2] - 2026-12-21 — Gate-routed matches reach the PacketStore
+
+Patch release. Do not activate the closed loop on v2.5.1: with the PacketStore on, it
+loses every Gate-routed match.
+
+### Fixed
+
+- PacketStore: a request whose lineage parent is a packet CEG never stores (every
+  Gate-routed request) is now persisted with its response. The `lineage_graph` edge is
+  written only when the parent is stored; `packet_store.parent_ids` keeps the parent id.
+  Before, `lineage_graph_parent_id_fkey` rolled the pair back, so outcomes recorded
+  `scoring_context: none`. No schema, flag or activation change.
+
+
 ## [2.5.1] - 2026-12-21 — Post-convergence maintenance release
 
 Patch release of the current merged main line after v2.5.0. This release aligns the
