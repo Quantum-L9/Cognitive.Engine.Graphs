@@ -264,39 +264,12 @@ class EntityResolver:
         # The threshold is compared with the unrounded score; only the stored
         # confidence is rounded. A pair involving the subject was already
         # measured, unrounded, against ``effective`` by find_candidates.
-        accepted: list[tuple[str, float]] = []
-        for member in all_ids:
-            if member == canonical_id:
-                continue
-            if canonical_id == entity_id:
-                accepted.append((member, measured[member]))
-                continue
-            if member == entity_id:
-                accepted.append((member, measured[canonical_id]))
-                continue
-            score = await self._scorer.compute_similarity(member, canonical_id, entity_label)
-            if score < effective:
-                logger.info(
-                    "Not merging %s into %s: similarity %.6f below threshold %.6f",
-                    member,
-                    canonical_id,
-                    score,
-                    effective,
-                )
-                continue
-            accepted.append((member, round(score, 4)))
-
-        resolution_ids: list[str] = []
-        merged_entity_ids: list[str] = []
-        created_count = 0
-        for member, similarity in accepted:
-            linked = await self._merge_resolution(member, canonical_id, entity_label, similarity)
-            if linked is None:
-                continue
-            rid, created = linked
-            resolution_ids.append(rid)
-            merged_entity_ids.append(member)
-            created_count += int(created)
+        accepted = await self._accepted_canonical_members(
+            all_ids, entity_id, canonical_id, entity_label, measured=measured, effective=effective
+        )
+        resolution_ids, merged_entity_ids, created_count = await self._write_resolution_edges(
+            accepted, canonical_id, entity_label
+        )
 
         logger.info(
             "Resolved entity %s: canonical=%s, merged=%d (new edges=%d)",
@@ -311,6 +284,75 @@ class EntityResolver:
             "resolution_ids": resolution_ids,
             "merged_entity_ids": merged_entity_ids,
         }
+
+    async def _accepted_canonical_members(
+        self,
+        all_ids: list[Any],
+        entity_id: str | int,
+        canonical_id: Any,
+        entity_label: str,
+        *,
+        measured: dict[Any, float],
+        effective: float,
+    ) -> list[tuple[Any, float]]:
+        """Members whose unrounded similarity to the canonical meets the threshold."""
+        accepted: list[tuple[Any, float]] = []
+        for member in all_ids:
+            scored = await self._member_canonical_score(
+                member, entity_id, canonical_id, entity_label, measured=measured, effective=effective
+            )
+            if scored is not None:
+                accepted.append(scored)
+        return accepted
+
+    async def _member_canonical_score(
+        self,
+        member: Any,
+        entity_id: str | int,
+        canonical_id: Any,
+        entity_label: str,
+        *,
+        measured: dict[Any, float],
+        effective: float,
+    ) -> tuple[Any, float] | None:
+        """Similarity of one member to the canonical, or None when the member is skipped."""
+        if member == canonical_id:
+            return None
+        if canonical_id == entity_id:
+            return (member, measured[member])
+        if member == entity_id:
+            return (member, measured[canonical_id])
+        score = await self._scorer.compute_similarity(member, canonical_id, entity_label)
+        if score < effective:
+            logger.info(
+                "Not merging %s into %s: similarity %.6f below threshold %.6f",
+                member,
+                canonical_id,
+                score,
+                effective,
+            )
+            return None
+        return (member, round(score, 4))
+
+    async def _write_resolution_edges(
+        self,
+        accepted: list[tuple[Any, float]],
+        canonical_id: Any,
+        entity_label: str,
+    ) -> tuple[list[str], list[Any], int]:
+        """MERGE RESOLVED_FROM edges for accepted members; return ids and new-edge count."""
+        resolution_ids: list[str] = []
+        merged_entity_ids: list[Any] = []
+        created_count = 0
+        for member, similarity in accepted:
+            linked = await self._merge_resolution(member, canonical_id, entity_label, similarity)
+            if linked is None:
+                continue
+            rid, created = linked
+            resolution_ids.append(rid)
+            merged_entity_ids.append(member)
+            created_count += int(created)
+        return resolution_ids, merged_entity_ids, created_count
 
     async def _resolve_batch_verified(self, entity_label: str, threshold: float | None) -> dict[str, Any]:
         """Batch resolution that skips by entity id and counts only new edges.

@@ -489,10 +489,12 @@ def create_app(
         logger.info("Chassis starting — lifecycle: %s", type(hook).__name__)
         await hook.startup()
         logger.info("Chassis ready")
-        yield
-        logger.info("Chassis shutting down…")
-        await hook.shutdown()
-        logger.info("Chassis shutdown complete")
+        try:
+            yield
+        finally:
+            logger.info("Chassis shutting down…")
+            await hook.shutdown()
+            logger.info("Chassis shutdown complete")
 
     # --- app ----------------------------------------------------------------
 

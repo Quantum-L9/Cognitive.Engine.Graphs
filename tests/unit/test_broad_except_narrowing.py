@@ -119,8 +119,9 @@ def test_log_safety_propagates_an_unexpected_error(tmp_path: Path, monkeypatch: 
     source = tmp_path / "ok.py"
     source.write_text("x = 1\n")
     monkeypatch.setattr(log_safety, "open", _raise(RuntimeError("auditor defect")), raising=False)
+    _s5778_arg6 = LogSafetyAuditor()
     with pytest.raises(RuntimeError, match="auditor defect"):
-        LogSafetyAuditor().scan([source], tmp_path)
+        _s5778_arg6.scan([source], tmp_path)
 
 
 # ── tools/auditors/query_performance.py ───────────────────────────────────
@@ -135,8 +136,9 @@ def test_query_performance_propagates_an_unexpected_error(tmp_path: Path, monkey
     source = tmp_path / "ok.py"
     source.write_text("x = 1\n")
     monkeypatch.setattr(query_performance.ast, "parse", _raise(RuntimeError("auditor defect")))
+    _s5778_arg5 = QueryPerformanceAuditor()
     with pytest.raises(RuntimeError, match="auditor defect"):
-        QueryPerformanceAuditor().scan([source], tmp_path)
+        _s5778_arg5.scan([source], tmp_path)
 
 
 # ── tools/auditors/test_quality.py (four sites) ───────────────────────────
@@ -188,8 +190,9 @@ def test_test_quality_scan_propagates_an_unexpected_error(tmp_path: Path, monkey
     source = tests / "test_ok.py"
     source.write_text("def test_ok():\n    assert True\n")
     monkeypatch.setattr(test_quality.ast, "parse", _raise(RuntimeError("auditor defect")))
+    _s5778_arg4 = TestQualityAuditor()
     with pytest.raises(RuntimeError, match="auditor defect"):
-        TestQualityAuditor().scan([source], tmp_path)
+        _s5778_arg4.scan([source], tmp_path)
 
 
 def test_conftest_check_skips_an_unreadable_conftest(tmp_path: Path) -> None:
@@ -203,8 +206,9 @@ def test_conftest_check_propagates_an_unexpected_error(tmp_path: Path, monkeypat
     conftest = tmp_path / "conftest.py"
     conftest.write_text("x = 1\n")
     monkeypatch.setattr(Path, "open", _raise(RuntimeError("auditor defect")))
+    _s5778_arg3 = TestQualityAuditor()
     with pytest.raises(RuntimeError, match="auditor defect"):
-        TestQualityAuditor().scan([conftest], tmp_path)
+        _s5778_arg3.scan([conftest], tmp_path)
 
 
 # ── tools/audit_engine.py (optional PyYAML import) ───────────────────────
@@ -224,8 +228,9 @@ def test_audit_engine_runs_without_pyyaml(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setitem(sys.modules, "yaml", None)  # import yaml raises ImportError
     module = _load_audit_engine("_audit_engine_without_yaml")
     assert module.yaml is None
+    _s5778_arg2 = Path("unused.yaml")
     with pytest.raises(RuntimeError, match="PyYAML not installed"):
-        module.load_yaml(Path("unused.yaml"))
+        module.load_yaml(_s5778_arg2)
 
 
 def test_audit_engine_propagates_a_broken_pyyaml(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -270,5 +275,6 @@ def test_well_formed_claims_still_decode() -> None:
 
 def test_claims_decode_propagates_an_unexpected_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(auth.json, "loads", _raise(RuntimeError("decoder defect")))
+    _s5778_arg1 = _token(b"{}")
     with pytest.raises(RuntimeError, match="decoder defect"):
-        auth._decode_jwt_payload(_token(b"{}"))
+        auth._decode_jwt_payload(_s5778_arg1)

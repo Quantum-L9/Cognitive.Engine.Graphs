@@ -50,6 +50,54 @@ def _bucket_label(score: float, boundaries: tuple[float, ...], labels: tuple[str
     return labels[-1]
 
 
+def _clamped_candidate_score(candidate: dict[str, Any], score_key: str) -> float:
+    """Candidate score clamped to [0, 1]; a non-number is treated as 0.0."""
+    score = candidate.get(score_key, 0.0)
+    if not isinstance(score, (int, float)):
+        score = 0.0
+    return max(0.0, min(1.0, float(score)))
+
+
+def _top_numeric_dimension(dim_scores: object) -> str | None:
+    """Dimension with the largest absolute numeric score, or None."""
+    if not isinstance(dim_scores, dict) or not dim_scores:
+        return None
+    numeric_dims: dict[str, float] = {
+        str(k): float(v) for k, v in dim_scores.items() if isinstance(v, (int, float)) and not isinstance(v, bool)
+    }
+    if not numeric_dims:
+        return None
+    return max(numeric_dims.items(), key=lambda item: abs(item[1]))[0]
+
+
+def _fingerprint_counts(
+    candidates: list[dict[str, Any]],
+    score_key: str,
+    dimension_scores_key: str,
+    bucket_boundaries: tuple[float, ...],
+    bucket_labels: tuple[str, ...],
+) -> tuple[Counter[str], Counter[str]]:
+    """Bucket counts and dimension-win counts for a candidate batch."""
+    bucket_counts: Counter[str] = Counter()
+    dimension_wins: Counter[str] = Counter()
+    for candidate in candidates:
+        score = _clamped_candidate_score(candidate, score_key)
+        bucket_counts[_bucket_label(score, bucket_boundaries, bucket_labels)] += 1
+        top_dim = _top_numeric_dimension(candidate.get(dimension_scores_key, {}))
+        if top_dim is not None:
+            dimension_wins[top_dim] += 1
+    return bucket_counts, dimension_wins
+
+
+def _shannon_entropy(score_distribution: dict[str, float]) -> float:
+    """Shannon entropy of a score-bucket distribution."""
+    entropy = 0.0
+    for freq in score_distribution.values():
+        if freq > 0:
+            entropy -= freq * math.log2(freq)
+    return entropy
+
+
 # ── Fingerprint Data Structure ───────────────────────────────
 
 
@@ -150,41 +198,13 @@ def compute_fingerprint(
         )
 
     n = len(candidates)
-
-    # Score distribution
-    bucket_counts: Counter[str] = Counter()
-    dimension_wins: Counter[str] = Counter()
-
-    for candidate in candidates:
-        score = candidate.get(score_key, 0.0)
-        if not isinstance(score, (int, float)):
-            score = 0.0
-        # Clamp to [0, 1] for bucketing. ``score`` is int | float (isinstance guard above).
-        score = max(0.0, min(1.0, float(score)))
-        bucket = _bucket_label(score, bucket_boundaries, bucket_labels)
-        bucket_counts[bucket] += 1
-
-        # Dimension dominance
-        dim_scores = candidate.get(dimension_scores_key, {})
-        if isinstance(dim_scores, dict) and dim_scores:
-            numeric_dims = {k: v for k, v in dim_scores.items() if isinstance(v, (int, float))}
-            if numeric_dims:
-                top_dim = max(numeric_dims.items(), key=lambda item: abs(item[1]))[0]
-                dimension_wins[top_dim] += 1
-
-    # Normalize to relative frequencies
+    bucket_counts, dimension_wins = _fingerprint_counts(
+        candidates, score_key, dimension_scores_key, bucket_boundaries, bucket_labels
+    )
     score_distribution = {label: bucket_counts.get(label, 0) / n for label in bucket_labels}
-
     total_dim_wins = sum(dimension_wins.values()) or 1
     dimension_dominance = {dim: count / total_dim_wins for dim, count in dimension_wins.most_common()}
-
-    # Shannon entropy of score distribution
-    entropy = 0.0
-    for freq in score_distribution.values():
-        if freq > 0:
-            entropy -= freq * math.log2(freq)
-
-    # Top dimension and concentration
+    entropy = _shannon_entropy(score_distribution)
     top_dimension = dimension_wins.most_common(1)[0][0] if dimension_wins else "none"
     concentration_ratio = max(score_distribution.values()) if score_distribution else 0.0
 

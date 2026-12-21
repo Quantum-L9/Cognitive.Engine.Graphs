@@ -91,21 +91,8 @@ def build_field_map(domain_spec: DomainSpec, node_label: str) -> DomainFieldMap:
     # candidateprop_min/max/start/end (the enumeration
     # engine/intake/impact_reporter._gate_required_fields uses). Off: the legacy
     # candidateprop-only set, under which a range gate's bounds were "low".
-    bound_keys = _GATE_CANDIDATE_KEYS if settings.health_range_gate_fields_enabled else ("candidateprop",)
-    gate_critical_fields: set[str] = set()
-    for gate in domain_spec.gates:
-        for key in bound_keys:
-            prop = getattr(gate, key, None)
-            if isinstance(prop, str) and prop:
-                gate_critical_fields.add(prop)
-
-    # Collect scoring weights from domain scoring dimensions
-    scoring_weights: dict[str, float] = {}
-    if domain_spec.scoring and domain_spec.scoring.dimensions:
-        for dim in domain_spec.scoring.dimensions:
-            prop_name = dimension_scoring_field(dim)
-            if prop_name:
-                scoring_weights[prop_name] = dim.defaultweight
+    gate_critical_fields = _gate_critical_fields(domain_spec, settings.health_range_gate_fields_enabled)
+    scoring_weights = _scoring_weights(domain_spec)
 
     field_map = DomainFieldMap(
         domain_id=domain_spec.domain.id,
@@ -129,6 +116,29 @@ def build_field_map(domain_spec: DomainSpec, node_label: str) -> DomainFieldMap:
     field_map.inference_rules = _extract_inference_rules(domain_spec)
 
     return field_map
+
+
+def _gate_critical_fields(domain_spec: DomainSpec, range_bounds_enabled: bool) -> set[str]:
+    """Candidate properties gates read; range bounds count when the health flag is on."""
+    bound_keys = _GATE_CANDIDATE_KEYS if range_bounds_enabled else ("candidateprop",)
+    fields: set[str] = set()
+    for gate in domain_spec.gates:
+        for key in bound_keys:
+            prop = getattr(gate, key, None)
+            if isinstance(prop, str) and prop:
+                fields.add(prop)
+    return fields
+
+
+def _scoring_weights(domain_spec: DomainSpec) -> dict[str, float]:
+    """Default scoring weights keyed by candidate property."""
+    weights: dict[str, float] = {}
+    if domain_spec.scoring and domain_spec.scoring.dimensions:
+        for dim in domain_spec.scoring.dimensions:
+            prop_name = dimension_scoring_field(dim)
+            if prop_name:
+                weights[prop_name] = dim.defaultweight
+    return weights
 
 
 def _compute_impact_tier(is_gate: bool, scoring_weight: float, required: bool) -> str:
