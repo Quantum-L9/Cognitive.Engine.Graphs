@@ -131,26 +131,38 @@ class PIIHandler:
         found: list[tuple[tuple[_Part, ...], PIIDetection]] = []
         if isinstance(node, dict):
             for key, value in node.items():
-                key_path = (*path, str(key))
-                hit = self._detect_by_key(str(key), _format_path(key_path))
-                if hit is not None:
-                    found.append((key_path, hit))
-                elif isinstance(value, (dict, list, tuple)):
-                    found.extend(self._detect(value, key_path))
-                elif isinstance(value, str):
-                    hit = self._detect_by_pattern(value, _format_path(key_path))
-                    if hit is not None:
-                        found.append((key_path, hit))
+                found.extend(self._detect_mapping_item(key, value, path))
         elif isinstance(node, (list, tuple)):
             for index, item in enumerate(node):
-                item_path = (*path, index)
-                if isinstance(item, (dict, list, tuple)):
-                    found.extend(self._detect(item, item_path))
-                elif isinstance(item, str):
-                    hit = self._detect_by_pattern(item, _format_path(item_path))
-                    if hit is not None:
-                        found.append((item_path, hit))
+                found.extend(self._detect_sequence_item(index, item, path))
         return found
+
+    def _detect_mapping_item(
+        self, key: Any, value: Any, path: tuple[_Part, ...]
+    ) -> list[tuple[tuple[_Part, ...], PIIDetection]]:
+        key_path = (*path, str(key))
+        hit = self._detect_by_key(str(key), _format_path(key_path))
+        if hit is not None:
+            return [(key_path, hit)]
+        if isinstance(value, (dict, list, tuple)):
+            return self._detect(value, key_path)
+        if isinstance(value, str):
+            hit = self._detect_by_pattern(value, _format_path(key_path))
+            if hit is not None:
+                return [(key_path, hit)]
+        return []
+
+    def _detect_sequence_item(
+        self, index: int, item: Any, path: tuple[_Part, ...]
+    ) -> list[tuple[tuple[_Part, ...], PIIDetection]]:
+        item_path = (*path, index)
+        if isinstance(item, (dict, list, tuple)):
+            return self._detect(item, item_path)
+        if isinstance(item, str):
+            hit = self._detect_by_pattern(item, _format_path(item_path))
+            if hit is not None:
+                return [(item_path, hit)]
+        return []
 
     def get_pii_paths(self, payload: dict[str, Any] | list[Any]) -> tuple[str, ...]:
         """For TransportPacket.security.pii_fields."""
@@ -226,34 +238,45 @@ def _parse_path(path: str) -> tuple[_Part, ...]:
 
     i = 0
     while i < len(path):
-        ch = path[i]
-        if ch == "\\" and i + 1 < len(path):
-            key.append(path[i + 1])
-            have_key = escaped = True
-            after_dot = False
-            i += 2
-            continue
-        if ch in ".[":
-            if have_key:
-                close_key()
-            elif after_dot or (ch == "." and not parts):
-                raise _malformed(path)
-            key, have_key, escaped = [], False, False
-            after_dot = ch == "."
-            if ch == "[":
-                end = path.index("]", i)
-                parts.append(int(path[i + 1 : end]))
-                i = end
-        else:
-            key.append(ch)
-            have_key = True
-            after_dot = False
-        i += 1
+        i, have_key, escaped, after_dot = _consume_path_char(
+            path, i, key, parts, have_key, escaped=escaped, after_dot=after_dot, close_key=close_key
+        )
     if have_key:
         close_key()
     elif after_dot:
         raise _malformed(path)
     return tuple(parts)
+
+
+def _consume_path_char(
+    path: str,
+    i: int,
+    key: list[str],
+    parts: list[_Part],
+    have_key: bool,
+    *,
+    escaped: bool,
+    after_dot: bool,
+    close_key: Any,
+) -> tuple[int, bool, bool, bool]:
+    ch = path[i]
+    if ch == "\\" and i + 1 < len(path):
+        key.append(path[i + 1])
+        return i + 2, True, True, False
+    if ch in ".[":
+        if have_key:
+            close_key()
+        elif after_dot or (ch == "." and not parts):
+            raise _malformed(path)
+        key.clear()
+        after_dot = ch == "."
+        if ch == "[":
+            end = path.index("]", i)
+            parts.append(int(path[i + 1 : end]))
+            i = end
+        return i + 1, False, False, after_dot
+    key.append(ch)
+    return i + 1, True, escaped, False
 
 
 def _sort_key(path: tuple[_Part, ...]) -> tuple[tuple[int, Any], ...]:

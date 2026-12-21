@@ -15,7 +15,8 @@ scope:
   # Every tracked file with a known format, not just engine/ and chassis/.
   # The eligible set is computed by tools/l9_meta_injector.py from the git index
   # (`git ls-files`): FILE_REGISTRY entries plus tracked files matching these
-  # patterns, minus EXCLUDED_PATTERNS (generated artifacts/**). Headerless files
+  # patterns, minus EXCLUDED_PATTERNS (generated artifacts/**, root docs/**,
+  # root reports/**). Headerless files
   # are allowed only for __init__.py and the HEADERLESS_BASELINE ratchet.
   # tools/l9_meta_injector.py SCOPE_PATTERNS mirrors this list (unit-tested).
   paths:

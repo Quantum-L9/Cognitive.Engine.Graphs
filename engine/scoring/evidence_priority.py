@@ -266,40 +266,42 @@ def _shares_identity(
     return False
 
 
-def _score_entity(
-    entity_ref: str,
+def _unique_observations(
     observations: Sequence[EvidenceObservation],
-    approved_relevance: Mapping[str, float],
     *,
     identity_per_type: bool,
-    malformed: Sequence[MalformedEvidence] = (),
-) -> dict[str, Any]:
-    """Score one entity, or return its abstention."""
-    if malformed and (
-        not observations or _shares_identity(malformed, observations, identity_per_type=identity_per_type)
-    ):
-        return _abstain(entity_ref, "malformed_evidence")
-    if not observations:
-        return _abstain(entity_ref, "no_evidence")
-
+) -> dict[tuple[str, str], EvidenceObservation] | None:
+    """Deduplicate observations by identity; None when two identities conflict."""
     unique: dict[tuple[str, str], EvidenceObservation] = {}
     for observation in observations:
         identity = (observation.relationship_type if identity_per_type else "", observation.evidence_ref)
         seen = unique.get(identity)
         if seen is not None and seen != observation:
-            return _abstain(entity_ref, "conflicting_evidence")
+            return None
         unique[identity] = observation
     if any(observation.conflicted for observation in unique.values()):
-        return _abstain(entity_ref, "conflicting_evidence")
+        return None
+    return unique
 
+
+def _qualifying_contributions(
+    unique: dict[tuple[str, str], EvidenceObservation],
+    approved_relevance: Mapping[str, float],
+) -> list[tuple[float, EvidenceObservation]]:
+    """Observations whose approved relevance times confidence is a qualifying contribution."""
     qualified: list[tuple[float, EvidenceObservation]] = []
     for observation in unique.values():
         product = _contribution(observation, approved_relevance)
         if product is not None:
             qualified.append((product, observation))
-    if not qualified:
-        return _abstain(entity_ref, "no_qualifying_relationship")
+    return qualified
 
+
+def _scored_entity(
+    entity_ref: str,
+    qualified: list[tuple[float, EvidenceObservation]],
+) -> dict[str, Any]:
+    """Score payload for an entity with at least one qualifying observation."""
     best = max(product for product, _ in qualified)
     score = round(SCORE_SCALE * best, SCORE_DECIMALS)
     determining: dict[str, list[str]] = {}
@@ -321,6 +323,33 @@ def _score_entity(
         "factors": factors,
         "qualifying_evidence_refs": sorted({observation.evidence_ref for _, observation in qualified}),
     }
+
+
+def _score_entity(
+    entity_ref: str,
+    observations: Sequence[EvidenceObservation],
+    approved_relevance: Mapping[str, float],
+    *,
+    identity_per_type: bool,
+    malformed: Sequence[MalformedEvidence] = (),
+) -> dict[str, Any]:
+    """Score one entity, or return its abstention."""
+    if malformed and (
+        not observations or _shares_identity(malformed, observations, identity_per_type=identity_per_type)
+    ):
+        return _abstain(entity_ref, "malformed_evidence")
+    if not observations:
+        return _abstain(entity_ref, "no_evidence")
+
+    unique = _unique_observations(observations, identity_per_type=identity_per_type)
+    if unique is None:
+        return _abstain(entity_ref, "conflicting_evidence")
+
+    qualified = _qualifying_contributions(unique, approved_relevance)
+    if not qualified:
+        return _abstain(entity_ref, "no_qualifying_relationship")
+
+    return _scored_entity(entity_ref, qualified)
 
 
 def score_cohort(

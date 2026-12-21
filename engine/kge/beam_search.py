@@ -460,8 +460,8 @@ class BeamSearchEngine:
     def _prune_by_threshold(self, candidates: list[BeamCandidate]) -> list[BeamCandidate]:
         kept: list[BeamCandidate] = []
         pruned: list[BeamCandidate] = []
-        for c in candidates:
-            (kept if c.score >= self.config.score_threshold else pruned).append(c)
+        kept.extend(c for c in candidates if c.score >= self.config.score_threshold)
+        pruned.extend(c for c in candidates if c.score < self.config.score_threshold)
         if self.config.log_pruned and pruned:
             self.pruned_candidates.extend(pruned)
         return kept
@@ -492,7 +492,10 @@ class BeamSearchEngine:
         for candidate in candidates:
             tx = self._composed_transformation(candidate)
             valid = all(v(tx) for v in self.config.constraint_validators)
-            (kept if valid else pruned).append(candidate)
+            if valid:
+                kept.append(candidate)
+            else:
+                pruned.append(candidate)
         if self.config.log_pruned and pruned:
             self.pruned_candidates.extend(pruned)
         return kept

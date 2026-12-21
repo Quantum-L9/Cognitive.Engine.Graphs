@@ -90,8 +90,10 @@ def test_fixture_premises_hold() -> None:
 class TestGeneratedNamesRefused:
     async def test_confidence_companion_of_a_governed_property_is_refused(self) -> None:
         driver, _ = _wire(_plasticos())
+        _s5778_arg10 = confidence_companion(GOVERNED)
+        _s5778_arg11 = _payload(_s5778_arg10)
         with pytest.raises(ValidationError, match=r"\['credit_score_confidence'\]") as exc:
-            await handle_enrich("plasticos", _payload(confidence_companion(GOVERNED)))
+            await handle_enrich("plasticos", _s5778_arg11)
         assert exc.value.action == "enrich"
         assert exc.value.tenant == "plasticos"
         assert driver.calls == []
@@ -105,31 +107,37 @@ class TestGeneratedNamesRefused:
                 if companion in _declared(spec, label):
                     continue
                 driver, _ = _wire(spec)
+                _s5778_arg9 = _payload(companion, label=label)
                 with pytest.raises(ValidationError, match="confidence"):
-                    await handle_enrich("plasticos", _payload(companion, label=label))
+                    await handle_enrich("plasticos", _s5778_arg9)
                 assert driver.calls == [], (label, companion)
 
     @pytest.mark.parametrize("prop", ["xenr_note", "xenr_credit_score", "xenr_"])
     async def test_captured_extension_name_is_refused(self, prop: str) -> None:
         driver, _ = _wire(_plasticos())
+        _s5778_arg8 = _payload(prop)
         with pytest.raises(ValidationError, match=EXTENSION_PREFIX) as exc:
-            await handle_enrich("plasticos", _payload(prop))
+            await handle_enrich("plasticos", _s5778_arg8)
         assert exc.value.action == "enrich"
         assert exc.value.tenant == "plasticos"
         assert driver.calls == []
 
     async def test_extension_name_on_a_label_no_sync_endpoint_writes_is_refused(self) -> None:
         driver, _ = _wire(_plasticos())
+        _s5778_arg7 = _payload("xenr_note", label="MaterialIntake")
         with pytest.raises(ValidationError, match=EXTENSION_PREFIX):
-            await handle_enrich("plasticos", _payload("xenr_note", label="MaterialIntake"))
+            await handle_enrich("plasticos", _s5778_arg7)
         assert driver.calls == []
 
     async def test_one_generated_name_refuses_the_whole_call(self) -> None:
         driver, _ = _wire(_plasticos())
+        _s5778_arg6 = _payload("enrich_note", "xenr_note")
         with pytest.raises(ValidationError):
-            await handle_enrich("plasticos", _payload("enrich_note", "xenr_note"))
+            await handle_enrich("plasticos", _s5778_arg6)
+        _s5778_arg4 = confidence_companion(GOVERNED)
+        _s5778_arg5 = _payload("enrich_note", _s5778_arg4)
         with pytest.raises(ValidationError):
-            await handle_enrich("plasticos", _payload("enrich_note", confidence_companion(GOVERNED)))
+            await handle_enrich("plasticos", _s5778_arg5)
         assert driver.calls == []
 
 
@@ -159,14 +167,16 @@ class TestUnchanged:
 
     async def test_existing_system_refusal_message_is_unchanged(self) -> None:
         driver, _ = _wire(_plasticos())
+        _s5778_arg3 = _payload("_tenant")
         with pytest.raises(ValidationError, match="system properties"):
-            await handle_enrich("plasticos", _payload("_tenant"))
+            await handle_enrich("plasticos", _s5778_arg3)
         assert driver.calls == []
 
     async def test_existing_sync_owned_refusal_message_is_unchanged(self) -> None:
         driver, _ = _wire(_plasticos())
+        _s5778_arg2 = _payload(GOVERNED)
         with pytest.raises(ValidationError, match="sync endpoint of the pack owns"):
-            await handle_enrich("plasticos", _payload(GOVERNED))
+            await handle_enrich("plasticos", _s5778_arg2)
         assert driver.calls == []
 
 
@@ -174,7 +184,8 @@ async def test_flag_off_still_refuses_before_any_spec_load(monkeypatch: pytest.M
     monkeypatch.setattr(settings, "enrich_local_writer_enabled", False)
     driver, loader = _wire(_plasticos())
     for prop in ("xenr_note", confidence_companion(GOVERNED)):
+        _s5778_arg1 = _payload(prop)
         with pytest.raises(FeatureNotEnabled):
-            await handle_enrich("plasticos", _payload(prop))
+            await handle_enrich("plasticos", _s5778_arg1)
     assert driver.calls == []
     loader.load_domain.assert_not_called()

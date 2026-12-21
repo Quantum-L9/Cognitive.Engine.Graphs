@@ -209,6 +209,7 @@ class CrossDimensionalEnsemble:
         This implements a simplified attention mechanism:
             alpha_d = softmax(-|score_d - fused_score|)
         """
+        del query_context  # attention currently uses fused-score distance only
         if not scores:
             return {}
 

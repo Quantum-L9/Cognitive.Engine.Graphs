@@ -170,41 +170,50 @@ def main() -> None:
     # CHECK mode
     # ------------------------------------------------------------------
     if args.check:
-        total = 0
-        for f in sorted(files):
-            violations = _check_file(f)
-            for lineno, line in violations:
-                print(f"{f}:{lineno}: DomainSpecLoader is deprecated — use DomainPackLoader")
-                print(f"  {line}")
-                total += 1
-        if total:
-            print(
-                f"\n❌  {total} deprecated DomainSpecLoader reference(s) found.\n"
-                "    Auto-fix: python tools/check_deprecated_imports.py --fix .\n"
-                "    Migration guide: DomainPackLoader(config_path=str(SPEC_PATH))"
-            )
-            sys.exit(1)
-        print("✅  No deprecated DomainSpecLoader usage found.")
-        sys.exit(0)
+        _run_check(files)
+        return
 
     # ------------------------------------------------------------------
     # FIX mode
     # ------------------------------------------------------------------
     if args.fix:
-        fixed_files: list[Path] = []
-        for f in sorted(files):
-            if _fix_file(f):
-                fixed_files.append(f)
-                print(f"  fixed: {f}")
-        if fixed_files:
-            print(
-                f"\n✅  Auto-fixed {len(fixed_files)} file(s).\n"
-                "    Review with: git diff\n"
-                "    Then: git add <files> and retry your commit."
-            )
-            sys.exit(1)  # Exit 1 so pre-commit knows to re-stage
-        print("✅  No deprecated DomainSpecLoader usage found — nothing to fix.")
-        sys.exit(0)
+        _run_fix(files)
+
+
+def _run_check(files: list[Path]) -> None:
+    total = 0
+    for f in sorted(files):
+        violations = _check_file(f)
+        for lineno, line in violations:
+            print(f"{f}:{lineno}: DomainSpecLoader is deprecated — use DomainPackLoader")
+            print(f"  {line}")
+            total += 1
+    if total:
+        print(
+            f"\n❌  {total} deprecated DomainSpecLoader reference(s) found.\n"
+            "    Auto-fix: python tools/check_deprecated_imports.py --fix .\n"
+            "    Migration guide: DomainPackLoader(config_path=str(SPEC_PATH))"
+        )
+        sys.exit(1)
+    print("✅  No deprecated DomainSpecLoader usage found.")
+    sys.exit(0)
+
+
+def _run_fix(files: list[Path]) -> None:
+    fixed_files: list[Path] = []
+    for f in sorted(files):
+        if _fix_file(f):
+            fixed_files.append(f)
+            print(f"  fixed: {f}")
+    if fixed_files:
+        print(
+            f"\n✅  Auto-fixed {len(fixed_files)} file(s).\n"
+            "    Review with: git diff\n"
+            "    Then: git add <files> and retry your commit."
+        )
+        sys.exit(1)  # Exit 1 so pre-commit knows to re-stage
+    print("✅  No deprecated DomainSpecLoader usage found — nothing to fix.")
+    sys.exit(0)
 
 
 if __name__ == "__main__":
