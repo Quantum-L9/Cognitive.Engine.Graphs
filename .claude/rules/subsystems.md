@@ -29,7 +29,7 @@ All handlers: `async def handle_*(tenant: str, payload: dict) -> dict`
 | trigger_gds | Manual GDS algorithm run |
 | calibration_run | Spec echo: returns the declared calibration pairs and expected ranges; computes and verifies no score (FEATURE_GATES §4) |
 | score_feedback | Compute weight adjustment proposal |
-| apply_weight_proposal | Apply proposed weight change |
+| apply_weight_proposal | Three forms: compute proposed weights (never persisted); admit a recorded, evidence-backed weight candidate; revert an admission (the last two behind `learned_weight_admission_enabled`, default off) |
 | health_assess | AI-readiness assessment for one entity (`engine/health/api.py`) |
 | health_batch_assess | Incremental batch readiness scan with cost ceilings |
 | health_report | Health report for an entity (Seed tier) |
