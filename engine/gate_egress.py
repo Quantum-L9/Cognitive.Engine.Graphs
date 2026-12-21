@@ -116,46 +116,56 @@ def build_inference_outputs(
     """
     outputs: list[dict[str, Any]] = []
     for result in results:
-        raw = result.to_dict() if hasattr(result, "to_dict") else dict(result)
-        if raw.get("op") == RETRACT_OP:
-            # M2-L3 (joint retraction contract v1, Half A): a retract element passes in its admitted shape only.
-            retraction = _retract_element(entity_id, raw)
-            if retraction is not None:
-                outputs.append(retraction)
-            continue
-        field_name = raw.get("field")
-        if not field_name:
-            logger.warning("gate_egress: inference output without a field name — dropped")
-            continue
-        try:
-            confidence = float(raw.get("confidence", 0.0))
-        except (TypeError, ValueError):
-            logger.warning("gate_egress: non-numeric confidence for field=%s — dropped", field_name)
-            continue
-        # NaN passes `< floor`; inf or >1 is not a confidence. Dropped, not clamped.
-        if not math.isfinite(confidence) or confidence > 1.0:
-            logger.warning("gate_egress: confidence out of [0, 1] for field=%s — dropped", field_name)
-            continue
-        if confidence < INFERENCE_CONFIDENCE_FLOOR:
-            logger.debug(
-                "gate_egress: confidence %.3f below floor %.3f for field=%s — not sent",
-                confidence,
-                INFERENCE_CONFIDENCE_FLOOR,
-                field_name,
-            )
-            continue
-        outputs.append(
-            {
-                "entity_id": entity_id,
-                "field": str(field_name),
-                "value": raw.get("value"),
-                "confidence": confidence,
-                "rule": str(raw.get("rule", "unknown")),
-                "provenance": str(raw.get("provenance", "inference")),
-                "rationale": str(raw.get("rationale", "")),
-            }
-        )
+        shaped = _shape_inference_output(entity_id, result)
+        if shaped is not None:
+            outputs.append(shaped)
     return outputs
+
+
+def _shape_inference_output(entity_id: str, result: Any) -> dict[str, Any] | None:
+    """One EIE inference_outputs element, or None when the result is dropped."""
+    raw = result.to_dict() if hasattr(result, "to_dict") else dict(result)
+    if raw.get("op") == RETRACT_OP:
+        # M2-L3 (joint retraction contract v1, Half A): a retract element passes in its admitted shape only.
+        return _retract_element(entity_id, raw)
+    field_name = raw.get("field")
+    if not field_name:
+        logger.warning("gate_egress: inference output without a field name — dropped")
+        return None
+    confidence = _admitted_confidence(raw, field_name)
+    if confidence is None:
+        return None
+    return {
+        "entity_id": entity_id,
+        "field": str(field_name),
+        "value": raw.get("value"),
+        "confidence": confidence,
+        "rule": str(raw.get("rule", "unknown")),
+        "provenance": str(raw.get("provenance", "inference")),
+        "rationale": str(raw.get("rationale", "")),
+    }
+
+
+def _admitted_confidence(raw: dict[str, Any], field_name: Any) -> float | None:
+    """A finite confidence in [floor, 1.0], or None when the output is dropped."""
+    try:
+        confidence = float(raw.get("confidence", 0.0))
+    except (TypeError, ValueError):
+        logger.warning("gate_egress: non-numeric confidence for field=%s — dropped", field_name)
+        return None
+    # NaN passes `< floor`; inf or >1 is not a confidence. Dropped, not clamped.
+    if not math.isfinite(confidence) or confidence > 1.0:
+        logger.warning("gate_egress: confidence out of [0, 1] for field=%s — dropped", field_name)
+        return None
+    if confidence < INFERENCE_CONFIDENCE_FLOOR:
+        logger.debug(
+            "gate_egress: confidence %.3f below floor %.3f for field=%s — not sent",
+            confidence,
+            INFERENCE_CONFIDENCE_FLOOR,
+            field_name,
+        )
+        return None
+    return confidence
 
 
 async def emit_graph_inference_result(

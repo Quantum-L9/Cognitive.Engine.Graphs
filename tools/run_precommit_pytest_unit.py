@@ -108,15 +108,18 @@ def select_unit_tests(changed: list[str], repo: Path) -> list[str]:
     unique: list[str] = []
     seen: set[str] = set()
     for item in selected:
-        if item in seen:
-            continue
-        if item in SLOW_UNLESS_STAGED and item not in staged:
-            continue
-        if not (repo / item).is_file():
-            continue
-        seen.add(item)
-        unique.append(item)
+        if _keep_selected(item, seen, staged, repo):
+            seen.add(item)
+            unique.append(item)
     return unique
+
+
+def _keep_selected(item: str, seen: set[str], staged: set[str], repo: Path) -> bool:
+    if item in seen:
+        return False
+    if item in SLOW_UNLESS_STAGED and item not in staged:
+        return False
+    return (repo / item).is_file()
 
 
 def _run_pytest(args: list[str]) -> int:

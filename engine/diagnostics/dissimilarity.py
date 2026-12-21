@@ -32,6 +32,55 @@ from engine.diagnostics.fingerprint import DEFAULT_BUCKET_LABELS, AlgorithmicFin
 logger = logging.getLogger(__name__)
 
 
+def _signed_delta_reason(label: str, delta: float, threshold: float) -> str | None:
+    """Reason string when the absolute delta exceeds the threshold."""
+    if abs(delta) <= threshold:
+        return None
+    direction = "increased" if delta > 0 else "decreased"
+    return f"{label} {direction}: delta={delta:.4f}, |delta| > {threshold}"
+
+
+def _drift_reasons(
+    score_dissim: float,
+    dim_dissim: float,
+    vec_dist: float,
+    entropy_delta: float,
+    concentration_delta: float,
+    *,
+    score_threshold: float,
+    dimension_threshold: float,
+    vector_threshold: float,
+    entropy_threshold: float,
+    concentration_threshold: float,
+) -> list[str]:
+    """Threshold breaches that count as drift."""
+    reasons: list[str] = []
+    if score_dissim > score_threshold:
+        reasons.append(f"Score distribution shifted: chi2={score_dissim:.4f} > {score_threshold}")
+    if dim_dissim > dimension_threshold:
+        reasons.append(f"Dimension dominance shifted: chi2={dim_dissim:.4f} > {dimension_threshold}")
+    if vec_dist > vector_threshold:
+        reasons.append(f"Full vector distance: {vec_dist:.4f} > {vector_threshold}")
+    entropy_reason = _signed_delta_reason("Entropy", entropy_delta, entropy_threshold)
+    if entropy_reason is not None:
+        reasons.append(entropy_reason)
+    concentration_reason = _signed_delta_reason("Concentration", concentration_delta, concentration_threshold)
+    if concentration_reason is not None:
+        reasons.append(concentration_reason)
+    return reasons
+
+
+def _drift_severity(reasons: list[str]) -> str:
+    """Severity from the number of drift reasons."""
+    if not reasons:
+        return "none"
+    if len(reasons) >= 3:
+        return "high"
+    if len(reasons) >= 2:
+        return "medium"
+    return "low"
+
+
 # ── Chi-Squared Dissimilarity ────────────────────────────────
 
 
@@ -204,39 +253,20 @@ def detect_drift(
     entropy_delta = current.entropy - baseline.entropy
     concentration_delta = current.concentration_ratio - baseline.concentration_ratio
 
-    # Check thresholds
-    reasons: list[str] = []
-
-    if score_dissim > score_threshold:
-        reasons.append(f"Score distribution shifted: chi2={score_dissim:.4f} > {score_threshold}")
-
-    if dim_dissim > dimension_threshold:
-        reasons.append(f"Dimension dominance shifted: chi2={dim_dissim:.4f} > {dimension_threshold}")
-
-    if vec_dist > vector_threshold:
-        reasons.append(f"Full vector distance: {vec_dist:.4f} > {vector_threshold}")
-
-    if abs(entropy_delta) > entropy_threshold:
-        direction = "increased" if entropy_delta > 0 else "decreased"
-        reasons.append(f"Entropy {direction}: delta={entropy_delta:.4f}, |delta| > {entropy_threshold}")
-
-    if abs(concentration_delta) > concentration_threshold:
-        direction = "increased" if concentration_delta > 0 else "decreased"
-        reasons.append(
-            f"Concentration {direction}: delta={concentration_delta:.4f}, |delta| > {concentration_threshold}"
-        )
-
+    reasons = _drift_reasons(
+        score_dissim,
+        dim_dissim,
+        vec_dist,
+        entropy_delta,
+        concentration_delta,
+        score_threshold=score_threshold,
+        dimension_threshold=dimension_threshold,
+        vector_threshold=vector_threshold,
+        entropy_threshold=entropy_threshold,
+        concentration_threshold=concentration_threshold,
+    )
     drift_detected = len(reasons) > 0
-
-    # Severity classification
-    if not drift_detected:
-        severity = "none"
-    elif len(reasons) >= 3:
-        severity = "high"
-    elif len(reasons) >= 2:
-        severity = "medium"
-    else:
-        severity = "low"
+    severity = _drift_severity(reasons)
 
     report = DriftReport(
         persona_id=current.persona_id,

@@ -50,6 +50,30 @@ _ENGINE_VERSION = __version__  # CONTRACT-ENVELOPE: the one engine version sourc
 _RESPONDING_NODE = "graph-engine"
 
 
+async def _audit_cancelled_handler(request_packet: TransportPacket, start: float) -> None:
+    """Record a cancelled handler call when the cancel-audit flag is on."""
+    # The SDK cancels a handler that exceeds its timeout. CancelledError
+    # is not an Exception, so without this branch the cancelled call
+    # left no audit pair (RU-086). Record it, shielded from a second
+    # cancellation (persist is bounded by the pool's command_timeout),
+    # then always re-raise the cancellation.
+    if not settings.packet_audit_on_cancel_enabled:
+        return
+    try:
+        response_packet = deflate_egress(
+            request=request_packet,
+            engine_data={"error": "handler_cancelled"},
+            status="failed",
+            processing_ms=(time.time() - start) * 1000,
+            engine_version=_ENGINE_VERSION,
+            responding_node=_RESPONDING_NODE,
+        )
+        await asyncio.shield(_persist(request_packet, response_packet))
+    # broad-except retained (#642): cancel-path audit persist; logged, the cancel is re-raised
+    except Exception as audit_exc:
+        logger.warning("Cancelled-handler audit failed (non-fatal): %s", audit_exc)
+
+
 def _with_packet_audit(
     action: str,
     fn: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
@@ -71,25 +95,7 @@ def _with_packet_audit(
             engine_data = await fn(tenant, payload)
             status = "success"
         except asyncio.CancelledError:
-            # The SDK cancels a handler that exceeds its timeout. CancelledError
-            # is not an Exception, so without this branch the cancelled call
-            # left no audit pair (RU-086). Record it, shielded from a second
-            # cancellation (persist is bounded by the pool's command_timeout),
-            # then always re-raise the cancellation.
-            if settings.packet_audit_on_cancel_enabled:
-                try:
-                    response_packet = deflate_egress(
-                        request=request_packet,
-                        engine_data={"error": "handler_cancelled"},
-                        status="failed",
-                        processing_ms=(time.time() - start) * 1000,
-                        engine_version=_ENGINE_VERSION,
-                        responding_node=_RESPONDING_NODE,
-                    )
-                    await asyncio.shield(_persist(request_packet, response_packet))
-                # broad-except retained (#642): cancel-path audit persist; logged, the cancel is re-raised
-                except Exception as audit_exc:
-                    logger.warning("Cancelled-handler audit failed (non-fatal): %s", audit_exc)
+            await _audit_cancelled_handler(request_packet, start)
             raise
         # broad-except retained (#642): any engine handler failure; persists the failed audit pair, then re-raises
         except Exception:

@@ -74,7 +74,7 @@ def _normalise(value: Any, path: str) -> Any:
     if isinstance(value, _NEO4J_TEMPORALS):  # first: neo4j.time.Duration is a tuple subclass
         return value.iso_format()
     if isinstance(value, dict):
-        for key in list(value):
+        for key in tuple(value):
             value[key] = _normalise(value[key], f"{path}.{key}")
         return value
     if isinstance(value, list):

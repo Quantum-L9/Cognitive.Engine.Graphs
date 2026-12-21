@@ -534,8 +534,10 @@ async def test_flag_off_refuses_the_enriched_row_and_keeps_todays_ack(
     result = await sync(odoo("off", 1, [line("A", OBSERVED, direction="in")]))
     assert "ack_schema" not in result
     assert set(await keyed(graph_driver, "off")) == {"A"}
+    _s5778_arg1 = line("C", ENRICHED, direction="out")
+    _s5778_arg2 = eie("off", 2, [_s5778_arg1])
     with pytest.raises(TwoWriterContractNotLiveError, match="two_writer_contract_not_live: row 0"):
-        await sync(eie("off", 2, [line("C", ENRICHED, direction="out")]))
+        await sync(_s5778_arg2)
     assert set(await keyed(graph_driver, "off")) == {"A"}
     result = await sync(odoo("off", 3, [line("A", OBSERVED, direction="in")]))
     assert "ack_schema" not in result

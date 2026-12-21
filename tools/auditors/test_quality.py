@@ -47,11 +47,11 @@ def _count_assertions(node):
             count += 1
         elif isinstance(n, (ast.With, ast.AsyncWith)):
             count += sum(1 for item in n.items if _is_pytest_expectation(item.context_expr))
-        elif isinstance(n, ast.Call):
-            if (isinstance(n.func, ast.Attribute) and n.func.attr.startswith("assert")) or (
-                isinstance(n.func, ast.Name) and n.func.id in ("assert_raises", "assertRaises")
-            ):
-                count += 1
+        elif isinstance(n, ast.Call) and (
+            (isinstance(n.func, ast.Attribute) and n.func.attr.startswith("assert"))
+            or (isinstance(n.func, ast.Name) and n.func.id in ("assert_raises", "assertRaises"))
+        ):
+            count += 1
     return count
 
 

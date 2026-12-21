@@ -169,8 +169,9 @@ def test_mortgage_blacklist_exclusion_is_refused_by_name() -> None:
 
     spec = _mortgage_with_query_anchored_blacklist()
     gate = next(g for g in spec.gates if g.name == "blacklist_exclusion")
+    _s5778_arg9 = GateCompiler(spec)
     with pytest.raises(ValueError, match="blacklist_exclusion"):
-        GateCompiler(spec).compile(gate)
+        _s5778_arg9.compile(gate)
 
 
 def test_mortgage_admission_lists_the_blacklist_exclusion() -> None:
@@ -192,16 +193,18 @@ def test_exclusion_declaring_endpoints_is_refused(extra: dict) -> None:
     from engine.gates.compiler import GateCompiler
 
     spec = _two_label_spec([{"name": "no_blocked", "type": "exclusion", "edgetype": "BLOCKS", **extra}])
+    _s5778_arg8 = GateCompiler(spec)
     with pytest.raises(ValueError, match="no_blocked"):
-        GateCompiler(spec).compile(spec.gates[0])
+        _s5778_arg8.compile(spec.gates[0])
 
 
 def test_exclusion_edge_from_a_non_candidate_label_is_refused() -> None:
     from engine.gates.compiler import GateCompiler
 
     spec = _two_label_spec([{"name": "shunned", "type": "exclusion", "edgetype": "SHUNS"}])
+    _s5778_arg7 = GateCompiler(spec)
     with pytest.raises(ValueError, match="shunned"):
-        GateCompiler(spec).compile(spec.gates[0])
+        _s5778_arg7.compile(spec.gates[0])
 
 
 def test_exclusion_edge_from_another_directions_candidate_is_refused() -> None:
@@ -211,8 +214,9 @@ def test_exclusion_edge_from_another_directions_candidate_is_refused() -> None:
     spec = _two_label_spec(
         [{"name": "blocked_d2", "type": "exclusion", "edgetype": "BLOCKS", "matchdirections": ["d2"]}]
     )
+    _s5778_arg6 = GateCompiler(spec)
     with pytest.raises(ValueError, match="blocked_d2"):
-        GateCompiler(spec).compile(spec.gates[0])
+        _s5778_arg6.compile(spec.gates[0])
 
 
 def test_unscoped_exclusion_is_checked_per_direction() -> None:
@@ -224,8 +228,9 @@ def test_unscoped_exclusion_is_checked_per_direction() -> None:
     from engine.gates.compiler import GateCompiler
 
     spec = _two_label_spec([{"name": "blocked_all", "type": "exclusion", "edgetype": "BLOCKS"}])
+    _s5778_arg5 = GateCompiler(spec)
     with pytest.raises(ValueError, match=r"blocked_all.*direction 'd2'"):
-        GateCompiler(spec).compile(spec.gates[0])
+        _s5778_arg5.compile(spec.gates[0])
     assert any(d.startswith("blocked_all:") for d in admission_defects(spec))
 
 
@@ -445,10 +450,12 @@ def test_subgate_scoped_away_from_the_direction_is_refused() -> None:  # counter
         ],
         _FIELDS,
     )
+    _s5778_arg4 = GateCompiler(spec)
     with pytest.raises(ValueError, match="gb"):
-        GateCompiler(spec).compile_all_gates("d1")
+        _s5778_arg4.compile_all_gates("d1")
+    _s5778_arg3 = GateCompiler(spec)
     with pytest.raises(ValueError, match="gb"):
-        GateCompiler(spec).compile_relaxed("d1")
+        _s5778_arg3.compile_relaxed("d1")
 
 
 def test_subgate_still_applies_in_a_direction_where_no_composite_references_it() -> None:
@@ -501,8 +508,9 @@ def test_freshness_refuses_a_non_positive_age(maxagedays: int) -> None:
     from engine.gates.compiler import GateCompiler
 
     spec = _two_label_spec([_freshness(maxagedays)])
+    _s5778_arg2 = GateCompiler(spec)
     with pytest.raises(ValueError, match="fresh"):
-        GateCompiler(spec).compile(spec.gates[0])
+        _s5778_arg2.compile(spec.gates[0])
     assert any(d.startswith("fresh:") for d in admission_defects(spec))
 
 
@@ -547,8 +555,9 @@ def test_validate_gates_rejects_null_required_and_undeclared_parameters(monkeypa
         [_gate("req_gate", "req"), _gate("undeclared_gate", "ghost"), _gate("opt_gate", "opt")],
         [{"name": "req", "type": "float", "required": True}, {"name": "opt", "type": "float"}],
     )
+    _s5778_arg1 = GateCompiler(spec)
     with pytest.raises(UnboundGateParameterError) as info:
-        GateCompiler(spec).validate_gates({"req": None, "opt": None}, match_direction="d1", reject_unbound=True)
+        _s5778_arg1.validate_gates({"req": None, "opt": None}, match_direction="d1", reject_unbound=True)
     assert info.value.problems == [
         "gate 'req_gate' needs required parameter 'req'",
         "gate 'undeclared_gate' needs undeclared parameter 'ghost'",

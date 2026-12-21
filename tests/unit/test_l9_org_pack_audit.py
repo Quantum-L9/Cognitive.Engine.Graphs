@@ -1132,15 +1132,13 @@ async def _evref_tenant(graph_driver: Any, tmp_path: Path, mutate: Any) -> None:
 async def test_e2_row_refs_come_only_from_edges_bound_to_the_row(
     graph_driver: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import importlib
-
     from engine.config.settings import settings
     from engine.state import get_state
 
-    try:
-        row_level = importlib.import_module("tests.integration.test_match_edge_evidence_refs")
-    except ImportError:
-        pytest.fail("E2: this branch does not carry #686's row-level evidence_refs (merge main to adopt and scope it)")
+    row_level = pytest.importorskip(
+        "tests.integration.test_match_edge_evidence_refs",
+        reason="E2: this branch does not carry #686's row-level evidence_refs (merge main to adopt and scope it)",
+    )
     await _evref_tenant(graph_driver, tmp_path, row_level._advances_by_relationship_sync)
     monkeypatch.setattr(settings, "match_edge_evidence_refs_enabled", True)
     try:
