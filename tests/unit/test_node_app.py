@@ -162,7 +162,7 @@ def test_audit_wrapper_flag_off_restores_reconstructed_request(
         return {"ok": True}
 
     wrapped = _with_packet_audit("match", spy)
-    assert [p.name for p in inspect.signature(wrapped).parameters.values()] == ["tenant", "payload"]
+    assert [p.name for p in inspect.signature(wrapped).parameters.values()] == ["tenant", "payload", "packet"]
 
     register_handler("match", wrapped)
     ingress = _identified_gate_packet()

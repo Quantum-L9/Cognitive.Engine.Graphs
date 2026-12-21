@@ -111,8 +111,8 @@ async def test_traceless_packet_gets_a_logged_root(
     assert f"engine-assigned root {assigned}" in caplog.text
 
 
-@pytest.mark.parametrize(("continuity", "arity"), [(True, 3), (False, 2)])
-def test_reconstructed_wrapper_dispatch_form(monkeypatch: pytest.MonkeyPatch, continuity: bool, arity: int) -> None:
+@pytest.mark.parametrize("continuity", [True, False])
+def test_reconstructed_wrapper_dispatch_form(monkeypatch: pytest.MonkeyPatch, continuity: bool) -> None:
     import inspect
 
     monkeypatch.setattr(settings, "ingress_packet_audit_enabled", False)
@@ -122,8 +122,9 @@ def test_reconstructed_wrapper_dispatch_form(monkeypatch: pytest.MonkeyPatch, co
         return {}
 
     wrapped = registration._with_packet_audit("match", _engine)
-    # The SDK dispatches on parameter count: 3 hands over the packet, 2 does not.
-    assert len(inspect.signature(wrapped).parameters) == arity
+    # Every return path stays packet-aware: the SDK hands over the packet, and
+    # flag-off still reconstructs rather than auditing that ingress packet.
+    assert len(inspect.signature(wrapped).parameters) == 3
     assert wrapped.__name__ == "match_with_packet_audit"
 
 

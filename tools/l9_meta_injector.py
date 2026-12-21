@@ -1756,9 +1756,10 @@ EXCLUDED_PATTERNS: dict[str, str] = {
         "ADR's explicit-validator carve-out and stays checked (see is_excluded). It also keeps the "
         "digest-pinned audit evidence under docs/kge-audit/ byte-for-byte"
     ),
-    "reports/end-session/**": (
-        "generated: session and governance handoff reports written on every publish by "
-        "the governance post-publish hook, which emits no header"
+    "reports/**": (
+        "root reports/ is documentation and generated handoff material, not code-quality scope. "
+        "Root-anchored: a nested reports/ directory stays in scope. A reports/ file registered in "
+        "FILE_REGISTRY stays checked (see is_excluded)"
     ),
     "chassis/Dockerfile.chassis": (
         'protected infrastructure file (Dockerfile*); its header declares engine: "*" for the '

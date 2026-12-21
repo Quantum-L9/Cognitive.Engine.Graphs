@@ -17,9 +17,10 @@ effect that chassis/actions.py performs on the legacy path.
 The audited request is the ingress TransportPacket the SDK hands the handler,
 never a reconstruction: Gate owns its packet_id, trace_id, correlation_id and
 lineage root, and the audited response derives from it (CEG-FIX-002).
-``ingress_packet_audit_enabled=False`` restores the reconstructed request;
+    ``ingress_packet_audit_enabled=False`` restores the reconstructed request;
 with ``trace_root_continuity_enabled`` (CEG #441) that reconstruction carries
-the inbound packet's trace_id instead of a fresh uuid4 root.
+the inbound packet's trace_id instead of a fresh uuid4 root. Every return
+path stays packet-aware so the SDK dispatch form does not change with the flag.
 """
 
 from __future__ import annotations
@@ -156,7 +157,14 @@ def _with_packet_audit(
         continued.__name__ = f"{action}_with_packet_audit"
         return continued
 
-    async def reconstructed(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
+    async def reconstructed(
+        tenant: str,
+        payload: dict[str, Any],
+        packet: TransportPacket | None = None,
+    ) -> dict[str, Any]:
+        # Flag-off still reconstructs. The packet argument keeps every return
+        # path on the SDK's 3-arg form so cancel tests and CodeQL agree.
+        del packet
         request_packet = inflate_ingress(
             action=action,
             payload=payload,
