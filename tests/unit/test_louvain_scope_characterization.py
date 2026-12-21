@@ -23,8 +23,12 @@ P-11 (Louvain scope):
   ``$tenant`` on both endpoints and the relationship; with
   ``gds_projection_evidence_filter_enabled`` expired relationships are left out;
   with ``withdrawn_edges_excluded()`` withdrawn ones are.
-* In no flag combination does a projection filter on ``polarity`` or
-  ``assertion_status``, or project a relationship weight.
+* With ``gds_projection_qualified_evidence_enabled`` off (its default), in no flag
+  combination does a projection filter on ``polarity`` or ``assertion_status``.
+  No combination projects a relationship weight.
+* LANE-D (fix option P-11 B): with ``gds_projection_qualified_evidence_enabled``
+  the Cypher projection keeps only positive, observed evidence, in every
+  combination of the other flags, and a default job is routed to it.
 * Reachability inputs: ``gds_enabled`` defaults to True and a ``cron`` Louvain job is
   registered on the scheduler; ``manual`` jobs are not.
 
@@ -44,7 +48,12 @@ import pytest
 
 from engine.config.schema import DomainSpec, GDSJobScheduleSpec, GDSJobSpec, GDSProjectionSpec, ScoringDimensionSpec
 from engine.config.settings import settings
-from engine.gds.scheduler import GDSScheduler, louvain_projection_cypher
+from engine.gds.scheduler import (
+    QUALIFIED_EVIDENCE_PARAMS,
+    GDSScheduler,
+    louvain_projection_cypher,
+    qualified_evidence_predicates,
+)
 from engine.scoring.assembler import ScoringAssembler
 
 pytestmark = pytest.mark.unit
@@ -55,6 +64,11 @@ PROJECTION_FLAGS = (
     "gds_projection_evidence_filter_enabled",
 )
 WITHDRAWN_FLAGS = ("relationship_withdrawal_enabled", "withdrawn_edges_excluded_enabled")
+QUALIFIED_FLAG = "gds_projection_qualified_evidence_enabled"
+QUALIFIED_PREDICATES = (
+    "(r.polarity IS NULL OR r.polarity = $qualified_polarity)",
+    "(r.assertion_status IS NULL OR r.assertion_status = $qualified_assertion_status)",
+)
 # Words that would show a negative-evidence or weight filter in a projection.
 NEGATIVE_EVIDENCE_MARKERS = ("polarity", "assertion_status", "negative")
 WEIGHT_MARKERS = ("relationshipWeightProperty", "relationshipProperties", "weight")
@@ -120,14 +134,20 @@ class RecordingDriver:
     def statements(self, marker: str) -> list[str]:
         return [cypher for cypher, _ in self.calls if marker in cypher]
 
+    def parameters(self, marker: str) -> list[dict[str, Any]]:
+        return [params for cypher, params in self.calls if marker in cypher]
+
 
 @pytest.fixture
 def flags(monkeypatch: pytest.MonkeyPatch):
-    """Set the M2-L8 and WITHDRAWN-READERS flags for one test; all default False."""
+    """Set the M2-L8, WITHDRAWN-READERS and LANE-D flags for one test; all default False."""
 
-    def apply(*, tenant: bool = False, evidence: bool = False, withdrawn: bool = False) -> None:
+    def apply(
+        *, tenant: bool = False, evidence: bool = False, withdrawn: bool = False, qualified: bool = False
+    ) -> None:
         monkeypatch.setattr(settings, "gds_tenant_scoped_projection_enabled", tenant)
         monkeypatch.setattr(settings, "gds_projection_evidence_filter_enabled", evidence)
+        monkeypatch.setattr(settings, QUALIFIED_FLAG, qualified)
         for flag in WITHDRAWN_FLAGS:
             monkeypatch.setattr(settings, flag, withdrawn)
 
@@ -143,7 +163,7 @@ def _projection_statements(driver: RecordingDriver) -> list[str]:
 
 def test_every_scope_and_evidence_flag_defaults_off() -> None:
     fields = type(settings).model_fields
-    for flag in (*PROJECTION_FLAGS, *WITHDRAWN_FLAGS, "communitymatch_singleton_as_unknown_enabled"):
+    for flag in (*PROJECTION_FLAGS, *WITHDRAWN_FLAGS, QUALIFIED_FLAG, "communitymatch_singleton_as_unknown_enabled"):
         assert fields[flag].default is False, flag
 
 
@@ -196,6 +216,7 @@ def test_withdrawn_flags_leave_out_withdrawn_relationships(flags: Any) -> None:
 async def test_no_flag_combination_filters_polarity_or_weights_edges(
     flags: Any, tenant: bool, evidence: bool, withdrawn: bool
 ) -> None:
+    # LANE-D: holds with gds_projection_qualified_evidence_enabled off, its default.
     flags(tenant=tenant, evidence=evidence, withdrawn=withdrawn)
     driver = RecordingDriver()
     job = _job()
@@ -206,6 +227,67 @@ async def test_no_flag_combination_filters_polarity_or_weights_edges(
     assert projections, "no projection was sent"
     for cypher in projections + driver.statements("gds.louvain"):
         for marker in (*NEGATIVE_EVIDENCE_MARKERS, *WEIGHT_MARKERS):
+            assert marker not in cypher, (marker, tenant, evidence, withdrawn)
+
+
+# ── LANE-D: qualified evidence only (fix option P-11 B) ──────────────────────
+
+
+def test_qualified_predicates_admit_positive_observed_and_unmarked_edges() -> None:
+    assert tuple(qualified_evidence_predicates("r")) == QUALIFIED_PREDICATES
+    assert QUALIFIED_EVIDENCE_PARAMS == {"qualified_polarity": "positive", "qualified_assertion_status": "observed"}
+    with pytest.raises(ValueError):
+        qualified_evidence_predicates("r) DETACH DELETE (x")
+
+
+def test_qualified_flag_leaves_out_negative_and_unobserved_relationships(flags: Any) -> None:
+    flags(qualified=True)
+    cypher = louvain_projection_cypher(_job(), tenant_scoped=False, evidence_filter=False)
+    for predicate in QUALIFIED_PREDICATES:
+        assert predicate in cypher
+    for marker in ("_tenant", "expires_at", "_withdrawn"):
+        assert marker not in cypher, marker
+
+
+@pytest.mark.asyncio
+async def test_qualified_flag_alone_routes_a_default_job_to_the_cypher_projection(flags: Any) -> None:
+    flags(qualified=True)
+    driver = RecordingDriver()
+    job = _job()
+
+    result = await GDSScheduler(_spec([job]), driver).execute_job(job)
+
+    assert result["status"] == "success"
+    assert result["qualified_evidence"] is True
+    (project,) = _projection_statements(driver)
+    assert "gds.graph.project($graph_name, source, target," in project
+    for predicate in QUALIFIED_PREDICATES:
+        assert predicate in project
+    (bound,) = driver.parameters("gds.graph.project")
+    assert QUALIFIED_EVIDENCE_PARAMS.items() <= bound.items()
+    assert driver.statements("gds.louvain.write")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("tenant", "evidence", "withdrawn"), list(itertools.product([False, True], repeat=3)))
+async def test_qualified_flag_filters_polarity_and_status_in_every_combination_and_never_weights(
+    flags: Any, tenant: bool, evidence: bool, withdrawn: bool
+) -> None:
+    flags(tenant=tenant, evidence=evidence, withdrawn=withdrawn, qualified=True)
+    driver = RecordingDriver()
+    job = _job()
+
+    await GDSScheduler(_spec([job]), driver).execute_job(job)
+
+    projections = _projection_statements(driver)
+    assert projections, "no projection was sent"
+    for cypher in projections:
+        for predicate in QUALIFIED_PREDICATES:
+            assert predicate in cypher, (predicate, tenant, evidence, withdrawn)
+    for bound in driver.parameters("gds.graph.project"):
+        assert QUALIFIED_EVIDENCE_PARAMS.items() <= bound.items(), (tenant, evidence, withdrawn)
+    for cypher in projections + driver.statements("gds.louvain"):
+        for marker in WEIGHT_MARKERS:
             assert marker not in cypher, (marker, tenant, evidence, withdrawn)
 
 
