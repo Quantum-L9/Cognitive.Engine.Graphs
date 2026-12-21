@@ -331,8 +331,10 @@ def test_match_set_without_fieldsupdated_resolves_precedence(precedence_on: None
 def test_precedence_refuses_the_legacy_row_paths(precedence_on: None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "sync_declared_projection_enabled", False)
     spec = _declared()
+    _s5778_arg4 = SyncGenerator(spec)
+    _s5778_arg3 = _endpoint(spec, "/v1/sync/stations")
     with pytest.raises(ValueError, match="requires sync_declared_projection_enabled"):
-        SyncGenerator(spec).generate_sync_query(_endpoint(spec, "/v1/sync/stations"), [])
+        _s5778_arg4.generate_sync_query(_s5778_arg3, [])
 
 
 def test_projection_keeps_companions_for_the_write(precedence_on: None) -> None:
@@ -410,8 +412,10 @@ def test_a_companion_is_never_assigned_without_its_value(precedence_on: None) ->
         }
     )
     spec = DomainSpec(**raw)
+    _s5778_arg2 = SyncGenerator(spec)
+    _s5778_arg1 = _endpoint(spec, "/v1/sync/station-provenance")
     with pytest.raises(ValueError, match="fieldsupdated 'band_provenance' moves only with 'band'"):
-        SyncGenerator(spec).generate_sync_query(_endpoint(spec, "/v1/sync/station-provenance"), [])
+        _s5778_arg2.generate_sync_query(_s5778_arg1, [])
     # Beside its value, the companion is written only by the precedence expression.
     raw["sync"]["endpoints"][-1]["fieldsupdated"] = ["band_provenance", "band", "station_id"]
     spec = DomainSpec(**raw)

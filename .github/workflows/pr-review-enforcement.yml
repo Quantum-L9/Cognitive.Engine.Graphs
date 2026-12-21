@@ -51,7 +51,8 @@ jobs:
 
           if [ -f "$CONFIG" ]; then
             config_value() {
-              awk -F: -v key="$1" '
+              local key="$1"
+              awk -F: -v key="$key" '
                 $1 ~ "^[[:space:]]*" key "[[:space:]]*$" {
                   gsub(/[[:space:]]/, "", $2)
                   print $2

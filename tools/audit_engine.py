@@ -310,96 +310,124 @@ def audit_rules(root: Path, rules: dict[str, Any]) -> list[Finding]:
     findings: list[Finding] = []
 
     for rule in rules.get("rules", []):
-        rule_id = rule["id"]
-        severity = rule["severity"]
-        desc = rule["description"]
-
-        forbidden = rule.get("file_exists_forbidden", [])
-        for rel in forbidden:
-            p = root / rel
-            if p.exists():
-                findings.append(
-                    Finding(
-                        severity=severity,
-                        rule_id=rule_id,
-                        file=str(p),
-                        line_start=None,
-                        line_end=None,
-                        issue=desc,
-                        evidence=f"{rel} exists.",
-                        fix="Delete this directory/file; engines must not implement custom HTTP surface.",
-                    )
-                )
+        findings.extend(_forbidden_path_findings(root, rule))
 
         include_globs = rule.get("include_globs", [])
         if include_globs:
-            exclude_globs = rule.get("exclude_globs", [])
-            files = list_files(root, include_globs, exclude_globs)
+            findings.extend(_include_glob_findings(root, rule, include_globs))
 
-            patterns = rule.get("patterns", [])
-            patterns_regex = rule.get("patterns_regex", [])
-            allow_if_contains = rule.get("allow_if_contains", [])
+    return findings
 
-            if rule.get("check") == "cypher_lint":
-                findings += cypher_lint_findings(root, files, rule)
 
-            # A required-token rule whose scope matches nothing would pass
-            # vacuously: renaming or moving the anchored module must fail the
-            # rule, not silently retire it.
-            if not files and (rule.get("required_all") or rule.get("required_any")):
-                findings.append(
-                    Finding(
-                        severity=severity,
-                        rule_id=rule_id,
-                        file=", ".join(include_globs),
-                        line_start=None,
-                        line_end=None,
-                        issue=desc,
-                        evidence=f"Rule scope matched no files: include_globs={include_globs}",
-                        fix="Restore the anchored module or re-point the rule's include_globs at its new home.",
-                    )
+def _rule_finding(
+    rule: dict[str, Any],
+    *,
+    file: str,
+    evidence: str,
+    fix: str,
+    line_start: int | None = None,
+    line_end: int | None = None,
+) -> Finding:
+    return Finding(
+        severity=rule["severity"],
+        rule_id=rule["id"],
+        file=file,
+        line_start=line_start,
+        line_end=line_end,
+        issue=rule["description"],
+        evidence=evidence,
+        fix=fix,
+    )
+
+
+def _forbidden_path_findings(root: Path, rule: dict[str, Any]) -> list[Finding]:
+    findings: list[Finding] = []
+    for rel in rule.get("file_exists_forbidden", []):
+        p = root / rel
+        if p.exists():
+            findings.append(
+                _rule_finding(
+                    rule,
+                    file=str(p),
+                    evidence=f"{rel} exists.",
+                    fix="Delete this directory/file; engines must not implement custom HTTP surface.",
                 )
+            )
+    return findings
 
-            for f in files:
-                text = read_text(f)
 
-                findings += required_token_findings(rule, f, text)
+def _include_glob_findings(root: Path, rule: dict[str, Any], include_globs: list[str]) -> list[Finding]:
+    findings: list[Finding] = []
+    exclude_globs = rule.get("exclude_globs", [])
+    files = list_files(root, include_globs, exclude_globs)
 
-                for needle in patterns:
-                    for ln in find_all_lines(text, needle):
-                        s, e, snip = snippet_with_lines(text, ln)
-                        findings.append(
-                            Finding(
-                                severity=severity,
-                                rule_id=rule_id,
-                                file=str(f),
-                                line_start=s,
-                                line_end=e,
-                                issue=desc,
-                                evidence=snip,
-                                fix="Remove banned import/logic; rely on chassis for HTTP/tenancy/auth.",
-                            )
-                        )
+    if rule.get("check") == "cypher_lint":
+        findings += cypher_lint_findings(root, files, rule)
 
-                for rx_pat in patterns_regex:
-                    hit_lines = find_regex_lines(text, rx_pat)
-                    for ln in hit_lines:
-                        if allow_if_contains and any(a in text for a in allow_if_contains):
-                            continue
-                        s, e, snip = snippet_with_lines(text, ln)
-                        findings.append(
-                            Finding(
-                                severity=severity,
-                                rule_id=rule_id,
-                                file=str(f),
-                                line_start=s,
-                                line_end=e,
-                                issue=desc,
-                                evidence=snip,
-                                fix="Wrap labels/types with sanitize_label() before Cypher interpolation.",
-                            )
-                        )
+    # A required-token rule whose scope matches nothing would pass
+    # vacuously: renaming or moving the anchored module must fail the
+    # rule, not silently retire it.
+    if not files and (rule.get("required_all") or rule.get("required_any")):
+        findings.append(
+            _rule_finding(
+                rule,
+                file=", ".join(include_globs),
+                evidence=f"Rule scope matched no files: include_globs={include_globs}",
+                fix="Restore the anchored module or re-point the rule's include_globs at its new home.",
+            )
+        )
 
+    for f in files:
+        findings.extend(_file_pattern_findings(rule, f))
+    return findings
+
+
+def _file_pattern_findings(rule: dict[str, Any], path: Path) -> list[Finding]:
+    findings: list[Finding] = []
+    text = read_text(path)
+    findings += required_token_findings(rule, path, text)
+    findings.extend(_literal_pattern_findings(rule, path, text))
+    findings.extend(_regex_pattern_findings(rule, path, text))
+    return findings
+
+
+def _literal_pattern_findings(rule: dict[str, Any], path: Path, text: str) -> list[Finding]:
+    findings: list[Finding] = []
+    for needle in rule.get("patterns", []):
+        for ln in find_all_lines(text, needle):
+            s, e, snip = snippet_with_lines(text, ln)
+            findings.append(
+                _rule_finding(
+                    rule,
+                    file=str(path),
+                    evidence=snip,
+                    fix="Remove banned import/logic; rely on chassis for HTTP/tenancy/auth.",
+                    line_start=s,
+                    line_end=e,
+                )
+            )
+    return findings
+
+
+def _regex_pattern_findings(rule: dict[str, Any], path: Path, text: str) -> list[Finding]:
+    findings: list[Finding] = []
+    allow_if_contains = rule.get("allow_if_contains", [])
+    for rx_pat in rule.get("patterns_regex", []):
+        hit_lines = find_regex_lines(text, rx_pat)
+        for ln in hit_lines:
+            if allow_if_contains and any(a in text for a in allow_if_contains):
+                continue
+            s, e, snip = snippet_with_lines(text, ln)
+            findings.append(
+                _rule_finding(
+                    rule,
+                    file=str(path),
+                    evidence=snip,
+                    fix="Wrap labels/types with sanitize_label() before Cypher interpolation.",
+                    line_start=s,
+                    line_end=e,
+                )
+            )
     return findings
 
 
@@ -417,12 +445,13 @@ def write_report(root: Path, meta: dict[str, Any], grouped: dict[str, list[Findi
     out_dir.mkdir(parents=True, exist_ok=True)
     report_path = out_dir / "audit_report.md"
 
-    lines: list[str] = []
-    lines.append("# L9 Engine Audit Report\n")
-    lines.append(f"- Generated: {meta['generated_at']}")
-    lines.append(f"- Repo root: `{meta['repo_root']}`")
-    lines.append(f"- Template tag: `{L9_TEMPLATE_TAG}`")
-    lines.append("")
+    lines: list[str] = [
+        "# L9 Engine Audit Report\n",
+        f"- Generated: {meta['generated_at']}",
+        f"- Repo root: `{meta['repo_root']}`",
+        f"- Template tag: `{L9_TEMPLATE_TAG}`",
+        "",
+    ]
 
     for sev in ["CRITICAL", "HIGH", "MEDIUM", "LOW"]:
         lines.append(f"## {sev}")

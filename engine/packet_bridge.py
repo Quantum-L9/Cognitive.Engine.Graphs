@@ -100,6 +100,7 @@ def build_response_packet(
     Uses inbound.derive() to guarantee immutability, hash refresh,
     and lineage chain increment — never builds from scratch.
     """
+    del intent  # derive() keeps the inbound intent unless a later caller sets it
     return inbound.derive(
         action=action or inbound.header.action,
         payload=payload,
