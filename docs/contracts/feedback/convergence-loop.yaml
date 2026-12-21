@@ -41,6 +41,18 @@ source_refs:
 - path: engine/config/settings.py
   symbol: feedback_boost_propagation_enabled, learned_weight_change_record_enabled, learned_weight_auto_apply_enabled
   revision: CEG-462 change on branch claude/ceg-462-weight-governance-m7h203, base 2c2f27a75fee498ea22e1cf672d40e0ee56b61a8
+- path: engine/feedback/weight_admission.py
+  symbol: admit_candidate, revert_admission, request_form, parse_request, _change_transaction
+  revision: WP5 change on branch claude/closed-loop-wp5-ceg
+- path: engine/feedback/signal_weights.py
+  symbol: ADMISSION_LOCK_CYPHER, ADMISSION_STATE_CYPHER, ADMISSION_CHANGE_CYPHER, ADMISSION_CONSTRAINTS, ADMISSION_CONSTRAINTS_PRESENT_CYPHER, DUPLICATE_DIMENSION_WEIGHTS_CYPHER, RECALCULATION_RECORDS_CYPHER
+  revision: WP5 change on branch claude/closed-loop-wp5-ceg
+- path: engine/handlers.py
+  symbol: handle_admin (subaction apply_weight_proposal)
+  revision: WP5 change on branch claude/closed-loop-wp5-ceg
+- path: engine/config/settings.py
+  symbol: learned_weight_admission_enabled
+  revision: WP5 change on branch claude/closed-loop-wp5-ceg
 activation:
   global_setting: feedback_enabled
   global_default: false
@@ -54,6 +66,7 @@ activation:
     feedback_boost_propagation_enabled: false
     learned_weight_change_record_enabled: true
     learned_weight_auto_apply_enabled: false
+    learned_weight_admission_enabled: false
     reference: docs/FEATURE_GATES.md §34
 observed:
   handler_invokes_convergence_when_both_enabled: true
@@ -106,7 +119,7 @@ blocking_validation:
   evidence: weight_governance.owner_decision, weight_governance.proof.CI_run_id, operational_proof.runtime_test_receipt
   mechanism_status: verified_local (CEG-462); verified in CI run 46373646146
   mechanism: once feedbackloop.signal_weights.min_outcomes_for_recalculation new outcomes accumulate, ConvergenceLoop calls SignalWeightCalculator.recalculate_weights, which (with learned_weight_auto_apply_enabled false, the decided default) appends unapplied DimensionWeightChange records and leaves DimensionWeight.weight unchanged; see weight_governance.mechanism
-  disposition: decided candidate_only (weight_governance.owner_decision); with learned_weight_auto_apply_enabled false (the default the decision keeps) the loop does not write learned weights; the operator flag set true would still write DimensionWeight.weight (with an applied change record while learned_weight_change_record_enabled is true, its default; with that flag false, an unrecorded overwrite), which this decision does not adopt; applying a recorded candidate is not built
+  disposition: decided candidate_only (weight_governance.owner_decision); with learned_weight_auto_apply_enabled false (the default the decision keeps) the loop does not write learned weights; the operator flag set true would still write DimensionWeight.weight (with an applied change record while learned_weight_change_record_enabled is true, its default; with that flag false, an unrecorded overwrite), which this decision does not adopt; an approved candidate can be admitted only behind learned_weight_admission_enabled (default false) and only when it is evidence-backed (weight_governance.admission)
   historical_mechanism: before CEG-462 the loop wrote DimensionWeight.weight with no approval and no history, ScoringAssembler.load_learned_weights then applied it, and the governed path (admin score_feedback -> apply_weight_proposal) was bypassed
   historical_required_disposition: owner decision on whether the loop may write learned weights, or must emit a proposal for apply_weight_proposal (fulfilled 2026-11-30, D1)
   probe: retired at closure; its regression checks stay pinned by tests/unit/test_feedback_weight_governance.py::TestUnappliedCandidateByDefault and ::TestBoostPropagationRetired
@@ -131,14 +144,42 @@ weight_governance:
     date: '2026-11-30'
     decider: operator (via master CTO, campaign LAST-MILE-MATCHING-2026-11-30, objective ceg-known-gaps-01, decision D1)
     effect: learned_weight_auto_apply_enabled stays false (default); a recalculation stays an append-only, unapplied DimensionWeightChange record and DimensionWeight.weight does not move
-    caveat: applying a candidate is NOT built; apply_weight_proposal persists nothing, so no recorded candidate can currently be admitted into DimensionWeight.weight
+    caveat: admission exists behind learned_weight_admission_enabled (default false) and only for evidence-backed candidates (evidence_status value_lift); with the flag off, as shipped, apply_weight_proposal persists nothing and no recorded candidate is admitted into DimensionWeight.weight. An admission is a human approval of one recorded candidate, never an automatic step (weight_governance.admission)
     decision_owner: operator (issue #462 Decision 1, deferred 2026-11-11, decided 2026-11-30)
     options:
       approved_automatic_recalculation: set learned_weight_auto_apply_enabled=true (issue option b); each write appends an applied DimensionWeightChange
-      candidate_only: keep the default; recalculations stay unapplied records (no weight moves); applying one is a separate, not yet built step (apply_weight_proposal persists nothing)
+      candidate_only: keep the default; recalculations stay unapplied records (no weight moves). An approved candidate is admitted, and an admission reverted, one request at a time through admin apply_weight_proposal behind learned_weight_admission_enabled (default false); the {current_weights, proposed_weights} form of that subaction computes and persists nothing
   mechanism: docs/FEATURE_GATES.md §34 (append-only DimensionWeightChange per dimension; one transaction per recalculation; only learned_weight_auto_apply_enabled writes a weight)
+  admission:
+    status: verified_local
+    flag: learned_weight_admission_enabled (default false); independent of learned_weight_auto_apply_enabled, which stays false
+    surface: admin subaction apply_weight_proposal (admin:write; never Gate-advertised). Three forms; a recalculation key together with caller-supplied weights, or both recalculation keys, is a ValidationError. Without a recalculation key the payload is the computed form, as before
+    requires: the feedback predicate (feedback_enabled and the pack's feedbackloop.enabled; otherwise the existing disabled return). The admit form also needs feedbackloop.signal_weights.enabled, because the scorer loads learned weights only then; a revert does not
+    forms:
+      computed: '{current_weights, proposed_weights} -> {status: weights_applied, new_weights, persisted: false}; absolute weights clamped to [0, 1], a different scale from the DimensionWeight multiplier, never persisted'
+      admit: '{recalculation_id, dimensions?, approver, reason} -> weights_admitted | weights_already_admitted | weight_admission_refused'
+      revert: '{revert_recalculation_id, dimensions?, approver, reason} -> weights_reverted | weights_already_reverted | weight_revert_refused'
+    record: an admission or a revert is a NEW applied DimensionWeightChange (change_kind admission | revert, change_id, admission_key, the candidate's recalculation_id, approver, reason, prior_weight, new_weight, prior_confidence, prior_ci_width; a revert also reverts_change_id). A candidate row is only read
+    admissible: only an unapplied candidate with evidence_status value_lift. no_evidence (recorded under the presence rule), evidence_not_value_lift (any held status), candidate_already_applied, not_in_recalculation, dimension_not_in_spec, weight_not_finite and weight_out_of_bounds are refused by name
+    atomicity: a request is all or nothing. One refused dimension refuses the request; the reply names every selected dimension with its verdict and nothing is written. An already admitted (or already reverted) dimension does not refuse the rest
+    staleness: the stored weight is read after the lock, in the same transaction, and must equal the candidate's prior_weight (nothing stored equals only an absent prior); otherwise the dimension is stale and is never re-based. The writing statement repeats the comparison (compare-and-set)
+    idempotency: one admission and one revert per candidate and dimension. The lock serializes callers when a DimensionWeight exists. When none exists two uniqueness constraints carry it, ceg_dimension_weight_identity on DimensionWeight (tenant, dimension), under which a concurrent MERGE of a missing node waits for the first and matches it, and ceg_weight_admission_key on DimensionWeightChange.admission_key, which refuses a second writer of one candidate and dimension. Both are created on first use, each in its own managed schema transaction, only when a read finds them absent. A reverted candidate is closed (admission_reverted); a new recalculation is needed
+    bounds: every weight written, on admission and on revert, is finite and inside feedbackloop.signal_weights [min_weight, max_weight]; a revert of a first write removes the weight again
+    revert_guard: a revert writes the prior recorded by the admission and is refused (weight_changed_since_admission) when the stored weight is no longer the admitted one, or when the admission is no longer the newest change applied to the dimension (a later applied change that left the same value is not discarded)
+    approver: approver and reason are recorded statements of the caller, not an authenticated identity; the caller is whoever holds admin:write
+    tenant_isolation: every statement is keyed by the packet tenant and runs on its database; another tenant's recalculation_id is refused exactly like an unknown one
+    known_limit: the limit below (two concurrent first writes of a MISSING DimensionWeight) does not apply to admission, which creates ceg_dimension_weight_identity before it writes. A tenant database that already stores two DimensionWeight nodes for one dimension cannot take that constraint; every admission and revert there is refused with an ExecutionError, nothing written, until the duplicate is removed
+    proof:
+      unit: tests/unit/test_weight_admission.py, tests/unit/test_weight_admission_revert.py, tests/unit/test_weight_admission_request.py, tests/unit/test_weight_admission_handler.py
+      integration: tests/integration/test_weight_admission.py
+      local_run:
+        neo4j_image: neo4j:5.18-enterprise (testcontainers)
+        command: CEG_REQUIRE_INTEGRATION=1 pytest tests/integration/test_weight_admission.py
+        result: 16 passed
+        date: '2026-12-20'
+      CI_run_id: none yet (not observed in CI; the receipt under operational_proof predates admission)
   lost_update_guard: CI run 43130108743 on e56f973 recorded a stale prior (planner cached dw.weight before the lock; 16/20 local concurrent runs); fixed by locking in its own statement (0/20); the regression test fails on the old statement
-  known_limit: two concurrent first writes of a MISSING DimensionWeight can each MERGE a node (no (dimension, tenant) uniqueness constraint; pre-existing)
+  known_limit: two concurrent first writes of a MISSING DimensionWeight can each MERGE a node (no (dimension, tenant) uniqueness constraint; pre-existing). Since WP5 the first admission in a tenant database creates that constraint (ceg_dimension_weight_identity), which closes this for that database; one that never ran an admission is unchanged
   boost_factor: retired behind feedback_boost_propagation_enabled (default false); nothing reads boost_factor, so ranking is identical; propagation_boost_factor stays in the schema, inert
   method_findings_for_the_owner:
   - the per-dimension lift counts outcomes where <dim>_score IS NOT NULL (presence), not outcomes where the dimension scored high, as the recalculate_weights docstring describes; a lift therefore measures which dimensions were recorded, not whether they predict wins
@@ -164,7 +205,7 @@ operational_proof:
   CI_run_id: 46373646146
   CI_head: d10d88b54021d7633d34ca0aab3f55fc3af1da4d
   CI_workflow: .github/workflows/deep-plan.yml (nightly deep plan; integration tests run only there since #588)
-  scope: candidate_only weight governance (D1) plus replay identity, partial-outcome truth and tenant scoping; applying a candidate is not built and is not claimed
+  scope: candidate_only weight governance (D1) plus replay identity, partial-outcome truth and tenant scoping; this receipt predates admission (weight_governance.admission, verified_local only) and does not cover it
   runtime_test_receipt:
     run_url: https://github.com/Quantum-L9/Cognitive.Engine.Graphs/actions/runs/46373646146
     job: Deep plan
