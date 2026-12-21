@@ -39,9 +39,11 @@ logger = logging.getLogger(__name__)
 
 # Cypher boolean conjunction used to join WHERE fragments.
 AND_JOINER = " AND "
+NOT_EXISTS_MATCH = "NOT EXISTS { MATCH "
+CYPHER_DATETIME = "datetime()"
 # M2-L5A: a null-checked operand that is a plain property of the candidate node.
-_CANDIDATE_PROPERTY_REF = re.compile(r"candidate\.([A-Za-z_][A-Za-z0-9_]*)")
-_PARAMETER_REF = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
+_CANDIDATE_PROPERTY_REF = re.compile(r"candidate\.([A-Za-z_]\w*)", re.ASCII)
+_PARAMETER_REF = re.compile(r"\$([A-Za-z_]\w*)", re.ASCII)
 
 # C-009: tokens read from the domain spec that are interpolated verbatim pass
 # through a literal allow-list (a lookup raises on anything else) or through
@@ -59,7 +61,7 @@ _LOGIC: dict[str, str] = {"AND": "AND", "OR": "OR"}
 # name and the caller merges `last_query_params` into the execute_query
 # parameters. `engine/gates/types/all_gates.py` binds through the same key
 # derivation so the two compilers can never collide on a name.
-_PARAM_KEY_UNSAFE_RE = re.compile(r"[^A-Za-z0-9_]")
+_PARAM_KEY_UNSAFE_RE = re.compile(r"\W", re.ASCII)
 _MAX_PARAM_KEY_LEN = 64
 
 # CEG-009b: a spec-authored scalar operand (`queryparam: 85.0`, `queryparam:
@@ -150,6 +152,64 @@ class UnboundGateParameterError(ValueError):
         super().__init__(msg)
 
 
+_NUMERIC_OPERATORS = frozenset({">=", "<=", ">", "<"})
+_NUMERIC_TYPES = frozenset({"int", "float", "datetime", "date", "duration"})
+
+
+def _append_missing_param_warning(
+    gate: GateSpec,
+    named_param: str | None,
+    resolved_params: dict[str, object] | None,
+    warnings: list[str],
+) -> None:
+    from engine.config.settings import settings
+
+    if resolved_params is None or not named_param:
+        return
+    if named_param not in resolved_params:
+        msg = f"Gate '{gate.name}': parameter '${named_param}' not in resolved parameters"
+        warnings.append(msg)
+        if settings.strict_null_gates:
+            logger.warning(msg)
+
+
+def _append_operator_type_warning(gate: GateSpec, prop_types: dict[str, str], warnings: list[str]) -> None:
+    if not (gate.operator and gate.candidateprop):
+        return
+    prop_type = prop_types.get(gate.candidateprop, "")
+    if gate.operator in _NUMERIC_OPERATORS and prop_type and prop_type not in _NUMERIC_TYPES:
+        msg = f"Gate '{gate.name}': operator '{gate.operator}' incompatible with property type '{prop_type}'"
+        warnings.append(msg)
+        logger.warning(msg)
+
+
+def _append_null_param_check(
+    gate: GateSpec,
+    named_param: str | None,
+    resolved_params: dict[str, object] | None,
+    field_required: dict[str, bool],
+    declared: set[str],
+    *,
+    warnings: list[str],
+    unbound: list[str],
+    reject_unbound: bool,
+) -> None:
+    from engine.config.settings import settings
+
+    if resolved_params is None or not named_param:
+        return
+    val = resolved_params.get(named_param)
+    if val is not None:
+        return
+    msg = f"Gate '{gate.name}': parameter '${named_param}' resolved to null"
+    if settings.strict_null_gates:
+        warnings.append(msg)
+        logger.warning(msg)
+    if reject_unbound and (named_param not in declared or field_required.get(named_param, False)):
+        kind = "required" if named_param in declared else "undeclared"
+        unbound.append(f"gate '{gate.name}' needs {kind} parameter '{named_param}'")
+
+
 class GateCompiler:
     """
     Compiles GateSpec objects from a domain spec into Cypher WHERE clause fragments.
@@ -233,8 +293,6 @@ class GateCompiler:
 
         Returns list of warning messages (empty = all clear).
         """
-        from engine.config.settings import settings
-
         warnings: list[str] = []
         unbound: list[str] = []
         field_required = {f.name: f.required for f in self.domain_spec.queryschema.fields}
@@ -245,44 +303,22 @@ class GateCompiler:
             for prop in node.properties:
                 prop_types[prop.name] = prop.type.value
 
-        # Operator-type compatibility matrix
-        numeric_operators = frozenset({">=", "<=", ">", "<"})
-        numeric_types = frozenset({"int", "float", "datetime", "date", "duration"})
-
         for gate in self._gates:
             if match_direction is not None and gate.matchdirections and match_direction not in gate.matchdirections:
                 continue
             named_param = gate.queryparam if isinstance(gate.queryparam, str) else None
-
-            # (a) Check that required gate params exist in resolved set
-            if resolved_params is not None and named_param:
-                if named_param not in resolved_params:
-                    msg = f"Gate '{gate.name}': parameter '${named_param}' not in resolved parameters"
-                    warnings.append(msg)
-                    if settings.strict_null_gates:
-                        logger.warning(msg)
-
-            # (b) Operator-type compatibility
-            if gate.operator and gate.candidateprop:
-                prop_type = prop_types.get(gate.candidateprop, "")
-                if gate.operator in numeric_operators and prop_type and prop_type not in numeric_types:
-                    msg = (
-                        f"Gate '{gate.name}': operator '{gate.operator}' incompatible with property type '{prop_type}'"
-                    )
-                    warnings.append(msg)
-                    logger.warning(msg)
-
-            # (c) Null-param post-check
-            if resolved_params is not None and named_param:
-                val = resolved_params.get(named_param)
-                if val is None:
-                    msg = f"Gate '{gate.name}': parameter '${named_param}' resolved to null"
-                    if settings.strict_null_gates:
-                        warnings.append(msg)
-                        logger.warning(msg)
-                    if reject_unbound and (named_param not in declared or field_required.get(named_param, False)):
-                        kind = "required" if named_param in declared else "undeclared"
-                        unbound.append(f"gate '{gate.name}' needs {kind} parameter '{named_param}'")
+            _append_missing_param_warning(gate, named_param, resolved_params, warnings)
+            _append_operator_type_warning(gate, prop_types, warnings)
+            _append_null_param_check(
+                gate,
+                named_param,
+                resolved_params,
+                field_required,
+                declared,
+                warnings=warnings,
+                unbound=unbound,
+                reject_unbound=reject_unbound,
+            )
 
         if unbound:
             raise UnboundGateParameterError(unbound)
@@ -655,7 +691,7 @@ class GateCompiler:
             # candidateprop names the excluded TARGET node's property, never the
             # candidate's, so only the query parameter takes part in null handling.
             return _Predicate(
-                "NOT EXISTS { MATCH "
+                NOT_EXISTS_MATCH
                 + exclusion_edge
                 + "(excluded) WHERE excluded."
                 + target_prop
@@ -665,8 +701,8 @@ class GateCompiler:
                 self._param_operands(gate),
             )
         if live:
-            return _Predicate("NOT EXISTS { MATCH " + exclusion_edge + "() WHERE " + live_edge() + " }", [])
-        return _Predicate("NOT EXISTS { MATCH " + exclusion_edge + "() }", [])
+            return _Predicate(NOT_EXISTS_MATCH + exclusion_edge + "() WHERE " + live_edge() + " }", [])
+        return _Predicate(NOT_EXISTS_MATCH + exclusion_edge + "() }", [])
 
     def _check_exclusion_endpoints(self, gate: GateSpec, edge_type: str) -> None:
         """Refuse an exclusion gate the compiled predicate cannot honour (CEG-COR-019).
@@ -832,13 +868,13 @@ class GateCompiler:
         from engine.config.settings import settings
 
         if not settings.freshness_gate_declared_temporal_enabled:
-            return "datetime()"
+            return CYPHER_DATETIME
         matchentities = getattr(self.domain_spec, "matchentities", None)
         candidates = getattr(matchentities, "candidate", None)
         ontology = getattr(self.domain_spec, "ontology", None)
         nodes = getattr(ontology, "nodes", None)
         if not isinstance(candidates, list) or not isinstance(nodes, list):
-            return "datetime()"  # not a validated DomainSpec (a test double)
+            return CYPHER_DATETIME  # not a validated DomainSpec (a test double)
         # The direction being compiled when there is one (an unscoped gate is compiled once per
         # direction); otherwise every direction the gate applies to.
         directions = {self._direction} if self._direction else set(self._exclusion_directions(gate, candidates))
@@ -851,7 +887,7 @@ class GateCompiler:
             )
             for label in labels
         }
-        return "date()" if declared and set(declared.values()) == {"date"} else "datetime()"
+        return "date()" if declared and set(declared.values()) == {"date"} else CYPHER_DATETIME
 
     def _compile_temporal_range(self, gate: GateSpec) -> str:
         """
@@ -935,16 +971,36 @@ class GateCompiler:
         edge_type = sanitize_label(gate.edgetype) if gate.edgetype else "RELATES_TO"
         target_label = sanitize_label(gate.tonode) if gate.tonode else ""
         label_clause = f":{target_label}" if target_label else ""
-        target_filter = ""
 
         if not settings.traversal_gate_exists_subquery:
-            # Legacy predicate (C-21 rollback path). Not executable on Neo4j 5.
-            if gate.candidateprop and gate.queryparam is not None:
-                prop = sanitize_label(gate.candidateprop)
-                param = self._operand(gate)
-                target_filter = f" {{{prop}: {param}}}"
-            return f"exists((candidate)-[:{edge_type}]->(t{label_clause}{target_filter}))"
+            return self._legacy_traversal_predicate(gate, edge_type, label_clause)
 
+        target_filter, rel = self._traversal_target_filter(gate)
+        hop = f"-[{rel}:{edge_type}]->" if rel else f"-[:{edge_type}]->"
+        # Concatenated like the exclusion gate above: edge_type / target_label /
+        # prop are sanitize_label()-validated and values only ever flow through
+        # $ parameters (C-009; tools/contract_scanner.py SEC-001).
+        # candidateprop is the target node's property: only the parameter is null-checked.
+        # Edge-predicate literals are bound by _bind and are not null operands.
+        return _Predicate(
+            "EXISTS { MATCH (candidate)" + hop + "(t" + label_clause + ")" + target_filter + " }",
+            self._param_operands(gate) if gate.candidateprop and gate.queryparam is not None else [],
+        )
+
+    def _legacy_traversal_predicate(self, gate: GateSpec, edge_type: str, label_clause: str) -> str:
+        # Legacy predicate (C-21 rollback path). Not executable on Neo4j 5.
+        target_filter = ""
+        edge_type = sanitize_label(edge_type)
+        if gate.candidateprop and gate.queryparam is not None:
+            prop = sanitize_label(gate.candidateprop)
+            param = self._operand(gate)
+            target_filter = f" {{{prop}: {param}}}"
+        return f"exists((candidate)-[:{edge_type}]->(t{label_clause}{target_filter}))"
+
+    def _traversal_target_filter(self, gate: GateSpec) -> tuple[str, str]:
+        from engine.config.settings import settings
+
+        target_filter = ""
         if gate.candidateprop and gate.queryparam is not None:
             # candidateprop names the TARGET node's property here (the related
             # taxonomy node), not a property of the candidate.
@@ -964,16 +1020,7 @@ class GateCompiler:
             rel = rel or WITHDRAWN_REL
             live = live_edge(rel)
             target_filter = f"{target_filter} AND {live}" if target_filter else f" WHERE {live}"
-        hop = f"-[{rel}:{edge_type}]->" if rel else f"-[:{edge_type}]->"
-        # Concatenated like the exclusion gate above: edge_type / target_label /
-        # prop are sanitize_label()-validated and values only ever flow through
-        # $ parameters (C-009; tools/contract_scanner.py SEC-001).
-        # candidateprop is the target node's property: only the parameter is null-checked.
-        # Edge-predicate literals are bound by _bind and are not null operands.
-        return _Predicate(
-            "EXISTS { MATCH (candidate)" + hop + "(t" + label_clause + ")" + target_filter + " }",
-            self._param_operands(gate) if gate.candidateprop and gate.queryparam is not None else [],
-        )
+        return target_filter, rel
 
     def _edge_predicate_filter(self, gate: GateSpec) -> str:
         """AND of the relationship predicates, values bound as parameters."""

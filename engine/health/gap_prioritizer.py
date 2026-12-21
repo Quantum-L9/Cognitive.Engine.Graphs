@@ -139,6 +139,7 @@ def estimate_research_cost(gap: FieldHealth, domain_spec: DomainSpec) -> int:
 
     Gate-critical fields typically require more thorough research.
     """
+    del domain_spec  # retained for call-site compatibility
     base_cost = 400  # Base research cost per field
     if gap.is_gate_critical:
         base_cost = 800  # Gate-critical fields need deeper research

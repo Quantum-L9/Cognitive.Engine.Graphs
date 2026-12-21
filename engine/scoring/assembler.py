@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+from dataclasses import dataclass
 from typing import Any, NamedTuple
 
 from engine.config.schema import (
@@ -104,6 +105,69 @@ def _validate_custom_expression(expression: str, dim_name: str) -> str:
     return expression
 
 
+@dataclass
+class _CompiledDimensionTerms:
+    """Dimension expressions and learned-weight coefficients for one scoring clause."""
+
+    dimension_exprs: list[str]
+    weight_entries: list[tuple[float, str]]
+    active_dim_names: list[str]
+    scored_names: list[str]
+    rescalable: dict[int, float]
+    learned_multiplier_applied: bool
+
+
+def _learned_weight_query(dim_names: list[str], domain_id: str) -> tuple[str, dict[str, Any]]:
+    """Cypher and parameters for DimensionWeight rows under the tenant-keyed reader flag."""
+    from engine.config.settings import settings
+
+    if settings.learned_weights_tenant_keyed:
+        cypher = """
+        MATCH (dw:DimensionWeight {tenant: $tenant})
+        WHERE dw.dimension IN $names
+        RETURN dw.dimension AS name, dw.weight AS weight
+        """
+        return cypher, {"names": dim_names, "tenant": domain_id}
+    cypher = """
+        MATCH (dw:DimensionWeight)
+        WHERE dw.dimension_name IN $names AND dw.domain_id = $domain_id
+        RETURN dw.dimension_name AS name, dw.weight AS weight
+        """
+    return cypher, {"names": dim_names, "domain_id": domain_id}
+
+
+def _loaded_learned_weights(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Map query rows to dimension -> weight; a learned 0.0 is kept when renormalization is on."""
+    from engine.config.settings import settings
+
+    if settings.learned_weight_renormalization:
+        # RU-023: a learned 0.0 is a weight (it takes the penalty branch), not absence.
+        return {r["name"]: r["weight"] for r in results if r.get("name") and r.get("weight") is not None}
+    return {r["name"]: r["weight"] for r in results if r.get("name") and r.get("weight")}
+
+
+def _pareto_prefilter_metadata(pareto_candidates: list[Any] | None) -> dict[str, Any] | None:
+    """Pareto pre-filter metadata, or None when Pareto is off or not applicable."""
+    from engine.config.settings import settings
+
+    if not (settings.pareto_enabled and pareto_candidates is not None and len(pareto_candidates) > 1):
+        return None
+    from engine.scoring.pareto import compute_pareto_front
+
+    front = compute_pareto_front(pareto_candidates)
+    logger.info(
+        "Pareto pre-filter: %d/%d candidates non-dominated",
+        front.front_size,
+        len(pareto_candidates),
+    )
+    return {
+        "front_size": front.front_size,
+        "total_candidates": len(pareto_candidates),
+        "non_dominated_ids": [c.candidate_id for c in front.non_dominated],
+        "dimension_names": front.dimension_names,
+    }
+
+
 class ScoringAssembler:
     """Assembles scoring dimensions into Cypher WITH clause."""
 
@@ -149,31 +213,13 @@ class ScoringAssembler:
         if not dim_names:
             return {}
 
-        parameters: dict[str, Any]
-        if settings.learned_weights_tenant_keyed:
-            cypher = """
-        MATCH (dw:DimensionWeight {tenant: $tenant})
-        WHERE dw.dimension IN $names
-        RETURN dw.dimension AS name, dw.weight AS weight
-        """
-            parameters = {"names": dim_names, "tenant": domain_id}
-        else:
-            cypher = """
-        MATCH (dw:DimensionWeight)
-        WHERE dw.dimension_name IN $names AND dw.domain_id = $domain_id
-        RETURN dw.dimension_name AS name, dw.weight AS weight
-        """
-            parameters = {"names": dim_names, "domain_id": domain_id}
+        cypher, parameters = _learned_weight_query(dim_names, domain_id)
         results = await self._graph_driver.execute_query(
             cypher=cypher,
             parameters=parameters,
             database=domain_id,
         )
-        if settings.learned_weight_renormalization:
-            # RU-023: a learned 0.0 is a weight (it takes the penalty branch), not absence.
-            loaded = {r["name"]: r["weight"] for r in results if r.get("name") and r.get("weight") is not None}
-        else:
-            loaded = {r["name"]: r["weight"] for r in results if r.get("name") and r.get("weight")}
+        loaded = _loaded_learned_weights(results)
         if settings.learned_weight_finite_read_enabled:
             self._learned_weights = self._finite_learned_weights(loaded, domain_id)
         else:
@@ -235,25 +281,40 @@ class ScoringAssembler:
         from engine.config.settings import settings
 
         self._query_params = {}
-        pareto_metadata: dict[str, Any] | None = None
+        pareto_metadata = _pareto_prefilter_metadata(pareto_candidates)
 
-        # Pareto pre-filter (lazy import to avoid circular deps)
-        if settings.pareto_enabled and pareto_candidates is not None and len(pareto_candidates) > 1:
-            from engine.scoring.pareto import compute_pareto_front
+        compiled = self._compile_dimension_terms(match_direction, weights)
+        weight_entries = compiled.weight_entries
+        if settings.learned_weight_renormalization and compiled.learned_multiplier_applied:
+            self._renormalize_learned(weight_entries, compiled.rescalable)
+        weight_exprs = [f"({cypher_number(w)} * {a})" for w, a in weight_entries]
+        # RU-032: the monoculture check reads the coefficients actually emitted.
+        coefficients = {name: w for name, (w, _a) in zip(compiled.scored_names, weight_entries, strict=True)}
+        effective_weights = {name: coefficients.get(name, 0.0) for name in compiled.active_dim_names}
 
-            front = compute_pareto_front(pareto_candidates)
-            logger.info(
-                "Pareto pre-filter: %d/%d candidates non-dominated",
-                front.front_size,
-                len(pareto_candidates),
-            )
-            pareto_metadata = {
-                "front_size": front.front_size,
-                "total_candidates": len(pareto_candidates),
-                "non_dominated_ids": [c.candidate_id for c in front.non_dominated],
-                "dimension_names": front.dimension_names,
-            }
+        self._last_active_dims = list(compiled.active_dim_names)
+        self._last_effective_weights = effective_weights
+        all_exprs, passthrough = self._projected_columns(compiled.dimension_exprs, compiled.active_dim_names)
+        score_expr = self._build_score_expression(weight_exprs)
+        if settings.score_clamp_enabled and weight_exprs:
+            # D5: the composite is bounded to [0, 1] too. A learned-weight
+            # penalty is a negative coefficient, so the weighted sum can fall
+            # below 0; it subtracts inside the range and floors at 0.0.
+            score_expr = self._clamp_expression(score_expr)
 
+        if all_exprs:
+            clause = f"WITH candidate, {all_exprs}\nWITH candidate, {passthrough}, {score_expr} AS score"
+        else:
+            clause = f"WITH candidate, {score_expr} AS score"
+
+        return clause, pareto_metadata
+
+    def _compile_dimension_terms(
+        self,
+        match_direction: str,
+        weights: dict[str, float],
+    ) -> _CompiledDimensionTerms:
+        """Compile active dimension expressions and learned-weight coefficients."""
         dimension_exprs: list[str] = []
         weight_entries: list[tuple[float, str]] = []  # (coefficient, alias)
         active_dim_names: list[str] = []
@@ -284,30 +345,14 @@ class ScoringAssembler:
                 rescalable[len(weight_entries)] = pre_learning
             weight_entries.append((weight, alias))
             scored_names.append(dim.name)
-
-        if settings.learned_weight_renormalization and learned_multiplier_applied:
-            self._renormalize_learned(weight_entries, rescalable)
-        weight_exprs = [f"({cypher_number(w)} * {a})" for w, a in weight_entries]
-        # RU-032: the monoculture check reads the coefficients actually emitted.
-        coefficients = {name: w for name, (w, _a) in zip(scored_names, weight_entries, strict=True)}
-        effective_weights = {name: coefficients.get(name, 0.0) for name in active_dim_names}
-
-        self._last_active_dims = list(active_dim_names)
-        self._last_effective_weights = effective_weights
-        all_exprs, passthrough = self._projected_columns(dimension_exprs, active_dim_names)
-        score_expr = self._build_score_expression(weight_exprs)
-        if settings.score_clamp_enabled and weight_exprs:
-            # D5: the composite is bounded to [0, 1] too. A learned-weight
-            # penalty is a negative coefficient, so the weighted sum can fall
-            # below 0; it subtracts inside the range and floors at 0.0.
-            score_expr = self._clamp_expression(score_expr)
-
-        if all_exprs:
-            clause = f"WITH candidate, {all_exprs}\nWITH candidate, {passthrough}, {score_expr} AS score"
-        else:
-            clause = f"WITH candidate, {score_expr} AS score"
-
-        return clause, pareto_metadata
+        return _CompiledDimensionTerms(
+            dimension_exprs=dimension_exprs,
+            weight_entries=weight_entries,
+            active_dim_names=active_dim_names,
+            scored_names=scored_names,
+            rescalable=rescalable,
+            learned_multiplier_applied=learned_multiplier_applied,
+        )
 
     def _projected_columns(self, dimension_exprs: list[str], active_dim_names: list[str]) -> tuple[str, str]:
         """The first scoring WITH's columns and the names the second WITH passes through.

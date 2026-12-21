@@ -214,6 +214,33 @@ def _malformed(row: dict[str, Any]) -> MalformedEvidence:
     )
 
 
+def _classify_evidence_rows(
+    rows: Sequence[dict[str, Any]],
+    database: str,
+    now: datetime,
+    *,
+    track_malformed: bool,
+    honour_withdrawal: bool,
+) -> tuple[list[EvidenceObservation], list[MalformedEvidence]]:
+    """Parse evidence rows into observations; malformed edges are tracked or dropped."""
+    observations: list[EvidenceObservation] = []
+    malformed: list[MalformedEvidence] = []
+    for row in rows:
+        observation = _observation(row, now, honour_withdrawal=honour_withdrawal)
+        # An edge without a readable evidence_ref parses (as ""), but its
+        # identity is unknown: with tracking on it is malformed, not an
+        # observation that could never share a valid edge's identity.
+        if observation is not None and track_malformed and not observation.evidence_ref:
+            observation = None
+        if observation is None:
+            logger.warning("Skipping malformed evidence edge in tenant database %s", database)
+            if track_malformed:
+                malformed.append(_malformed(row))
+            continue
+        observations.append(observation)
+    return observations, malformed
+
+
 def _single_revision(rows: Sequence[dict[str, Any]]) -> str | None:
     """The source revision when every read edge reports the same one; never invented.
 
@@ -325,21 +352,13 @@ class GraphEvidenceBinding:
         track_malformed = bool(settings.score_malformed_evidence_abstention_enabled)
         honour_withdrawal = bool(settings.relationship_withdrawal_enabled)
         now = datetime.now(tz=UTC)
-        observations = []
-        malformed = []
-        for row in rows:
-            observation = _observation(row, now, honour_withdrawal=honour_withdrawal)
-            # An edge without a readable evidence_ref parses (as ""), but its
-            # identity is unknown: with tracking on it is malformed, not an
-            # observation that could never share a valid edge's identity.
-            if observation is not None and track_malformed and not observation.evidence_ref:
-                observation = None
-            if observation is None:
-                logger.warning("Skipping malformed evidence edge in tenant database %s", database)
-                if track_malformed:
-                    malformed.append(_malformed(row))
-                continue
-            observations.append(observation)
+        observations, malformed = _classify_evidence_rows(
+            rows,
+            database,
+            now,
+            track_malformed=track_malformed,
+            honour_withdrawal=honour_withdrawal,
+        )
         return EvidenceRead(
             connected=True,
             database=database,

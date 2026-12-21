@@ -262,8 +262,9 @@ async def test_persistent_deadlock_gives_up_after_four_attempts(monkeypatch: pyt
     """Bounded: 4 attempts keep consecutive breaker failures below the default threshold of 5."""
     monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
     driver = FakeDriver(failures={"ceg_inference_obligation_key": [_transient() for _ in range(10)]})
+    _s5778_arg8 = _spec()
     with pytest.raises(RuntimeError, match="ceg_inference_obligation_key: TransientError"):
-        await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
+        await _init_schema(driver, _s5778_arg8, strict=True)  # type: ignore[arg-type]
     assert sum("ceg_inference_obligation_key" in s for s in driver.statements) == 4
 
 
@@ -271,8 +272,9 @@ async def test_persistent_deadlock_gives_up_after_four_attempts(monkeypatch: pyt
 async def test_non_transient_error_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
     driver = FakeDriver(failures={"ceg_inference_obligation_key": [ClientError("unsupported")]})
+    _s5778_arg7 = _spec()
     with pytest.raises(ClientError):
-        await _init_schema(driver, _spec())  # type: ignore[arg-type]
+        await _init_schema(driver, _s5778_arg7)  # type: ignore[arg-type]
     assert sum("ceg_inference_obligation_key" in s for s in driver.statements) == 1
 
 
@@ -281,8 +283,9 @@ async def test_strict_raises_on_a_constraint_failure_after_attempting_every_stat
     """Codex P1 on #603: with the trigger off, boot must not swallow a failed constraint."""
     refused = ClientError("database synthneutral does not exist")
     driver = FakeDriver(failures={"title IS NOT NULL": [refused], "IS UNIQUE": [ClientError("no privilege")]})
+    _s5778_arg6 = _spec()
     with pytest.raises(RuntimeError, match=r"2 constraint\(s\)") as info:
-        await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
+        await _init_schema(driver, _s5778_arg6, strict=True)  # type: ignore[arg-type]
     assert "Station.title IS NOT NULL" in str(info.value)
     assert "Station.station_id IS UNIQUE" in str(info.value)
     assert any("station_id IS NOT NULL" in s for s in _ddl(driver))  # the rest was still attempted
@@ -347,8 +350,9 @@ async def test_persistent_deadlock_never_opens_the_breaker_and_fails_strict(
     """Schema DDL stops at threshold - 1 consecutive failures; it reports, it does not trip the breaker."""
     monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
     driver = BreakerDriver(failures={"IS NOT NULL": [_transient() for _ in range(20)]})
+    _s5778_arg5 = _spec()
     with pytest.raises(RuntimeError, match="schema DDL not sent: Neo4j circuit breaker at 4/5") as info:
-        await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
+        await _init_schema(driver, _s5778_arg5, strict=True)  # type: ignore[arg-type]
     assert driver.circuit_breaker.is_closed
     assert driver.circuit_breaker.get_metrics().consecutive_failures == 4
     assert "ceg_inference_obligation_key" in str(info.value)  # attempted (and refused), not skipped
@@ -358,8 +362,9 @@ async def test_persistent_deadlock_never_opens_the_breaker_and_fails_strict(
 async def test_strict_attempts_the_obligation_constraint_before_raising(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
     driver = FakeDriver(failures={"title IS NOT NULL": [ClientError("refused")]})
+    _s5778_arg4 = _spec()
     with pytest.raises(RuntimeError, match=r"1 constraint\(s\)"):
-        await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
+        await _init_schema(driver, _s5778_arg4, strict=True)  # type: ignore[arg-type]
     assert any("ceg_inference_obligation_key" in s for s in _ddl(driver))
 
 
@@ -369,8 +374,9 @@ async def test_strict_collects_an_obligation_failure_with_the_others(monkeypatch
     driver = FakeDriver(
         failures={"title IS NOT NULL": [ClientError("refused")], "ceg_inference_obligation_key": [ClientError("no")]}
     )
+    _s5778_arg3 = _spec()
     with pytest.raises(RuntimeError, match=r"2 constraint\(s\)") as info:
-        await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
+        await _init_schema(driver, _s5778_arg3, strict=True)  # type: ignore[arg-type]
     assert "ceg_inference_obligation_key: ClientError" in str(info.value)
 
 
@@ -428,8 +434,9 @@ async def test_edition_probe_honours_the_breaker_after_a_previous_domain() -> No
     """A streak of threshold - 1 left by an earlier domain: the probe is not sent and the breaker stays closed."""
     driver = BreakerDriver(failures={"dbms.components": [_transient()]})
     await _seed_streak(driver, settings.neo4j_circuit_threshold - 1)
+    _s5778_arg2 = _spec()
     with pytest.raises(RuntimeError, match="schema DDL not sent"):
-        await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
+        await _init_schema(driver, _s5778_arg2, strict=True)  # type: ignore[arg-type]
     assert not any("dbms.components" in s for s in driver.statements)
     assert driver.statements == []  # nothing reached the server
     assert driver.circuit_breaker.is_closed
@@ -448,8 +455,9 @@ async def test_threshold_one_opens_on_the_first_counted_failure_as_configured(
 
     monkeypatch.setattr(settings, "neo4j_circuit_threshold", 1)
     driver = BreakerDriver(failures={"station_id IS NOT NULL": [_transient()]})
+    _s5778_arg1 = _spec()
     with pytest.raises(RuntimeError, match="schema DDL not sent: Neo4j circuit breaker is open") as info:
-        await _init_schema(driver, _spec(), strict=True)  # type: ignore[arg-type]
+        await _init_schema(driver, _s5778_arg1, strict=True)  # type: ignore[arg-type]
     assert driver.circuit_breaker.is_open
     ddl = _ddl(driver)
     assert ddl == ["CREATE CONSTRAINT IF NOT EXISTS FOR (n:Station) REQUIRE n.station_id IS NOT NULL"]

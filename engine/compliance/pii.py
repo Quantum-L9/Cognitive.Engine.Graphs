@@ -73,7 +73,8 @@ _PII_PATTERNS: dict[PIICategory, re.Pattern[str]] = {
     # word character, so it would break `+1 (555) 123-4567`. SSN and IP_ADDRESS
     # below rely on `\b` for the same reason, their patterns start with a digit.
     PIICategory.PHONE: re.compile(
-        r"(?<![0-9A-Za-z_])(?:\+?1[\-\s.]?)?\(?\d{3}\)?[\-\s.]?\d{3}[\-\s.]?\d{4}(?![0-9A-Za-z_])",
+        r"(?<!\w)(?:\+?1[\-\s.]?)?\(?\d{3}\)?[\-\s.]?\d{3}[\-\s.]?\d{4}(?!\w)",
+        re.ASCII,
     ),
     PIICategory.SSN: re.compile(
         r"\b\d{3}[\-\s]?\d{2}[\-\s]?\d{4}\b",
@@ -256,45 +257,45 @@ class PIIHandler:
         detections: list[PIIDetection] = []
         for key, value in payload.items():
             field_path = f"{prefix}.{key}" if prefix else key
-
-            # Recurse into nested dicts
-            if isinstance(value, dict):
-                detections.extend(self.detect_pii(value, prefix=field_path))
-                continue
-
-            # Check field name hints
-            key_lower = key.lower()
-            for hint, (category, sensitivity) in self._field_hints.items():
-                if hint in key_lower:
-                    detections.append(
-                        PIIDetection(
-                            field_path=field_path,
-                            category=category,
-                            sensitivity=sensitivity,
-                            detected_by="field_name",
-                        )
-                    )
-                    break
-            else:
-                # Check value patterns (strings only)
-                if isinstance(value, str):
-                    for value_category, pattern in self._patterns.items():
-                        if pattern.search(value):
-                            sensitivity = _PII_FIELD_HINTS.get(
-                                value_category.value,
-                                (value_category, PIISensitivity.MEDIUM),
-                            )[1]
-                            detections.append(
-                                PIIDetection(
-                                    field_path=field_path,
-                                    category=value_category,
-                                    sensitivity=sensitivity,
-                                    detected_by="pattern_match",
-                                )
-                            )
-                            break
-
+            detections.extend(self._detect_legacy_field(key, value, field_path))
         return detections
+
+    def _detect_legacy_field(self, key: str, value: Any, field_path: str) -> list[PIIDetection]:
+        """Legacy (non-recursive) detection for one payload field."""
+        if isinstance(value, dict):
+            return self.detect_pii(value, prefix=field_path)
+        hint = self._hint_for(key)
+        if hint is not None:
+            category, sensitivity = hint
+            return [
+                PIIDetection(
+                    field_path=field_path,
+                    category=category,
+                    sensitivity=sensitivity,
+                    detected_by="field_name",
+                )
+            ]
+        if isinstance(value, str):
+            return self._legacy_pattern_detections(value, field_path)
+        return []
+
+    def _legacy_pattern_detections(self, value: str, field_path: str) -> list[PIIDetection]:
+        """First matching value-pattern detection for a string field."""
+        for value_category, pattern in self._patterns.items():
+            if pattern.search(value):
+                sensitivity = _PII_FIELD_HINTS.get(
+                    value_category.value,
+                    (value_category, PIISensitivity.MEDIUM),
+                )[1]
+                return [
+                    PIIDetection(
+                        field_path=field_path,
+                        category=value_category,
+                        sensitivity=sensitivity,
+                        detected_by="pattern_match",
+                    )
+                ]
+        return []
 
     def _detect_structured(
         self,
@@ -302,32 +303,55 @@ class PIIHandler:
         path: tuple[PathPart, ...],
     ) -> list[tuple[tuple[PathPart, ...], PIIDetection]]:
         """RU-062: detection over dicts and lists/tuples with index-aware paths."""
-        found: list[tuple[tuple[PathPart, ...], PIIDetection]] = []
         if isinstance(node, dict):
-            for key, value in node.items():
-                key_path = (*path, str(key))
-                if self._declared and str(key).casefold() in self._declared:
-                    found.append(
-                        (key_path, self._detection(key_path, PIICategory.CUSTOM, PIISensitivity.HIGH, "declared_field"))
-                    )
-                    continue
-                if isinstance(value, dict):
-                    found.extend(self._detect_structured(value, key_path))
-                    continue
-                hint = self._hint_for(str(key))
-                if hint is not None:
-                    found.append((key_path, self._detection(key_path, *hint, "field_name")))
-                elif isinstance(value, (list, tuple)):
-                    found.extend(self._detect_structured(value, key_path))
-                else:
-                    found.extend(self._detect_value(value, key_path))
-        elif isinstance(node, (list, tuple)):
-            for index, item in enumerate(node):
-                item_path = (*path, index)
-                if isinstance(item, (dict, list, tuple)):
-                    found.extend(self._detect_structured(item, item_path))
-                else:
-                    found.extend(self._detect_value(item, item_path))
+            return self._detect_structured_dict(node, path)
+        if isinstance(node, (list, tuple)):
+            return self._detect_structured_sequence(node, path)
+        return []
+
+    def _detect_structured_dict(
+        self,
+        node: dict[Any, Any],
+        path: tuple[PathPart, ...],
+    ) -> list[tuple[tuple[PathPart, ...], PIIDetection]]:
+        """Structured detection over one dict node."""
+        found: list[tuple[tuple[PathPart, ...], PIIDetection]] = []
+        for key, value in node.items():
+            key_path = (*path, str(key))
+            found.extend(self._detect_structured_entry(str(key), value, key_path))
+        return found
+
+    def _detect_structured_entry(
+        self,
+        key: str,
+        value: Any,
+        key_path: tuple[PathPart, ...],
+    ) -> list[tuple[tuple[PathPart, ...], PIIDetection]]:
+        """Structured detection for one dict entry."""
+        if self._declared and key.casefold() in self._declared:
+            return [(key_path, self._detection(key_path, PIICategory.CUSTOM, PIISensitivity.HIGH, "declared_field"))]
+        if isinstance(value, dict):
+            return self._detect_structured(value, key_path)
+        hint = self._hint_for(key)
+        if hint is not None:
+            return [(key_path, self._detection(key_path, *hint, "field_name"))]
+        if isinstance(value, (list, tuple)):
+            return self._detect_structured(value, key_path)
+        return self._detect_value(value, key_path)
+
+    def _detect_structured_sequence(
+        self,
+        node: list[Any] | tuple[Any, ...],
+        path: tuple[PathPart, ...],
+    ) -> list[tuple[tuple[PathPart, ...], PIIDetection]]:
+        """Structured detection over a list or tuple."""
+        found: list[tuple[tuple[PathPart, ...], PIIDetection]] = []
+        for index, item in enumerate(node):
+            item_path = (*path, index)
+            if isinstance(item, (dict, list, tuple)):
+                found.extend(self._detect_structured(item, item_path))
+            else:
+                found.extend(self._detect_value(item, item_path))
         return found
 
     def _hint_for(self, key: str) -> tuple[PIICategory, PIISensitivity] | None:
@@ -493,11 +517,7 @@ class PIIHandler:
         Remove PII fields entirely from payload. Returns a new dict.
         """
         if _recursive_enabled():
-            if fields is None and redact_all_detected:
-                paths = [path for path, _ in self.detect_pii_paths(payload)]
-            else:
-                paths = [parse_path(f) for f in fields or []]
-            return self.redact_paths(payload, paths)
+            return self.redact_paths(payload, self._redact_paths_for(payload, fields, redact_all_detected))
 
         result = dict(payload)
 
@@ -512,6 +532,17 @@ class PIIHandler:
             self._redact_field_at_path(result, field_path.split("."))
 
         return result
+
+    def _redact_paths_for(
+        self,
+        payload: dict[str, Any],
+        fields: list[str] | None,
+        redact_all_detected: bool,
+    ) -> list[tuple[PathPart, ...]]:
+        """Structured paths to redact: detected paths, or the caller-supplied field list."""
+        if fields is None and redact_all_detected:
+            return [path for path, _ in self.detect_pii_paths(payload)]
+        return [parse_path(f) for f in fields or []]
 
     @staticmethod
     def redact_paths(payload: dict[str, Any], paths: list[tuple[PathPart, ...]]) -> dict[str, Any]:

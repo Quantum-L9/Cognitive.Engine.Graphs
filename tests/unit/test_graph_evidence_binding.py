@@ -70,22 +70,25 @@ async def test_binding_reads_through_execute_read_only() -> None:
 
 async def test_missing_database_is_unavailable_not_empty() -> None:
     driver = _driver(exc=DatabaseNotProvisionedError("Neo4j database 'tenant-a' does not exist"))
+    _s5778_arg11 = GraphEvidenceBinding(driver, {})
     with pytest.raises(EvidenceUnavailableError, match="never creates it"):
-        await GraphEvidenceBinding(driver, {}).read(database="tenant-a", entity_refs=["a:1"])
+        await _s5778_arg11.read(database="tenant-a", entity_refs=["a:1"])
 
 
 async def test_unconnected_driver_is_unavailable() -> None:
     driver = _driver()
     driver.get_driver.side_effect = RuntimeError("Driver not connected")
+    _s5778_arg10 = GraphEvidenceBinding(driver, {})
     with pytest.raises(EvidenceUnavailableError, match="not connected"):
-        await GraphEvidenceBinding(driver, {}).read(database="tenant-a", entity_refs=["a:1"])
+        await _s5778_arg10.read(database="tenant-a", entity_refs=["a:1"])
 
 
 async def test_oversized_evidence_read_is_refused_not_truncated() -> None:
     row = {"entity_ref": "a:1", "relationship_type": "R", "props": {"evidence_ref": "e"}}
     driver = _driver([row] * (MAX_EVIDENCE_EDGES + 1))
+    _s5778_arg9 = GraphEvidenceBinding(driver, {})
     with pytest.raises(EvidenceUnavailableError, match="truncated"):
-        await GraphEvidenceBinding(driver, {}).read(database="tenant-a", entity_refs=["a:1"])
+        await _s5778_arg9.read(database="tenant-a", entity_refs=["a:1"])
 
 
 async def test_malformed_stored_edges_are_skipped_and_status_maps_to_admission() -> None:
@@ -120,8 +123,10 @@ async def test_malformed_stored_edges_are_skipped_and_status_maps_to_admission()
     ids=["circuit-open", "service-unavailable", "session-expired", "transient", "timeout", "pool-timeout"],
 )
 async def test_graph_outages_are_unavailable_so_the_score_is_blocked(outage: Exception) -> None:
+    _s5778_arg7 = _driver(exc=outage)
+    _s5778_arg8 = GraphEvidenceBinding(_s5778_arg7, {})
     with pytest.raises(EvidenceUnavailableError, match="unavailable"):
-        await GraphEvidenceBinding(_driver(exc=outage), {}).read(database="tenant-a", entity_refs=["a:1"])
+        await _s5778_arg8.read(database="tenant-a", entity_refs=["a:1"])
 
 
 @pytest.mark.parametrize(
@@ -130,8 +135,10 @@ async def test_graph_outages_are_unavailable_so_the_score_is_blocked(outage: Exc
     ids=["cypher-syntax", "client-error", "value-error", "programming-error"],
 )
 async def test_wrong_queries_and_programming_errors_stay_visible(defect: Exception) -> None:
+    _s5778_arg5 = _driver(exc=defect)
+    _s5778_arg6 = GraphEvidenceBinding(_s5778_arg5, {})
     with pytest.raises(type(defect)):
-        await GraphEvidenceBinding(_driver(exc=defect), {}).read(database="tenant-a", entity_refs=["a:1"])
+        await _s5778_arg6.read(database="tenant-a", entity_refs=["a:1"])
 
 
 # ── Absent tenant databases are breaker-neutral (GraphDriver.execute_read) ─────
@@ -201,8 +208,9 @@ async def test_constraint_conflicts_and_rolled_back_writes_never_count_against_t
     answers = [ConstraintError("duplicate evidence_ref"), ExpectedWriteOutcome("rolled back"), ConstraintError("dup")]
     driver._write_once = AsyncMock(side_effect=answers)  # type: ignore[method-assign]
     for answer in answers:
+        _s5778_arg4 = AsyncMock()
         with pytest.raises(type(answer)):
-            await driver.execute_write(AsyncMock(), database="tenant-a")
+            await driver.execute_write(_s5778_arg4, database="tenant-a")
     metrics = driver.circuit_breaker.get_metrics()
     assert (metrics.state, metrics.total_failures, metrics.consecutive_failures) == ("CLOSED", 0, 0)
 
@@ -211,8 +219,9 @@ async def test_a_real_write_outage_still_trips_the_breaker() -> None:
     driver = _breaker_driver(threshold=2)
     driver._write_once = AsyncMock(side_effect=ServiceUnavailable("down"))  # type: ignore[method-assign]
     for _ in range(2):
+        _s5778_arg3 = AsyncMock()
         with pytest.raises(ServiceUnavailable):
-            await driver.execute_write(AsyncMock(), database="tenant-a")
+            await driver.execute_write(_s5778_arg3, database="tenant-a")
     assert driver.circuit_breaker.state is BreakerState.OPEN
 
 
@@ -241,13 +250,15 @@ async def test_an_empty_declaration_reads_nothing() -> None:
 
 @pytest.mark.parametrize("bad", [("R]->() DETACH DELETE r //",), ("BAD-TYPE",), ("",)])
 def test_unsafe_relationship_types_are_refused_before_any_read(bad: tuple[str, ...]) -> None:
+    _s5778_arg2 = _driver([])
     with pytest.raises(ValueError, match="Invalid label"):
-        GraphEvidenceBinding(_driver([]), {}, relationship_types=bad)
+        GraphEvidenceBinding(_s5778_arg2, {}, relationship_types=bad)
 
 
 def test_one_string_is_not_a_type_sequence() -> None:
+    _s5778_arg1 = _driver([])
     with pytest.raises(TypeError):
-        GraphEvidenceBinding(_driver([]), {}, relationship_types="SYNTHETIC_A")
+        GraphEvidenceBinding(_s5778_arg1, {}, relationship_types="SYNTHETIC_A")
 
 
 def test_declared_evidence_types_come_from_targetedge_endpoints_only() -> None:

@@ -1231,6 +1231,25 @@ class Settings(BaseSettings):
     # Louvain projection (a Cypher projection; tenant-scoped when the flag above is
     # on). Off: expired relationships are projected as before. Same section.
     gds_projection_evidence_filter_enabled: bool = False
+    # LANE-D (relationship intelligence; EIE P-11 fix option B; default-off): only
+    # positive, observed relationship evidence shapes a Louvain community. A
+    # relationship whose `polarity` is not "positive" or whose `assertion_status`
+    # is not "observed" is left out of the projection (a Cypher projection, as the
+    # two flags above). A relationship carrying neither property (not written by
+    # relationship evidence sync) is projected as before. Off: negative, reported
+    # and inferred evidence are projected, byte for byte. FEATURE_GATES "GDS
+    # qualified-evidence projection (LANE-D)".
+    gds_projection_qualified_evidence_enabled: bool = False
+    # LANE-D (facility similarity; default-off): a `nodeSimilarity` job runs once per
+    # tenant. Only nodes carrying that tenant's `_tenant` are compared, over a Cypher
+    # projection that honours the three evidence switches above and
+    # `withdrawn_edges_excluded_enabled`; the swap deletes and writes that tenant's
+    # relationships only and stamps `_tenant` on each. A relationship this job wrote
+    # between nodes of different tenants, or to a node with no tenant, is deleted.
+    # Off: one database-wide projection and swap, byte for byte. Needs
+    # `gds_node_similarity_enabled`. FEATURE_GATES "GDS tenant-scoped node
+    # similarity (LANE-D)".
+    gds_node_similarity_tenant_scoped_enabled: bool = False
     # RU-101 / CEG-COR-059..061: entity resolution threads and validates the
     # batch threshold, verifies each member against the chosen canonical,
     # MERGEs RESOLVED_FROM (at most one per pair, no cycles) and skips batch

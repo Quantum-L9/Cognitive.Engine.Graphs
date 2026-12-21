@@ -28,13 +28,10 @@ import json
 import logging
 import re
 from collections.abc import Generator
-from typing import TypeVar
 
 from pydantic import AliasChoices, AliasPath, BaseModel, ValidationError
 
 logger = logging.getLogger(__name__)
-
-T = TypeVar("T", bound=BaseModel)
 
 
 # ============================================================
@@ -168,7 +165,7 @@ def _accepted_input_keys(schema: type[BaseModel]) -> set[str]:
     return keys
 
 
-def validate_llm_output(llm_response: str, expected_schema: type[T], strict: bool = True) -> T:
+def validate_llm_output[T: BaseModel](llm_response: str, expected_schema: type[T], strict: bool = True) -> T:
     """
     Validate LLM JSON output against Pydantic schema.
 
