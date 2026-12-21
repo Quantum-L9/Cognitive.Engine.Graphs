@@ -1,4 +1,14 @@
 """
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [kge]
+tags: [kge, qualification]
+owner: engine-team
+status: active
+--- /L9_META ---
+
 Qualification-only value experiments for KGE.
 
 The evaluator compares supplied ranked candidates against simple baselines for

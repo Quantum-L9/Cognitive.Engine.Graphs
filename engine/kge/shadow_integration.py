@@ -1,4 +1,14 @@
 """
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [kge]
+tags: [kge, shadow]
+owner: engine-team
+status: active
+--- /L9_META ---
+
 Qualification-only KGE shadow integration contracts.
 
 The contract binds every observational comparison to tenant, model, spec, and
