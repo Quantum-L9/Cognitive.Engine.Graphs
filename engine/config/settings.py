@@ -1436,6 +1436,16 @@ class Settings(BaseSettings):
     # (default, C-21): the legacy `<dim>_score` predicate only. Read-side only:
     # no stored outcome property changes.
     signal_weight_dimension_scores_enabled: bool = False
+    # WP4 (FEATURE_GATES §36): counting the outcomes that RECORDED a dimension
+    # says it was evaluated, not that it predicted success; once every outcome
+    # records every dimension the lift is 1.0 for all of them. On: the
+    # dimension group is the outcomes whose recorded score is at or above the
+    # median recorded score, against the outcomes that recorded one, read from
+    # the bounded window score_feedback reads and qualified by OutcomeFeedback
+    # (minimums, direction); the evidence is stored on each
+    # DimensionWeightChange. Off (default, C-21): the presence count, byte for
+    # byte. Moves no weight by itself: learned_weight_auto_apply_enabled does.
+    signal_weight_value_lift_enabled: bool = False
     # CEG-FEEDBACK-1 (FEATURE_GATES §37): temporalproximity added
     # 0.25 * candidate.touch_count_30d / 30 and 0.15 * candidate.is_accelerating
     # to 0.6 * recency, reading properties no pack declares (declared-projection

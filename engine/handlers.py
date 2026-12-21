@@ -3551,23 +3551,16 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         # Read recent outcomes from Neo4j. The outcome node label is the domain's
         # (feedbackloop.outcome_node_label), not a fixed engine vocabulary.
         outcome_label = _outcome_label(spec, tenant, "admin", "admin score_feedback")
-        from engine.config.settings import settings as _fb_schema_settings
+        from engine.feedback.signal_weights import read_recent_outcomes
 
-        # RU-006: project the per-dimension scores the writers persist.
-        unified_schema = bool(_fb_schema_settings.outcome_schema_unified)
-        dimension_projection = ", o.dimension_scores AS dimension_scores" if unified_schema else ""
-        outcome_cypher = f"""
-        MATCH (o:{outcome_label})
-        WHERE o.tenant = $tenant
-        RETURN o.outcome AS outcome, o.candidate_id AS candidate_id,
-               o.match_id AS match_id, o.value AS value{dimension_projection}
-        ORDER BY o.created_at DESC
-        LIMIT 500
-        """
+        # The one bounded outcome read (also the value-lift learner's): the 500
+        # newest outcomes of the tenant, newest first. RU-006: it projects and
+        # decodes the per-dimension scores the writers persist.
         try:
-            outcome_records = await graph_driver.execute_query(
-                cypher=outcome_cypher,
-                parameters={"tenant": tenant},
+            outcome_records = await read_recent_outcomes(
+                graph_driver,
+                outcome_label,
+                tenant,
                 database=spec.domain.id,
             )
         # broad-except retained (#642): any score_feedback read failure becomes ExecutionError (failure contract)
@@ -3581,12 +3574,6 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
 
         from engine.scoring.feedback import OutcomeFeedback
 
-        if unified_schema:
-            from engine.models.outcomes import decode_outcome_map
-
-            outcome_records = [
-                {**rec, "dimension_scores": decode_outcome_map(rec.get("dimension_scores"))} for rec in outcome_records
-            ]
         feedback = OutcomeFeedback(outcome_records)
         result = feedback.compute_feedback()
         return {"status": "feedback_computed", **result}
