@@ -512,9 +512,15 @@ does not take the record.
 
 **Residual assumptions.**
 
-- The tenant stored on the match row (`actor_tenant`) is assumed equal to the tenant
-  `handle_outcomes` receives. This is unverified for Gate-routed packets. If they differ, the
-  lookup finds no row and nothing resolves; it never returns another tenant's row.
+- The match row is stored under `actor_tenant` = the ingress packet's actor, while
+  `handle_outcomes` receives the packet's `org_id`. For a Gate-routed packet the two differ when
+  Gate names an actor other than the organization (reproduced 2026-12-21,
+  `tests/integration/test_outcome_recorded_match_gate_actor.py`). Under this flag the chassis
+  binds the verified packet's actor (`engine/packet/actor_context.py`) and, when it differs from
+  the tenant, the read and the outcome linkage key on `actor_tenant = actor AND org_id = tenant`
+  with the RLS GUC set to the actor; when they are equal, or no actor is bound (reconstructed
+  request), the key is the tenant as before. It never returns another organization's row, even
+  under a shared actor.
 - The stored response is the redacted one. A pack whose `compliance.pii` transforms the
   candidate's id property stores a value `candidate_id` does not equal, so nothing resolves.
 - An outcome without an evaluation binding is not checked against the served revision: scores
