@@ -78,6 +78,64 @@ def _numeric_dimension_value(record: dict[str, Any], dim: str) -> float | None:
 # ── Candidate construction ───────────────────────────────────────────────────
 
 
+def _candidate_id_from_record(record: dict[str, Any], idx: int, candidate_id_key: str) -> str:
+    """The candidate id from the row's ``candidate`` sub-dict, else the row index."""
+    cand_dict = record.get("candidate", {})
+    return str(cand_dict.get(candidate_id_key, idx)) if isinstance(cand_dict, dict) else str(idx)
+
+
+def _legacy_dimension_fill(record: dict[str, Any], dim: str) -> float:
+    """C-21 rollback fill: truthiness fall-through substitutes a 0.0."""
+    val = record.get(dim) or record.get(f"{dim}_score")
+    if val is not None:
+        try:
+            return float(val)
+        except (TypeError, ValueError):
+            return 0.0
+    ds = record.get("dimension_scores", {})
+    if isinstance(ds, dict) and dim in ds:
+        try:
+            return float(ds[dim])
+        except (TypeError, ValueError):
+            return 0.0
+    return 0.0
+
+
+def _zero_present_dimension_fill(record: dict[str, Any], dim: str, minimized: set[str]) -> float:
+    """RU-018 / RU-019: 0.0 is a score; a missing minimised value is the worst cost."""
+    missing = math.inf if dim in minimized else 0.0
+    present = _lookup_dimension_score(record, dim)
+    if present is None:
+        return missing
+    try:
+        return float(present)
+    except (TypeError, ValueError):
+        return missing
+
+
+def _dimension_scores_for_record(
+    record: dict[str, Any],
+    dimension_names: list[str],
+    *,
+    omit_missing: bool,
+    zero_present: bool,
+    minimized: set[str],
+) -> dict[str, float]:
+    """Per-dimension scores for one result row under the active fill policy."""
+    dim_scores: dict[str, float] = {}
+    for dim in dimension_names:
+        if omit_missing:
+            value = _numeric_dimension_value(record, dim)
+            if value is not None:
+                dim_scores[dim] = value
+            continue
+        if zero_present:
+            dim_scores[dim] = _zero_present_dimension_fill(record, dim, minimized)
+            continue
+        dim_scores[dim] = _legacy_dimension_fill(record, dim)
+    return dim_scores
+
+
 def build_pareto_candidates(
     results: list[dict[str, Any]],
     dimension_names: list[str],
@@ -119,48 +177,14 @@ def build_pareto_candidates(
     minimized = {d for d, v in (directions or {}).items() if v == "minimize"}
     candidates: list[ParetoCandidate] = []
     for idx, record in enumerate(results):
-        cand_dict = record.get("candidate", {})
-        cand_id = str(cand_dict.get(candidate_id_key, idx)) if isinstance(cand_dict, dict) else str(idx)
-
-        dim_scores: dict[str, float] = {}
-        for dim in dimension_names:
-            if omit_missing:
-                value = _numeric_dimension_value(record, dim)
-                if value is not None:
-                    dim_scores[dim] = value
-                continue
-            if zero_present:
-                # RU-018: 0.0 is a score; only an absent / None value is missing.
-                # RU-019: a missing minimised value is the worst cost, never the best.
-                missing = math.inf if dim in minimized else 0.0
-                present = _lookup_dimension_score(record, dim)
-                if present is None:
-                    dim_scores[dim] = missing
-                    continue
-                try:
-                    dim_scores[dim] = float(present)
-                except (TypeError, ValueError):
-                    dim_scores[dim] = missing
-                continue
-            # Legacy (C-21 rollback): truthiness fall-through substitutes a 0.0.
-            # Try both "dim" and "dim_score" keys
-            val = record.get(dim) or record.get(f"{dim}_score")
-            if val is not None:
-                try:
-                    dim_scores[dim] = float(val)
-                except (TypeError, ValueError):
-                    dim_scores[dim] = 0.0
-            else:
-                # Check inside dimension_scores sub-dict
-                ds = record.get("dimension_scores", {})
-                if isinstance(ds, dict) and dim in ds:
-                    try:
-                        dim_scores[dim] = float(ds[dim])
-                    except (TypeError, ValueError):
-                        dim_scores[dim] = 0.0
-                else:
-                    dim_scores[dim] = 0.0
-
+        cand_id = _candidate_id_from_record(record, idx, candidate_id_key)
+        dim_scores = _dimension_scores_for_record(
+            record,
+            dimension_names,
+            omit_missing=omit_missing,
+            zero_present=zero_present,
+            minimized=minimized,
+        )
         candidates.append(ParetoCandidate(candidate_id=cand_id, dimension_scores=dim_scores))
 
     return candidates
@@ -207,48 +231,9 @@ def apply_constraint_penalties(
     filtered: list[dict[str, Any]] = []
 
     for candidate in candidates:
-        rejected = False
-        ds = candidate.get("dimension_scores", {})
-        if not isinstance(ds, dict):
-            ds = {}
-
-        for constraint in constraints:
-            dim = constraint.get("dimension", "")
-            # threshold / penalty come from ArbitrationConstraintSpec (pydantic float,
-            # ge=0.0, le=1.0), copied verbatim by handle_match, the only caller.
-            threshold = float(constraint.get("threshold", 0.0))
-            is_hard = constraint.get("hard", False)
-            penalty = float(constraint.get("penalty", 0.5))
-
-            if zero_present:
-                # RU-018: dimension_scores[d] -> d -> d_score, presence by `is None`.
-                score = _lookup_dimension_score(candidate, dim)
-            else:
-                score = ds.get(dim)
-                if score is None:
-                    # Also check top-level keys
-                    score = candidate.get(dim) or candidate.get(f"{dim}_score")
-
-            if score is None:
-                continue
-
-            # A non-numeric result-row value is treated like an absent one,
-            # as build_pareto_candidates does.
-            try:
-                score = float(score)
-            except (TypeError, ValueError):
-                continue
-
-            if score < threshold:
-                if is_hard:
-                    rejected = True
-                    break
-                # Apply soft penalty to the overall score
-                if "score" in candidate:
-                    candidate["score"] = candidate["score"] * penalty
-
-        if not rejected:
-            filtered.append(candidate)
+        if _legacy_constraints_reject(candidate, constraints, zero_present=zero_present):
+            continue
+        filtered.append(candidate)
 
     logger.info(
         "Constraint enforcement: %d/%d candidates passed (%d rejected)",
@@ -258,6 +243,59 @@ def apply_constraint_penalties(
     )
 
     return filtered
+
+
+def _legacy_constraint_score(
+    candidate: dict[str, Any],
+    dim: str,
+    ds: dict[str, Any],
+    *,
+    zero_present: bool,
+) -> Any:
+    """The constrained value under the pre-SCR-03 lookup, or None when absent."""
+    if zero_present:
+        # RU-018: dimension_scores[d] -> d -> d_score, presence by `is None`.
+        return _lookup_dimension_score(candidate, dim)
+    score = ds.get(dim)
+    if score is None:
+        # Also check top-level keys
+        score = candidate.get(dim) or candidate.get(f"{dim}_score")
+    return score
+
+
+def _legacy_constraints_reject(
+    candidate: dict[str, Any],
+    constraints: list[dict[str, Any]],
+    *,
+    zero_present: bool,
+) -> bool:
+    """Apply legacy hard/soft constraints to one candidate; True when a hard constraint rejects it."""
+    ds = candidate.get("dimension_scores", {})
+    if not isinstance(ds, dict):
+        ds = {}
+    for constraint in constraints:
+        dim = constraint.get("dimension", "")
+        # threshold / penalty come from ArbitrationConstraintSpec (pydantic float,
+        # ge=0.0, le=1.0), copied verbatim by handle_match, the only caller.
+        threshold = float(constraint.get("threshold", 0.0))
+        is_hard = constraint.get("hard", False)
+        penalty = float(constraint.get("penalty", 0.5))
+        score = _legacy_constraint_score(candidate, dim, ds, zero_present=zero_present)
+        if score is None:
+            continue
+        # A non-numeric result-row value is treated like an absent one,
+        # as build_pareto_candidates does.
+        try:
+            score = float(score)
+        except (TypeError, ValueError):
+            continue
+        if score < threshold:
+            if is_hard:
+                return True
+            # Apply soft penalty to the overall score
+            if "score" in candidate:
+                candidate["score"] = candidate["score"] * penalty
+    return False
 
 
 def _known_dimension_value(candidate: dict[str, Any], dim: str) -> float | None:
@@ -382,14 +420,7 @@ def apply_pareto_filter(
     """
     from engine.config.settings import settings
 
-    if settings.arbitration_objective_direction:
-        resolved_directions = _resolve_directions(directions)
-        limit = (
-            front_size_limit if isinstance(front_size_limit, int) and not isinstance(front_size_limit, bool) else None
-        )
-    else:
-        resolved_directions = None
-        limit = None
+    resolved_directions, limit = _pareto_filter_options(directions, front_size_limit)
 
     pareto_candidates = build_pareto_candidates(
         candidates,
@@ -407,34 +438,14 @@ def apply_pareto_filter(
             "pruned_pct": 0.0,
         }
 
-    # SI-06: a candidate missing an objective cannot be placed on or off the
-    # front without inventing that value, so it is reported, not compared.
-    unranked: list[ParetoCandidate] = []
-    comparable = pareto_candidates
-    if settings.pareto_precut_enabled:
-        wanted = set(dimension_names)
-        comparable = [c for c in pareto_candidates if set(c.dimension_scores) == wanted]
-        unranked = [c for c in pareto_candidates if set(c.dimension_scores) != wanted]
+    comparable, unranked = _split_comparable_candidates(pareto_candidates, dimension_names)
 
     # SC-004: compare the declared objectives, not whichever keys the first row carries.
     front: ParetoFront = compute_pareto_front(
         comparable, directions=resolved_directions, dimension_names=list(dimension_names)
     )
 
-    kept = list(front.non_dominated)
-    trimmed_ids: list[str] = []
-    if limit is not None and limit >= 1 and len(kept) > limit:
-        # build_pareto_candidates is positional: pareto_candidates[i] <-> candidates[i].
-        position = {id(c): i for i, c in enumerate(pareto_candidates)}
-
-        def _composite(cand: ParetoCandidate) -> float:
-            raw = candidates[position[id(cand)]].get("score")
-            return raw if isinstance(raw, (int, float)) and not isinstance(raw, bool) else 0.0
-
-        ranked = sorted(kept, key=_composite, reverse=True)  # stable: ties keep input order
-        keep_ids = {id(c) for c in ranked[:limit]}
-        trimmed_ids = [c.candidate_id for c in kept if id(c) not in keep_ids]
-        kept = [c for c in kept if id(c) in keep_ids]
+    kept, trimmed_ids = _trim_front_by_limit(front.non_dominated, pareto_candidates, candidates, limit)
 
     nondominated_ids = [c.candidate_id for c in kept]
     dominated_ids = [c.candidate_id for c in front.dominated]
@@ -462,6 +473,59 @@ def apply_pareto_filter(
     return filtered
 
 
+def _pareto_filter_options(
+    directions: Mapping[str, Any] | None,
+    front_size_limit: int | None,
+) -> tuple[dict[str, str] | None, int | None]:
+    """Directions and front-size limit, ignored while ``arbitration_objective_direction`` is off."""
+    from engine.config.settings import settings
+
+    if not settings.arbitration_objective_direction:
+        return None, None
+    resolved_directions = _resolve_directions(directions)
+    limit = front_size_limit if isinstance(front_size_limit, int) and not isinstance(front_size_limit, bool) else None
+    return resolved_directions, limit
+
+
+def _split_comparable_candidates(
+    pareto_candidates: list[ParetoCandidate],
+    dimension_names: list[str],
+) -> tuple[list[ParetoCandidate], list[ParetoCandidate]]:
+    """SI-06: a candidate missing an objective is reported unranked, not compared."""
+    from engine.config.settings import settings
+
+    if not settings.pareto_precut_enabled:
+        return pareto_candidates, []
+    wanted = set(dimension_names)
+    comparable = [c for c in pareto_candidates if set(c.dimension_scores) == wanted]
+    unranked = [c for c in pareto_candidates if set(c.dimension_scores) != wanted]
+    return comparable, unranked
+
+
+def _trim_front_by_limit(
+    non_dominated: list[ParetoCandidate],
+    pareto_candidates: list[ParetoCandidate],
+    candidates: list[dict[str, Any]],
+    limit: int | None,
+) -> tuple[list[ParetoCandidate], list[str]]:
+    """Keep the highest composite ``score`` when the front exceeds ``front_size_limit``."""
+    kept = list(non_dominated)
+    if limit is None or limit < 1 or len(kept) <= limit:
+        return kept, []
+    # build_pareto_candidates is positional: pareto_candidates[i] <-> candidates[i].
+    position = {id(c): i for i, c in enumerate(pareto_candidates)}
+
+    def _composite(cand: ParetoCandidate) -> float:
+        raw = candidates[position[id(cand)]].get("score")
+        return raw if isinstance(raw, (int, float)) and not isinstance(raw, bool) else 0.0
+
+    ranked = sorted(kept, key=_composite, reverse=True)  # stable: ties keep input order
+    keep_ids = {id(c) for c in ranked[:limit]}
+    trimmed_ids = [c.candidate_id for c in kept if id(c) not in keep_ids]
+    kept = [c for c in kept if id(c) in keep_ids]
+    return kept, trimmed_ids
+
+
 # ── Pareto pre-cut (SI-06) ───────────────────────────────────────────────────
 
 # The pool handle_match fetches when pareto_precut_enabled: PRECUT_POOL_MULTIPLIER
@@ -487,6 +551,27 @@ def _composite_score(record: dict[str, Any]) -> float | None:
 def _score_order(score: float | None) -> tuple[int, float]:
     """Higher composite score first; a row without a numeric score after every scored one."""
     return (1, 0.0) if score is None else (0, -score)
+
+
+def _precut_ids_and_vectors(
+    candidates: list[dict[str, Any]],
+    dims: list[str],
+    candidate_id_key: str,
+) -> tuple[list[str], list[dict[str, float] | None]]:
+    """Candidate ids and complete objective vectors; a missing objective leaves the vector None."""
+    ids: list[str] = []
+    vectors: list[dict[str, float] | None] = []
+    for idx, record in enumerate(candidates):
+        ids.append(_candidate_id_from_record(record, idx, candidate_id_key))
+        values: dict[str, float] = {}
+        for dim in dims:
+            value = _numeric_dimension_value(record, dim)
+            if value is None:
+                break
+            values[dim] = value
+        # A row missing any objective stays unranked: its vector is not built.
+        vectors.append(values if len(values) == len(dims) else None)
+    return ids, vectors
 
 
 def pareto_precut(
@@ -520,19 +605,7 @@ def pareto_precut(
     resolved = _resolve_directions(directions) if settings.arbitration_objective_direction else None
     dims = sorted(set(dimension_names))
 
-    ids: list[str] = []
-    vectors: list[dict[str, float] | None] = []
-    for idx, record in enumerate(candidates):
-        cand_dict = record.get("candidate", {})
-        ids.append(str(cand_dict.get(candidate_id_key, idx)) if isinstance(cand_dict, dict) else str(idx))
-        values: dict[str, float] = {}
-        for dim in dims:
-            value = _numeric_dimension_value(record, dim)
-            if value is None:
-                break
-            values[dim] = value
-        # A row missing any objective stays unranked: its vector is not built.
-        vectors.append(values if len(values) == len(dims) else None)
+    ids, vectors = _precut_ids_and_vectors(candidates, dims, candidate_id_key)
 
     ranked_positions = [i for i, v in enumerate(vectors) if v is not None]
     ranked_vectors = [v for v in vectors if v is not None]

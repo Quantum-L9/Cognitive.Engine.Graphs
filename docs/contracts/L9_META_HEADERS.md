@@ -92,10 +92,13 @@ still carry a canonical schema-1 header, or the check reports it as `NOHEADER`/`
 ## Exemptions
 
 - `__init__.py` files may have no header (one that is present is still verified).
+- `docs/**` is not eligible: root documentation is outside C-18 unless the file is
+  registered in `FILE_REGISTRY` (ADR-0021). Nested `docs/` directories stay in scope.
 - `artifacts/**` is not eligible: those files are regenerated without a header by
   `tools/audit_engine.py`, `tools/spec_extract.py` and `tools/audit_harness.py`.
-- `reports/end-session/**` is not eligible: those session and governance handoff
-  reports are written on every publish by the governance post-publish hook, without a header.
+- `reports/**` is not eligible: root reports are documentation and generated
+  handoff material. Nested `reports/` directories stay in scope. A registered
+  reports file stays checked.
 - `EXCLUDED_PATTERNS` and `HEADERLESS_BASELINE` in `tools/l9_meta_injector.py` list the
   remaining exceptions with their reasons. The baseline is a ratchet of files that predate
   the check; new files are never added to it.

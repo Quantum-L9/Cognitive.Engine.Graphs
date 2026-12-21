@@ -397,19 +397,7 @@ class PseudoQueryGenerator:
         questions: list[str] = []
 
         for line in lines:
-            cleaned = line.strip()
-            # Remove numbering prefixes like "1.", "1)", "- "
-            if cleaned and cleaned[0].isdigit():
-                # Remove "1. " or "1) " prefix
-                for sep in [". ", ") ", ": "]:
-                    idx = cleaned.find(sep)
-                    if idx != -1 and idx < 5:
-                        cleaned = cleaned[idx + len(sep) :]
-                        break
-            elif cleaned.startswith("- "):
-                cleaned = cleaned[2:]
-
-            cleaned = cleaned.strip()
+            cleaned = _strip_question_prefix(line.strip())
             if cleaned and len(cleaned) > 5:  # Filter out tiny fragments
                 questions.append(cleaned)
 
@@ -417,3 +405,16 @@ class PseudoQueryGenerator:
             questions = questions[:expected_count]
 
         return questions
+
+
+def _strip_question_prefix(cleaned: str) -> str:
+    """Drop numbering or bullet prefixes from one generated question line."""
+    if cleaned and cleaned[0].isdigit():
+        for sep in [". ", ") ", ": "]:
+            idx = cleaned.find(sep)
+            if idx != -1 and idx < 5:
+                cleaned = cleaned[idx + len(sep) :]
+                break
+    elif cleaned.startswith("- "):
+        cleaned = cleaned[2:]
+    return cleaned.strip()
