@@ -25,6 +25,13 @@ New in this version:
        triggered the match. Called from handle_outcomes() when both
        PACKET_STORE_ENABLED=true and settings.outcome_persistence_enabled=True.
     -- Non-fatal: degrades gracefully on any DB error (log warning, return False).
+  PacketStore.get_match_response(tenant, query_id)
+    -- The one packet read: CEG's own audited response to one match, found by the
+       ``query_id`` the engine returned from it (the ``match_id`` an outcome
+       cites). The packet id a consumer holds is never a row here, so the
+       lookup keys on ``match_query_id``, the column the DDL's insert trigger
+       derives from the stored response body. Tenant-scoped; returns None
+       instead of raising or guessing.
 
 Configuration (PERSIST-01: read through ``engine.config.settings.Settings``,
 the settings SSOT, under the same environment variable names as before):
@@ -40,8 +47,11 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
+
+from pydantic import BaseModel, ConfigDict
 
 from engine.config.settings import settings
 
@@ -127,6 +137,28 @@ _UPDATE_OUTCOME_SQL = """
       AND actor_tenant = $3
 """
 
+# The query id handle_match mints: ``f"q_{uuid.uuid4().hex[:12]}"``. Nothing else
+# is looked up, and packet_store.sql's insert trigger stores nothing else in
+# match_query_id (tests/unit/test_packet_store_ddl.py keeps the two in step).
+MATCH_QUERY_ID_PATTERN = r"^q_[0-9a-f]{12}$"
+_MATCH_QUERY_ID = re.compile(MATCH_QUERY_ID_PATTERN)
+
+# The recorded response to one match. Every predicate is a plain column equality
+# on purpose: under RLS (an l9_product connection) PostgreSQL uses a clause as an
+# index condition only when its operator is leakproof. Text equality is; the
+# jsonb operators (``@>``, ``->``, ``->>``) are not, so a predicate on the
+# envelope itself scans every match response of the tenant. LIMIT 2 is enough to
+# tell one row from several without reading them all.
+_SELECT_MATCH_RESPONSE_SQL = """
+    SELECT packet_id, created_at, envelope->'payload'->'data' AS match_data
+    FROM packet_store
+    WHERE actor_tenant = $1
+      AND match_query_id = $2
+      AND action = 'match'
+      AND packet_type = 'response'
+    LIMIT 2
+"""
+
 
 # ── Pool Management ──────────────────────────────────────────
 
@@ -204,6 +236,67 @@ def _insert_wrote_row(status: Any) -> bool:
         return int(status.split()[-1]) > 0
     except (IndexError, ValueError):
         return True
+
+
+def _store_read_errors() -> tuple[type[Exception], ...]:
+    """The failures a store read answers with ``None`` instead of raising.
+
+    Everything the pool, the driver and the network raise: this module's
+    ``RuntimeError`` (asyncpg absent, no DSN), ``OSError`` (connection refused
+    or reset, and timeouts, which are ``OSError`` subclasses) and asyncpg's
+    three exception roots (server errors, client-side errors, internal client
+    errors). asyncpg is imported lazily, as in ``_PoolManager.get_pool``.
+    """
+    base: tuple[type[Exception], ...] = (RuntimeError, OSError)
+    try:
+        import asyncpg
+    except ImportError:
+        return base
+    return (*base, asyncpg.PostgresError, asyncpg.InterfaceError, asyncpg.InternalClientError)
+
+
+def _decode_match_data(value: Any) -> dict[str, Any] | None:
+    """The ``payload.data`` object of a stored response, or None when it is not one.
+
+    asyncpg returns jsonb as text unless a codec is installed, so both forms
+    are accepted. Anything that is not a JSON object is malformed.
+    """
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return None
+    return dict(value) if isinstance(value, dict) else None
+
+
+def _log_no_recorded_match(
+    reason: str,
+    tenant: str | None,
+    query_id: str | None = None,
+    *,
+    error_class: str | None = None,
+) -> None:
+    """Log why get_match_response has nothing to return. Ids and a reason only, never a body."""
+    logger.warning(
+        "PacketStore.get_match_response: no recorded match reason=%s tenant=%s query_id=%s error_class=%s",
+        reason,
+        tenant,
+        query_id,
+        error_class,
+    )
+
+
+# ── Recorded match (read model) ──────────────────────────────
+
+
+class RecordedMatch(BaseModel):
+    """CEG's own audited response to one match, as the packet store holds it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    packet_id: str  # the stored response row's packet_id (never the id a consumer saw on the wire)
+    created_at: datetime
+    data: dict[str, Any]  # the match body: envelope.payload.data
 
 
 # ── Extraction Helpers ───────────────────────────────────────
@@ -486,6 +579,58 @@ class PacketStore:
                 exc,
             )
             return False
+
+    async def get_match_response(self, tenant: str, query_id: str) -> RecordedMatch | None:
+        """Return CEG's own audited response to the match ``query_id`` of ``tenant``.
+
+        ``query_id`` is the id handle_match returned (and an outcome cites as
+        ``match_id``). The row is found by ``actor_tenant`` and
+        ``match_query_id``; with ``packet_store_rls_tenant_session_enabled`` the
+        SELECT runs after a transaction-local ``app.current_tenant`` = ``tenant``,
+        which the DDL's RLS policies require for an ``l9_product`` connection.
+
+        Returns None, with a warning naming the reason, when the store is
+        disabled, ``tenant`` or ``query_id`` is not a usable key, no row or more
+        than one row matches, the stored body is not a match body carrying that
+        ``query_id``, or the pool, driver or server fails. It never chooses
+        between duplicates and never returns another tenant's row. A database
+        that predates the ``match_query_id`` column fails the SELECT and so
+        answers None as well: re-apply packet_store.sql.
+        """
+        if not _PACKET_STORE_ENABLED:
+            _log_no_recorded_match("store_disabled", tenant)
+            return None
+        if not isinstance(tenant, str) or not tenant:
+            _log_no_recorded_match("invalid_tenant", None)
+            return None
+        if not isinstance(query_id, str) or _MATCH_QUERY_ID.fullmatch(query_id) is None:
+            # The value is caller input of unknown shape: it is not logged.
+            _log_no_recorded_match("invalid_query_id", tenant)
+            return None
+
+        try:
+            pool = await _pool_manager.get_pool()
+            async with pool.acquire() as conn:
+                if settings.packet_store_rls_tenant_session_enabled:
+                    async with conn.transaction():
+                        await _set_session_tenant(conn, tenant)
+                        rows = await conn.fetch(_SELECT_MATCH_RESPONSE_SQL, tenant, query_id)
+                else:
+                    rows = await conn.fetch(_SELECT_MATCH_RESPONSE_SQL, tenant, query_id)
+        except _store_read_errors() as exc:
+            _log_no_recorded_match("store_error", tenant, query_id, error_class=type(exc).__name__)
+            return None
+
+        if len(rows) != 1:
+            _log_no_recorded_match("ambiguous" if rows else "not_found", tenant, query_id)
+            return None
+        row = rows[0]
+        data = _decode_match_data(row["match_data"])
+        created_at = row["created_at"]
+        if data is None or data.get("query_id") != query_id or not isinstance(created_at, datetime):
+            _log_no_recorded_match("malformed", tenant, query_id)
+            return None
+        return RecordedMatch(packet_id=str(row["packet_id"]), created_at=created_at, data=data)
 
     async def get_pool(self) -> Any:
         """Return the PacketStore asyncpg pool (lazily created; RU-066 GDPR erasure)."""
