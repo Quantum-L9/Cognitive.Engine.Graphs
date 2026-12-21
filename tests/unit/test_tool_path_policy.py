@@ -180,8 +180,9 @@ def test_cli_rejects_paths_outside_declared_root(
 ) -> None:
     root, escaped = _root_and_escape(tmp_path)
 
+    _s5778_arg7 = arguments(root, escaped)
     with pytest.raises(SystemExit) as raised:
-        runner(arguments(root, escaped))
+        runner(_s5778_arg7)
 
     assert raised.value.code == 2
 
@@ -244,8 +245,9 @@ def test_output_cli_rejects_symlinked_destination(
     (root / "predictions.jsonl").write_text("{}\n", encoding="utf-8")
     (root / "input.json").write_text("{}", encoding="utf-8")
 
+    _s5778_arg6 = arguments(root)
     with pytest.raises(SystemExit) as raised:
-        runner(arguments(root))
+        runner(_s5778_arg6)
 
     assert raised.value.code == 2
     assert not (external_dir / external_output).exists()
@@ -292,8 +294,9 @@ def test_cli_keeps_missing_in_root_input_as_runtime_failure(
 def test_domain_validator_keeps_missing_in_root_input_as_exit_one(tmp_path: Path) -> None:
     root, _ = _root_and_escape(tmp_path)
 
+    _s5778_arg5 = str(root)
     with pytest.raises(SystemExit) as raised:
-        validate_domain.main(["missing.yaml", "--root", str(root)])
+        validate_domain.main(["missing.yaml", "--root", _s5778_arg5])
 
     assert raised.value.code == 1
 
@@ -304,8 +307,9 @@ def test_spec_extractor_rejects_auto_detected_symlinked_spec(tmp_path: Path) -> 
     external_spec.write_text("gates:\n  types: {}\n", encoding="utf-8")
     _symlink(root / "my-spec.yaml", external_spec)
 
+    _s5778_arg4 = str(root)
     with pytest.raises(SystemExit) as raised:
-        spec_extract.main(["--root", str(root), "--fail-on", "NONE"])
+        spec_extract.main(["--root", _s5778_arg4, "--fail-on", "NONE"])
 
     assert raised.value.code == 2
 
@@ -320,6 +324,7 @@ def test_hoprag_rejects_summary_symlink_inside_allowed_directory(tmp_path: Path)
     (root / "ground.jsonl").write_text("{}\n", encoding="utf-8")
     (root / "predictions.jsonl").write_text("{}\n", encoding="utf-8")
 
+    _s5778_arg3 = str(root)
     with pytest.raises(SystemExit) as raised:
         hoprag_benchmark.main(
             [
@@ -330,7 +335,7 @@ def test_hoprag_rejects_summary_symlink_inside_allowed_directory(tmp_path: Path)
                 "--output-dir",
                 "results",
                 "--root",
-                str(root),
+                _s5778_arg3,
             ]
         )
 
@@ -347,8 +352,9 @@ def test_spec_extractor_rejects_artifact_file_symlinks(tmp_path: Path) -> None:
     artifacts.mkdir()
     _symlink(artifacts / "spec_checklist.json", outside)
 
+    _s5778_arg2 = str(root)
     with pytest.raises(SystemExit) as raised:
-        spec_extract.main(["--spec", "my-spec.yaml", "--root", str(root), "--fail-on", "NONE"])
+        spec_extract.main(["--spec", "my-spec.yaml", "--root", _s5778_arg2, "--fail-on", "NONE"])
 
     assert raised.value.code == 2
     assert outside.read_text(encoding="utf-8") == "untouched"
@@ -361,8 +367,9 @@ def test_spec_extractor_rejects_symlinked_artifacts_directory(tmp_path: Path) ->
     external_dir.mkdir()
     _symlink(root / "artifacts", external_dir)
 
+    _s5778_arg1 = str(root)
     with pytest.raises(SystemExit) as raised:
-        spec_extract.main(["--root", str(root), "--fail-on", "NONE"])
+        spec_extract.main(["--root", _s5778_arg1, "--fail-on", "NONE"])
 
     assert raised.value.code == 2
     assert list(external_dir.iterdir()) == []

@@ -72,8 +72,9 @@ def test_the_example_with_both_keys_is_valid() -> None:
 )
 def test_a_malformed_evaluation_is_refused(evaluation: dict[str, Any]) -> None:
     assert not draft_response_validator().is_valid(_example(evaluation=evaluation))
+    _s5778_arg2 = _example(evaluation=evaluation)
     with pytest.raises(ValidationError, match="evaluation"):
-        MatchResponse.model_validate(_example(evaluation=evaluation), context=CTX)
+        MatchResponse.model_validate(_s5778_arg2, context=CTX)
 
 
 @pytest.mark.parametrize(
@@ -87,8 +88,9 @@ def test_a_malformed_evaluation_is_refused(evaluation: dict[str, Any]) -> None:
 )
 def test_a_malformed_scoring_meta_is_refused(scoring_meta: dict[str, Any]) -> None:
     assert not draft_response_validator().is_valid(_example(scoring_meta=scoring_meta))
+    _s5778_arg1 = _example(scoring_meta=scoring_meta)
     with pytest.raises(ValidationError, match="scoring_meta"):
-        MatchResponse.model_validate(_example(scoring_meta=scoring_meta), context=CTX)
+        MatchResponse.model_validate(_s5778_arg1, context=CTX)
 
 
 def test_the_model_declares_both_keys_as_optional() -> None:

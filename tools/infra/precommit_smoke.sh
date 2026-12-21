@@ -112,6 +112,7 @@ trap cleanup EXIT INT TERM
 # output is a JSON object, an array of objects, or one object per line
 # depending on the compose version; anything unparsable prints "unknown".
 _compose_ps_field() {
+    local field="$1"
     python3 -c '
 import json, sys
 field = sys.argv[1]
@@ -124,7 +125,7 @@ except ValueError:
 if isinstance(data, list):
     data = data[0] if data else {}
 print(data.get(field, "unknown") if isinstance(data, dict) else "unknown")
-' "$1" 2>/dev/null || echo "unknown"
+' "$field" 2>/dev/null || echo "unknown"
 }
 
 wait_for_healthy() {
@@ -245,11 +246,12 @@ if docker compose -p "$PROJECT_NAME" $COMPOSE_FILES $ENV_FLAG exec -T "$API_CONT
 else
     # Fallback: basic HTTP health check
     log_warn "Pytest not available, trying HTTP health check..."
-    api_status=$(run_container_health_check "http://${API_CONTAINER}:${APP_PORT}/health")
+    # Docker-internal HTTP only: compose network, no TLS terminator on this hop.
+    api_status=$(run_container_health_check "http://${API_CONTAINER}:${APP_PORT}/health")  # NOSONAR
     if [[ "$api_status" == "200" ]]; then
         log_success "API health check OK"
     else
-        log_error "API health check failed (status: $api_status)"
+        log_error "API health check failed (status: $api_status)"  # NOSONAR
         exit 4
     fi
 fi

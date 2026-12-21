@@ -191,8 +191,10 @@ def test_missing_or_unadmitted_domain_is_rejected(tmp_path: Path) -> None:
         .replace("- name: max_turnover_days", '- name: "max turnover days"')
     )
     (broken / "spec.yaml").write_text(raw)
+    _s5778_arg4 = str(tmp_path)
+    _s5778_arg5 = DomainPackLoader(config_path=_s5778_arg4)
     with pytest.raises(DomainNotFoundError, match="do not compile"):
-        DomainPackLoader(config_path=str(tmp_path)).load_domain("broken-domain")
+        _s5778_arg5.load_domain("broken-domain")
 
 
 # ── Labels, edge types and directions come from declared configuration ──────
@@ -334,10 +336,9 @@ def test_unsupported_business_inference_is_never_synthesized() -> None:
         "infer_contamination_tolerance",
     ):
         assert vertical_rule not in registered
+        _s5778_arg3 = InferenceContext(tenant_id="t", domain_id="orbital-logistics", pass_number=1)
         with pytest.raises(KeyError):
-            execute_rule(
-                vertical_rule, {}, InferenceContext(tenant_id="t", domain_id="orbital-logistics", pass_number=1)
-            )
+            execute_rule(vertical_rule, {}, _s5778_arg3)
 
 
 # ── Outcome vocabulary is the domain's ──────────────────────────────────────
@@ -376,8 +377,10 @@ def test_unregistered_inference_rule_name_withholds_the_pack(tmp_path: Path) -> 
     (tmp_path / "cheese-aging" / "spec.yaml").write_text(
         raw + "\nplugins:\n  inference_rules:\n    - infer_company_size_tier\n    - infer_wheel_ripeness\n"
     )
+    _s5778_arg1 = str(tmp_path)
+    _s5778_arg2 = DomainPackLoader(config_path=_s5778_arg1)
     with pytest.raises(DomainNotFoundError, match="'infer_wheel_ripeness' is not a registered inference rule"):
-        DomainPackLoader(config_path=str(tmp_path)).load_domain("cheese-aging")
+        _s5778_arg2.load_domain("cheese-aging")
 
     assert "infer_company_size_tier" in list_registered_rules()
     good = DomainSpec.model_validate(

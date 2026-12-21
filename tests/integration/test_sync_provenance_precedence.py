@@ -229,13 +229,11 @@ async def test_precedence_off_refuses_enriched_and_keeps_observed(design_pack_de
     assert settings.sync_provenance_precedence_enabled is False
     assert settings.sync_unlive_contract_refusal_enabled is True
     await _sync(_facility("res.partner:f-8", tier="premium", tier_provenance="observed"))
+    _s5778_arg1 = _facility("res.partner:f-8", tier="economy", tier_provenance="enriched")
     with pytest.raises(TwoWriterContractNotLiveError, match="two_writer_contract_not_live: row 0"):
         await handle_sync(
             PLASTICOS,
-            {
-                "entity_type": "facilities",
-                "batch": [_facility("res.partner:f-8", tier="economy", tier_provenance="enriched")],
-            },
+            {"entity_type": "facilities", "batch": [_s5778_arg1]},
         )
     assert await _tier(graph_driver, "res.partner:f-8") == ("premium", "observed")
 
