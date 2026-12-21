@@ -460,6 +460,28 @@ SET state.current_revision=$graph_revision, state.source_snapshot_ref=$source_sn
 RETURN state.current_revision AS graph_revision"""
 
 
+async def _apply_hydration_record(
+    tx: Any,
+    record: Any,
+    graph_revision: str,
+    applied: list[str],
+    tombstoned: list[str],
+) -> None:
+    """Apply one upsert or tombstone inside the hydration transaction."""
+    if record.operation == "upsert":
+        if record.projection is None:
+            raise IdeaPortfolioHydrationError("validated upsert lacks projection")
+        command = compile_upsert_command(record.projection, graph_revision=graph_revision)
+        result = await tx.run(command.cypher, command.parameters)
+        await result.consume()
+        applied.append(record.projection.idea_id)
+        return
+    command = compile_tombstone_command(record.resolved_idea_id, graph_revision=graph_revision)
+    result = await tx.run(command.cypher, command.parameters)
+    await result.consume()
+    tombstoned.append(record.resolved_idea_id)
+
+
 class IdeaPortfolioHydrator:
     """Apply one revision-chained corpus delta in one managed Neo4j transaction."""
 
@@ -486,18 +508,7 @@ class IdeaPortfolioHydrator:
             applied: list[str] = []
             tombstoned: list[str] = []
             for record in plan.envelope.records:
-                if record.operation == "upsert":
-                    if record.projection is None:
-                        raise IdeaPortfolioHydrationError("validated upsert lacks projection")
-                    command = compile_upsert_command(record.projection, graph_revision=plan.graph_revision)
-                    result = await tx.run(command.cypher, command.parameters)
-                    await result.consume()
-                    applied.append(record.projection.idea_id)
-                else:
-                    command = compile_tombstone_command(record.resolved_idea_id, graph_revision=plan.graph_revision)
-                    result = await tx.run(command.cypher, command.parameters)
-                    await result.consume()
-                    tombstoned.append(record.resolved_idea_id)
+                await _apply_hydration_record(tx, record, plan.graph_revision, applied, tombstoned)
 
             final = await tx.run(
                 _FINALIZE_STATE_CYPHER,

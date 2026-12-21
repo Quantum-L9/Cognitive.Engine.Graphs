@@ -60,21 +60,22 @@ for py_file in AUDITORS_DIR.glob("*.py"):
 
 
 def _check_requirements(auditor) -> bool:
-    for req in auditor.requires:
-        if req == "git":
-            if not shutil.which("git"):
-                return False
-            r = subprocess.run(["git", "rev-parse", "--git-dir"], capture_output=True, cwd=REPO_ROOT, check=False)
-            if r.returncode != 0:
-                return False
-        elif req == "postgres":
-            try:
-                import psycopg2  # noqa: F401
-            except ImportError:
-                return False
-        elif req == "pytest-cov" and not (REPO_ROOT / "coverage.json").exists():
+    return all(_requirement_met(req) for req in auditor.requires)
+
+
+def _requirement_met(req: str) -> bool:
+    if req == "git":
+        if not shutil.which("git"):
             return False
-    return True
+        r = subprocess.run(["git", "rev-parse", "--git-dir"], capture_output=True, cwd=REPO_ROOT, check=False)
+        return r.returncode == 0
+    if req == "postgres":
+        try:
+            import psycopg2  # noqa: F401
+        except ImportError:
+            return False
+        return True
+    return not (req == "pytest-cov" and not (REPO_ROOT / "coverage.json").exists())
 
 
 def run_auditor(auditor, repo_root, dep_indexes=None):
@@ -98,18 +99,22 @@ def _format_findings_by_severity(all_f: list, summary: bool) -> None:
             continue
         print(f"\n{'=' * 60}\n{sev}: {len(fs)} findings\n{'=' * 60}")
         for f in fs[:mx]:
-            print(f"  [{f.code}] {f.message}")
-            print(f"         {f.file}:{f.line}")
-            if f.fix_hint:
-                print(f"         Fix: {f.fix_hint}")
-            if f.suggestions:
-                print(f"         Try: {', '.join(f.suggestions)}")
-            print()
+            _print_one_finding(f)
         if len(fs) > mx:
             print(f"  ... and {len(fs) - mx} more\n")
 
     tb = sum(len(by_sev[s]) for s in ("BLOCKER", "CRITICAL"))
     print(f"\nTOTAL: {len(all_f)} findings ({tb} BLOCKER/CRITICAL, {len(by_sev['HIGH'])} HIGH)")
+
+
+def _print_one_finding(finding: object) -> None:
+    print(f"  [{finding.code}] {finding.message}")
+    print(f"         {finding.file}:{finding.line}")
+    if finding.fix_hint:
+        print(f"         Fix: {finding.fix_hint}")
+    if finding.suggestions:
+        print(f"         Try: {', '.join(finding.suggestions)}")
+    print()
 
 
 def print_results(results, summary=False, as_json=False, pr_comment=False):
@@ -232,14 +237,7 @@ def main():
     args = p.parse_args()
 
     if args.list:
-        auditors = get_all_auditors()
-        print(f"Registered auditors ({len(auditors)}):\n")
-        print(f"  {'NAME':<25s} {'DOMAIN':<12s} {'TIER':<12s} CONTRACT")
-        print(f"  {'-' * 25} {'-' * 12} {'-' * 12} {'-' * 40}")
-        for a in sorted(auditors, key=lambda x: (x.tier.value, x.domain, x.name)):
-            rq = f" [requires: {', '.join(a.requires)}]" if a.requires else ""
-            print(f"  {a.name:<25s} {a.domain:<12s} {a.tier.value:<12s} {a.contract_file}{rq}")
-            print(f"  {'':<25s} {'':<12s} {'':<12s} fix: {a.remediation_doc}")
+        _print_auditor_list()
         sys.exit(0)
 
     auditors = _resolve_auditors(args)
@@ -269,14 +267,29 @@ def main():
     if args.strict or args.pr_comment:
         _save_report(results, REPO_ROOT)
 
-    if args.strict and IMPORT_ERRORS:
+    _strict_exit(args.strict, results)
+
+
+def _print_auditor_list() -> None:
+    auditors = get_all_auditors()
+    print(f"Registered auditors ({len(auditors)}):\n")
+    print(f"  {'NAME':<25s} {'DOMAIN':<12s} {'TIER':<12s} CONTRACT")
+    print(f"  {'-' * 25} {'-' * 12} {'-' * 12} {'-' * 40}")
+    for a in sorted(auditors, key=lambda x: (x.tier.value, x.domain, x.name)):
+        rq = f" [requires: {', '.join(a.requires)}]" if a.requires else ""
+        print(f"  {a.name:<25s} {a.domain:<12s} {a.tier.value:<12s} {a.contract_file}{rq}")
+        print(f"  {'':<25s} {'':<12s} {'':<12s} fix: {a.remediation_doc}")
+
+
+def _strict_exit(strict: bool, results: list) -> None:
+    if strict and IMPORT_ERRORS:
         names = ", ".join(sorted(IMPORT_ERRORS))
         print(f"\nFAIL: --strict and auditor module(s) failed to import: {names}", file=sys.stderr)
         sys.exit(2)
-    if args.strict and any(r.has_blocking for r in results):
+    if strict and any(r.has_blocking for r in results):
         print("\nFAIL: Blocking findings detected.", file=sys.stderr)
         sys.exit(1)
-    elif args.strict:
+    if strict:
         print("\nPASS: No blocking findings.")
         sys.exit(0)
 

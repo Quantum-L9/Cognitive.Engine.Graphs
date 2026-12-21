@@ -143,14 +143,16 @@ def test_declaration_resolves_from_the_tenant_ontology(domain_id: str, path: str
 )
 def test_undeclared_misdirected_or_ambiguous_endpoints_are_refused(endpoint: dict[str, Any], match: str) -> None:
     spec = _spec("cheese-aging", [endpoint])
+    _s5778_arg16 = _endpoint(spec, "/v1/sync/x")
     with pytest.raises(ValueError, match=match):
-        resolve_relationship_declaration(spec, _endpoint(spec, "/v1/sync/x"))
+        resolve_relationship_declaration(spec, _s5778_arg16)
 
 
 def test_conflicting_node_id_declarations_are_refused() -> None:
     spec = _spec("cheese-aging", [{"path": "/v1/sync/affineurs-2", "targetnode": "Affineur", "idproperty": "other_id"}])
+    _s5778_arg15 = _endpoint(spec, "/v1/sync/tended-by")
     with pytest.raises(ValueError, match="conflicting sync idproperty"):
-        resolve_relationship_declaration(spec, _endpoint(spec, "/v1/sync/tended-by"))
+        resolve_relationship_declaration(spec, _s5778_arg15)
 
 
 # ── Row admission ──────────────────────────────────────────────────────────────
@@ -176,8 +178,10 @@ def test_valid_rows_normalise_to_write_shape() -> None:
 
 def test_identical_rows_deduplicate_and_differing_reuse_is_refused() -> None:
     assert len(normalize_relationship_rows([_row(), _row()])) == 1
+    _s5778_arg14 = _row()
+    _s5778_arg13 = _row(confidence=0.3)
     with pytest.raises(ValueError, match="repeated with different content"):
-        normalize_relationship_rows([_row(), _row(confidence=0.3)])
+        normalize_relationship_rows([_s5778_arg14, _s5778_arg13])
 
 
 @pytest.mark.parametrize(
@@ -207,8 +211,9 @@ def test_identical_rows_deduplicate_and_differing_reuse_is_refused() -> None:
     ],
 )
 def test_invalid_rows_are_refused(overrides: dict[str, Any]) -> None:
+    _s5778_arg12 = _row(**overrides)
     with pytest.raises(ValueError):
-        normalize_relationship_rows([_row(**overrides)])
+        normalize_relationship_rows([_s5778_arg12])
 
 
 @pytest.mark.parametrize(
@@ -323,8 +328,9 @@ def _install(driver: MagicMock) -> None:
 async def test_refused_relationship_batch_never_reaches_the_graph() -> None:
     driver = _graph()
     _install(driver)
+    _s5778_arg11 = _row(cypher="MATCH (n) DELETE n")
     with pytest.raises(ValidationError, match="unsupported keys"):
-        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_row(cypher="MATCH (n) DELETE n")]})
+        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_s5778_arg11]})
     driver.execute_query.assert_not_awaited()
     driver.execute_write.assert_not_awaited()
 
@@ -334,10 +340,10 @@ async def test_missing_endpoint_refuses_the_whole_batch_before_any_write() -> No
     tx = _Tx([_check("evidence:1"), _check("evidence:2", to_count=0)])
     driver = _graph(tx)
     _install(driver)
+    _s5778_arg10 = _row()
+    _s5778_arg9 = _row(evidence_ref="evidence:2")
     with pytest.raises(ValidationError, match="nothing written"):
-        await handle_sync(
-            "cheese-aging", {"entity_type": "tended-by", "batch": [_row(), _row(evidence_ref="evidence:2")]}
-        )
+        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_s5778_arg10, _s5778_arg9]})
     assert len(tx.statements) == 1  # the precheck only; no MERGE
     assert "CREATE CONSTRAINT" in driver.execute_query.await_args.kwargs["cypher"]
 
@@ -367,8 +373,9 @@ async def test_an_unrecorded_write_raises_inside_the_transaction() -> None:
     tampered["stored"]["confidence"] = 0.1
     driver = _graph(_Tx([_check("evidence:1")], [tampered]))
     _install(driver)
+    _s5778_arg8 = _row()
     with pytest.raises(ExecutionError, match="rolled back"):
-        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_row()]})
+        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_s5778_arg8]})
 
 
 @pytest.mark.usefixtures("_clean_state", "_relationship_sync_on")
@@ -388,8 +395,9 @@ async def test_a_second_identity_conflict_is_a_refusal() -> None:
     race = ConstraintError("Neo.ClientError.Schema.ConstraintValidationFailed")
     driver = _graph(race, ConstraintError("Neo.ClientError.Schema.ConstraintValidationFailed"))
     _install(driver)
+    _s5778_arg7 = _row()
     with pytest.raises(ValidationError, match="already recorded"):
-        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_row()]})
+        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_s5778_arg7]})
 
 
 # ── T05: audit on commit (RELATIONSHIP_SYNC_AUDIT_ON_COMMIT_ENABLED) ────────────
@@ -425,8 +433,9 @@ async def test_a_failed_relationship_batch_leaves_no_success_audit_record(
     make_tx: Any, error: type[Exception], match: str
 ) -> None:
     _install(_graph(make_tx()))
+    _s5778_arg6 = _row()
     with pytest.raises(error, match=match):
-        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_row()]})
+        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_s5778_arg6]})
     assert _sync_records() == []
 
 
@@ -441,8 +450,9 @@ async def test_a_committed_relationship_batch_is_audited_once() -> None:
 async def test_audit_on_commit_off_records_before_the_write(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "relationship_sync_audit_on_commit_enabled", False)
     _install(_graph(_refused_tx()))
+    _s5778_arg5 = _row()
     with pytest.raises(ValidationError, match="nothing written"):
-        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_row()]})
+        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_s5778_arg5]})
     assert _sync_records() == ["Sync tended-by batch_size=1"]
 
 
@@ -455,8 +465,9 @@ async def test_compliance_still_refuses_before_any_graph_io(monkeypatch: pytest.
     monkeypatch.setattr(ComplianceEngine, "check_sync_request", prohibited)
     driver = _graph()
     _install(driver)
+    _s5778_arg4 = _row()
     with pytest.raises(ValueError, match="prohibited"):
-        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_row()]})
+        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_s5778_arg4]})
     driver.execute_query.assert_not_awaited()
     driver.execute_write.assert_not_awaited()
 
@@ -469,8 +480,9 @@ async def test_a_database_that_cannot_enforce_the_constraint_writes_nothing() ->
     driver = _graph()
     driver.execute_query = AsyncMock(side_effect=RuntimeError("Enterprise Edition required"))
     _install(driver)
+    _s5778_arg3 = _row()
     with pytest.raises(ExecutionError, match=r"Enterprise 5\.7\+"):
-        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_row()]})
+        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_s5778_arg3]})
     driver.execute_write.assert_not_awaited()
 
 
@@ -488,8 +500,9 @@ async def test_flag_off_writes_no_evidence_edge_even_when_the_spec_declares_one(
     monkeypatch.setattr(settings, "relationship_sync_enabled", False)
     driver = _graph()
     _install(driver)
+    _s5778_arg2 = _row()
     with pytest.raises(FeatureNotEnabled, match="RELATIONSHIP_SYNC_ENABLED"):
-        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_row()]})
+        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_s5778_arg2]})
     driver.execute_query.assert_not_awaited()
     driver.execute_write.assert_not_awaited()
 
@@ -500,8 +513,9 @@ async def test_flag_off_is_refused_before_compliance_records_the_mutation(monkey
     compliance = MagicMock(enabled=True)
     monkeypatch.setattr(handlers_module, "_get_compliance_engine", lambda _spec: compliance)
     _install(_graph())
+    _s5778_arg1 = _row()
     with pytest.raises(FeatureNotEnabled):
-        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_row()]})
+        await handle_sync("cheese-aging", {"entity_type": "tended-by", "batch": [_s5778_arg1]})
     compliance.check_sync_request.assert_not_called()
 
 

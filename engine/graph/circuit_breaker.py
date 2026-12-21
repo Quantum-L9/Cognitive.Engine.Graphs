@@ -29,11 +29,9 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import Any
 
 logger = logging.getLogger(__name__)
-
-T = TypeVar("T")
 
 
 # ---------------------------------------------------------------------------
@@ -202,7 +200,7 @@ class CircuitBreaker:
     # Core call method
     # ------------------------------------------------------------------
 
-    async def call(
+    async def call[T](
         self,
         func: Callable[..., Awaitable[T]],
         *args: Any,
