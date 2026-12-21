@@ -23,7 +23,9 @@ def manifest(experiment: str = "quantum_match") -> ValueExperimentManifest:
     )
 
 
-def candidate(query: str, item: str, rank: int, score: float, success: bool | None, cost: float = 1.0) -> ValueCandidate:
+def candidate(
+    query: str, item: str, rank: int, score: float, success: bool | None, cost: float = 1.0
+) -> ValueCandidate:
     return ValueCandidate(query, item, rank, score, success, cost)
 
 
@@ -40,7 +42,12 @@ def test_quantum_match_reports_incremental_success_and_utility() -> None:
         candidate("q2", "d", 1, 0.9, False, 1.0),
         candidate("q2", "c", 2, 0.5, False, 1.0),
     ]
-    result = evaluate_value_matrix(manifest(), {"historical_popularity": baseline, "compound_e3d": compound}, baseline_model="historical_popularity", k=1)
+    result = evaluate_value_matrix(
+        manifest(),
+        {"historical_popularity": baseline, "compound_e3d": compound},
+        baseline_model="historical_popularity",
+        k=1,
+    )
     assert result["status"] == "computed"
     assert result["authoritative_writes"] is False
     assert result["causal_claim"] is False
@@ -50,7 +57,9 @@ def test_quantum_match_reports_incremental_success_and_utility() -> None:
 
 def test_engineering_relationships_keep_unknown_labels_unknown() -> None:
     rows = [candidate("q1", "a", 1, 0.9, None)]
-    result = evaluate_value_matrix(manifest("engineering_relationships"), {"ceg": rows, "transe": rows}, baseline_model="ceg")
+    result = evaluate_value_matrix(
+        manifest("engineering_relationships"), {"ceg": rows, "transe": rows}, baseline_model="ceg"
+    )
     assert result["status"] == "Unknown"
     assert result["unknown_reason"]
     assert result["models"]["transe"] == {"status": "Unknown"}
@@ -59,9 +68,13 @@ def test_engineering_relationships_keep_unknown_labels_unknown() -> None:
 def test_value_matrix_rejects_mismatched_universe_and_authoritative_writes() -> None:
     with pytest.raises(ValueQualificationError, match="must not write"):
         ValueExperimentManifest(
-            experiment="quantum_match", tenant="t", dataset_id="d",
-            train_cutoff="2025-01-01", test_cutoff="2025-02-01",
-            label_provenance="owner", authoritative_writes=True,
+            experiment="quantum_match",
+            tenant="t",
+            dataset_id="d",
+            train_cutoff="2025-01-01",
+            test_cutoff="2025-02-01",
+            label_provenance="owner",
+            authoritative_writes=True,
         )
     with pytest.raises(ValueQualificationError, match="identical query/candidate"):
         evaluate_value_matrix(

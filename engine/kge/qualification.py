@@ -23,10 +23,11 @@ import importlib.metadata
 import json
 import platform
 import sys
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from math import isfinite
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any
 
 import numpy as np
 
@@ -114,7 +115,9 @@ def evaluate_filtered_link_prediction(
                 raise ValueError("link-prediction scores must be finite")
             scored.append((value, candidate))
         ranked = sorted(scored, key=lambda item: (-item[0], item[1]))
-        rank = next((index for index, (_, candidate) in enumerate(ranked, start=1) if candidate == example.positive_tail), None)
+        rank = next(
+            (index for index, (_, candidate) in enumerate(ranked, start=1) if candidate == example.positive_tail), None
+        )
         if rank is None:
             raise ValueError("positive tail disappeared during filtered ranking")
         reciprocal_ranks.append(1.0 / rank)

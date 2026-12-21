@@ -487,9 +487,7 @@ class EnsembleController:
         valid_scores = [s for s in scores if s.confidence >= threshold]
         if not valid_scores:
             self._audit("rejected_below_threshold", None, scores)
-            raise KGEConfigurationError(
-                f"All {len(scores)} scores are below confidence threshold {threshold:.2f}"
-            )
+            raise KGEConfigurationError(f"All {len(scores)} scores are below confidence threshold {threshold:.2f}")
 
         if len(valid_scores) == 1:
             single = valid_scores[0]

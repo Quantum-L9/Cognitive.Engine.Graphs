@@ -46,9 +46,7 @@ def test_shadow_is_observational_and_keeps_prediction_and_evidence_separate() ->
 
 
 def test_shadow_receipt_and_rollback_are_deterministic_and_no_write() -> None:
-    receipt, _ = run_observational_shadow(
-        packet_id="pkt-2", context=context(), primary=rows(), shadow=rows()
-    )
+    receipt, _ = run_observational_shadow(packet_id="pkt-2", context=context(), primary=rows(), shadow=rows())
     rollback = rollback_shadow(receipt)
     assert rollback["action"] == "discard_shadow_evidence_only"
     assert rollback["primary_predictions_untouched"] is True

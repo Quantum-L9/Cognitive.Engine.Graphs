@@ -51,7 +51,7 @@ import numpy as np
 from engine.config.schema import KGEBeamSearchSpec
 from engine.config.settings import settings
 from engine.kge.compound_e3d import CompoundE3D
-from engine.kge.errors import KGEDisabledError, KGEConfigurationError
+from engine.kge.errors import KGEConfigurationError, KGEDisabledError
 from engine.kge.parked import require_unparked
 from engine.kge.transformations import (
     Cascade,
