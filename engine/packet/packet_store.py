@@ -570,6 +570,7 @@ class PacketStore:
         }
 
         actor = _actor_scope(tenant)
+        args: tuple[str, ...]
         if actor is None:
             session_tenant, sql, args = tenant, _UPDATE_OUTCOME_SQL, (match_packet_id, tenant)
         else:
@@ -646,6 +647,7 @@ class PacketStore:
             return None
 
         actor = _actor_scope(tenant)
+        args: tuple[str, ...]
         if actor is None:
             session_tenant, sql, args = tenant, _SELECT_MATCH_RESPONSE_SQL, (tenant, query_id)
         else:

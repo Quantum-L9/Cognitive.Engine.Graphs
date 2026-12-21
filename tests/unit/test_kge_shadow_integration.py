@@ -81,7 +81,7 @@ def test_shadow_comparison_never_promotes_extra_candidates() -> None:
         packet_id="pkt-3",
         context=context(),
         primary=rows(),
-        shadow=rows() + [PredictionRecord("c", 0.2, 3)],
+        shadow=[*rows(), PredictionRecord("c", 0.2, 3)],
     )
     assert receipt.replaces_primary is False
     assert any(item["mismatch_class"] == "extra" for item in evidence.to_dict()["comparison"]["mismatches"])

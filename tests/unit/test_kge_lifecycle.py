@@ -72,11 +72,11 @@ def test_cross_tenant_write_is_refused() -> None:
         async def execute_write(self, **kwargs):
             raise AssertionError("must not write")
 
+    import asyncio
+
     receipt = SimpleNamespace(model_id="m", spec_digest="s", graph_snapshot_fingerprint="g")
     with pytest.raises(KGERuntimeError, match="tenant/domain mismatch"):
-        import asyncio
-
-        asyncio.run(write_scores(Driver(), "tenant-b", "tenant-a", _spec(), receipt, []))
+        asyncio.run(write_scores(Driver(), "tenant-b", "tenant-a", _spec(), receipt=receipt, scores=[]))
 
 
 def test_writeback_uses_relation_property_and_tenant_predicate() -> None:
@@ -101,8 +101,8 @@ def test_writeback_uses_relation_property_and_tenant_predicate() -> None:
                 "tenant-a",
                 "tenant-a",
                 spec,
-                receipt,
-                [{"candidate": "a", "candidate_label": "A", "relation": "R", "score": 0.5}],
+                receipt=receipt,
+                scores=[{"candidate": "a", "candidate_label": "A", "relation": "R", "score": 0.5}],
             )
         )
         == 1
@@ -148,8 +148,8 @@ def test_exact_writeback_verification_checks_relation_property_and_provenance() 
             "tenant-a",
             "tenant-a",
             spec,
-            receipt,
-            [{"candidate": "a", "candidate_label": "A", "relation": "R", "score": 0.5}],
+            receipt=receipt,
+            scores=[{"candidate": "a", "candidate_label": "A", "relation": "R", "score": 0.5}],
         )
     )
     assert "kge_score_R" in driver.cypher
@@ -178,8 +178,8 @@ def test_cleanup_is_tenant_bound_and_removes_model_owned_state() -> None:
             "tenant-a",
             "tenant-a",
             spec,
-            receipt,
-            [{"candidate": "a", "candidate_label": "A", "relation": "R", "score": 0.5}],
+            receipt=receipt,
+            scores=[{"candidate": "a", "candidate_label": "A", "relation": "R", "score": 0.5}],
         )
     )
     assert len(driver.calls) == 2
