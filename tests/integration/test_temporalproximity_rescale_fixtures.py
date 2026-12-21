@@ -55,7 +55,12 @@ def _iso(days_from_now: int) -> str:
     return (datetime.now(UTC) + timedelta(days=days_from_now)).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-_DATED = {"fresh": 0, "month-old": -30, "quarter-old": -90, "future": 30}
+_DATED = {
+    "res.partner:fresh": 0,
+    "res.partner:month-old": -30,
+    "res.partner:quarter-old": -90,
+    "res.partner:future": 30,
+}
 
 
 def _facility(facility_id: str, days_from_now: int) -> dict[str, Any]:
@@ -109,25 +114,28 @@ def _ranking(rows: dict[str, dict[str, Any]]) -> list[str]:
 
 async def test_declared_recency_is_legacy_recency_rescaled_by_one_over_0_6(design_pack_deps, record_property) -> None:
     legacy, declared = await _both()
-    for facility_id in ("fresh", "month-old", "quarter-old"):
+    for facility_id in ("res.partner:fresh", "res.partner:month-old", "res.partner:quarter-old"):
         value_legacy = _recency(legacy, facility_id)
         value_declared = _recency(declared, facility_id)
         record_property(f"recency[{facility_id}]", {"legacy": value_legacy, "declared": value_declared})
         assert value_declared == pytest.approx(value_legacy / _LEGACY_RECENCY_WEIGHT, abs=1e-6)
-    assert _recency(declared, "fresh") == pytest.approx(1.0, abs=1e-6)
-    assert _recency(legacy, "fresh") == pytest.approx(_LEGACY_RECENCY_WEIGHT, abs=1e-6)
+    assert _recency(declared, "res.partner:fresh") == pytest.approx(1.0, abs=1e-6)
+    assert _recency(legacy, "res.partner:fresh") == pytest.approx(_LEGACY_RECENCY_WEIGHT, abs=1e-6)
 
 
 async def test_a_future_date_never_outscores_a_fresh_one_on_the_declared_path(
     design_pack_deps, record_property
 ) -> None:
     legacy, declared = await _both()
-    record_property("recency[future]", {"legacy": _recency(legacy, "future"), "declared": _recency(declared, "future")})
+    record_property(
+        "recency[future]",
+        {"legacy": _recency(legacy, "res.partner:future"), "declared": _recency(declared, "res.partner:future")},
+    )
     # Declared (D2 floor): the future date's age is 0 days, exactly the fresh score.
-    assert _recency(declared, "future") == pytest.approx(_recency(declared, "fresh"), abs=1e-6)
-    assert _recency(declared, "future") <= 1.0
+    assert _recency(declared, "res.partner:future") == pytest.approx(_recency(declared, "res.partner:fresh"), abs=1e-6)
+    assert _recency(declared, "res.partner:future") <= 1.0
     # Legacy, unchanged byte for byte (FEATURE_GATES §37): exp of a positive exponent beats fresh.
-    assert _recency(legacy, "future") > _recency(legacy, "fresh")
+    assert _recency(legacy, "res.partner:future") > _recency(legacy, "res.partner:fresh")
 
 
 async def test_composite_ranking_under_each_path(design_pack_deps, record_property) -> None:
@@ -139,12 +147,12 @@ async def test_composite_ranking_under_each_path(design_pack_deps, record_proper
         {fid: {"legacy": legacy[fid]["score"], "declared": declared[fid]["score"]} for fid in _DATED},
     )
     # The facilities differ only in their date, so recency alone orders the past/present ones on both paths.
-    past = ["fresh", "month-old", "quarter-old"]
+    past = ["res.partner:fresh", "res.partner:month-old", "res.partner:quarter-old"]
     assert [fid for fid in legacy_rank if fid in past] == past
     assert [fid for fid in declared_rank if fid in past] == past
     # Legacy ranks the future date first; declared ties it with fresh (equal score).
-    assert legacy_rank[0] == "future"
-    assert declared["future"]["score"] == pytest.approx(declared["fresh"]["score"], abs=1e-9)
+    assert legacy_rank[0] == "res.partner:future"
+    assert declared["res.partner:future"]["score"] == pytest.approx(declared["res.partner:fresh"]["score"], abs=1e-9)
     # The recency contribution grows by 1/0.6 under the flag, so every dated composite rises.
     for fid in past:
         assert declared[fid]["score"] > legacy[fid]["score"]
