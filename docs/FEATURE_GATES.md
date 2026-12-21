@@ -3740,6 +3740,37 @@ Tests: `tests/unit/test_m2_gds_tenant_projection.py`,
 `tests/integration/m2_gds/test_evidence_filter.py`,
 `tests/integration/m2_gds/test_communitymatch_measurement.py`.
 
+## GDS qualified-evidence projection (LANE-D, 2026-12-20)
+
+Lane D (relationship intelligence), EIE finding P-11, fix option B of
+`docs/evidence/p11-p12-louvain-disposition.md`. Default `False`. With the flag off the
+Louvain statements are byte-identical to before.
+
+| Flag (env var) | Default | Behaviour when on | Behaviour when off |
+|---|---|---|---|
+| `gds_projection_qualified_evidence_enabled` (`GDS_PROJECTION_QUALIFIED_EVIDENCE_ENABLED`) | `false` | A `louvain` job runs on the Cypher projection. A relationship whose `polarity` is not `positive`, or whose `assertion_status` is not `observed`, is not projected. A relationship that carries neither property is projected as before. The job result carries `qualified_evidence: true`. | Negative, reported and inferred evidence are projected and shape communities. |
+
+- **Predicates.** `engine.gds.scheduler.qualified_evidence_predicates` returns
+  `(r.polarity IS NULL OR r.polarity = $qualified_polarity)` and
+  `(r.assertion_status IS NULL OR r.assertion_status = $qualified_assertion_status)`.
+  The two values are bound as parameters from `QUALIFIED_EVIDENCE_PARAMS`.
+- **Why null passes.** Relationship evidence sync writes both properties on every
+  edge it creates. An edge without them was written another way (child sync,
+  taxonomy, a GDS job) and has no evidence state to judge.
+- **Composition.** The flag routes to the same Cypher projection as
+  `gds_tenant_scoped_projection_enabled`, `gds_projection_evidence_filter_enabled`
+  and withdrawn-edge exclusion, and adds its predicates to theirs. Any subset works.
+- **Scope.** Louvain only. `nodeSimilarity` keeps its own projection
+  (`engine/gds/node_similarity.py`) and is not changed. No edge is weighted.
+- **Effect on stored values.** Turning it on changes which nodes share a
+  `community_id` at the next run wherever negative, reported or inferred edges exist.
+
+Tests: `tests/unit/test_louvain_scope_characterization.py`,
+`tests/integration/m2_gds/test_qualified_evidence.py`,
+`tests/unit/test_plasticos_relationship_mapping.py`,
+`tests/integration/test_plasticos_relationship_intelligence.py`.
+Evidence: `docs/evidence/lane-d-relationship-intelligence.md`.
+
 ## Scoring compiler defaults (CEG scoring audit L7)
 
 Operator decisions 2026-11-26 ("go with recommendations"), rules Q1 and Q3.
