@@ -1,4 +1,15 @@
-"""Authoritative, tenant-scoped CompoundE3D lifecycle.
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [kge]
+tags: [kge, lifecycle]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+Authoritative, tenant-scoped CompoundE3D lifecycle.
 
 This module is deliberately small: it is the bridge between an admitted
 DomainSpec/GraphDriver and the already-existing CompoundE3D implementation.
@@ -102,13 +113,26 @@ async def extract_graph_triples(
         head_label, tail_label, relation = map(sanitize_label, (edge.from_, edge.to, edge.type))
         head_prop = sanitize_label(node_id_property(spec, edge.from_))
         tail_prop = sanitize_label(node_id_property(spec, edge.to))
-        cypher = (
-            f"MATCH (h:{head_label})-[r:{relation}]->(t:{tail_label}) "
-            "WHERE h._tenant = $tenant AND t._tenant = $tenant AND r._tenant = $tenant "
-            f"RETURN h.{head_prop} AS head, t.{tail_prop} AS tail, '{head_label}' AS head_label, "
-            f"'{tail_label}' AS tail_label, '{relation}' AS relation"
+        pattern = f"(h:{head_label})-[r:{relation}]->(t:{tail_label})"
+        returning = (
+            f"h.{head_prop} AS head, t.{tail_prop} AS tail, "
+            "$head_label AS head_label, $tail_label AS tail_label, $relation AS relation"
         )
-        rows = await graph_driver.execute_read(cypher, parameters={"tenant": tenant}, database=domain_id)
+        cypher = (
+            "MATCH " + pattern + " "
+            "WHERE h._tenant = $tenant AND t._tenant = $tenant AND r._tenant = $tenant "
+            "RETURN " + returning
+        )
+        rows = await graph_driver.execute_read(
+            cypher,
+            parameters={
+                "tenant": tenant,
+                "head_label": head_label,
+                "tail_label": tail_label,
+                "relation": relation,
+            },
+            database=domain_id,
+        )
         requests.append(({"relation": relation}, rows or []))
     return extract_triples(requests)
 
@@ -236,10 +260,15 @@ async def write_model_artifact(
 
 
 def _write_cypher(label: str, id_prop: str, score_prop: str) -> str:
+    label = sanitize_label(label)
+    id_prop = sanitize_label(id_prop)
+    score_prop = sanitize_label(score_prop)
+    node = f"(n:{label} {{{id_prop}: row.candidate}})"
+    assignment = f"n.{score_prop} = row.score"
     return (
-        f"UNWIND $scores AS row MATCH (n:{label} {{{id_prop}: row.candidate}}) "
+        "UNWIND $scores AS row MATCH " + node + " "
         "WHERE n._tenant = $tenant "
-        f"SET n.{score_prop} = row.score, n.kge_model_id = $model_id, "
+        "SET " + assignment + ", n.kge_model_id = $model_id, "
         "n.kge_tenant = $tenant, n.kge_spec_digest = $spec_digest, "
         "n.kge_graph_snapshot_fingerprint = $snapshot "
         "RETURN count(n) AS written"
@@ -303,12 +332,14 @@ async def verify_score_writeback(
     for (label, relation), batch in sorted(grouped.items()):
         id_prop = sanitize_label(node_id_property(spec, label))
         score_prop = sanitize_label("kge_score_" + relation)
+        node = f"(n:{label} {{{id_prop}: row.candidate}})"
+        score_match = f"n.{score_prop} = row.score"
         result = await graph_driver.execute_read(
-            f"UNWIND $scores AS row MATCH (n:{label} {{{id_prop}: row.candidate}}) "
+            "UNWIND $scores AS row MATCH " + node + " "
             "WHERE n._tenant = $tenant AND n.kge_tenant = $tenant "
             "AND n.kge_model_id = $model_id AND n.kge_spec_digest = $spec_digest "
             "AND n.kge_graph_snapshot_fingerprint = $snapshot "
-            f"AND n.{score_prop} = row.score RETURN count(n) AS verified",
+            "AND " + score_match + " RETURN count(n) AS verified",
             parameters={
                 "scores": batch,
                 "tenant": tenant,
@@ -339,14 +370,16 @@ async def cleanup_lifecycle_writes(
     for label, relation in sorted(grouped):
         id_prop = sanitize_label(node_id_property(spec, label))
         score_prop = sanitize_label("kge_score_" + relation)
+        node = f"(n:{label})"
+        removal = f"n.{score_prop}"
         await graph_driver.execute_write(
             cypher=(
-                f"MATCH (n:{label}) WHERE n._tenant = $tenant AND n.kge_model_id = $model_id "
-                f"REMOVE n.{score_prop} "
+                "MATCH " + node + " WHERE n._tenant = $tenant AND n.kge_model_id = $model_id "
+                "REMOVE " + removal + " "
                 "SET n.kge_model_id = null, n.kge_tenant = null, n.kge_spec_digest = null, "
                 "n.kge_graph_snapshot_fingerprint = null RETURN count(n) AS cleaned"
             ),
-            parameters={"tenant": tenant, "model_id": receipt.model_id, "id_prop": id_prop},
+            parameters={"tenant": tenant, "model_id": receipt.model_id},
             database=domain_id,
         )
     await graph_driver.execute_write(

@@ -48,7 +48,7 @@ independently of the code default.
 
 | Feature | Flag | Default | Local `.env` | State |
 |---|---|---|---|---|
-| KGE (CompoundE3D) | `KGE_ENABLED` | `False` | `True` (dim=300) | parked (§1a); un-park approved 2026-12-17, not yet in effect |
+| KGE (CompoundE3D) | `KGE_ENABLED` | `False` | `False` (dim=256) | parked (§1a); un-park approved 2026-12-17, not yet in effect |
 | KGE dimension admission gate | `KGE_DIMENSION_ADMISSION_GATE_ENABLED` | `True` | — | active (§1b) |
 | GDPR Erasure | `GDPR_ERASURE_ENABLED` | `False` | `True` | active (dry-run) |
 | GDPR Dry-Run | `GDPR_DRY_RUN` | `True` | `True` | active — keep `True` until an operator explicitly opts into live erasure |
@@ -651,18 +651,18 @@ refuses while it is parked, whatever `KGE_ENABLED` says.
 - `trigger_kge` reports `kge_activated` only after `SHOW INDEXES` returns an
   index of that name; a failed check or a missing index raises `ExecutionError`
   (SI-04). There is no `kge_activated_with_warnings` any more.
-- Known gap (KGE-012, recorded 2026-12-17): un-parked, `kge_activated` means only
-  that the config validated and an index of that name exists. No triples are
-  extracted, no model is trained or stored and no score is written; the index's
-  type, dimension and similarity are not checked. Closed by the un-park work in
-  `docs/PARKED_SUBSYSTEMS.md` (`CEG-KGE-UNPARK`).
+- `trigger_kge` then runs the lifecycle: extract triples, train, persist the
+  model receipt, write scores, and verify the writeback. A failed verification
+  removes the model-owned writes from that attempt. CompoundE3D stays parked
+  until `PARKED_SUBSYSTEMS_ENABLED` is on, so the default still refuses training.
 
 ### Rollback
 - Set `KGE_ENABLED=False`. A pack declaring a `kge`, `variantdiscovery` or
   `ensembleconfidence` dimension is then withheld at admission (§1b); it is never
   scored 0.0 silently.
-- No data deletion needed. The engine writes no embeddings or KGE scores today,
-  so there is nothing to remove.
+- A failed lifecycle removes the writes from that attempt. A successful run
+  leaves model-owned score properties; `cleanup_lifecycle_writes` removes those
+  and the model node.
 
 ---
 

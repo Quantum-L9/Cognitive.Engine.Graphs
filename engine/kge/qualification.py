@@ -31,6 +31,8 @@ from typing import Any
 
 import numpy as np
 
+from engine.utils.security import tenant_id_defect
+
 
 @dataclass(frozen=True)
 class LinkPredictionExample:
@@ -251,6 +253,13 @@ def build_qualification_manifest(
     """Build the identity-bound, reproducible qualification manifest."""
     if not tenant or not model_id or not spec_digest or not graph_snapshot_fingerprint:
         raise ValueError("tenant, model_id, spec_digest, and graph_snapshot_fingerprint are required")
+    defect = tenant_id_defect(tenant)
+    if defect is not None:
+        msg = f"qualification manifest refused: {defect}"
+        raise ValueError(msg)
+    if seed < 0:
+        msg = f"qualification seed must be non-negative, got {seed}"
+        raise ValueError(msg)
     if train_snapshot == validation_snapshot:
         raise ValueError("training and validation snapshots must be distinct")
     return {

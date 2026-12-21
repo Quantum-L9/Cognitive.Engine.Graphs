@@ -155,7 +155,6 @@ def fit_platt_reference(d: Sequence[float], y: Sequence[int], iters: int = 100) 
         h = x.T @ (x * (p * (1 - p))[:, None]) + 1e-9 * np.eye(2)
         step = np.linalg.solve(h, g)
         t = 1.0
-        cand, fc = w, f
         while t > 1e-8:  # accept only a decrease
             cand = w - t * step
             fc = nll(cand)

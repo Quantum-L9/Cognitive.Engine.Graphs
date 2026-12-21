@@ -1,4 +1,14 @@
 """
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [kge]
+tags: [kge, qualification, benchmark]
+owner: engine-team
+status: active
+--- /L9_META ---
+
 Qualification-only temporal benchmarking contracts.
 
 This module is deliberately separate from production KGE lifecycle code. It
@@ -17,6 +27,7 @@ from datetime import datetime
 import numpy as np
 
 from engine.kge.qualification import LinkPredictionExample, LinkPredictionMetrics, evaluate_filtered_link_prediction
+from engine.utils.security import tenant_id_defect
 
 
 @dataclass(frozen=True)
@@ -57,6 +68,10 @@ class TemporalBenchmarkManifest:
     def __post_init__(self) -> None:
         if not self.tenant or not self.dataset_id or not self.snapshot_id:
             raise ValueError("tenant, dataset_id, and snapshot_id are required")
+        defect = tenant_id_defect(self.tenant)
+        if defect is not None:
+            msg = f"temporal benchmark manifest refused: {defect}"
+            raise ValueError(msg)
         if self.authorization_status != "authorized":
             raise ValueError("an authorized manifest is required for materialization")
         cutoffs = [self._parse(value) for value in (self.train_cutoff, self.validation_cutoff, self.test_cutoff)]
