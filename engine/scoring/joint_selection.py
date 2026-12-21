@@ -179,9 +179,7 @@ def check(p: Problem, selection: list[str]) -> dict[str, Any]:
     by_id = {c.id: c for c in p.candidates}
     bad: list[str] = [f"unknown id {s}" for s in sel if s not in by_id]
     bad += [f"{s} ineligible" for s in sel if s in by_id and by_id[s].eligible is False]
-    unknown = [
-        s for s in sel if s in by_id and (by_id[s].eligible is None or by_id[s].utility is None)
-    ]
+    unknown = [s for s in sel if s in by_id and (by_id[s].eligible is None or by_id[s].utility is None)]
     bad += [f"{s} unknown evidence" for s in unknown]
     # known terms only: a missing utility or interaction is never priced as zero evidence
     terms: list[float] = [u for s in sel if s in by_id and (u := by_id[s].utility) is not None]
@@ -271,9 +269,7 @@ class _Model:
             for q in p.interactions
             if q.value is None and not {q.a, q.b} <= forced
         ]
-        known_forced = {
-            f for f in forced if by_id[f].utility is not None and by_id[f].eligible is not None
-        }
+        known_forced = {f for f in forced if by_id[f].utility is not None and by_id[f].eligible is not None}
         rows += [({idx[f]: 1}, 1, 1) for f in sorted(known_forced)]
         rows += [({idx[x]: 1}, 0, 0) for x in sorted(out)]
         self.rows, self.nv = rows, n + len(self.ys)
