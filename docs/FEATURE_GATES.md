@@ -4362,6 +4362,113 @@ community and is not in the nodeSimilarity projection until reinstated).
 Tests: `tests/unit/test_m2_relationship_withdrawal_contract.py`,
 `tests/integration/m2_relationship_withdrawal/test_withdrawal_real_graph.py`.
 
+## Match evidence gap fields (WP2.1, `MATCH_EVIDENCE_GAP_FIELDS_ENABLED`, default off)
+
+| Feature | Flag | Default | Local `.env` | State |
+|---|---|---|---|---|
+| Match Evidence Gap Fields (WP2.1) | `MATCH_EVIDENCE_GAP_FIELDS_ENABLED` (`match_evidence_gap_fields_enabled`) | `False` | unset | inactive; on, each match row lists in `evidence_gaps` the stored candidate fields whose value is missing behind its `missing_evidence` dimensions and its gates, and the response lists once in `query_evidence_gaps` the request fields that resolved to null. Off: neither key, response byte-identical |
+
+A match row's `missing_evidence` names scoring dimensions. A consumer that wants to research the
+missing facts needs the stored fields behind them, and must not rebuild the scoring model to find
+them. With the flag on:
+
+| Key | Where | Holds |
+|---|---|---|
+| `evidence_gaps` | every row of `candidates` | the candidate fields missing for that row (`owner` `candidate`); `[]` when none |
+| `query_evidence_gaps` | the response, beside `candidates` | the request fields that resolved to null (`owner` `query`), once for the match; `[]` when none |
+
+Both lists are ordered by `priority_score`, highest first, then by `field` (an entry with no field last).
+A request-side entry is a fact of the request, the same for every candidate, so no row repeats it.
+Each entry, at either level:
+
+| Key | Value |
+|---|---|
+| `field` | The property as the DomainSpec declares it. Null when a missing dimension has no stored candidate property at all (rows only). |
+| `owner` | `candidate` in a row's `evidence_gaps`; `query` in `query_evidence_gaps`. |
+| `node_label` | The label of that node: the direction's candidate label, or its query entity label. |
+| `source` | `gate` when a gate reads the field, else `dimension`. |
+| `source_ids` | The gate ids, then the scoring dimension names, that read the field. |
+| `gate_critical` | `true` when a gate reads the field. |
+| `priority_score` | `gap_priority_score` (`engine/health/gap_prioritizer.py`), the arithmetic health ranks its enrichment targets with, over the weights this match applied (see Priority). Never negative. |
+| `researchable` | `false` when the source is not a plain stored property an outside researcher could find. |
+
+What is listed:
+- **A missing dimension.** For each dimension in the row's `missing_evidence`, each stored candidate
+  property its score reads that is null on the returned candidate. The properties come from
+  `ScoringAssembler.dimension_source`, the resolution `absent_sources` is compiled from, with
+  geodecay's longitude and weightedrate's confidence. A missing dimension whose stored properties are
+  all present (an unusable value, or a missing required evidence reference) lists nothing.
+- **A gate that passed on a null.** Each candidate property a PASS gate let through as null
+  (`GateCompiler.last_null_pass_candidate_props`, the record `null_passed_gates` reads).
+- **A gate that failed on a null.** On a row the gate-exclusion diagnostics append
+  (`MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`), each null candidate property of a failed top-level
+  gate whose null behaviour is FAIL (`GateCompiler.last_null_fail_candidate_props`). A null operand
+  is by itself enough for such a gate to fail. A gate that failed on a known value lists nothing.
+- **A null request field.** Each declared `queryschema` field that a gate of the direction
+  null-checks (`GateCompiler.last_null_checked_params`) and that resolved to null, with owner
+  `query`. Listed in the response's `query_evidence_gaps`, never on a row.
+
+One entry per field in each list: the gates and dimensions reading one field are merged in
+`source_ids`. A present value is never listed. An entry carries field names only, never a value. A
+row that carries no readable candidate node judges no candidate property (an unread property is not
+a missing one) and lists nothing.
+
+`researchable` is `false` when:
+- the dimension's computation produces its source inside the graph: `traversalalias`, `kge`,
+  `variantdiscovery`, `ensembleconfidence`, `communitymatch`, `preference_attention`, `customcypher`,
+  `community_bridge`. A gate reading the same property as a plain value makes it researchable again;
+- the property is not declared on that node in the ontology, is declared `managedby` `gds`,
+  `computed` or `customaggregation`, or is the `writeproperty` of a GDS job;
+- `field` is null.
+
+A missing relationship or community score is therefore never a research request.
+
+Priority. `priority_score` is `1000` if gate-critical, plus `50` times the summed weight of the
+dimensions reading the field, plus the freshness term `10` (a missing value has no age). The inference
+unlock term is 0: health has no inference-rule descriptors either.
+
+A dimension's weight is the one this match applied, not the spec default: the magnitude of the
+coefficient the score expression multiplies the dimension by (`ScoringAssembler.last_effective_weights`,
+the number `scoring_meta.weights_used` reports under `MATCH_EVALUATION_COORDINATES_ENABLED`; the
+priority uses it whether or not that flag is on).
+- A request weight replaces the spec `defaultweight`. A dimension the spec leaves at 0 and the request
+  weights 0.5 adds `25` to its field, and one the request sets to 0 adds nothing.
+- A learned multiplier is included as the scorer applies it, after its renormalisation
+  (`learned_weight_renormalization`).
+- A learned penalty makes the coefficient `-penalty_factor`. Its magnitude counts: the field still
+  moves the score by that much. `known_weight_fraction` weighs a dimension the same way.
+- A dimension projected without a score term (0 weight, read by decision arbitration) adds nothing.
+- A dimension with no applied coefficient falls back to its spec `defaultweight`.
+
+Health's own numbers are unchanged: its callers of `gap_priority_score` still pass the per-field
+weight of the field map (`tests/unit/test_health_api.py`, `tests/unit/test_health_engine.py`).
+
+Not listed, because the data cannot tell a missing value from a present one that fails:
+- a FAIL subgate inside a composite gate, on an excluded row;
+- a traversal or exclusion gate, whose failure is a missing or blocking path, not a field;
+- on an excluded row, a dimension with no stored candidate property (the row was never scored);
+- a request parameter read only by a scoring dimension, and a derived parameter.
+
+Rows and dependencies. Both keys need `MATCH_CONSUMER_CONTRACT_ENABLED` (ships `True`), which
+writes `missing_evidence`; without it neither key is emitted. Rows the gate-exclusion diagnostics
+append carry `evidence_gaps` too: they were never scored, so every active dimension's stored
+properties are judged on the node the diagnostic read. The flag adds no query and changes no Cypher.
+Which candidates pass, their scores, order and every other field are unchanged.
+
+Health's field mapping. Health credits a dimension's weight to its declared `candidateprop`
+(`engine/health/domain_field_mapper.py` `dimension_scoring_field`); the scoring compiler resolves
+the property it reads. The two differ for a compiler-default property, a `customcypher` dimension
+that also declares `candidateprop`, and geodecay's longitude. `health-assess` output is unchanged
+by this flag; the differences across the fixture packs are pinned in
+`tests/unit/test_evidence_gap_field_mapping.py`.
+
+Rollback: set the flag to `False`. Nothing is stored.
+
+Witness: `tests/unit/test_match_evidence_gap_fields.py` (flag off is byte-identical to main
+`a10544c`; the entries on ranked and excluded rows and on the response; the priority under a
+request weight, a learned multiplier and a learned penalty) and
+`tests/unit/test_evidence_gap_field_mapping.py`.
+
 ## Served spec identity (SERVED-SPEC-ID, CEG #400 F4, 2026-12-05)
 
 `ADMIN_SERVED_REVISION_SCHEMA_VERSION_ENABLED` (default `False`).

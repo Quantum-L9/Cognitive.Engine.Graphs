@@ -24,7 +24,9 @@ records. So these tests prove what can be proven additively:
 * a default (flag-off) multi-candidate response declares every key it emits: its only violations are
   the draft envelope's ``required`` fields the runtime does not emit (``ENVELOPE_ONLY``), plus
   ``entity_ref`` on a row whose candidate stores none. Closing those needs the runtime to emit them or
-  the schema to stop requiring them, which is not additive (CTO question on #704).
+  the schema to stop requiring them, which is not additive (CTO question on #704);
+* WP2.1 evidence gap fields on add ``query_evidence_gaps`` to the response and ``evidence_gaps`` to
+  each row, both declared, and rank a missing field by the weight the request applied.
 """
 
 from __future__ import annotations
@@ -171,3 +173,57 @@ async def test_a_contract_form_response_carries_the_envelope_and_validates(
     }
     # A legacy-form request is unchanged with the flag on.
     assert not set(ENVELOPE_ONLY) & set(await _match())
+
+
+GAP_FLAG = "match_evidence_gap_fields_enabled"
+# Stores every gate operand and no reliability: ranked, with depot_reliability missing.
+UNRATED = {k: v for k, v in depot("unrated").items() if k != "reliability"}
+
+
+@pytest.mark.asyncio
+async def test_evidence_gap_fields_on_a_real_graph_are_declared_and_weigh_the_request(
+    engine_deps: Any, graph_driver: Any, clean_db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.config.settings import settings
+    from engine.handlers import handle_match
+
+    await graph_driver.execute_write(cypher=SEED, parameters={"batch": [*DEPOTS, UNRATED]}, database=ORBITAL)
+    off = await _match()
+    monkeypatch.setattr(settings, GAP_FLAG, True)
+    on = await _match()
+
+    # The flag adds the response key and the row key, and no contract violation.
+    assert set(on) - set(off) == {"query_evidence_gaps"}
+    assert not any("evidence_gaps" in row for row in off["candidates"])
+    assert set(schema_messages(on)) == set(schema_messages(off))
+    assert on["query_evidence_gaps"] == []  # min_ports was sent
+    assert list(_property_validator("query_evidence_gaps").iter_errors(on["query_evidence_gaps"])) == []
+
+    def stripped(response: dict[str, Any]) -> list[dict[str, Any]]:
+        return [{k: v for k, v in row.items() if k != "evidence_gaps"} for row in response["candidates"]]
+
+    assert stripped(on) == stripped(off)  # same rows, same order, same scores
+    gaps = {row["candidate"]["depot_id"]: row["evidence_gaps"] for row in on["candidates"]}
+    assert gaps == {
+        "buyer": [],
+        "mid": [],
+        "bare": [],
+        "unrated": [
+            {
+                "field": "reliability",
+                "owner": "candidate",
+                "node_label": "OrbitalDepot",
+                "source": "dimension",
+                "source_ids": ["depot_reliability"],
+                "gate_critical": False,
+                "priority_score": 40.0,  # spec defaultweight 0.6: 0.6 * 50 + 10
+                "researchable": True,
+            }
+        ],
+    }
+
+    # The same gap under a request that weights the dimension 0.2: 0.2 * 50 + 10.
+    weighted = _wire(await handle_match(ORBITAL, {**REQUEST, "weights": {"w_reliability": 0.2, "w_ports": 0.3}}))
+    (row,) = [r for r in weighted["candidates"] if r["candidate"]["depot_id"] == "unrated"]
+    assert [(g["field"], g["priority_score"]) for g in row["evidence_gaps"]] == [("reliability", pytest.approx(20.0))]
+    assert schema_messages(weighted) == schema_messages(on)
