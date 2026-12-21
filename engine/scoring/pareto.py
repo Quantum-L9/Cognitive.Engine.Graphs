@@ -290,7 +290,15 @@ def compute_pareto_front(
     dims = _front_dimensions(candidates, dimension_names)
     matrix = _encode_objectives([c.dimension_scores for c in candidates], dims, directions)
     dominated_flags = _dominated_mask(matrix)
-    non_dominated, dominated_list = _partition_by_dominance(candidates, dominated_flags)
+    non_dominated: list[ParetoCandidate] = []
+    dominated_list: list[ParetoCandidate] = []
+    for idx, cand in enumerate(candidates):
+        if dominated_flags[idx]:
+            cand.is_dominated = True
+            dominated_list.append(cand)
+        else:
+            cand.is_dominated = False
+            non_dominated.append(cand)
     return ParetoFront(
         non_dominated=non_dominated,
         dominated=dominated_list,
