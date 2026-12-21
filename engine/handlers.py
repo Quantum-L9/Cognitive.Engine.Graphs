@@ -3581,14 +3581,48 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     if subaction == "apply_weight_proposal":
         # The tenant id is the spec id (identity contract 2026-10-22), so the
         # domain whose weights are being applied is the caller's own.
-        if not _feedback_effective(domain_loader.load_domain(tenant)):
+        weight_spec = domain_loader.load_domain(tenant)
+        if not _feedback_effective(weight_spec):
             return {"status": "disabled", "message": _FEEDBACK_DISABLED_MESSAGE}
-        proposed = _require_key(payload, "proposed_weights", "admin", tenant)
-        current = _require_key(payload, "current_weights", "admin", tenant)
-        from engine.scoring.feedback import OutcomeFeedback
+        from engine.config.settings import settings as _admission_settings
+        from engine.feedback import weight_admission
 
-        new_weights = OutcomeFeedback.apply_weights(current, proposed)
-        return {"status": "weights_applied", "new_weights": new_weights}
+        # WP5 (FEATURE_GATES §34): three forms that never mix. The weights form
+        # computes on the absolute [0, 1] scale and is never persisted; a recorded
+        # candidate is admitted, or its admission reverted, only behind the flag.
+        try:
+            form = weight_admission.request_form(payload)
+            if form is None:
+                proposed = _require_key(payload, "proposed_weights", "admin", tenant)
+                current = _require_key(payload, "current_weights", "admin", tenant)
+                from engine.scoring.feedback import OutcomeFeedback
+
+                new_weights = OutcomeFeedback.apply_weights(current, proposed)
+                return {"status": "weights_applied", "new_weights": new_weights, "persisted": False}
+            if not _admission_settings.learned_weight_admission_enabled:
+                return {
+                    "status": "disabled",
+                    "message": weight_admission.WEIGHT_ADMISSION_DISABLED_MESSAGE,
+                    "persisted": False,
+                }
+            if form == weight_admission.KIND_ADMISSION and not weight_spec.feedbackloop.signal_weights.enabled:
+                # The scorer loads learned weights only for a pack that learns them
+                # (handle_match): a weight admitted here could never take effect.
+                return {
+                    "status": "disabled",
+                    "message": weight_admission.SIGNAL_WEIGHTS_DISABLED_MESSAGE,
+                    "persisted": False,
+                }
+            return await weight_admission.apply_recorded_change(
+                graph_driver, weight_spec, weight_admission.parse_request(payload, form)
+            )
+        except weight_admission.WeightAdmissionRequestError as exc:
+            raise ValidationError(str(exc), action="admin", tenant=tenant) from exc
+        except weight_admission.WeightAdmissionStoreError as exc:
+            cause = exc.__cause__
+            raise ExecutionError(
+                str(exc), action="admin", tenant=tenant, detail=None if cause is None else str(cause)
+            ) from exc
 
     # ── W3-04: Capability Delegation ────────────────────────────
     if subaction == "delegate_capability":
