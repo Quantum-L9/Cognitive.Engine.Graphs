@@ -194,6 +194,34 @@ keys are ignored and the write is byte-identical.
 }
 ```
 
+Scoring context from the recorded match (`OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED`,
+default off; WP3): the payload is unchanged, and a caller need send no `fingerprint` scores.
+`match_id` is the key: it is the `query_id` of the match, which CEG finds in its own stored
+response (`PacketStore.get_match_response`). `match_packet_id` is not: the wire packet id a
+consumer holds is never a stored row. When the cited `candidate_id` was recommended in that
+match, the outcome is written with the recorded `dimension_scores`, `active_dimensions` and
+`candidate_count` in place of the caller's, and the recorded `dimension_weights` only when the
+match recorded its effective weights (`MATCH_EVALUATION_COORDINATES_ENABLED` at match time).
+`gates_passed`, `match_direction` and `was_selected` stay the caller's. A payload `spec_digest`
+or `evaluation_id`, or a `fingerprint.match_direction`, that differs from the recorded match's
+takes nothing from the record. Nothing resolved (no stored match, candidate not recommended, a
+contradiction): the caller's fingerprint is written as before. The node also stores
+`scoring_context_source` (`ceg_recorded_match` | `caller` | `none`),
+`scoring_context_weights_recorded`, `scoring_context_candidate_rank` and
+`scoring_context_match_packet_id`, and the response adds `scoring_context`. A malformed
+fingerprint is still a `ValidationError`, before any store read. A keyed replay reads no store.
+The sync `outcome` path does not take the record. Flag off: byte-identical. Prerequisites and
+residual assumptions: FEATURE_GATES "Outcome fingerprint from the recorded match".
+
+```python
+# RIGHT: the outcome as a consumer reports it; CEG attaches what it served for depot-1
+{"match_id": "q_0123456789ab", "candidate_id": "depot-1", "outcome": "success", "outcome_id": "deal-77"}
+# response, flag on and the match resolved
+{"status": "recorded", "outcome_id": "deal-77", "scoring_context": "recorded"}
+# WRONG: relying on match_packet_id to find the match; it names no stored row
+{"match_packet_id": "<wire packet id>", "candidate_id": "depot-1", "outcome": "success"}
+```
+
 Response (`OUTCOME_UNATTACHED_SIGNAL_ENABLED`, default off): the outcome is linked with
 `RESULTED_IN` from the candidate whose declared id equals `candidate_id`. When the causal gate
 allows that edge but no candidate matches, the outcome is still recorded and the response adds
@@ -395,6 +423,49 @@ requested actions and domain remain a monotonic subset of that parent, and a
 negative expiry is refused. Payload fields cannot create a root capability.
 The target tenant is recorded while the child capability is derived, before it
 is registered and hashed.
+
+### admin / apply_weight_proposal (WP5, 2026-12-20)
+
+`admin` is an operator surface, not a Gate route. The subaction needs
+`FEEDBACK_ENABLED` and the pack's `feedbackloop.enabled` (otherwise `status:
+disabled`, as before) and takes one of three forms. A recalculation key
+(`recalculation_id` or `revert_recalculation_id`) together with
+`current_weights` or `proposed_weights`, or both recalculation keys, raises
+`ValidationError`; without a recalculation key the payload is the computed
+form, as before. See `docs/FEATURE_GATES.md` §34 "Approved admission".
+
+| Form | Key | Type | Required | Meaning |
+|---|---|---|---|---|
+| Computed | `current_weights` | dict[str, number] | yes | Absolute dimension weights, as before |
+| Computed | `proposed_weights` | dict[str, number] | yes | Deltas, as before. Returns `new_weights` clamped to `[0, 1]` and `persisted: false`; nothing is stored |
+| Admit | `recalculation_id` | str (1-128) | yes | One recorded recalculation of the packet tenant (`DimensionWeightChange.recalculation_id`) |
+| Revert | `revert_recalculation_id` | str (1-128) | yes | A recalculation whose admission is to be reverted |
+| Admit, Revert | `dimensions` | list[str] (1-256, unique) | no | Subset to act on. Absent: every dimension of the recalculation (revert: every dimension admitted from it) |
+| Admit, Revert | `approver` | str (1-128) | yes | Who approved, recorded with the change. A statement, not an authenticated identity |
+| Admit, Revert | `reason` | str (1-1024) | yes | Why, recorded with the change |
+
+The admit and revert forms act only with `LEARNED_WEIGHT_ADMISSION_ENABLED`
+(default off); off they return `status: disabled` naming the flag, and the admit
+form returns the same for a pack with `feedbackloop.signal_weights.enabled:
+false`, whose learned weights the scorer never loads. A request is
+all or nothing: one refused dimension refuses it, and the response lists every
+selected dimension with its verdict. Response: `status`, `persisted`,
+`recalculation_id`, `dimensions`, and `change_id` when this call wrote
+(`docs/contracts/RETURN_VALUES.md` "Flag-gated forms of an action").
+
+WRONG — weights supplied by the caller are never admitted; mixing the forms is a `ValidationError`:
+
+```json
+{"subaction": "apply_weight_proposal", "recalculation_id": "0c5f...", "proposed_weights": {"geo_proximity": 1.4},
+ "current_weights": {"geo_proximity": 1.0}, "approver": "ops lead", "reason": "reviewed"}
+```
+
+RIGHT — the weight comes from the recorded, evidence-backed candidate:
+
+```json
+{"subaction": "apply_weight_proposal", "recalculation_id": "0c5f...", "dimensions": ["geo_proximity"],
+ "approver": "ops lead", "reason": "reviewed the value lift of 2026-12-20"}
+```
 
 ### admin / emit_inference_feedback (A3, 2026-11-22)
 

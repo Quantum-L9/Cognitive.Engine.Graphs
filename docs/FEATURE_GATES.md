@@ -163,7 +163,8 @@ independently of the code default.
 | Propagation Single Application | `PROPAGATION_SINGLE_APPLICATION` (`propagation_single_application`) | `True` | unset | active (correctness); one outcome event updates each tenant DimensionWeight `boost_factor` once, bounded, and `candidates_affected` counts DimensionWeights; `false` restores the row-multiplying query (RU-028 / CEG-COR-117) |
 | Feedback Boost Propagation | `FEEDBACK_BOOST_PROPAGATION_ENABLED` (`feedback_boost_propagation_enabled`) | `False` | unset | retired (CEG-462); the convergence loop writes no `DimensionWeight.boost_factor` and reports `propagation.reason = "boost_propagation_disabled"`; `true` restores the legacy stage for rollback. No engine code reads `boost_factor`, so ranking is identical either way — see §34 |
 | Learned Weight Change Record | `LEARNED_WEIGHT_CHANGE_RECORD_ENABLED` (`learned_weight_change_record_enabled`) | `True` | unset | active (governance, CEG-462) for feedback-enabled domains only; every recalculation appends one `DimensionWeightChange` per dimension, never updated or deleted; `false` keeps no history and never moves a weight by itself (with auto-apply on it is the legacy overwrite) — see §34 |
-| Learned Weight Auto Apply | `LEARNED_WEIGHT_AUTO_APPLY_ENABLED` (`learned_weight_auto_apply_enabled`) | `False` | unset | dormant (operator decision, issue #462 Decision 1); off: a recalculation is an unapplied candidate and `DimensionWeight.weight` is not written; on: approved automatic recalculation, each write recorded; the only switch that writes a weight — see §34 |
+| Learned Weight Auto Apply | `LEARNED_WEIGHT_AUTO_APPLY_ENABLED` (`learned_weight_auto_apply_enabled`) | `False` | unset | dormant (operator decision, issue #462 Decision 1); off: a recalculation is an unapplied candidate and `DimensionWeight.weight` is not written; on: approved automatic recalculation, each write recorded; the only switch under which a recalculation writes a weight — see §34 |
+| Learned Weight Admission | `LEARNED_WEIGHT_ADMISSION_ENABLED` (`learned_weight_admission_enabled`) | `False` | unset | dormant (WP5, operator approval per candidate); off: admin `apply_weight_proposal` persists nothing and its `{recalculation_id, ...}` / `{revert_recalculation_id, ...}` forms answer `disabled`; on: an approved, evidence-backed recorded candidate is admitted into `DimensionWeight.weight` as a new applied `DimensionWeightChange`, and an admission can be reverted; independent of auto-apply — see §34 "Approved admission" |
 | Drift Requires Both Windows | `DRIFT_REQUIRES_BOTH_WINDOWS` (`drift_requires_both_windows`) | `True` | unset | active (correctness); outcomes `metadata.drift` raises no alert unless both a recent and a baseline distribution exist; `false` restores the one-sided divergence (RU-029 / CEG-COR-118) |
 | Drift Canonical Signals | `DRIFT_CANONICAL_SIGNALS_ENABLED` (`drift_canonical_signals_enabled`) | `False` | unset | dormant (correctness, SI-29); score-distribution drift has one canonical signal (`calibration.score_distribution_drift`) that `ScoreCalibrator.detect_score_drift` and `hgkr_utils.check_score_drift` delegate to, and `DriftDetector` results are labelled `outcome_dimension_mix` — see §4 |
 | Neo4j Driver Bounds | `NEO4J_QUERY_TIMEOUT_ENABLED` (`neo4j_query_timeout_enabled`), `NEO4J_QUERY_TIMEOUT_S` | `True`, `25` | unset | active (hardening, D8); every query, read and write carries a server-enforced transaction timeout in (0, 30) s, and the driver pool comes from `neo4j_pool_size` / `neo4j_max_connection_lifetime` / `neo4j_connection_acquisition_timeout` — see "Neo4j Driver Bounds" |
@@ -435,6 +436,97 @@ With the flag on:
 Off, both handlers are byte-identical and the two keys are ignored. Witness:
 `tests/unit/test_outcome_evaluation_binding.py` (goldens taken before the change) and
 `tests/integration/test_outcome_evaluation_binding_real_graph.py`.
+
+### Outcome fingerprint from the recorded match (WP3, `OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED`, default off)
+
+| Feature | Flag | Default | Compose | Status |
+|---|---|---|---|---|
+| Outcome fingerprint from the recorded match (WP3) | `OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED` (`outcome_fingerprint_from_recorded_match_enabled`) | `False` | unset | inactive; on, `outcomes` writes the outcome with the scores CEG itself recorded for the cited match and candidate. Off: byte-identical, no store read |
+
+`outcome_fingerprint_from_recorded_match_enabled` is `False` by default. A consumer reports an
+outcome with `match_id`, `candidate_id` and `outcome`, and no scores. The outcome node then holds
+no `dimension_scores`, so weight learning has nothing to read. The packet id a consumer holds
+(`match_packet_id`) is the id of the wire packet, which is never a `packet_store` row, so it cannot
+find the match. `match_id` can: it is the `query_id` in the body of CEG's own stored response.
+
+With the flag on, `handle_outcomes`:
+
+1. Validates the caller's fingerprint as before. A request the writer refuses reads no store.
+2. Reads `PacketStore.get_match_response(tenant, match_id)`.
+3. Finds the cited candidate among the recommended rows, by the id property of each candidate
+   label of the recorded `match_direction` (the property `handle_match` identified its rows by).
+4. Resolved, writes the outcome with the record in place of the caller's claims:
+
+   | Fingerprint key | Value written |
+   |---|---|
+   | `dimension_scores` | the recorded row's. A record without per-dimension scores removes the caller's |
+   | `active_dimensions` | the recorded dimensions |
+   | `candidate_count` | the recorded `total_candidates` (the number of recommended rows when the body holds no usable count) |
+   | `dimension_weights` | the recorded `scoring_meta.weights_used`, only when the match recorded its effective weights (below). Otherwise the caller's value, normally absent, is left |
+   | `gates_passed`, `match_direction`, `was_selected` | the caller's, unchanged. The recorded direction is not written to the node |
+
+5. Takes nothing from the record, and writes the caller's fingerprint exactly as today, when:
+   - the store has no usable record (store off, no row, two rows, a malformed body, a store error);
+   - the recorded direction names no candidate label of the served spec;
+   - the candidate was not recommended in that match (absent, gate-excluded, abstained, served twice);
+   - the payload's `spec_digest` or `evaluation_id` differs from the recorded match's, or
+     `fingerprint.match_direction` differs from the recorded direction. Scoring context from one
+     spec revision, evaluation or direction is never mixed into an outcome that names another.
+     The comparison reads the payload keys whether or not "Outcome evaluation binding" is on.
+6. Stores where the scores came from, in both writer forms, through `$` parameters. All four are
+   reserved outcome properties:
+
+   | Node property | Value |
+   |---|---|
+   | `scoring_context_source` | `ceg_recorded_match`; `caller` when nothing resolved and the caller sent `dimension_scores`; `none` otherwise |
+   | `scoring_context_weights_recorded` | whether the match recorded its effective weights. Null unless resolved |
+   | `scoring_context_candidate_rank` | 1-based rank among the recommended rows served. Null unless resolved |
+   | `scoring_context_match_packet_id` | the `packet_store` row of CEG's response. Null unless resolved |
+
+7. Adds `scoring_context` to the reply: `recorded`, `caller` or `none`.
+8. Under `OUTCOME_PERSISTENCE_ENABLED` (§10), links the outcome to the resolved row
+   (`record_outcome`), so the update hits without a caller `match_packet_id`. Nothing resolved:
+   the caller's `match_packet_id` is used as before.
+
+A keyed replay (`outcome_id` already recorded) reads no store. One graph read by `outcome_id`
+precedes the store read; a failure of that read raises `ExecutionError` and writes nothing. The
+replay's reply reports the stored `scoring_context_source`. An outcome stored before the flag has
+none: it reports `caller` when it holds `dimension_scores`, else `none`. The sync `outcome` path
+does not take the record.
+
+**Prerequisites.** Each one missing means nothing resolves, and the outcome is written as today.
+
+- `PACKET_STORE_ENABLED=true` and `PACKET_STORE_DSN` at match time, so the match response is
+  stored (§7), and at outcome time, so it can be read. With the store off, every outcome under this
+  flag logs one `store_disabled` warning.
+- `engine/packet/packet_store.sql` re-applied: it adds the `match_query_id` column, its insert
+  trigger and `idx_ps_match_query`. A database without the column answers no record.
+- Match responses stored before the DDL was re-applied have a null `match_query_id` and are not
+  found, unless an operator runs the backfill documented beside the column in
+  `packet_store.sql`.
+- Effective weights are recorded only when `MATCH_EVALUATION_COORDINATES_ENABLED` was on at
+  match time. Without it `scoring_meta.weights_used` is the request's weights, which are not
+  taken; scores, dimensions and count still are.
+- `MATCH_DIMENSION_PROJECTION` on at match time (ships `True`), or the record has no
+  per-dimension scores.
+
+**Residual assumptions.**
+
+- The tenant stored on the match row (`actor_tenant`) is assumed equal to the tenant
+  `handle_outcomes` receives. This is unverified for Gate-routed packets. If they differ, the
+  lookup finds no row and nothing resolves; it never returns another tenant's row.
+- The stored response is the redacted one. A pack whose `compliance.pii` transforms the
+  candidate's id property stores a value `candidate_id` does not equal, so nothing resolves.
+- An outcome without an evaluation binding is not checked against the served revision: scores
+  recorded under an earlier spec revision are attached, with that revision's dimension names.
+
+Off, `outcomes` is byte-identical: the same Cypher, parameters and reply, and no store or graph
+read is added. Outcomes written while the flag was on keep the four properties; no reader depends
+on them with the flag off. `apply_weight_proposal`, `score_feedback` and the signal-weight learner
+are unchanged. Witness: `tests/unit/test_outcome_recorded_match_fingerprint.py` (flag-off goldens
+taken before OUTCOME-BIND), `tests/unit/test_match_scoring_context.py`, and
+`tests/integration/test_outcome_recorded_match_fingerprint.py` (real Neo4j and PostgreSQL: a real
+match stored through `PacketStore.persist`, then an outcome with no fingerprint).
 
 ### Outcome unattached signal (OUTCOME-UNATTACHED, `OUTCOME_UNATTACHED_SIGNAL_ENABLED`, default off)
 
@@ -2718,6 +2810,99 @@ recalculation records `DimensionWeightChange` candidates and only
 Tests: `tests/unit/test_signal_weight_dimension_scores.py`,
 `tests/integration/test_feedback_dimension_scores.py`.
 
+### `signal_weight_value_lift_enabled` (default `False`)
+
+Presence says a dimension was evaluated, not that it predicted success. Once
+every outcome records every active dimension, the presence count above equals
+the total for each of them, every lift is 1.0 and no weight is learned. On, the
+learner reads the recorded **value**, not the presence.
+
+For each dimension, over the bounded outcome window (the 500 newest outcomes
+of the tenant, `dimension_scores` decoded with `decode_outcome_map`; admin
+`score_feedback` reads its outcomes through the same function,
+`read_recent_outcomes`):
+
+| Term | Definition |
+|---|---|
+| Scored population | Outcomes with a finite numeric recorded score for the dimension. |
+| Median | The median recorded score of the scored population. |
+| Dimension group | Scored outcomes at or above the median; ties at the median are in the group. When more than half of the scores tie at the lowest value, the median is that value and "at or above" would be everyone, so the group is the scores strictly above the median (`evidence_group_rule: above_median`). |
+| `dim_win_rate` | Share of `success` in the dimension group. |
+| `base_win_rate` | Share of `success` in the scored population, not in all outcomes: an outcome with no score for the dimension can be in neither group, so counting it in the base would bias the lift. `partial` counts as not a win on both sides, as before. |
+| Frequency ratio | Scored population over the window size. |
+
+The lift, frequency factor, dampening, clamp to `[min_weight, max_weight]`,
+confidence interval and the multiplier scale (baseline 1.0) are unchanged; both
+definitions run the same arithmetic (`SignalWeightCalculator._lift_weight`).
+Only `dimension_scores` is read: the legacy `<dim>_score` property is not a
+recorded value here.
+
+`OutcomeFeedback` (the computation behind `score_feedback`) qualifies each
+candidate from the same records. A dimension without usable evidence is
+**held**, whichever of the four reasons applies:
+
+- **Minimums** (`minimums_not_met`). Fewer than `MIN_OUTCOMES` outcomes in the
+  window, or an outcome class below the per-class minimum
+  (`feedback_min_samples_per_class` under `feedback_per_class_minimum_enabled`).
+  One outcome class only is this case.
+- **No split** (`no_recorded_scores`, `uniform_scores`). No recorded score, or
+  every recorded score equal.
+- **Conflict** (`evidence_conflict`). The lift is above 1.0 and
+  `discriminability` (success mean minus failure mean) is not positive, or below
+  1.0 and it is not negative. `evidence_conflict` is `true` and
+  `evidence_unqualified_weight` keeps what the lift alone would have given.
+
+A held candidate has confidence 0 and its `new_weight` is the stored
+`DimensionWeight.weight`, read in the statement that writes the record (under
+auto-apply, after the lock); the baseline is recorded only when nothing is
+stored for the dimension. Too little data is therefore never a proposal to
+reset a learned weight to the baseline, and under auto-apply a held weight does
+not move. The three no-signal statuses recorded the baseline before
+2026-12-20; `evidence_status` tells a held row from a `value_lift` one.
+
+Each `DimensionWeightChange` of a value-lift recalculation has `method`
+`value_lift/<ci>/v1` and these properties, created with the record (an absent
+value is an absent property):
+
+| Property | Meaning |
+|---|---|
+| `evidence_status` | `value_lift`, `no_recorded_scores`, `minimums_not_met`, `uniform_scores` or `evidence_conflict` |
+| `evidence_window_size` | Outcomes read |
+| `evidence_sample_size` | Scored population |
+| `evidence_success_count`, `evidence_failure_count` | `success` and `failure` in the scored population |
+| `evidence_group_size`, `evidence_group_success_count` | Dimension group and its `success` count (`sample_size` is the group size) |
+| `evidence_median`, `evidence_group_rule` | The median used and which side of it the group took |
+| `evidence_discriminability` | From `OutcomeFeedback`; absent when its minimums are not met |
+| `evidence_minimums_met` | Whether `OutcomeFeedback`'s minimums were met |
+| `evidence_conflict` | Lift direction and discriminability disagree |
+| `evidence_unqualified_weight` | On a conflict only: the weight the lift alone would have given |
+
+Turning the flag on moves no weight by itself. A recalculation still records
+unapplied `DimensionWeightChange` candidates. One is applied only by
+`learned_weight_auto_apply_enabled` (§34, default off by the operator decision
+of 2026-11-30) or by an approved admission through `apply_weight_proposal`
+(§34 "Approved admission", `learned_weight_admission_enabled`, default off),
+which admits only a candidate whose `evidence_status` is `value_lift`. Off: the
+presence count above and the statements it sends, byte for byte; no evidence
+property is written. The flag is independent of
+`signal_weight_dimension_scores_enabled`, which only changes the presence
+predicate.
+
+Limits: the evidence is the 500 newest outcomes, not the tenant's history
+(`outcome_count` / `win_count` on the record stay tenant totals). There is one
+window read, `read_recent_outcomes` in `engine/feedback/signal_weights.py`:
+admin `score_feedback` (`engine/handlers.py`) calls it with the bound domain's
+database, so its reply is unchanged (same records, order, bound and decoding;
+the bound travels as `$limit`). Under auto-apply a held row still sets the
+stored `DimensionWeight`'s `confidence` to 0 and moves `updated_at`; only its
+`weight` (and the legacy per-dimension copy) is kept.
+
+Rollback: `SIGNAL_WEIGHT_VALUE_LIFT_ENABLED=false`. Recorded candidates stay;
+none was applied by this flag.
+
+Tests: `tests/unit/test_signal_weight_value_lift.py`,
+`tests/integration/test_feedback_value_lift.py`.
+
 ### Scoring bounds and effective null strategies (CEG scoring audit L2, D3a / D5)
 
 `NULL_STRATEGY_EFFECTIVE_ENABLED` (default `True`, decision D3a) makes
@@ -3629,7 +3814,8 @@ recalculated or written. This flag never decides whether a weight moves.
 
 ### Automatic application (`learned_weight_auto_apply_enabled`, default `False`)
 
-The only switch that writes `DimensionWeight.weight`. Off: a recalculation is recorded with
+The only switch under which a recalculation writes `DimensionWeight.weight` (an approved
+admission of a recorded candidate is the other writer; next subsection). Off: a recalculation is recorded with
 `applied: false` and `DimensionWeight` is neither written nor created, so
 `ScoringAssembler.load_learned_weights` keeps returning the weights already
 stored. The outcome response reports `weights_recalculated: true`,
@@ -3649,6 +3835,141 @@ Turning this on is the operator's decision. The recalculation counts outcomes
 in which a dimension's `<dim>_score` is present, not outcomes where it scored
 high, and outcomes exist only for candidates that were matched and shown; see
 `docs/contracts/feedback/convergence-loop.yaml` (`weight_governance`).
+
+### Approved admission (`learned_weight_admission_enabled`, default `False`) — WP5
+
+A recorded candidate could not be admitted: `apply_weight_proposal` took
+caller-supplied `current_weights` and `proposed_weights`, returned
+`OutcomeFeedback.apply_weights(...)` and persisted nothing. Its result is also
+on another scale (absolute weights clamped to `[0, 1]`) than
+`DimensionWeight.weight` (a multiplier, baseline 1.0), so it must never be
+stored as one. On, the subaction takes two more forms. A recorded candidate and
+caller-supplied weights do not mix: a payload carrying a recalculation key
+(`recalculation_id` or `revert_recalculation_id`) together with
+`current_weights` or `proposed_weights`, or both recalculation keys, is a
+`ValidationError`, flag on or off. Without a recalculation key a payload is the
+computed form, exactly as before (it still ignores keys it never read).
+
+| Form | Payload | Effect |
+|---|---|---|
+| Computed | `{current_weights, proposed_weights}` | As before, plus `persisted: false`. Never reaches the graph, whatever the flags. |
+| Admit | `{recalculation_id, dimensions?, approver, reason}` | Admits the candidates of one recorded recalculation of the caller's tenant. |
+| Revert | `{revert_recalculation_id, dimensions?, approver, reason}` | Writes back the prior weight of each dimension admitted from that recalculation. |
+
+`dimensions` narrows the request to a subset (default: every dimension of the
+recalculation; for a revert, every dimension admitted from it). `approver`
+(at most 128 characters) and `reason` (at most 1024) are required and recorded
+with the change. They are statements of the caller, **not an authenticated
+identity**: the caller is whoever holds `admin:write`, the capability every
+admin subaction needs. No new capability is introduced, and `admin` is never
+Gate-advertised.
+
+**One transaction per request**, the applied recalculation's own shape: the
+lock statement (`_APPLIED_LOCK_CYPHER`, alone), then a read of the stored
+weight and of the admissions already recorded, then the applied write with a
+compare-and-set on the stored weight. A candidate row is only read. An
+admission or a revert is a **new** applied `DimensionWeightChange` with the
+candidate's `recalculation_id`, `change_kind` (`admission` or `revert`; absent
+on a recalculation's own rows), `change_id` (one per request), `admission_key`,
+`approver`, `reason`, `prior_weight`, `new_weight`, `prior_confidence`,
+`prior_ci_width`, the candidate's `confidence`, `ci_width`, `lift`,
+`sample_size`, `outcome_count`, `win_count` and `method`, and on a revert
+`reverts_change_id` and `method: revert/v1`. Nothing sets a property on an
+existing change record
+(`tests/unit/test_feedback_weight_governance.py::test_change_records_are_append_only`).
+
+**A request is all or nothing.** One refused dimension refuses the request:
+nothing is written and the reply names every selected dimension with its
+verdict, so a recalculation is never partly applied without saying so. A
+dimension that was already admitted (or already reverted) does not refuse the
+rest. To admit the evidence-backed dimensions of a recalculation that also
+recorded held ones, name them in `dimensions`.
+
+| Verdict | Meaning |
+|---|---|
+| `admitted` / `reverted` | Written by this call (`prior_weight`, `new_weight`). |
+| `already_admitted` / `already_reverted` | Written by an earlier call, named by `change_id`, `approver` and `admitted_at` / `reverted_at`. Nothing is written again. |
+| `admissible` / `revertible` | Passes every check; not written because another dimension refused the request. |
+| `no_evidence` | The candidate has no `evidence_status`: recorded under the presence rule (§36). |
+| `evidence_not_value_lift` | `evidence_status` is a held status (`no_recorded_scores`, `minimums_not_met`, `uniform_scores`, `evidence_conflict`), reported beside it. |
+| `candidate_already_applied` | The recalculation's own row is `applied: true` (auto-apply wrote it). |
+| `not_in_recalculation`, `dimension_not_in_spec`, `candidate_ambiguous` | No row for the dimension, a dimension the served spec does not score, or more than one row. |
+| `weight_not_finite`, `weight_out_of_bounds` | The weight to write is not a finite number, or outside `feedbackloop.signal_weights` `[min_weight, max_weight]`. Checked on admission and on revert. |
+| `stale` | The stored weight, read after the lock, is not the `prior_weight` the candidate was computed against (nothing stored equals only an absent prior). Never re-based: recalculate. |
+| `admission_reverted` | This candidate was admitted and reverted. It is closed; recalculate. |
+| `not_admitted` | Revert: no admission of that recalculation for the dimension. |
+| `weight_changed_since_admission` | Revert: the stored weight is no longer the admitted one, or (`later_change_applied: true`) a later change was applied to the dimension and left the same value. Either way something else changed it since. |
+| `stored_weight_ambiguous` | More than one `DimensionWeight` node for the dimension. Reported only for a request already refused for another reason; a request that would write is stopped earlier (below). |
+
+Reply status: `weights_admitted`, `weights_already_admitted` or
+`weight_admission_refused`; `weights_reverted`, `weights_already_reverted` or
+`weight_revert_refused`. `persisted` is true only when this call wrote, and
+`change_id` is present only then. An unknown `recalculation_id` is a
+`ValidationError`, and another tenant's is refused with the same words: every
+statement is keyed by the packet tenant and runs on its database.
+
+**Idempotent under concurrency.** When a `DimensionWeight` exists the lock
+serializes callers and the later ones read the first one's record. When none
+exists there is no node to lock, so two constraints carry the guarantee:
+
+| Constraint | On | Effect |
+|---|---|---|
+| `ceg_dimension_weight_identity` | `DimensionWeight (tenant, dimension)` unique | A second concurrent `MERGE` of a missing node waits for the first and matches its node, so every caller locks the same node. Two different candidates admitted at the same instant: one is admitted, the other is `stale`. |
+| `ceg_weight_admission_key` | `DimensionWeightChange.admission_key` unique | One admission and one revert per candidate and dimension. A writer that still loses the key rolls back whole and is judged again from the winner's record (at most three attempts, then an `ExecutionError`). |
+
+Both are created on first use, each in its own managed schema transaction
+(retried by the driver when first callers deadlock on the schema lock), and
+only when a read (`SHOW CONSTRAINTS`) finds them absent, so an established
+database runs no schema statement per request. The identity constraint cannot
+exist over duplicates: if any dimension in the tenant's database already
+stores two `DimensionWeight` nodes, the request is refused with an
+`ExecutionError` before any write, until the duplicate is removed. Once the
+identity constraint exists it also serializes first writes of an approved
+automatic recalculation in that database.
+
+**Revert.** Restores the weight, confidence and interval the admission
+replaced, as a new record naming the admission (`reverts_change_id`). It is
+accepted only while the admission is the newest change applied to the
+dimension and the stored weight is the admitted one. A revert
+of a first write removes the weight again (nothing was stored before), which
+the scorer reads as no learned multiplier. A reverted candidate cannot be
+admitted a second time.
+
+An admission needs a pack that learns weights: with
+`feedbackloop.signal_weights.enabled: false` the scorer loads no learned
+weight, so the admit form answers `disabled` naming that setting and writes
+nothing (a revert is still accepted). An admission and a revert are always
+recorded, whatever `learned_weight_change_record_enabled` says: the record is
+the approval.
+
+Unchanged: `learned_weight_auto_apply_enabled` and
+`feedback_boost_propagation_enabled` stay off and are not read here; a
+recalculation still records unapplied candidates; the scorer
+(`ScoringAssembler.load_learned_weights`, the penalty below `penalty_threshold`
+and the C-22 renormalisation) reads `DimensionWeight.weight` as before. An
+admission or a revert moves `DimensionWeight.updated_at` and adds a record, so
+like an applied recalculation it is the point from which `should_recalculate`
+counts new outcomes. Off: the two persisting forms answer `{"status":
+"disabled", "message": ..., "persisted": false}` naming the flag, before any
+read; the computed form differs from before only by `persisted: false`.
+
+The limit recorded above (two concurrent first writes of a missing
+`DimensionWeight` can each create a node) does not apply to admission, and
+stops applying to automatic recalculation in a database once an admission has
+created the identity constraint there. A database that never ran an admission
+is unchanged.
+
+Tests: `tests/unit/test_weight_admission.py`,
+`tests/unit/test_weight_admission_revert.py`,
+`tests/unit/test_weight_admission_request.py`,
+`tests/unit/test_weight_admission_handler.py`,
+`tests/integration/test_weight_admission.py` (real handlers on Neo4j: planted
+outcomes, a value-lift recalculation, admission, a match whose applied
+coefficients and order change, revert, the pre-admission match again; stale,
+repeated, inadmissible, another tenant's, a later change of equal value,
+duplicate weight nodes, and concurrent callers of one candidate and of two
+candidates, with and without a stored weight and with and without the
+constraints).
 
 Tests: `tests/unit/test_feedback_weight_governance.py`,
 `tests/integration/test_feedback_weight_governance.py`.

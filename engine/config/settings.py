@@ -714,6 +714,22 @@ class Settings(BaseSettings):
     # (OutcomeEvaluationMismatchError). No pair, no binding. Off: both handlers are
     # byte-identical and the keys are ignored. FEATURE_GATES "Outcome evaluation binding".
     outcome_evaluation_binding_enabled: bool = False
+    # WP3 (closed-loop): `outcomes` attaches the scoring context CEG itself served. With the
+    # flag on, the handler reads CEG's own audited response to the match the outcome cites
+    # (`PacketStore.get_match_response(tenant, match_id)`) and, when the cited candidate was
+    # recommended in it, stores that row's `dimension_scores`, `active_dimensions` and
+    # `candidate_count` on the outcome node in place of whatever the caller's fingerprint held
+    # for them, and the effective `dimension_weights` only when the match recorded them. A
+    # payload spec_digest / evaluation_id / fingerprint.match_direction that contradicts the
+    # record attaches nothing. The node also stores where the scores came from
+    # (`scoring_context_source`: ceg_recorded_match | caller | none, with
+    # `scoring_context_weights_recorded`, `scoring_context_candidate_rank`,
+    # `scoring_context_match_packet_id`), the reply adds `scoring_context`
+    # (recorded | caller | none), and the PacketStore outcome linkage uses the resolved row.
+    # A keyed replay reads no store. Needs the match stored (PACKET_STORE_ENABLED + DSN at
+    # match time, packet_store.sql re-applied). Off: byte-identical, no store read.
+    # FEATURE_GATES "Outcome fingerprint from the recorded match".
+    outcome_fingerprint_from_recorded_match_enabled: bool = False
     # OUTCOME-UNATTACHED: both outcome writes also return `resulted_in_edges` (the
     # candidate-to-outcome edges the creating write made), and `outcomes` adds
     # `outcome_not_attached: true` when the causal gate allowed the edge but the
@@ -971,10 +987,18 @@ class Settings(BaseSettings):
     # DimensionWeightChange per dimension, in one transaction. Off: no history.
     # This flag never decides whether a weight moves.
     learned_weight_change_record_enabled: bool = True
-    # CEG-462 (§34): the only switch that writes DimensionWeight.weight (read by
-    # scoring). Off (default): an unapplied candidate. On: approved automatic
-    # recalculation. The operator owns this decision (issue #462, Decision 1).
+    # CEG-462 (§34): the only switch under which a recalculation writes
+    # DimensionWeight.weight (read by scoring). Off (default): an unapplied
+    # candidate. On: approved automatic recalculation. The operator owns this
+    # decision (issue #462, Decision 1).
     learned_weight_auto_apply_enabled: bool = False
+    # WP5 (§34): admin apply_weight_proposal {recalculation_id, approver, reason}
+    # admits one recorded, evidence-backed candidate into DimensionWeight.weight
+    # under the same lock, as a new applied DimensionWeightChange, and
+    # {revert_recalculation_id, ...} writes the recorded prior back. Off
+    # (default, C-21): both forms answer "disabled" and nothing is written; the
+    # {current_weights, proposed_weights} form computes and never persists.
+    learned_weight_admission_enabled: bool = False
     # RU-029 / CEG-COR-118: DriftDetector treated only a both-empty window pair
     # as insufficient data, so an empty baseline (the first drift_window_days)
     # scored divergence 1.0 and raised alert=True. On: either window empty is
@@ -1483,6 +1507,16 @@ class Settings(BaseSettings):
     # (default, C-21): the legacy `<dim>_score` predicate only. Read-side only:
     # no stored outcome property changes.
     signal_weight_dimension_scores_enabled: bool = False
+    # WP4 (FEATURE_GATES §36): counting the outcomes that RECORDED a dimension
+    # says it was evaluated, not that it predicted success; once every outcome
+    # records every dimension the lift is 1.0 for all of them. On: the
+    # dimension group is the outcomes whose recorded score is at or above the
+    # median recorded score, against the outcomes that recorded one, read from
+    # the bounded window score_feedback reads and qualified by OutcomeFeedback
+    # (minimums, direction); the evidence is stored on each
+    # DimensionWeightChange. Off (default, C-21): the presence count, byte for
+    # byte. Moves no weight by itself: learned_weight_auto_apply_enabled does.
+    signal_weight_value_lift_enabled: bool = False
     # CEG-FEEDBACK-1 (FEATURE_GATES §37): temporalproximity added
     # 0.25 * candidate.touch_count_30d / 30 and 0.15 * candidate.is_accelerating
     # to 0.6 * recency, reading properties no pack declares (declared-projection
