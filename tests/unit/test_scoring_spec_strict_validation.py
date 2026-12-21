@@ -363,8 +363,10 @@ def test_dry_run_cli_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     refused = _raw()
     _set_first("defaultweight", -1.0)(refused)
     _write_pack(tmp_path, "orbital-negative", refused)
+    _s5778_arg5 = str(tmp_path)
+    _s5778_arg4 = str(tmp_path)
     with pytest.raises(SystemExit) as excinfo:
-        validate_domain.main(["--dry-run", "--json", "--root", str(tmp_path), str(tmp_path)])
+        validate_domain.main(["--dry-run", "--json", "--root", _s5778_arg5, _s5778_arg4])
     assert excinfo.value.code == 1
     payload = json.loads(capsys.readouterr().out)
     assert payload["exit_code"] == 1
@@ -386,8 +388,10 @@ def test_coercible_sample_sizes_are_admitted_with_the_flag_off(monkeypatch: pyte
 
 
 def test_dry_run_cli_text_mode_on_an_empty_root(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _s5778_arg3 = str(tmp_path)
+    _s5778_arg2 = str(tmp_path)
     with pytest.raises(SystemExit) as excinfo:
-        validate_domain.main(["--dry-run", "--root", str(tmp_path), str(tmp_path)])
+        validate_domain.main(["--dry-run", "--root", _s5778_arg3, _s5778_arg2])
     assert excinfo.value.code == 1
     out = capsys.readouterr().out
     assert f"[FAIL] {tmp_path}: no spec.yaml under {tmp_path}" in out
@@ -512,8 +516,9 @@ def _second_direction(prior_on: str) -> dict[str, Any]:
 
 
 def test_producer_on_another_directions_candidate_is_refused() -> None:
+    _s5778_arg1 = _second_direction(prior_on="LaunchWindow")
     with pytest.raises(ValidationError, match="inherit_prior reads the candidate property '_prior_depot_reliability'"):
-        DomainSpec.model_validate(_second_direction(prior_on="LaunchWindow"))
+        DomainSpec.model_validate(_s5778_arg1)
 
 
 def test_producer_on_the_scored_directions_candidate_is_admitted() -> None:

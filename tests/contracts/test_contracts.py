@@ -838,8 +838,9 @@ class TestContract23AdminSubactionRegistration:
             msg = "boom"
             raise RuntimeError(msg)
 
+        _s5778_arg1 = _admin_response_contract(failing)
         with pytest.raises(RuntimeError, match="boom"):
-            await _admin_response_contract(failing)("t1", {"subaction": "list_domains"})
+            await _s5778_arg1("t1", {"subaction": "list_domains"})
 
 
 class TestContract24ResiliencePatterns:

@@ -402,8 +402,10 @@ def test_legacy_factory_refuses_prod(monkeypatch: pytest.MonkeyPatch) -> None:
         l9_env="prod", neo4j_password=secrets.token_hex(16), api_secret_key="test-key", require_sdk_chassis_in_prod=True
     )
     monkeypatch.setattr("engine.config.settings.settings", prod)
+    _s5778_arg2 = _EchoHook()
+    _s5778_arg1 = ChassisSettings(cors_origins=[])
     with pytest.raises(ValueError, match="must be 'sdk'"):
-        create_app(lifecycle_hook=_EchoHook(), settings=ChassisSettings(cors_origins=[]))
+        create_app(lifecycle_hook=_s5778_arg2, settings=_s5778_arg1)
 
 
 def test_legacy_factory_builds_in_prod_when_guard_disabled(monkeypatch: pytest.MonkeyPatch) -> None:

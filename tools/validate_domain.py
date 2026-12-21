@@ -187,12 +187,7 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.dry_run:
         results, code = dry_run(spec_path)
-        if args.json_output:
-            print(json.dumps({"results": results, "exit_code": code, "spec_path": str(spec_path)}, indent=2))
-        else:
-            for result in results:
-                print(f"[{result['status']}] {result['spec_path']}: {result['message']}")
-            print("Result: NO PACK REFUSED" if code == 0 else "Result: PACK(S) REFUSED")
+        _print_dry_run(results, code, spec_path, args.json_output)
         sys.exit(code)
 
     results, code = validate_spec(
@@ -204,18 +199,31 @@ def main(argv: list[str] | None = None) -> None:
         receipt_path=receipt_path,
         authoring=True,
     )
-    if args.json_output:
-        print(json.dumps({"results": results, "exit_code": code, "spec_path": str(spec_path)}, indent=2))
-    else:
-        for result in results:
-            print(f"[{result['status']}] {result['check']}: {result['message']}")
-        if code == 0:
-            print("Result: ALL CHECKS PASSED")
-        elif code == 2:
-            print("Result: WARNINGS (non-blocking)")
-        else:
-            print("Result: FAILURES DETECTED")
+    _print_validate_results(results, code, spec_path, args.json_output)
     sys.exit(code)
+
+
+def _print_dry_run(results: list, code: int, spec_path: Path, json_output: bool) -> None:
+    if json_output:
+        print(json.dumps({"results": results, "exit_code": code, "spec_path": str(spec_path)}, indent=2))
+        return
+    for result in results:
+        print(f"[{result['status']}] {result['spec_path']}: {result['message']}")
+    print("Result: NO PACK REFUSED" if code == 0 else "Result: PACK(S) REFUSED")
+
+
+def _print_validate_results(results: list, code: int, spec_path: Path, json_output: bool) -> None:
+    if json_output:
+        print(json.dumps({"results": results, "exit_code": code, "spec_path": str(spec_path)}, indent=2))
+        return
+    for result in results:
+        print(f"[{result['status']}] {result['check']}: {result['message']}")
+    if code == 0:
+        print("Result: ALL CHECKS PASSED")
+    elif code == 2:
+        print("Result: WARNINGS (non-blocking)")
+    else:
+        print("Result: FAILURES DETECTED")
 
 
 if __name__ == "__main__":

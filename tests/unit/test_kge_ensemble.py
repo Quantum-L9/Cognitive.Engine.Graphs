@@ -399,8 +399,9 @@ class TestEnsembleStrategyResolution:
         with patch("engine.kge.ensemble.settings") as mock_settings:
             mock_settings.kge_enabled = True
             mock_settings.kge_confidence_threshold = 0.0
+            _s5778_arg2 = _scores(3)
             with pytest.raises(ValueError, match="no implementation"):
-                ctrl.predict(_scores(3), strategy=strategy)
+                ctrl.predict(_s5778_arg2, strategy=strategy)
         assert ctrl.get_audit_log() == []
 
     def test_predict_with_bad_spec_strategy_raises(self) -> None:
@@ -408,8 +409,9 @@ class TestEnsembleStrategyResolution:
         with patch("engine.kge.ensemble.settings") as mock_settings:
             mock_settings.kge_enabled = True
             mock_settings.kge_confidence_threshold = 0.0
+            _s5778_arg1 = _scores(3)
             with pytest.raises(ValueError, match="rank_aggregation"):
-                ctrl.predict(_scores(3))
+                ctrl.predict(_s5778_arg1)
 
     def test_kge_disabled_guard_still_short_circuits(self) -> None:
         ctrl = EnsembleController(self._spec("bogus"))

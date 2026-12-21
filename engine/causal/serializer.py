@@ -32,6 +32,106 @@ from engine.utils.withdrawn_edges import live_path, withdrawn_edges_excluded
 logger = structlog.get_logger(__name__)
 
 
+def _empty_neighborhood() -> dict[str, Any]:
+    """Locked empty explanation shape for a missing or failed neighborhood."""
+    return {
+        "serialized": "",
+        "nodes_visited": 0,
+        "edges_traversed": [],
+        "depth_reached": 0,
+    }
+
+
+def _causal_rel_pattern(causal_spec: Any, max_depth: int) -> tuple[str, int]:
+    """Relationship pattern and the depth bound the query will use."""
+    if settings.causal_serializer_variable_depth:
+        # RU-074 / CEG-COR-121: `[r:T]` is length 1, so depth_reached never
+        # exceeded 1. Cypher does not accept a parameter as a var-length
+        # bound, so the bound is a validated integer literal in
+        # [1, chain_depth_limit]; `$max_depth` carries the same value.
+        hops = max(1, min(int(max_depth), int(causal_spec.chain_depth_limit)))
+        if causal_spec.causal_edges:
+            safe_types = [sanitize_label(e.edge_type) for e in causal_spec.causal_edges]
+            return f"[:{'|'.join(safe_types)}*1..{hops}]", hops
+        return f"[*1..{hops}]", hops
+    if causal_spec.causal_edges:
+        safe_types = [sanitize_label(e.edge_type) for e in causal_spec.causal_edges]
+        return f"[r:{'|'.join(safe_types)}]", max_depth
+    return "[r]", max_depth
+
+
+def _neighborhood_cypher(safe_label: str, safe_id: str, rel_pattern: str, path_node_id: str) -> str:
+    """Cypher for the causal neighborhood; labels and properties are already sanitized."""
+    # WITHDRAWN-READERS: a path over a withdrawn edge is dropped before the $max_nodes cut.
+    safe_label = sanitize_label(safe_label)
+    safe_id = sanitize_label(safe_id)
+    depth_filter = "depth <= $max_depth"
+    if withdrawn_edges_excluded():
+        depth_filter = f"{depth_filter} AND {live_path('path')}"
+    return f"""
+        MATCH (start:{safe_label})
+        WHERE start.{safe_id} = $node_id
+        CALL {{
+            WITH start
+            MATCH path = (start)-{rel_pattern}->(neighbor)
+            WITH path, length(path) AS depth
+            WHERE {depth_filter}
+            RETURN path, depth
+            ORDER BY depth ASC
+            LIMIT $max_nodes
+        }}
+        WITH path, depth,
+             [n IN nodes(path) | {{id: {path_node_id}, label: labels(n)[0], name: coalesce(n.name, {path_node_id})}}] AS path_nodes,
+             [r IN relationships(path) | {{type: type(r), confidence: coalesce(r.confidence, 0.0)}}] AS path_rels
+        RETURN path_nodes, path_rels, depth
+        ORDER BY depth ASC
+        """
+
+
+def _path_string(
+    path_nodes: list[dict[str, Any]],
+    path_rels: list[dict[str, Any]],
+    visited_nodes: set[str],
+    edge_types: list[str],
+) -> str:
+    """Human-readable path: Node[id] -[REL_TYPE]-> Node[id]."""
+    parts: list[str] = []
+    for i, node in enumerate(path_nodes):
+        node_str = f"{node.get('label', '?')}[{node.get('name', '?')}]"
+        # Declared ids are unique per label only, so the visited
+        # identity is label-qualified; the declared id stays the display.
+        visited_nodes.add(f"{node.get('label', '')}:{node.get('id', '')}")
+        parts.append(node_str)
+        if i < len(path_rels):
+            rel = path_rels[i]
+            rel_type = rel.get("type", "?")
+            edge_types.append(rel_type)
+            parts.append(f"-[{rel_type}]->")
+    return " ".join(parts)
+
+
+def _serialize_paths(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Collect unique nodes and edges and build the serialized neighborhood."""
+    visited_nodes: set[str] = set()
+    edge_types: list[str] = []
+    path_strings: list[str] = []
+    max_depth_seen = 0
+    for record in results:
+        path_nodes = record.get("path_nodes", [])
+        path_rels = record.get("path_rels", [])
+        depth = record.get("depth", 0)
+        max_depth_seen = max(max_depth_seen, depth)
+        path_str = _path_string(path_nodes, path_rels, visited_nodes, edge_types)
+        if path_str and path_str not in path_strings:
+            path_strings.append(path_str)
+    return {
+        "serialized": "; ".join(path_strings),
+        "nodes_visited": len(visited_nodes),
+        "edges_traversed": list(dict.fromkeys(edge_types)),
+        "depth_reached": max_depth_seen,
+    }
+
+
 class CausalSubgraphSerializer:
     """
     Serializes the causal neighborhood around a node using BFS.
@@ -68,51 +168,9 @@ class CausalSubgraphSerializer:
         """
         safe_label = sanitize_label(node_label)
         safe_id = sanitize_label(id_property)
-
-        # Build causal edge pattern from domain spec
-        causal_spec = self._spec.causal
-        if settings.causal_serializer_variable_depth:
-            # RU-074 / CEG-COR-121: `[r:T]` is length 1, so depth_reached never
-            # exceeded 1. Cypher does not accept a parameter as a var-length
-            # bound, so the bound is a validated integer literal in
-            # [1, chain_depth_limit]; `$max_depth` carries the same value.
-            hops = max(1, min(int(max_depth), int(causal_spec.chain_depth_limit)))
-            max_depth = hops
-            if causal_spec.causal_edges:
-                safe_types = [sanitize_label(e.edge_type) for e in causal_spec.causal_edges]
-                rel_pattern = f"[:{'|'.join(safe_types)}*1..{hops}]"
-            else:
-                rel_pattern = f"[*1..{hops}]"
-        elif causal_spec.causal_edges:
-            safe_types = [sanitize_label(e.edge_type) for e in causal_spec.causal_edges]
-            edge_filter = "|".join(safe_types)
-            rel_pattern = f"[r:{edge_filter}]"
-        else:
-            rel_pattern = "[r]"
-
+        rel_pattern, max_depth = _causal_rel_pattern(self._spec.causal, max_depth)
         path_node_id = self._path_node_id_expression(safe_label, safe_id)
-        # WITHDRAWN-READERS: a path over a withdrawn edge is dropped before the $max_nodes cut.
-        depth_filter = "depth <= $max_depth"
-        if withdrawn_edges_excluded():
-            depth_filter = f"{depth_filter} AND {live_path('path')}"
-        cypher = f"""
-        MATCH (start:{safe_label})
-        WHERE start.{safe_id} = $node_id
-        CALL {{
-            WITH start
-            MATCH path = (start)-{rel_pattern}->(neighbor)
-            WITH path, length(path) AS depth
-            WHERE {depth_filter}
-            RETURN path, depth
-            ORDER BY depth ASC
-            LIMIT $max_nodes
-        }}
-        WITH path, depth,
-             [n IN nodes(path) | {{id: {path_node_id}, label: labels(n)[0], name: coalesce(n.name, {path_node_id})}}] AS path_nodes,
-             [r IN relationships(path) | {{type: type(r), confidence: coalesce(r.confidence, 0.0)}}] AS path_rels
-        RETURN path_nodes, path_rels, depth
-        ORDER BY depth ASC
-        """
+        cypher = _neighborhood_cypher(safe_label, safe_id, rel_pattern, path_node_id)
 
         try:
             results = await self._driver.execute_query(
@@ -136,59 +194,11 @@ class CausalSubgraphSerializer:
                 error_type=type(exc).__name__,
                 exc_info=True,
             )
-            return {
-                "serialized": "",
-                "nodes_visited": 0,
-                "edges_traversed": [],
-                "depth_reached": 0,
-            }
+            return _empty_neighborhood()
 
         if not results:
-            return {
-                "serialized": "",
-                "nodes_visited": 0,
-                "edges_traversed": [],
-                "depth_reached": 0,
-            }
-
-        # Collect unique nodes and edges, build serialized string
-        visited_nodes: set[str] = set()
-        edge_types: list[str] = []
-        path_strings: list[str] = []
-        max_depth_seen = 0
-
-        for record in results:
-            path_nodes = record.get("path_nodes", [])
-            path_rels = record.get("path_rels", [])
-            depth = record.get("depth", 0)
-            max_depth_seen = max(max_depth_seen, depth)
-
-            # Build path string: Node[id] -[REL_TYPE]-> Node[id]
-            parts: list[str] = []
-            for i, node in enumerate(path_nodes):
-                node_str = f"{node.get('label', '?')}[{node.get('name', '?')}]"
-                # Declared ids are unique per label only, so the visited
-                # identity is label-qualified; the declared id stays the display.
-                visited_nodes.add(f"{node.get('label', '')}:{node.get('id', '')}")
-                parts.append(node_str)
-                if i < len(path_rels):
-                    rel = path_rels[i]
-                    rel_type = rel.get("type", "?")
-                    edge_types.append(rel_type)
-                    parts.append(f"-[{rel_type}]->")
-
-            path_str = " ".join(parts)
-            if path_str and path_str not in path_strings:
-                path_strings.append(path_str)
-
-        serialized = "; ".join(path_strings)
-
-        return {
-            "serialized": serialized,
-            "nodes_visited": len(visited_nodes),
-            "edges_traversed": list(dict.fromkeys(edge_types)),
-            "depth_reached": max_depth_seen,
-        }
+            return _empty_neighborhood()
+        return _serialize_paths(results)
 
     def _path_node_id_expression(self, start_label: str, start_id_property: str) -> str:
         """Cypher for a path node's identity, by the DECLARED id of its label (F09).

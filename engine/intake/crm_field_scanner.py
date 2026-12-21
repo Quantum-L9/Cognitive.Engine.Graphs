@@ -50,6 +50,68 @@ def _token_overlap(a: str, b: str) -> float:
     return len(intersection) / len(union)
 
 
+def _fuzzy_canonical(
+    crm_name: str,
+    prop_index: dict[str, tuple[NodeSpec, PropertySpec]],
+    fuzzy_threshold: float,
+) -> str | None:
+    """Best token-overlap canonical name at or above ``fuzzy_threshold``."""
+    best_score = 0.0
+    best_name: str | None = None
+    for spec_name in prop_index:
+        score = _token_overlap(crm_name, spec_name)
+        if score > best_score:
+            best_score = score
+            best_name = spec_name
+    if best_name is None or best_score < fuzzy_threshold:
+        return None
+    logger.info(
+        "fuzzy_match",
+        crm_field=crm_name,
+        canonical=best_name,
+        score=round(best_score, 3),
+    )
+    return best_name
+
+
+def _resolve_canonical(
+    crm_name: str,
+    prop_index: dict[str, tuple[NodeSpec, PropertySpec]],
+    norm_index: dict[str, str],
+    fuzzy_threshold: float,
+) -> str | None:
+    """Exact, then normalised, then fuzzy match of a CRM field to a spec property."""
+    if crm_name in prop_index:
+        return crm_name
+    norm = _normalise(crm_name)
+    if norm in norm_index:
+        return norm_index[norm]
+    return _fuzzy_canonical(crm_name, prop_index, fuzzy_threshold)
+
+
+def _match_crm_field(
+    crm_name: str,
+    prop_index: dict[str, tuple[NodeSpec, PropertySpec]],
+    norm_index: dict[str, str],
+    gate_critical: set[str],
+    scoring_weights: dict[str, float],
+    *,
+    fuzzy_threshold: float,
+) -> FieldMapping | None:
+    """One customer-provided mapping, or None when the CRM field is unmatched."""
+    canonical = _resolve_canonical(crm_name, prop_index, norm_index, fuzzy_threshold)
+    if canonical is None:
+        return None
+    return FieldMapping(
+        crm_field_name=crm_name,
+        canonical_name=canonical,
+        origin=FieldOrigin.CUSTOMER_PROVIDED,
+        node_label=prop_index[canonical][0].label,
+        is_gate_critical=canonical in gate_critical,
+        scoring_weight=scoring_weights.get(canonical, 0.0),
+    )
+
+
 # ── Gate-critical detection ────────────────────────────────
 
 
@@ -124,54 +186,14 @@ def scan_crm_fields(
     matched_canonical: set[str] = set()
 
     for crm_name in crm_fields:
-        canonical: str | None = None
-        node_label: str = ""
-
-        # 1. Exact match
-        if crm_name in prop_index:
-            canonical = crm_name
-            node_label = prop_index[crm_name][0].label
-
-        # 2. Normalised match
-        if canonical is None:
-            norm = _normalise(crm_name)
-            if norm in norm_index:
-                canonical = norm_index[norm]
-                node_label = prop_index[canonical][0].label
-
-        # 3. Fuzzy (token overlap)
-        if canonical is None:
-            best_score = 0.0
-            best_name: str | None = None
-            for spec_name in prop_index:
-                score = _token_overlap(crm_name, spec_name)
-                if score > best_score:
-                    best_score = score
-                    best_name = spec_name
-            if best_name is not None and best_score >= fuzzy_threshold:
-                canonical = best_name
-                node_label = prop_index[best_name][0].label
-                logger.info(
-                    "fuzzy_match",
-                    crm_field=crm_name,
-                    canonical=canonical,
-                    score=round(best_score, 3),
-                )
-
-        if canonical is not None:
-            matched.append(
-                FieldMapping(
-                    crm_field_name=crm_name,
-                    canonical_name=canonical,
-                    origin=FieldOrigin.CUSTOMER_PROVIDED,
-                    node_label=node_label,
-                    is_gate_critical=canonical in gate_critical,
-                    scoring_weight=scoring_weights.get(canonical, 0.0),
-                )
-            )
-            matched_canonical.add(canonical)
-        else:
+        mapping = _match_crm_field(
+            crm_name, prop_index, norm_index, gate_critical, scoring_weights, fuzzy_threshold=fuzzy_threshold
+        )
+        if mapping is None:
             unmatched.append(crm_name)
+            continue
+        matched.append(mapping)
+        matched_canonical.add(mapping.canonical_name)
 
     # Determine missing fields
     all_spec_fields = set(prop_index.keys())

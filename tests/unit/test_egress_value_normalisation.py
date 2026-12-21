@@ -141,11 +141,13 @@ def test_an_unknown_type_is_named_not_a_raw_type_error() -> None:
     class Opaque:
         pass
 
+    _s5778_arg2 = Opaque()
     with pytest.raises(EgressValueError, match=r"data\.x: Opaque is not JSON-serialisable"):
-        _deflate({"x": Opaque()})
+        _deflate({"x": _s5778_arg2})
 
 
 def test_flag_off_restores_the_legacy_raw_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "egress_value_normalisation_enabled", False)
+    _s5778_arg1 = _match_rows()
     with pytest.raises(TypeError):
-        _deflate(_match_rows())
+        _deflate(_s5778_arg1)
