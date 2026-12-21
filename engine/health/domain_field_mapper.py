@@ -20,7 +20,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from engine.config.schema import DomainSpec, NodeSpec
+from engine.config.schema import DomainSpec, NodeSpec, ScoringDimensionSpec
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +65,18 @@ _GATE_CANDIDATE_KEYS = (
     "candidateprop_start",
     "candidateprop_end",
 )
+
+
+def dimension_scoring_field(dim: ScoringDimensionSpec) -> str:
+    """The property health credits a scoring dimension's weight to: its declared ``candidateprop``.
+
+    Empty when the dimension declares none. This is health's own rule and is not the
+    scoring compiler's source resolution (``ScoringAssembler.dimension_source``): the two
+    differ for a compiler-default property, a ``customcypher`` dimension that also declares
+    ``candidateprop``, and a secondary property (geodecay's longitude). The known
+    differences are pinned in ``tests/unit/test_evidence_gap_field_mapping.py``.
+    """
+    return dim.candidateprop or ""
 
 
 def build_field_map(domain_spec: DomainSpec, node_label: str) -> DomainFieldMap:
@@ -123,7 +135,7 @@ def _scoring_weights(domain_spec: DomainSpec) -> dict[str, float]:
     weights: dict[str, float] = {}
     if domain_spec.scoring and domain_spec.scoring.dimensions:
         for dim in domain_spec.scoring.dimensions:
-            prop_name = dim.candidateprop or ""
+            prop_name = dimension_scoring_field(dim)
             if prop_name:
                 weights[prop_name] = dim.defaultweight
     return weights
