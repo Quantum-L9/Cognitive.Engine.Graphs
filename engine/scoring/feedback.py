@@ -30,6 +30,136 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+
+def _finite_dimension_score(score: object) -> float | None:
+    """A finite numeric dimension score; bools and non-numbers are not scores."""
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return None
+    number = float(score)
+    return number if math.isfinite(number) else None
+
+
+def _partition_outcome_scores(
+    outcomes: list[dict[str, Any]],
+    positive_class: str,
+    negative_class: str,
+) -> tuple[dict[str, list[float]], dict[str, list[float]]]:
+    """Partition finite dimension scores by outcome class."""
+    positive_dims: dict[str, list[float]] = defaultdict(list)
+    negative_dims: dict[str, list[float]] = defaultdict(list)
+    for outcome in outcomes:
+        if not isinstance(outcome, dict):
+            continue  # type: ignore[unreachable]
+        outcome_type = outcome.get("outcome")
+        dim_scores = outcome.get("dimension_scores", {})
+        if not isinstance(dim_scores, dict):
+            continue
+        _append_class_scores(
+            dim_scores, outcome_type, positive_class, negative_class, positive_dims, negative_dims=negative_dims
+        )
+    return positive_dims, negative_dims
+
+
+def _append_class_scores(
+    dim_scores: dict[str, Any],
+    outcome_type: object,
+    positive_class: str,
+    negative_class: str,
+    positive_dims: dict[str, list[float]],
+    *,
+    negative_dims: dict[str, list[float]],
+) -> None:
+    """Append one outcome's finite scores to the matching class buckets."""
+    for dim, score in dim_scores.items():
+        number = _finite_dimension_score(score)
+        if number is None:
+            continue
+        if outcome_type == positive_class:
+            positive_dims[dim].append(number)
+        elif outcome_type == negative_class:
+            negative_dims[dim].append(number)
+
+
+def _insufficient_class_analysis(pos_scores: list[float], neg_scores: list[float]) -> dict[str, Any]:
+    """Dimension record when either class is below the per-class minimum."""
+    return {
+        "positive_mean": round(statistics.mean(pos_scores), 6) if pos_scores else None,
+        "negative_mean": round(statistics.mean(neg_scores), 6) if neg_scores else None,
+        "discriminability": None,
+        "positive_count": len(pos_scores),
+        "negative_count": len(neg_scores),
+        "proposed_nudge": None,
+    }
+
+
+def _analyse_dimensions(
+    positive_dims: dict[str, list[float]],
+    negative_dims: dict[str, list[float]],
+    min_per_class: int,
+) -> tuple[dict[str, dict[str, Any]], dict[str, float]]:
+    """Per-dimension discriminability and proposed weight nudges."""
+    all_dims = set(positive_dims.keys()) | set(negative_dims.keys())
+    dimension_analysis: dict[str, dict[str, Any]] = {}
+    proposed_weights: dict[str, float] = {}
+    for dim in sorted(all_dims):
+        pos_scores = positive_dims.get(dim, [])
+        neg_scores = negative_dims.get(dim, [])
+        # RU-025 / CEG-COR-032: discriminability needs both classes. A
+        # missing class is no evidence, not a mean of 0.0, so the dimension
+        # is recorded with its counts and gets no proposal. SCR-13: nor is a
+        # class below the per-class minimum.
+        if len(pos_scores) < min_per_class or len(neg_scores) < min_per_class:
+            dimension_analysis[dim] = _insufficient_class_analysis(pos_scores, neg_scores)
+            continue
+        pos_mean = statistics.mean(pos_scores)
+        neg_mean = statistics.mean(neg_scores)
+        discriminability = pos_mean - neg_mean
+        # Nudge proportional to discriminability, capped at WEIGHT_NUDGE
+        nudge = max(-WEIGHT_NUDGE, min(WEIGHT_NUDGE, WEIGHT_NUDGE * discriminability))
+        proposed_weights[dim] = round(nudge, 6)
+        dimension_analysis[dim] = {
+            "positive_mean": round(pos_mean, 6),
+            "negative_mean": round(neg_mean, 6),
+            "discriminability": round(discriminability, 6),
+            "positive_count": len(pos_scores),
+            "negative_count": len(neg_scores),
+            "proposed_nudge": round(nudge, 6),
+        }
+    return dimension_analysis, proposed_weights
+
+
+def _feedback_result(
+    *,
+    sample_count: int,
+    dimension_analysis: dict[str, dict[str, Any]],
+    proposed_weights: dict[str, float],
+    min_per_class: int,
+    positive_class: str,
+    negative_class: str,
+) -> dict[str, Any]:
+    """Assemble the feedback payload, including the insufficient-data message."""
+    result: dict[str, Any] = {
+        "sample_count": sample_count,
+        "sufficient_data": bool(proposed_weights),
+        "dimension_analysis": dimension_analysis,
+        "proposed_weights": proposed_weights,
+    }
+    if min_per_class > 1:
+        result["min_samples_per_class"] = min_per_class
+    if not proposed_weights and min_per_class > 1:
+        result["message"] = (
+            f"No dimension has at least {min_per_class} scored outcomes of each class "
+            f"({positive_class!r} and {negative_class!r}); nothing to compare. "
+            "Collect outcomes with dimension_scores."
+        )
+    elif not proposed_weights:
+        result["message"] = (
+            f"No dimension has scored outcomes of both classes ({positive_class!r} and "
+            f"{negative_class!r}); nothing to compare. Collect outcomes with dimension_scores."
+        )
+    return result
+
+
 # Maximum weight nudge per feedback cycle
 WEIGHT_NUDGE = 0.02
 # Minimum outcomes required for meaningful analysis
@@ -92,87 +222,16 @@ class OutcomeFeedback:
             int(settings.feedback_min_samples_per_class) if settings.feedback_per_class_minimum_enabled else 1
         )
 
-        # Partition scores by outcome type
-        positive_dims: dict[str, list[float]] = defaultdict(list)
-        negative_dims: dict[str, list[float]] = defaultdict(list)
-
-        for outcome in self.outcomes:
-            if not isinstance(outcome, dict):
-                continue  # type: ignore[unreachable]
-            outcome_type = outcome.get("outcome")
-            dim_scores = outcome.get("dimension_scores", {})
-            if not isinstance(dim_scores, dict):
-                continue
-
-            for dim, score in dim_scores.items():
-                if isinstance(score, bool) or not isinstance(score, (int, float)):
-                    continue
-                number = float(score)
-                if not math.isfinite(number):
-                    continue
-                if outcome_type == positive_class:
-                    positive_dims[dim].append(number)
-                elif outcome_type == negative_class:
-                    negative_dims[dim].append(number)
-
-        all_dims = set(positive_dims.keys()) | set(negative_dims.keys())
-        dimension_analysis: dict[str, dict[str, Any]] = {}
-        proposed_weights: dict[str, float] = {}
-
-        for dim in sorted(all_dims):
-            pos_scores = positive_dims.get(dim, [])
-            neg_scores = negative_dims.get(dim, [])
-            # RU-025 / CEG-COR-032: discriminability needs both classes. A
-            # missing class is no evidence, not a mean of 0.0, so the dimension
-            # is recorded with its counts and gets no proposal. SCR-13: nor is a
-            # class below the per-class minimum.
-            if len(pos_scores) < min_per_class or len(neg_scores) < min_per_class:
-                dimension_analysis[dim] = {
-                    "positive_mean": round(statistics.mean(pos_scores), 6) if pos_scores else None,
-                    "negative_mean": round(statistics.mean(neg_scores), 6) if neg_scores else None,
-                    "discriminability": None,
-                    "positive_count": len(pos_scores),
-                    "negative_count": len(neg_scores),
-                    "proposed_nudge": None,
-                }
-                continue
-            pos_mean = statistics.mean(pos_scores)
-            neg_mean = statistics.mean(neg_scores)
-            discriminability = pos_mean - neg_mean
-
-            # Nudge proportional to discriminability, capped at WEIGHT_NUDGE
-            nudge = max(-WEIGHT_NUDGE, min(WEIGHT_NUDGE, WEIGHT_NUDGE * discriminability))
-            proposed_weights[dim] = round(nudge, 6)
-
-            dimension_analysis[dim] = {
-                "positive_mean": round(pos_mean, 6),
-                "negative_mean": round(neg_mean, 6),
-                "discriminability": round(discriminability, 6),
-                "positive_count": len(pos_scores),
-                "negative_count": len(neg_scores),
-                "proposed_nudge": round(nudge, 6),
-            }
-
-        result: dict[str, Any] = {
-            "sample_count": len(self.outcomes),
-            "sufficient_data": bool(proposed_weights),
-            "dimension_analysis": dimension_analysis,
-            "proposed_weights": proposed_weights,
-        }
-        if min_per_class > 1:
-            result["min_samples_per_class"] = min_per_class
-        if not proposed_weights and min_per_class > 1:
-            result["message"] = (
-                f"No dimension has at least {min_per_class} scored outcomes of each class "
-                f"({positive_class!r} and {negative_class!r}); nothing to compare. "
-                "Collect outcomes with dimension_scores."
-            )
-        elif not proposed_weights:
-            result["message"] = (
-                f"No dimension has scored outcomes of both classes ({positive_class!r} and "
-                f"{negative_class!r}); nothing to compare. Collect outcomes with dimension_scores."
-            )
-        return result
+        positive_dims, negative_dims = _partition_outcome_scores(self.outcomes, positive_class, negative_class)
+        dimension_analysis, proposed_weights = _analyse_dimensions(positive_dims, negative_dims, min_per_class)
+        return _feedback_result(
+            sample_count=len(self.outcomes),
+            dimension_analysis=dimension_analysis,
+            proposed_weights=proposed_weights,
+            min_per_class=min_per_class,
+            positive_class=positive_class,
+            negative_class=negative_class,
+        )
 
     @staticmethod
     def apply_weights(

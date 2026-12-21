@@ -204,8 +204,10 @@ class TestSyncGenerator:
             child_sync=[child],
         )
 
+        _s5778_arg1 = make_mock_domain_spec()
+        _s5778_arg2 = SyncGenerator(_s5778_arg1)
         with pytest.raises(ValueError, match="edgedirection must be"):
-            SyncGenerator(make_mock_domain_spec()).generate_sync_query(endpoint, batch_data=[])
+            _s5778_arg2.generate_sync_query(endpoint, batch_data=[])
 
     def test_child_entity_sync_legacy_path_behind_flag(self, monkeypatch) -> None:
         """C-21: childsync_foreach_projection=False restores the pre-Stage-2 UNWIND path."""

@@ -42,16 +42,34 @@ def declared_id_property(domain_spec: DomainSpec | None, label: str) -> str:
 
     if domain_spec is None or not settings.spec_declared_candidate_id:
         return _FALLBACK_ID_PROPERTY
-    if domain_spec.sync:
-        for endpoint in domain_spec.sync.endpoints:
-            if endpoint.targetnode == label and endpoint.idproperty:
-                return endpoint.idproperty
-    for node in domain_spec.ontology.nodes:
-        if node.label == label:
-            for prop in node.properties:
-                if prop.required:
-                    return prop.name
+    sync_prop = _sync_id_property(domain_spec, label)
+    if sync_prop is not None:
+        return sync_prop
+    required_prop = _required_id_property(domain_spec, label)
+    if required_prop is not None:
+        return required_prop
     return _FALLBACK_ID_PROPERTY
+
+
+def _sync_id_property(domain_spec: DomainSpec, label: str) -> str | None:
+    """The sync endpoint id property for ``label``, or None."""
+    if not domain_spec.sync:
+        return None
+    for endpoint in domain_spec.sync.endpoints:
+        if endpoint.targetnode == label and endpoint.idproperty:
+            return endpoint.idproperty
+    return None
+
+
+def _required_id_property(domain_spec: DomainSpec, label: str) -> str | None:
+    """The node's first required property for ``label``, or None."""
+    for node in domain_spec.ontology.nodes:
+        if node.label != label:
+            continue
+        for prop in node.properties:
+            if prop.required:
+                return prop.name
+    return None
 
 
 class SimilarityScorer:

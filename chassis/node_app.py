@@ -19,6 +19,7 @@ chassis/chassis_app.py remains the default until parity tests pass.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -126,6 +127,7 @@ def _install_gate_only_ingress(
         # BaseHTTPMiddleware consumes the request stream; replay it so the
         # SDK route can still parse the body.
         async def receive() -> dict[str, Any]:
+            await asyncio.sleep(0)
             return {"type": "http.request", "body": raw, "more_body": False}
 
         # Documented Starlette workaround: BaseHTTPMiddleware has no public

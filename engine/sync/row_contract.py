@@ -73,6 +73,8 @@ from engine.config.schema import (
     render_declared_type,
 )
 
+_STALE_WRITE_INT = "int (required by the stale-write guard)"
+
 
 def _node(domain_spec: DomainSpec, label: str | None) -> NodeSpec | None:
     for node in domain_spec.ontology.nodes:
@@ -506,6 +508,16 @@ def _line_identity_defects(scope: _EndpointScope, child: ChildSyncSpec, declared
             f"{scope.where}: childsync {child.field!r} must not use targetid {child.targetid!r} as an edge property"
         )
     item_props = {prop.name: prop for prop in _item_properties(declared)}
+    edge, edge_defects = _childsync_matched_edge(scope, child)
+    defects.extend(edge_defects)
+    defects.extend(_childsync_edge_property_defects(scope, child, names, item_props, edge))
+    for name in carried:
+        if name not in names:
+            defects.append(f"{scope.where}: childsync fromrow {name!r} must be one of edgeproperties {names}")
+    return defects
+
+
+def _childsync_matched_edge(scope: _EndpointScope, child: ChildSyncSpec) -> tuple[EdgeSpec | None, list[str]]:
     if child.edgedirection == "childtoparent":
         source_label, target_label = child.targetnode, scope.target.label
     else:
@@ -515,14 +527,26 @@ def _line_identity_defects(scope: _EndpointScope, child: ChildSyncSpec, declared
         for item in scope.domain_spec.ontology.edges
         if item.type == child.edgetype and item.from_ == source_label and item.to == target_label
     ]
-    edge = matched[0] if len(matched) == 1 else None
+    defects: list[str] = []
     if len(matched) > 1:
         defects.append(
             f"{scope.where}: childsync edgetype {child.edgetype!r} matches more than one {source_label}->{target_label} edge"
         )
-    edge_props = {prop.name: prop for prop in edge.properties} if edge is not None else {}
+    edge = matched[0] if len(matched) == 1 else None
     if edge is None:
         defects.append(f"{scope.where}: childsync edgetype {child.edgetype!r} is not declared in ontology.edges")
+    return edge, defects
+
+
+def _childsync_edge_property_defects(
+    scope: _EndpointScope,
+    child: ChildSyncSpec,
+    names: list[str],
+    item_props: dict[str, PropertySpec],
+    edge: EdgeSpec | None,
+) -> list[str]:
+    edge_props = {prop.name: prop for prop in edge.properties} if edge is not None else {}
+    defects: list[str] = []
     for name in names:
         if not _is_scalar(item_props.get(name)):
             defects.append(
@@ -532,9 +556,6 @@ def _line_identity_defects(scope: _EndpointScope, child: ChildSyncSpec, declared
             defects.append(
                 f"{scope.where}: childsync edge property {name!r} must be a scalar property of edge {child.edgetype}"
             )
-    for name in carried:
-        if name not in names:
-            defects.append(f"{scope.where}: childsync fromrow {name!r} must be one of edgeproperties {names}")
     return defects
 
 
@@ -715,8 +736,26 @@ def _provenance_scope_defects(scope: _EndpointScope, endpoint: SyncEndpointSpec)
             f"{scope.where}: {scope.target.label} property {SYNC_VERSION!r} must be declared int, "
             f"found {version.declared_type}"
         )
+    defects.extend(_writer_scoped_marker_defects(scope, endpoint, version))
+    governed = provenance_governed(scope.target.properties)
+    updated = set(endpoint.fieldsupdated or [])
+    for name in sorted(governed):
+        if provenance_companion(name) in updated and name not in updated:
+            defects.append(
+                f"{scope.where}: fieldsupdated {provenance_companion(name)!r} moves only with {name!r}; "
+                f"list {name!r} too or drop the companion"
+            )
+    for child in endpoint.childsync or []:
+        defects.extend(_child_provenance_scope_defects(scope, child))
+    return defects
+
+
+def _writer_scoped_marker_defects(
+    scope: _EndpointScope, endpoint: SyncEndpointSpec, version: PropertySpec | None
+) -> list[str]:
     from engine.config.settings import settings
 
+    defects: list[str] = []
     marker = scope.props.get(LINE_PROVENANCE)
     if (
         settings.sync_writer_scoped_line_delete_enabled
@@ -737,29 +776,25 @@ def _provenance_scope_defects(scope: _EndpointScope, endpoint: SyncEndpointSpec)
                 f"contract requires an int {SYNC_VERSION!r}"
             )
         defects.extend(_keyed_line_provenance_defects(scope, endpoint))
-    governed = provenance_governed(scope.target.properties)
-    updated = set(endpoint.fieldsupdated or [])
-    for name in sorted(governed):
-        if provenance_companion(name) in updated and name not in updated:
-            defects.append(
-                f"{scope.where}: fieldsupdated {provenance_companion(name)!r} moves only with {name!r}; "
-                f"list {name!r} too or drop the companion"
-            )
-    for child in endpoint.childsync or []:
-        item = _item_properties(scope.props.get(child.field))
-        defects.extend(item_provenance_defects(f"{scope.where}: {child.field} items", item, field_companions=False))
-        edges = childsync_edges(scope.domain_spec, scope.target.label, child)
-        if item_provenance_declared(item):
-            store_defect = _item_provenance_store_defect(scope, child, edges)
-            defects.extend([store_defect] if store_defect else [])
-        child_node = _node(scope.domain_spec, child.targetnode)
-        if child_node is not None:
-            # A child node may be another endpoint's target, with field companions of its own.
-            owner = f"{scope.where}: {child_node.label}"
-            defects.extend(item_provenance_defects(owner, child_node.properties, field_companions=True))
-        for edge in edges:
-            owner = f"{scope.where}: edge {edge.type}"
-            defects.extend(item_provenance_defects(owner, edge.properties, field_companions=False))
+    return defects
+
+
+def _child_provenance_scope_defects(scope: _EndpointScope, child: ChildSyncSpec) -> list[str]:
+    defects: list[str] = []
+    item = _item_properties(scope.props.get(child.field))
+    defects.extend(item_provenance_defects(f"{scope.where}: {child.field} items", item, field_companions=False))
+    edges = childsync_edges(scope.domain_spec, scope.target.label, child)
+    if item_provenance_declared(item):
+        store_defect = _item_provenance_store_defect(scope, child, edges)
+        defects.extend([store_defect] if store_defect else [])
+    child_node = _node(scope.domain_spec, child.targetnode)
+    if child_node is not None:
+        # A child node may be another endpoint's target, with field companions of its own.
+        owner = f"{scope.where}: {child_node.label}"
+        defects.extend(item_provenance_defects(owner, child_node.properties, field_companions=True))
+    for edge in edges:
+        owner = f"{scope.where}: edge {edge.type}"
+        defects.extend(item_provenance_defects(owner, edge.properties, field_companions=False))
     return defects
 
 
@@ -1066,6 +1101,19 @@ def _native_member(decl: PropertySpec | None, value: Any) -> Any:
     return value if decl is None else native_value(decl, value)
 
 
+def _project_child_item(
+    item: dict[str, Any],
+    keep: frozenset[str],
+    fill: dict[str, Any],
+    declared: dict[str, PropertySpec],
+) -> dict[str, Any]:
+    row = {key: value for key, value in item.items() if key in keep}
+    for key, value in fill.items():
+        if key not in row:
+            row[key] = value
+    return {key: _native_member(declared.get(key), value) for key, value in row.items()}
+
+
 @dataclass(frozen=True)
 class ChildProjection:
     """One childsync block: which item keys reach the child node, and whether it is static."""
@@ -1147,6 +1195,16 @@ class ChildProjection:
         ``fromrow`` value fills an item that does not carry that key. The item
         value wins, including a blank string.
         """
+        keep, fill = self._project_keep_and_fill(parent)
+        declared = {prop.name: prop for prop in _item_properties(self.item)}
+        projected: list[dict[str, Any]] = []
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            projected.append(_project_child_item(item, keep, fill, declared))
+        return projected
+
+    def _project_keep_and_fill(self, parent: dict[str, Any] | None) -> tuple[frozenset[str], dict[str, Any]]:
         from engine.config.settings import settings
 
         keep = self.writable
@@ -1155,17 +1213,7 @@ class ChildProjection:
             keep = self.writable | self.edge_keys
             source = parent or {}
             fill = {key: source[key] for key in self.fromrow if key in source}
-        declared = {prop.name: prop for prop in _item_properties(self.item)}
-        projected: list[dict[str, Any]] = []
-        for item in items or []:
-            if not isinstance(item, dict):
-                continue
-            row = {key: value for key, value in item.items() if key in keep}
-            for key, value in fill.items():
-                if key not in row:
-                    row[key] = value
-            projected.append({key: _native_member(declared.get(key), value) for key, value in row.items()})
-        return projected
+        return keep, fill
 
     @property
     def confidence_edge(self) -> frozenset[str]:
@@ -1344,6 +1392,26 @@ def classify_extensions(
     such a key is never captured and refuses the map like a broken bound
     (``extension_property_rejected``), so no PII value is stored as ``xenr_``.
     """
+    captured, handled, rejected = _capture_extension_candidates(values, declared, pii)
+    captured_confidence, declared_confidence, invalid_confidence = _classify_confidence_keys(
+        values, declared, confidence_targets, captured, handled
+    )
+    for name in captured:
+        captured_confidence.setdefault(name, None)
+    for name in confidence_targets:
+        if values.get(name) is not None:
+            declared_confidence.setdefault(name, None)
+    refusal = None
+    if rejected:
+        refusal = REFUSAL_EXTENSION_PROPERTY_REJECTED
+    elif invalid_confidence:
+        refusal = REFUSAL_CONFIDENCE_INVALID
+    return MapExtensions(captured, captured_confidence, declared_confidence, frozenset(handled), refusal)
+
+
+def _capture_extension_candidates(
+    values: dict[str, Any], declared: frozenset[str], pii: frozenset[str]
+) -> tuple[dict[str, Any], set[str], bool]:
     candidates = [
         key
         for key in values
@@ -1362,6 +1430,16 @@ def classify_extensions(
                 rejected = True
             else:
                 captured[key] = value
+    return captured, handled, rejected
+
+
+def _classify_confidence_keys(
+    values: dict[str, Any],
+    declared: frozenset[str],
+    confidence_targets: frozenset[str],
+    captured: dict[str, Any],
+    handled: set[str],
+) -> tuple[dict[str, Any], dict[str, Any], bool]:
     invalid_confidence = False
     captured_confidence: dict[str, Any] = {}
     declared_confidence: dict[str, Any] = {}
@@ -1379,17 +1457,7 @@ def classify_extensions(
         invalid_confidence = invalid_confidence or not valid
         target[base] = confidence
         handled.add(key)
-    for name in captured:
-        captured_confidence.setdefault(name, None)
-    for name in confidence_targets:
-        if values.get(name) is not None:
-            declared_confidence.setdefault(name, None)
-    refusal = None
-    if rejected:
-        refusal = REFUSAL_EXTENSION_PROPERTY_REJECTED
-    elif invalid_confidence:
-        refusal = REFUSAL_CONFIDENCE_INVALID
-    return MapExtensions(captured, captured_confidence, declared_confidence, frozenset(handled), refusal)
+    return captured_confidence, declared_confidence, invalid_confidence
 
 
 def pii_field_names(domain_spec: DomainSpec) -> frozenset[str]:
@@ -1611,23 +1679,40 @@ class SyncRowContract:
 
         ``permitted`` is the one ``line_provenance`` the verified writer node may declare (A1).
         """
-        writer = row.get(LINE_PROVENANCE)
-        if writer is None:
-            return REFUSAL_LINE_PROVENANCE_ABSENT
-        if not isinstance(writer, str) or writer not in PROVENANCE_VALUES:
-            return REFUSAL_LINE_PROVENANCE_INVALID
-        if writer != permitted:
-            return REFUSAL_NOT_PERMITTED_FOR_NODE
+        writer, refusal = _writer_identity_refusal(row, permitted)
+        if refusal is not None or writer is None:
+            return refusal
+        refusal = self._governed_provenance_refusal(row, writer)
+        if refusal is not None:
+            return refusal
+        refusal = self._keyed_line_refusal(row, writer)
+        if refusal is not None:
+            return refusal
+        if conflict_marker_enabled():
+            refusal = self._marker_refusal(row, writer)
+            if refusal is not None:
+                return refusal
+        if WITHDRAWN_FIELDS in row and withdrawal_enabled():
+            refusal = self._withdrawal_refusal(row.get(WITHDRAWN_FIELDS), writer)
+            if refusal is not None:
+                return refusal
+        plan = self.extension_plan(row)
+        return plan.refusal if plan is not None else None
+
+    def _governed_provenance_refusal(self, row: dict[str, Any], writer: str) -> str | None:
         if writer == PROVENANCE_OBSERVED:
             for name in sorted(self.governed):
                 if name in row and row.get(provenance_companion(name)) != PROVENANCE_OBSERVED:
                     return REFUSAL_NODE_PROVENANCE_NOT_OBSERVED
-        else:
-            # Only the system of record asserts an observed value: an enriched row
-            # claiming one would overwrite it (CTO recommendation, pending master).
-            for name in sorted(self.governed):
-                if row.get(provenance_companion(name)) == PROVENANCE_OBSERVED:
-                    return REFUSAL_LINE_PROVENANCE_MISMATCH
+            return None
+        # Only the system of record asserts an observed value: an enriched row
+        # claiming one would overwrite it (CTO recommendation, pending master).
+        for name in sorted(self.governed):
+            if row.get(provenance_companion(name)) == PROVENANCE_OBSERVED:
+                return REFUSAL_LINE_PROVENANCE_MISMATCH
+        return None
+
+    def _keyed_line_refusal(self, row: dict[str, Any], writer: str) -> str | None:
         for child in self.children:
             if not child.keyed:
                 continue
@@ -1639,26 +1724,10 @@ class SyncRowContract:
             if not isinstance(items, list):
                 return REFUSAL_ITEM_PROVENANCE_ABSENT
             for item in items:
-                if not isinstance(item, dict):
-                    return REFUSAL_ITEM_PROVENANCE_ABSENT
-                provenance = item.get(ITEM_PROVENANCE)
-                if provenance is None:
-                    return REFUSAL_ITEM_PROVENANCE_ABSENT
-                if provenance != writer:
-                    return REFUSAL_LINE_PROVENANCE_MISMATCH
-                line_id = item.get(child.identity or "")
-                if line_id is None or (isinstance(line_id, str) and not line_id.strip()):
-                    return REFUSAL_LINE_ID_ABSENT
-        if conflict_marker_enabled():
-            refusal = self._marker_refusal(row, writer)
-            if refusal is not None:
-                return refusal
-        if WITHDRAWN_FIELDS in row and withdrawal_enabled():
-            refusal = self._withdrawal_refusal(row.get(WITHDRAWN_FIELDS), writer)
-            if refusal is not None:
-                return refusal
-        plan = self.extension_plan(row)
-        return plan.refusal if plan is not None else None
+                refusal = _keyed_item_refusal(item, child, writer)
+                if refusal is not None:
+                    return refusal
+        return None
 
     def _marker_refusal(self, row: dict[str, Any], writer: str) -> str | None:
         """M2-L5B (contract v1): a marker names a governed, non-PII field, rides an enriched row, and is well formed."""
@@ -1769,7 +1838,7 @@ class SyncRowContract:
         if self._requires_version() and row.get(SYNC_VERSION) is None:
             # Stale-write guard: a versioned row must name its version; null never reaches the write.
             got = "missing" if SYNC_VERSION not in row else "null"
-            walk.defect(index, SYNC_VERSION, "int (required by the stale-write guard)", got)
+            walk.defect(index, SYNC_VERSION, _STALE_WRITE_INT, got)
         for key, value in row.items():
             self._walk_field(walk, index, key, value)
 
@@ -1826,9 +1895,9 @@ class SyncRowContract:
             version = row.get(SYNC_VERSION)
             if version is None:
                 got = "missing" if SYNC_VERSION not in row else "null"
-                walk.defect(index, SYNC_VERSION, "int (required by the stale-write guard)", got)
+                walk.defect(index, SYNC_VERSION, _STALE_WRITE_INT, got)
             elif isinstance(version, bool) or not isinstance(version, int):
-                walk.defect(index, SYNC_VERSION, "int (required by the stale-write guard)", actual_type(version))
+                walk.defect(index, SYNC_VERSION, _STALE_WRITE_INT, actual_type(version))
         return walk.defects
 
     def project(self, batch: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
@@ -1848,36 +1917,39 @@ class SyncRowContract:
         if writer_scoped:
             # The writer marker leaves the node: it names the row's writer, it is no node value.
             stored = stored - {LINE_PROVENANCE}
-        rows: list[dict[str, Any]] = [
-            {
-                "node": {key: native_value(self.properties[key], value) for key, value in row.items() if key in stored},
-                "children": {
-                    child.field: None
-                    if child.field not in row or (writer_scoped and row[child.field] is None)
-                    else child.project(row[child.field], row)
-                    for child in self.children
-                },
-            }
-            for row in batch
-        ]
+        rows = [self._project_one_row(row, stored, writer_scoped=writer_scoped) for row in batch]
         if writer_scoped:
-            for projected, row in zip(rows, batch, strict=True):
-                projected[LINE_PROVENANCE] = row.get(LINE_PROVENANCE)
-            if withdrawal_enabled():
-                # M2-L3 Half B: the names the write may remove (admission already refused anything else).
-                for projected, row in zip(rows, batch, strict=True):
-                    listed = row.get(WITHDRAWN_FIELDS)
-                    names = [str(name) for name in listed] if isinstance(listed, list) else []
-                    projected["withdrawn"] = names
-                    projected["withdraw"] = dict.fromkeys(names, True)  # read per governed name by the write
-            if conflict_marker_enabled():
-                # M2-L5B: what the write stores per marked field (admission already refused anything else).
-                for projected, row in zip(rows, batch, strict=True):
-                    projected["marker"] = self.marker_projection(row)
+            self._attach_writer_scoped_fields(rows, batch)
         if self.captures_extensions:
             for projected, row in zip(rows, batch, strict=True):
                 self._project_extensions(projected, row)
         return rows, dict(sorted(dropped.items()))
+
+    def _project_one_row(self, row: dict[str, Any], stored: frozenset[str], *, writer_scoped: bool) -> dict[str, Any]:
+        return {
+            "node": {key: native_value(self.properties[key], value) for key, value in row.items() if key in stored},
+            "children": {
+                child.field: None
+                if child.field not in row or (writer_scoped and row[child.field] is None)
+                else child.project(row[child.field], row)
+                for child in self.children
+            },
+        }
+
+    def _attach_writer_scoped_fields(self, rows: list[dict[str, Any]], batch: list[dict[str, Any]]) -> None:
+        for projected, row in zip(rows, batch, strict=True):
+            projected[LINE_PROVENANCE] = row.get(LINE_PROVENANCE)
+        if withdrawal_enabled():
+            # M2-L3 Half B: the names the write may remove (admission already refused anything else).
+            for projected, row in zip(rows, batch, strict=True):
+                listed = row.get(WITHDRAWN_FIELDS)
+                names = [str(name) for name in listed] if isinstance(listed, list) else []
+                projected["withdrawn"] = names
+                projected["withdraw"] = dict.fromkeys(names, True)  # read per governed name by the write
+        if conflict_marker_enabled():
+            # M2-L5B: what the write stores per marked field (admission already refused anything else).
+            for projected, row in zip(rows, batch, strict=True):
+                projected["marker"] = self.marker_projection(row)
 
     def _project_extensions(self, projected: dict[str, Any], row: dict[str, Any]) -> None:
         """Add A2's write shape to one projected row (capture on).
@@ -1891,15 +1963,7 @@ class SyncRowContract:
         with their value's precedence) and ``node`` (child-node confidences).
         """
         plan = self.extension_plan(row)
-        enriched = plan is not None
-        node = projected["node"]
-        governed = self.governed
-        for name in sorted(self.confidence_targets):
-            if node.get(name) is not None:
-                node[confidence_companion(name)] = plan.row.declared_confidence.get(name) if plan else None
-            elif name in node and name not in governed:
-                # An explicit null clears an ungoverned value, and its confidence with it.
-                node[confidence_companion(name)] = None
+        _project_node_confidences(projected["node"], self.confidence_targets, self.governed, plan)
         projected["ext"] = stored_extensions(plan.row) if plan else {}
         for child in self.children:
             items = projected["children"].get(child.field)
@@ -1908,29 +1972,73 @@ class SyncRowContract:
             sources = [item for item in row.get(child.field) or [] if isinstance(item, dict)]
             for index, (item, source) in enumerate(zip(items, sources, strict=True)):
                 found = plan.items.get((child.field, index)) if plan else None
-                rel: dict[str, Any] = stored_extensions(found) if found else {}
-                conf: dict[str, Any] = {}
-                child_node: dict[str, Any] = {}
-                for name in sorted(child.confidence_edge | child.confidence_node):
-                    # Judged on the projected item: a key filled from the parent row
-                    # (``fromrow``) is a sent value, and a fill carries no confidence.
-                    if item.get(name) is None and (
-                        name not in item or name in child.governed_edge or name in child.governed_node
-                    ):
-                        # Omitted, or a governed null (which never clears): the confidence stays.
-                        continue
-                    value = (
-                        found.declared_confidence.get(name)
-                        if (enriched and found and source.get(name) is not None)
-                        else None
-                    )
-                    if name in child.confidence_node:
-                        child_node[confidence_companion(name)] = value
-                    elif name in child.governed_edge:
-                        conf[confidence_companion(name)] = value
-                    else:
-                        rel[confidence_companion(name)] = value
-                item[ITEM_EXTENSIONS] = {"rel": rel, "conf": conf, "node": child_node}
+                item[ITEM_EXTENSIONS] = _line_extension_maps(child, item, source, found, enriched=plan is not None)
+
+
+def _writer_identity_refusal(row: dict[str, Any], permitted: str) -> tuple[str | None, str | None]:
+    writer = row.get(LINE_PROVENANCE)
+    if writer is None:
+        return None, REFUSAL_LINE_PROVENANCE_ABSENT
+    if not isinstance(writer, str) or writer not in PROVENANCE_VALUES:
+        return None, REFUSAL_LINE_PROVENANCE_INVALID
+    if writer != permitted:
+        return None, REFUSAL_NOT_PERMITTED_FOR_NODE
+    return writer, None
+
+
+def _keyed_item_refusal(item: Any, child: ChildProjection, writer: str) -> str | None:
+    if not isinstance(item, dict):
+        return REFUSAL_ITEM_PROVENANCE_ABSENT
+    provenance = item.get(ITEM_PROVENANCE)
+    if provenance is None:
+        return REFUSAL_ITEM_PROVENANCE_ABSENT
+    if provenance != writer:
+        return REFUSAL_LINE_PROVENANCE_MISMATCH
+    line_id = item.get(child.identity or "")
+    if line_id is None or (isinstance(line_id, str) and not line_id.strip()):
+        return REFUSAL_LINE_ID_ABSENT
+    return None
+
+
+def _project_node_confidences(
+    node: dict[str, Any],
+    confidence_targets: frozenset[str],
+    governed: frozenset[str],
+    plan: RowExtensions | None,
+) -> None:
+    for name in sorted(confidence_targets):
+        if node.get(name) is not None:
+            node[confidence_companion(name)] = plan.row.declared_confidence.get(name) if plan else None
+        elif name in node and name not in governed:
+            # An explicit null clears an ungoverned value, and its confidence with it.
+            node[confidence_companion(name)] = None
+
+
+def _line_extension_maps(
+    child: ChildProjection,
+    item: dict[str, Any],
+    source: dict[str, Any],
+    found: MapExtensions | None,
+    *,
+    enriched: bool,
+) -> dict[str, Any]:
+    rel: dict[str, Any] = stored_extensions(found) if found else {}
+    conf: dict[str, Any] = {}
+    child_node: dict[str, Any] = {}
+    for name in sorted(child.confidence_edge | child.confidence_node):
+        # Judged on the projected item: a key filled from the parent row
+        # (``fromrow``) is a sent value, and a fill carries no confidence.
+        if item.get(name) is None and (name not in item or name in child.governed_edge or name in child.governed_node):
+            # Omitted, or a governed null (which never clears): the confidence stays.
+            continue
+        value = found.declared_confidence.get(name) if (enriched and found and source.get(name) is not None) else None
+        if name in child.confidence_node:
+            child_node[confidence_companion(name)] = value
+        elif name in child.governed_edge:
+            conf[confidence_companion(name)] = value
+        else:
+            rel[confidence_companion(name)] = value
+    return {"rel": rel, "conf": conf, "node": child_node}
 
 
 # ── two-writer admission and ack (FROZEN two-writer contract v1, L5) ──────────
