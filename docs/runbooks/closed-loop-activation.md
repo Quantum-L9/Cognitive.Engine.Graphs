@@ -45,7 +45,9 @@ SELECT count(*) FROM packet_store
 WHERE action = 'match' AND packet_type = 'response' AND created_at > now() - interval '10 minutes';
 ```
 
-Expect at least 1. Back: `PACKET_STORE_ENABLED=false`.
+Expect at least 1. The match must be Gate-routed, and the CEG log must hold zero `PacketStore.persist failed` lines: CEG v2.5.1 (`d7a9a12f`) loses every Gate-routed match (foreign lineage parent) and must not be used to activate the loop.
+
+Back: `PACKET_STORE_ENABLED=false`.
 
 ## 2. Re-apply `engine/packet/packet_store.sql`
 
@@ -135,7 +137,9 @@ Expect one row. Back: `OUTCOME_ID_CONSTRAINT_ENSURE_ENABLED=false`.
 
 Switch: `OUTCOME_PERSISTENCE_ENABLED=true`.
 
-Verify, after one outcome citing a stored match:
+Verify, after one outcome citing a stored match. Until step 7 is on, that outcome must
+carry `match_packet_id`, the `packet_id` of the stored match row in `packet_store`:
+without it no row is linked. Step 7 links the recorded match by itself.
 
 ```sql
 SELECT outcome_jsonb->>'outcome_id' FROM packet_store
@@ -205,6 +209,13 @@ until the duplicates are repaired (by the operator; no tool here merges them).
 
 ### Switch
 
+A proposal to admit needs `FEEDBACK_ENABLED=true` and
+`SIGNAL_WEIGHT_VALUE_LIFT_ENABLED=true` (both default off), and a pack with
+`feedbackloop.enabled` and `feedbackloop.signal_weights.enabled`.
+`SIGNAL_WEIGHT_DIMENSION_SCORES_ENABLED` (default off) governs only the older presence
+rule: value lift reads the recorded scores without it, and a presence candidate is
+never admissible (`no_evidence`).
+
 `LEARNED_WEIGHT_ADMISSION_ENABLED=true`. `LEARNED_WEIGHT_AUTO_APPLY_ENABLED` and
 `FEEDBACK_BOOST_PROPAGATION_ENABLED` stay off.
 
@@ -217,6 +228,10 @@ until the duplicates are repaired (by the operator; no tool here merges them).
  "recalculation_id": "<id>", "dimensions": ["<dimension>"],
  "approver": "<name>", "reason": "<why>"}
 ```
+
+Name only dimensions whose recorded candidate has `evidence_status: value_lift`: one
+other dimension refuses the whole request (`evidence_not_value_lift`) and nothing is
+written.
 
 The caller needs `admin:write`; `approver` and `reason` are statements of the
 caller, not an authenticated identity.

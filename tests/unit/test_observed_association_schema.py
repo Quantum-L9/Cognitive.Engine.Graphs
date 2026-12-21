@@ -37,7 +37,7 @@ from pydantic import ValidationError as PydanticValidationError
 from engine.config.schema import DomainSpec, ObservedAssociationSourceSpec, SyncEndpointSpec
 from engine.config.settings import settings
 from engine.config.tenant_mapping import declared_ref_namespace, relevance_is_active, spec_version_stage
-from engine.handlers import ValidationError, handle_sync, init_dependencies
+from engine.handlers import SyncRowRejectedError, ValidationError, handle_sync, init_dependencies
 from engine.scoring.graph_evidence import approved_relevance_from_spec
 from engine.state import get_state
 from engine.sync.generator import (
@@ -319,10 +319,21 @@ def test_node_rows_must_carry_ids_in_the_declared_namespace() -> None:
         {"affineur_id": "creamery.affineur:"},
         {"affineur_id": "creamery.affineur:7 8"},
         {"affineur_id": 7},
-        {},
+        {"affineur_id": ""},
     ]
     defects = ref_namespace_defects(spec, endpoint, [good, *bad])
     assert [d.split(":", 1)[0] for d in defects] == [f"row {i}" for i in range(1, 7)]
+
+
+@pytest.mark.parametrize("row", [{}, {"affineur_id": None}], ids=["absent", "null"])
+def test_a_missing_node_id_is_left_to_the_typed_row_check_only_while_that_runs(
+    row: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = DomainSpec.model_validate(_raw())
+    endpoint = _spec_endpoint(spec, "/v1/sync/affineurs")
+    assert ref_namespace_defects(spec, endpoint, [row]) == []
+    monkeypatch.setattr(settings, "sync_row_type_validation_enabled", False)
+    assert len(ref_namespace_defects(spec, endpoint, [row])) == 1
 
 
 def test_relationship_rows_must_carry_ids_in_both_namespaces() -> None:
@@ -347,18 +358,83 @@ def _clean_state() -> Iterator[None]:
     get_state().reset()
 
 
-@pytest.mark.usefixtures("_clean_state")
-async def test_a_node_sync_outside_the_namespace_is_refused_before_any_graph_write() -> None:
+async def _refused_sync(entity_type: str, *rows: dict[str, Any]) -> ValidationError:
+    """The refusal of one batch, after asserting that the graph driver was never called."""
     driver = MagicMock()
     driver.execute_query = AsyncMock(return_value=[])
     driver.execute_write = AsyncMock()
     loader = MagicMock()
     loader.load_domain.return_value = DomainSpec.model_validate(_raw())
     init_dependencies(driver, loader)
-    with pytest.raises(ValidationError, match="is not a graph ref creamery.affineur:<id>"):
-        await handle_sync("cheese-aging", {"entity_type": "affineurs", "batch": [{"affineur_id": "7"}]})
-    driver.execute_query.assert_not_awaited()
-    driver.execute_write.assert_not_awaited()
+    with pytest.raises(ValidationError) as refused:
+        await handle_sync("cheese-aging", {"entity_type": entity_type, "batch": list(rows)})
+    assert driver.mock_calls == []
+    return refused.value
+
+
+@pytest.mark.usefixtures("_clean_state")
+@pytest.mark.parametrize("bad", ["7", "creamery.cave:7", 7, ""])
+async def test_a_node_sync_outside_the_namespace_is_refused_before_any_graph_write(bad: Any) -> None:
+    refused = await _refused_sync("affineurs", {"affineur_id": bad})
+    assert type(refused) is ValidationError
+    assert "is not a graph ref creamery.affineur:<id>" in str(refused)
+
+
+@pytest.mark.usefixtures("_clean_state")
+@pytest.mark.parametrize(("row", "got"), [({}, "missing"), ({"affineur_id": None}, "null")])
+async def test_a_node_sync_without_an_id_is_refused_by_the_typed_row_check(row: dict[str, Any], got: str) -> None:
+    refused = await _refused_sync("affineurs", {"affineur_id": "creamery.affineur:7"}, row)
+    assert isinstance(refused, SyncRowRejectedError)
+    assert refused.defects == [f"row 1 affineur_id: expected string (required id), got {got}"]
+
+
+@pytest.mark.usefixtures("_clean_state")
+@pytest.mark.parametrize("row", [{}, {"affineur_id": None}], ids=["absent", "null"])
+async def test_a_node_sync_without_an_id_is_still_refused_with_the_typed_row_check_off(
+    row: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "sync_row_type_validation_enabled", False)
+    refused = await _refused_sync("affineurs", row)
+    assert "affineur_id None is not a graph ref creamery.affineur:<id>" in str(refused)
+
+
+@pytest.mark.usefixtures("_clean_state")
+@pytest.mark.parametrize("withdrawal", [False, True], ids=["withdrawal-off", "withdrawal-on"])
+@pytest.mark.parametrize("op", ["assert", "withdraw"])
+@pytest.mark.parametrize("key", ["from_id", "to_id"])
+@pytest.mark.parametrize("null", [False, True], ids=["absent", "null"])
+async def test_a_relationship_sync_without_an_endpoint_id_refuses_the_whole_batch(
+    withdrawal: bool, op: str, key: str, null: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Relationship rows never reach the typed-row check, and a withdrawal row without
+    an id would otherwise be refused alone while the rest of its batch is written."""
+    monkeypatch.setattr(settings, "relationship_withdrawal_enabled", withdrawal)
+    good = {
+        "from_id": "creamery.cave:101",
+        "to_id": "creamery.affineur:7",
+        "evidence_ref": "evidence:synth:1",
+        "source_ref": "synthcrm:association/1",
+        "confidence": 1.0,
+        "assertion_status": "observed",
+        "polarity": "positive",
+    }
+    bad: dict[str, Any] = {**good, "evidence_ref": "evidence:synth:2"}
+    if op == "withdraw":
+        bad = {
+            "op": "withdraw",
+            "relationship_type": "TENDED_BY",
+            "from_id": good["from_id"],
+            "to_id": good["to_id"],
+            "evidence_ref": "evidence:synth:2",
+            "evidence_version": 2,
+            "reason": "facility_deactivated",
+        }
+    if null:
+        bad[key] = None
+    else:
+        del bad[key]
+    refused = await _refused_sync("tended-by", good, bad)
+    assert f"row 1: {key} None is not a graph ref" in str(refused)
 
 
 # ── C-T9: every previously valid spec still validates, unchanged ───────────────

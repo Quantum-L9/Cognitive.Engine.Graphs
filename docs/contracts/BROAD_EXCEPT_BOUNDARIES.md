@@ -255,3 +255,14 @@ changing when the breaker opens.
 `tests/unit/test_broad_except_retained_engine.py` keeps
 `engine/graph/circuit_breaker.py` in RETAINED at 1, so the marker check counts
 the breaker's single catch and requires its reason attached.
+
+## 2026-12-21: slice C addendum, handlers.py (2 sites, 39 in all)
+
+Two retained catches reached `engine/handlers.py` after slice C without a ledger row, so
+`tests/unit/test_broad_except_retained_handlers.py` counted 39 against its 37. Both were reviewed
+and kept; neither is narrowed. Line numbers are of the `except` line at `main` `60ba46c`.
+
+| H38 | `engine/handlers.py:4479` | `_admin_trigger_kge` | any KGE lifecycle failure after index verification is still not an activation (the lifecycle's raise set is open: driver, model and writeback) | convert to `ExecutionError`, reraise |
+| H39 | `engine/handlers.py:6904` | `_ensure_outcome_id_constraint_present` | any schema read or create failure is re-read within a bounded number of attempts, then becomes ExecutionError (failure contract; `outcome_id_constraint_ensure_enabled`, #837) | retry, then convert to `ExecutionError`, raise |
+
+The test's `RETAINED` is 39.

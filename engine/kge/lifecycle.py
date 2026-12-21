@@ -30,6 +30,7 @@ from engine.graph.driver import GraphDriver
 from engine.kge.compound_e3d import CompoundE3D, CompoundE3DConfig
 from engine.kge.transformations import transformation_from_dict
 from engine.utils.security import sanitize_label
+from engine.utils.withdrawn_edges import live_edge, withdrawn_edges_excluded
 
 
 class KGERuntimeError(RuntimeError):
@@ -102,10 +103,15 @@ def extract_triples(rows_by_edge: list[tuple[dict[str, Any], list[dict[str, Any]
 async def extract_graph_triples(
     graph_driver: GraphDriver, tenant: str, domain_id: str, spec: DomainSpec
 ) -> tuple[KGETriple, ...]:
-    """Read only declared ontology edges, filtered to one tenant database."""
+    """Read only declared ontology edges, filtered to one tenant database.
+
+    An edge its source withdrew is not training evidence, so it is skipped when
+    withdrawn-edge exclusion is on.
+    """
     if tenant != domain_id:
         raise KGERuntimeError(f"KGE extraction refused: tenant {tenant!r} does not match domain {domain_id!r}")
     selected = set(spec.kge.trainingrelations if spec.kge else ())
+    live = f"AND {live_edge('r')} " if withdrawn_edges_excluded() else ""
     requests: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
     for edge in sorted(spec.ontology.edges, key=lambda e: (e.type, e.from_, e.to)):
         if selected and edge.type not in selected:
@@ -122,8 +128,7 @@ async def extract_graph_triples(
         )
         cypher = (
             "MATCH " + pattern + " "
-            "WHERE h._tenant = $tenant AND t._tenant = $tenant AND r._tenant = $tenant "
-            "RETURN " + returning
+            "WHERE h._tenant = $tenant AND t._tenant = $tenant AND r._tenant = $tenant " + live + "RETURN " + returning
         )
         rows = await graph_driver.execute_read(
             cypher,
@@ -282,6 +287,7 @@ async def write_scores(
     tenant: str,
     domain_id: str,
     spec: DomainSpec,
+    *,
     receipt: KGEModelReceipt,
     scores: list[dict[str, Any]],
 ) -> int:
@@ -318,6 +324,7 @@ async def verify_score_writeback(
     tenant: str,
     domain_id: str,
     spec: DomainSpec,
+    *,
     receipt: KGEModelReceipt,
     scores: list[dict[str, Any]],
 ) -> bool:
@@ -331,9 +338,9 @@ async def verify_score_writeback(
         grouped.setdefault((label, relation), []).append(
             {"candidate": str(row["candidate"]), "score": float(row["score"])}
         )
-    for (label, relation), batch in sorted(grouped.items()):
-        label = sanitize_label(label)
-        relation = sanitize_label(relation)
+    for (grouped_label, grouped_relation), batch in sorted(grouped.items()):
+        label = sanitize_label(grouped_label)
+        relation = sanitize_label(grouped_relation)
         id_prop = sanitize_label(node_id_property(spec, label))
         score_prop = sanitize_label("kge_score_" + relation)
         node = f"(n:{label} {{{id_prop}: row.candidate}})"
@@ -364,6 +371,7 @@ async def cleanup_lifecycle_writes(
     tenant: str,
     domain_id: str,
     spec: DomainSpec,
+    *,
     receipt: KGEModelReceipt,
     scores: list[dict[str, Any]],
 ) -> None:
@@ -371,9 +379,9 @@ async def cleanup_lifecycle_writes(
     if tenant != domain_id or receipt.tenant != tenant:
         raise KGERuntimeError("KGE cleanup refused: tenant/domain mismatch")
     grouped = {(sanitize_label(str(row["candidate_label"])), sanitize_label(str(row["relation"]))) for row in scores}
-    for label, relation in sorted(grouped):
-        label = sanitize_label(label)
-        relation = sanitize_label(relation)
+    for grouped_label, grouped_relation in sorted(grouped):
+        label = sanitize_label(grouped_label)
+        relation = sanitize_label(grouped_relation)
         score_prop = sanitize_label("kge_score_" + relation)
         node = f"(n:{label})"
         removal = f"n.{score_prop}"
@@ -440,16 +448,21 @@ async def run_lifecycle(graph_driver: GraphDriver, tenant: str, domain_id: str, 
         0,
         False,
     )
-    try:
+
+    async def _persist_write_and_verify() -> tuple[bool, int]:
         persisted = await write_model_artifact(graph_driver, tenant, domain_id, receipt, model)
         if not persisted:
             raise KGERuntimeError("KGE lifecycle refused: model artifact persistence was not verified")
-        count = await write_scores(graph_driver, tenant, domain_id, spec, receipt, scores)
-        if not await verify_score_writeback(graph_driver, tenant, domain_id, spec, receipt, scores):
+        count = await write_scores(graph_driver, tenant, domain_id, spec, receipt=receipt, scores=scores)
+        if not await verify_score_writeback(graph_driver, tenant, domain_id, spec, receipt=receipt, scores=scores):
             raise KGERuntimeError("KGE lifecycle refused: exact score-grain write verification failed")
+        return persisted, count
+
+    try:
+        persisted, count = await _persist_write_and_verify()
     except Exception as exc:
         try:
-            await cleanup_lifecycle_writes(graph_driver, tenant, domain_id, spec, receipt, scores)
+            await cleanup_lifecycle_writes(graph_driver, tenant, domain_id, spec, receipt=receipt, scores=scores)
         except Exception as cleanup_exc:
             raise KGERuntimeError(f"KGE lifecycle refused and cleanup failed: {cleanup_exc}") from exc
         if isinstance(exc, KGERuntimeError):

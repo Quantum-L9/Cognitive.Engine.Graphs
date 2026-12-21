@@ -17,6 +17,32 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.5.2] - 2026-12-21 — Gate-routed matches reach the PacketStore
+
+Patch release. Do not activate the closed loop on v2.5.1: with the PacketStore on, it
+loses every Gate-routed match.
+
+### Fixed
+
+- PacketStore: a request whose lineage parent is a packet CEG never stores (every
+  Gate-routed request) is now persisted with its response. The `lineage_graph` edge is
+  written only when the parent is stored; `packet_store.parent_ids` keeps the parent id.
+  Before, `lineage_graph_parent_id_fkey` rolled the pair back, so outcomes recorded
+  `scoring_context: none`. No schema, flag or activation change.
+- Sync: with typed-row validation on (the default), a node row without an id is refused as
+  `SyncRowRejectedError` instead of a namespace error (#846). It was refused before too.
+- KGE: the triple extraction for training skips withdrawn relationships when
+  `RELATIONSHIP_WITHDRAWAL_ENABLED` and `WITHDRAWN_EDGES_EXCLUDED_ENABLED` are both on. KGE
+  stays parked, so nothing that runs today changes.
+
+
+## [2.5.1] - 2026-12-21 — Post-convergence maintenance release
+
+Patch release of the current merged main line after v2.5.0. This release aligns the
+engine, chassis, Gate registration, and package version authorities at 2.5.1; it
+contains no new feature or activation change.
+
+
 ## [2.5.0] - 2026-12-09 — First tagged release
 
 First tagged release of the engine (`v2.5.0`), cut from main at the close of the

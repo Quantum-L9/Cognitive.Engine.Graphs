@@ -42,7 +42,7 @@ pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[2]
 HANDLERS = "engine/handlers.py"
 MARKER = "# broad-except retained (#642): "
-RETAINED = 37
+RETAINED = 39
 PROFILE = ROOT / "tests" / "fixtures" / "match_profile" / "match-profile" / "spec.yaml"
 
 

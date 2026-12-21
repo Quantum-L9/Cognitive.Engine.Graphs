@@ -26,6 +26,9 @@ Coverage:
   - RU-079 / RG-103: a transaction-local
     ``set_config('app.current_tenant', <tenant.actor>, true)`` precedes each
     packet INSERT inside the persist transaction.
+  - Foreign lineage parent (a Gate-routed request): the lineage_graph INSERT
+    is conditional on the parent being in packet_store, and parent_ids keeps
+    the parent id.
   - Flags off: the legacy payload_hash key, unconditional child INSERTs and
     no set_config statement.
 """
@@ -289,6 +292,33 @@ class TestPacketIdentityDedupFlagOff:
 
         assert len(conn.statements(ps_mod._INSERT_HOP_SQL)) == len(req.hop_trace) + len(resp.hop_trace)
         assert len(conn.statements(ps_mod._INSERT_LINEAGE_SQL)) == 1
+
+
+# -- Foreign lineage parent --------------------------------------------------
+
+
+@pytest.mark.unit
+class TestForeignLineageParent:
+    def test_lineage_insert_is_conditional_on_a_stored_parent(self) -> None:
+        sql = " ".join(ps_mod._INSERT_LINEAGE_SQL.split())
+        assert "WHERE EXISTS (SELECT 1 FROM packet_store WHERE packet_id = $1::uuid)" in sql
+        assert sql.endswith("ON CONFLICT (parent_id, child_id) DO NOTHING")
+
+    async def test_foreign_parent_id_is_kept_in_parent_ids(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        conn = _FakeConn()
+        _install(monkeypatch, conn)
+        gate_parent, _ = _pair({"query": {"x": 1}})
+        request = gate_parent.derive(source_node="gate", destination_node="graph", reply_to="gate")
+        _, response = _pair({"query": {"x": 1}})
+
+        await ps_mod.PacketStore().persist(request, response)
+
+        parent_id = str(gate_parent.header.packet_id)
+        (stored,) = [c for c in conn.calls if _is_packet_insert(c.sql) and c.args[0] == str(request.header.packet_id)]
+        assert [parent_id] in stored.args
+        (edge,) = [c for c in conn.statements(ps_mod._INSERT_LINEAGE_SQL) if c.args[1] == str(request.header.packet_id)]
+        assert edge.args[0] == parent_id
+        assert edge.in_transaction
 
 
 # -- RU-079 / RG-103 ---------------------------------------------------------

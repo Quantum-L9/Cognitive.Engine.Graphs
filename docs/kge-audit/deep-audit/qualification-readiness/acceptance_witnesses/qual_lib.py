@@ -14,6 +14,7 @@ Sections
   7. Baselines             popularity, relation-popularity, common neighbours,
                            Adamic-Adar (heuristics CEG's GDS co-occurrence approximates)
   8. Receipt               evidence-bound result envelope
+  9. CEG checkout          validated CEG_ROOT and its revision, read with no shell
 
 Ties are ranked pessimistically-optimistic average ("realistic" rank) so a
 constant scorer cannot look good. Unknown is never coerced to a negative label:
@@ -26,10 +27,13 @@ import hashlib
 import json
 import math
 import platform
+import re
+import subprocess
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -431,3 +435,53 @@ def as_dict(rep: RankingReport) -> dict[str, Any]:
     d = asdict(rep)
     d.pop("ranks", None)
     return d
+
+
+# ---------------------------------------------------------------- 9. CEG checkout
+_GIT_OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+def resolve_ceg_root(raw: str) -> Path:
+    """Validate the CEG_ROOT environment value before it reaches sys.path or git.
+
+    CEG_ROOT is caller-controlled. It must name an existing absolute directory
+    holding CEG's ``engine`` package, so module resolution can only pick up a
+    real checkout, and the value is never interpreted by a shell.
+    """
+    if not raw or "\x00" in raw:
+        msg = "CEG_ROOT must be a non-empty path without NUL bytes"
+        raise ValueError(msg)
+    path = Path(raw)
+    if not path.is_absolute():
+        msg = f"CEG_ROOT must be an absolute path: {raw!r}"
+        raise ValueError(msg)
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        msg = f"CEG_ROOT does not exist: {raw!r}"
+        raise ValueError(msg) from exc
+    if not resolved.is_dir():
+        msg = f"CEG_ROOT is not a directory: {raw!r}"
+        raise ValueError(msg)
+    if not (resolved / "engine").is_dir():
+        msg = f"CEG_ROOT is not a CEG checkout (no engine/ package): {raw!r}"
+        raise ValueError(msg)
+    return resolved
+
+
+def ceg_revision(root: Path) -> str:
+    """HEAD of the checkout at ``root``, read through an argument vector (no shell).
+
+    Returns ``"UNKNOWN"`` when git cannot answer; never a guessed value.
+    """
+    proc = subprocess.run(  # noqa: S603 - fixed argv, validated path, no shell
+        ["git", "-C", str(root), "rev-parse", "--verify", "HEAD"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    sha = proc.stdout.strip()
+    if proc.returncode != 0 or not _GIT_OBJECT_ID.fullmatch(sha):
+        return "UNKNOWN"
+    return sha

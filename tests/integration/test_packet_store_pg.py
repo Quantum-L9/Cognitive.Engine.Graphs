@@ -47,6 +47,11 @@ Scenarios:
      match_query_id from the envelope alone, and under RLS the lookup is an
      index condition on idx_ps_match_query. A database that predates the
      column answers None until the DDL is re-applied, then finds new matches.
+  I. A Gate-routed match: the request's lineage parent is a Gate packet CEG
+     never stores. The pair is persisted without that lineage_graph edge,
+     packet_store.parent_ids keeps the foreign id, the response keeps its edge
+     to the stored request and get_match_response() finds it, as the owner and
+     as an l9_product member.
 """
 
 from __future__ import annotations
@@ -594,6 +599,23 @@ def _match_body(query_id: str) -> dict[str, Any]:
     }
 
 
+def _gate_routed_match_pair(tenant: str, query_id: str, trace_id: str) -> tuple[Any, Any, Any]:
+    """The Gate-side parent, the request Gate derives from it, and CEG's response."""
+    client_request = inflate_ingress(
+        action="match", payload={"query": {"x": trace_id}}, tenant=tenant, trace_id=trace_id
+    )
+    request = client_request.derive(source_node="gate", destination_node="graph", reply_to="gate")
+    response = deflate_egress(
+        request=request,
+        engine_data=_match_body(query_id),
+        status="success",
+        processing_ms=1.0,
+        engine_version="1.1.0",
+        responding_node="graph-engine",
+    )
+    return client_request, request, response
+
+
 def _query_id() -> str:
     return f"q_{uuid.uuid4().hex[:12]}"  # the expression handle_match mints
 
@@ -638,6 +660,44 @@ async def test_get_match_response_round_trip(
     assert context.dimension_scores == {"geo": 0.1, "capacity": 0.7}
     assert (context.candidate_rank, context.candidate_count) == (2, 2)
     assert context.match_packet_id == str(response.header.packet_id)
+
+
+@pytest.mark.parametrize("role", ["owner", "l9_product"])
+async def test_gate_routed_match_is_stored_without_its_foreign_lineage_edge(
+    role: str, packet_db: str, product_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Scenario I: this raised ForeignKeyViolationError (lineage_graph_parent_id_fkey),
+    which rolled back the pair, so no Gate-routed match was ever stored."""
+    tenant = f"tenant-{uuid.uuid4().hex[:8]}"
+    query_id = _query_id()
+    gate_parent, request, response = _gate_routed_match_pair(tenant, query_id, "tr-i1")
+    assert request.lineage.parent_id == gate_parent.header.packet_id  # precondition
+    async for store in _store_for(monkeypatch, packet_db if role == "owner" else product_dsn):
+        await store.persist(request, response)
+        recorded = await store.get_match_response(tenant, query_id)
+
+    assert recorded is not None
+    assert recorded.packet_id == str(response.header.packet_id)
+    assert recorded.data == _match_body(query_id)
+
+    conn = await asyncpg.connect(packet_db)
+    try:
+        packets = await conn.fetch("SELECT packet_id, parent_ids FROM packet_store WHERE actor_tenant = $1", tenant)
+        edges = await conn.fetch(
+            "SELECT parent_id, child_id FROM lineage_graph WHERE child_id = ANY($1::uuid[])",
+            [str(request.header.packet_id), str(response.header.packet_id)],
+        )
+    finally:
+        await conn.close()
+    # Both packets are stored, each naming its parent; the Gate packet is not stubbed in.
+    assert {str(row["packet_id"]): [str(p) for p in row["parent_ids"]] for row in packets} == {
+        str(request.header.packet_id): [str(gate_parent.header.packet_id)],
+        str(response.header.packet_id): [str(request.header.packet_id)],
+    }
+    # Only the locally stored parent gets an edge.
+    assert [(str(e["parent_id"]), str(e["child_id"])) for e in edges] == [
+        (str(request.header.packet_id), str(response.header.packet_id))
+    ]
 
 
 async def test_get_match_response_never_returns_another_tenants_row(
