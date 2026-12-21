@@ -203,21 +203,29 @@ def load_thresholds(path: Path, dataset: Dataset) -> dict[str, Any]:
     if not isinstance(minimums, dict) or not minimums:
         raise EvalFailedError("thresholds", "'min' must be a non-empty mapping of K to metric minimums")
     for k, metrics in minimums.items():
-        if not str(k).isdigit() or str(int(k)) != str(k) or int(k) not in dataset.k_values:
-            raise EvalFailedError("thresholds", f"K {k!r} is not one of the dataset k_values {dataset.k_values}")
-        if not isinstance(metrics, dict) or not metrics:
-            raise EvalFailedError("thresholds", f"K {k}: minimums must be a non-empty mapping")
-        for name, value in metrics.items():
-            if name not in METRICS:
-                raise EvalFailedError("thresholds", f"K {k}: unknown metric {name!r}; expected one of {METRICS}")
-            if isinstance(value, bool) or not isinstance(value, int | float) or not 0.0 <= float(value) <= 1.0:
-                raise EvalFailedError("thresholds", f"K {k}: {name} minimum must be a number in [0, 1]")
+        _validate_threshold_k(k, metrics, dataset)
     return {
         "path": str(path),
         "content_sha256": canonical_digest(document),
         "approved_by": document.get("approved_by"),
         "min": {str(k): dict(v) for k, v in minimums.items()},
     }
+
+
+def _validate_threshold_k(k: object, metrics: object, dataset: Dataset) -> None:
+    if not str(k).isdigit() or str(int(k)) != str(k) or int(k) not in dataset.k_values:
+        raise EvalFailedError("thresholds", f"K {k!r} is not one of the dataset k_values {dataset.k_values}")
+    if not isinstance(metrics, dict) or not metrics:
+        raise EvalFailedError("thresholds", f"K {k}: minimums must be a non-empty mapping")
+    for name, value in metrics.items():
+        _validate_threshold_metric(k, name, value)
+
+
+def _validate_threshold_metric(k: object, name: object, value: object) -> None:
+    if name not in METRICS:
+        raise EvalFailedError("thresholds", f"K {k}: unknown metric {name!r}; expected one of {METRICS}")
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0.0 <= float(value) <= 1.0:
+        raise EvalFailedError("thresholds", f"K {k}: {name} minimum must be a number in [0, 1]")
 
 
 def find_breaches(metrics: dict[str, dict[str, Any]], thresholds: dict[str, Any]) -> list[dict[str, Any]]:
@@ -330,30 +338,37 @@ async def evaluate(handler: AdminHandler, dataset: Dataset) -> tuple[dict[str, d
     metrics: dict[str, dict[str, Any]] = {}
     per_case: dict[str, Any] = {}
     for k in dataset.k_values:
-        payload = {"subaction": "evaluate", "domain_id": dataset.domain_id, "test_set": test_set, "k": k}
-        try:
-            result = await handler(dataset.domain_id, payload)
-        except Exception as exc:
-            raise EvalFailedError("evaluate", f"K={k}: handler raised {type(exc).__name__}: {exc}") from exc
-        if result.get("status") != "evaluation_complete":
-            raise EvalFailedError("evaluate", f"K={k}: handler status {result.get('status')!r}")
-        cases = result.get("per_case", [])
-        broken = [c for c in cases if "error" in c or c.get("skipped")]
-        if broken or result.get("evaluated") != len(test_set):
-            raise EvalFailedError(
-                "evaluate",
-                f"K={k}: {result.get('evaluated')} of {len(test_set)} cases evaluated; failed or skipped: {broken}",
-            )
-        aggregate = result.get("aggregate", {})
-        missing = [name for name in METRICS if not isinstance(aggregate.get(name), int | float)]
-        if missing:
-            raise EvalFailedError("evaluate", f"K={k}: aggregate lacks {missing}")
-        metrics[str(k)] = {name: float(aggregate[name]) for name in METRICS} | {"evaluated": result["evaluated"]}
-        per_case[str(k)] = [
-            {"case_id": dataset.cases[c["case_index"]].get("case_id"), **c}
-            for c in cases
-            if isinstance(c.get("case_index"), int) and 0 <= c["case_index"] < len(dataset.cases)
-        ]
+        metrics[str(k)], per_case[str(k)] = await _evaluate_k(handler, dataset, test_set, k)
+    return metrics, per_case
+
+
+async def _evaluate_k(
+    handler: AdminHandler, dataset: Dataset, test_set: list[dict[str, Any]], k: int
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    payload = {"subaction": "evaluate", "domain_id": dataset.domain_id, "test_set": test_set, "k": k}
+    try:
+        result = await handler(dataset.domain_id, payload)
+    except Exception as exc:
+        raise EvalFailedError("evaluate", f"K={k}: handler raised {type(exc).__name__}: {exc}") from exc
+    if result.get("status") != "evaluation_complete":
+        raise EvalFailedError("evaluate", f"K={k}: handler status {result.get('status')!r}")
+    cases = result.get("per_case", [])
+    broken = [c for c in cases if "error" in c or c.get("skipped")]
+    if broken or result.get("evaluated") != len(test_set):
+        raise EvalFailedError(
+            "evaluate",
+            f"K={k}: {result.get('evaluated')} of {len(test_set)} cases evaluated; failed or skipped: {broken}",
+        )
+    aggregate = result.get("aggregate", {})
+    missing = [name for name in METRICS if not isinstance(aggregate.get(name), int | float)]
+    if missing:
+        raise EvalFailedError("evaluate", f"K={k}: aggregate lacks {missing}")
+    metrics = {name: float(aggregate[name]) for name in METRICS} | {"evaluated": result["evaluated"]}
+    per_case = [
+        {"case_id": dataset.cases[c["case_index"]].get("case_id"), **c}
+        for c in cases
+        if isinstance(c.get("case_index"), int) and 0 <= c["case_index"] < len(dataset.cases)
+    ]
     return metrics, per_case
 
 
@@ -450,40 +465,13 @@ def main(
 
     receipt = _base_receipt("enforce" if args.thresholds else "measure")
     try:
-        try:
-            dataset_path = resolve_under_root(args.dataset, root, option="--dataset")
-        except PathPolicyError as exc:
-            raise EvalFailedError("dataset", str(exc)) from exc
-        dataset = load_dataset(dataset_path)
-        receipt["dataset"] = {
-            "id": dataset.document["dataset_id"],
-            "version": dataset.version,
-            "path": str(dataset_path.relative_to(root)) if dataset_path.is_relative_to(root) else str(dataset_path),
-            "revision": dataset.revision,
-            "content_sha256": dataset.content_sha256,
-            "domain_id": dataset.domain_id,
-            "cases": len(dataset.cases),
-            "seed_nodes": None,
-        }
-        receipt["k_values"] = dataset.k_values
-        thresholds = None
-        if args.thresholds:
-            try:
-                thresholds_path = resolve_under_root(args.thresholds, root, option="--thresholds")
-            except PathPolicyError as exc:
-                raise EvalFailedError("thresholds", str(exc)) from exc
-            thresholds = load_thresholds(thresholds_path, dataset)
-            receipt["thresholds"] = thresholds
-        asyncio.run(
-            run(receipt, dataset, reset=args.reset, driver_factory=driver_factory, handler_factory=handler_factory)
+        exit_code = _evaluate_and_score(
+            receipt,
+            args,
+            root,
+            driver_factory=driver_factory,
+            handler_factory=handler_factory,
         )
-        if thresholds is None:
-            receipt["verdict"] = "measured"
-            exit_code = EXIT_OK
-        else:
-            receipt["breaches"] = find_breaches(receipt["metrics"], thresholds)
-            receipt["verdict"] = "breach" if receipt["breaches"] else "pass"
-            exit_code = EXIT_BREACH if receipt["breaches"] else EXIT_OK
     except EvalFailedError as exc:
         receipt["verdict"] = "failed"
         receipt["failure"] = {"stage": exc.stage, "reason": exc.reason}
@@ -493,17 +481,70 @@ def main(
         receipt["failure"] = {"stage": "internal", "reason": f"{type(exc).__name__}: {exc}"}
         exit_code = EXIT_FAILED
 
+    _write_receipt(out, receipt)
+    _print_receipt_summary(out, receipt)
+    return exit_code
+
+
+def _evaluate_and_score(
+    receipt: dict[str, Any],
+    args: argparse.Namespace,
+    root: Path,
+    *,
+    driver_factory: Callable[[], Driver],
+    handler_factory: Callable[[], AdminHandler],
+) -> int:
+    try:
+        dataset_path = resolve_under_root(args.dataset, root, option="--dataset")
+    except PathPolicyError as exc:
+        raise EvalFailedError("dataset", str(exc)) from exc
+    dataset = load_dataset(dataset_path)
+    receipt["dataset"] = _dataset_receipt(dataset, dataset_path, root)
+    receipt["k_values"] = dataset.k_values
+    thresholds = None
+    if args.thresholds:
+        try:
+            thresholds_path = resolve_under_root(args.thresholds, root, option="--thresholds")
+        except PathPolicyError as exc:
+            raise EvalFailedError("thresholds", str(exc)) from exc
+        thresholds = load_thresholds(thresholds_path, dataset)
+        receipt["thresholds"] = thresholds
+    asyncio.run(run(receipt, dataset, reset=args.reset, driver_factory=driver_factory, handler_factory=handler_factory))
+    if thresholds is None:
+        receipt["verdict"] = "measured"
+        return EXIT_OK
+    receipt["breaches"] = find_breaches(receipt["metrics"], thresholds)
+    receipt["verdict"] = "breach" if receipt["breaches"] else "pass"
+    return EXIT_BREACH if receipt["breaches"] else EXIT_OK
+
+
+def _write_receipt(out: Path, receipt: dict[str, Any]) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     partial = out.with_name(f".{out.name}.{os.getpid()}.partial")  # atomic: never a half-written receipt
     partial.write_text(json.dumps(receipt, sort_keys=True, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
     partial.replace(out)
+
+
+def _print_receipt_summary(out: Path, receipt: dict[str, Any]) -> None:
     summary = {"receipt": str(out), "verdict": receipt["verdict"], "mode": receipt["mode"]}
     if receipt["failure"]:
         summary["failure"] = receipt["failure"]
         print(json.dumps(summary), file=sys.stderr)
-    else:
-        print(json.dumps(summary))
-    return exit_code
+        return
+    print(json.dumps(summary))
+
+
+def _dataset_receipt(dataset: Dataset, dataset_path: Path, root: Path) -> dict[str, Any]:
+    return {
+        "id": dataset.document["dataset_id"],
+        "version": dataset.version,
+        "path": str(dataset_path.relative_to(root)) if dataset_path.is_relative_to(root) else str(dataset_path),
+        "revision": dataset.revision,
+        "content_sha256": dataset.content_sha256,
+        "domain_id": dataset.domain_id,
+        "cases": len(dataset.cases),
+        "seed_nodes": None,
+    }
 
 
 if __name__ == "__main__":

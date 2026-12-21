@@ -36,7 +36,7 @@ def sanitize_label(label: str) -> str:
         msg = f"Label exceeds maximum length of {_MAX_LABEL_LEN}: {label!r}"
         raise ValueError(msg)
     # RU-077 / CEG-COR-126: fullmatch — `$` also matches before a trailing newline.
-    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", label):
+    if not re.fullmatch(r"[A-Za-z_]\w*", label, flags=re.ASCII):
         msg = f"Invalid label or type: {label!r}"
         raise ValueError(msg)
     return label

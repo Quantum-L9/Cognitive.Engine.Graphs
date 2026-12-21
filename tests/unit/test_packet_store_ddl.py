@@ -86,6 +86,7 @@ _EXPECTED_POLICIES = {
     ("tenant_isolation_update_outcome", "packet_store"),
 }
 _EXPECTED_FUNCTIONS = {
+    "app_current_tenant",
     "insert_packet_idempotent",
     "gdpr_erase_subject",
     "prune_expired_packets",
@@ -187,7 +188,7 @@ class TestPacketStoreDdlOutcomeColumn:
             re.IGNORECASE,
         )
         assert match is not None, "no FOR UPDATE policy on packet_store"
-        tenant = "actor_tenant = current_setting('app.current_tenant', true)"
+        tenant = "actor_tenant = app_current_tenant()"
         assert re.sub(r"\s+", " ", match.group("using")).strip() == tenant
         assert re.sub(r"\s+", " ", match.group("check")).strip() == tenant
 

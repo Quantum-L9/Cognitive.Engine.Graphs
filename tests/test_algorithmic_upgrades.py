@@ -316,8 +316,9 @@ class TestCypherQueryOutputReadOnly:
         ],
     )
     def test_write_and_admin_clauses_rejected(self, query: str) -> None:
+        _s5778_arg4 = self._raw(query)
         with pytest.raises(ValidationError, match="Destructive keyword rejected"):
-            validate_llm_json(self._raw(query), CypherQueryOutput)
+            validate_llm_json(_s5778_arg4, CypherQueryOutput)
 
     @pytest.mark.parametrize(
         "query",
@@ -370,8 +371,9 @@ class TestCypherQueryOutputLexicalContext:
         ],
     )
     def test_real_clauses_still_rejected(self, query: str) -> None:
+        _s5778_arg3 = self._raw(query)
         with pytest.raises(ValidationError, match="Destructive keyword rejected"):
-            validate_llm_json(self._raw(query), CypherQueryOutput)
+            validate_llm_json(_s5778_arg3, CypherQueryOutput)
 
 
 class TestValidatedLLMClientNoProvider:
@@ -498,8 +500,9 @@ class TestAuditLoggerDelivery:
         audit_logger = AuditLogger(sinks=[healthy, flaky])
         entry = audit_logger.log(AuditAction.ACCESS, actor="user1", tenant="t1")
 
+        _s5778_arg2 = audit_logger.flush()
         with pytest.raises(RuntimeError, match="sink unavailable"):
-            asyncio.run(audit_logger.flush())
+            asyncio.run(_s5778_arg2)
         assert audit_logger.buffer_count == 1  # still owed to the failed sink
         asyncio.run(audit_logger.flush())
 
@@ -512,8 +515,9 @@ class TestAuditLoggerDelivery:
         audit_logger = AuditLogger(sinks=[flaky, healthy])
         entry = audit_logger.log(AuditAction.QUERY, actor="user1", tenant="t1")
 
+        _s5778_arg1 = audit_logger.flush()
         with pytest.raises(RuntimeError):
-            asyncio.run(audit_logger.flush())
+            asyncio.run(_s5778_arg1)
         assert healthy.ids == [entry.audit_id]
         asyncio.run(audit_logger.flush())
         assert healthy.ids == [entry.audit_id]

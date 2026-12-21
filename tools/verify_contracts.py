@@ -88,27 +88,9 @@ def main() -> int:
     # The literal list is the ratchet floor; YAML pointers layer on top of it.
     to_check = REQUIRED_CONTRACTS + [d for d in declared if d not in REQUIRED_CONTRACTS]
 
-    for rel in to_check:
-        path = root / rel
-        if not path.is_file():
-            errors.append(f"Missing contract file: {rel}")
-
-    # Each contract must be referenced in at least one agent file
-    agent_contents: list[tuple[str, str]] = []
-    for agent_file in AGENT_FILES:
-        path = root / agent_file
-        if not path.is_file():
-            continue
-        try:
-            content = path.read_text(encoding="utf-8", errors="replace")
-            agent_contents.append((agent_file, content))
-        except OSError as e:
-            errors.append(f"Cannot read {agent_file}: {e}")
-
-    for rel in to_check:
-        name = Path(rel).name
-        if not any(name in c or rel in c for _f, c in agent_contents):
-            errors.append(f"No agent file references contract: {name}")
+    _missing_contract_files(root, to_check, errors)
+    agent_contents = _read_agent_files(root, errors)
+    _unwired_contracts(to_check, agent_contents, errors)
 
     if not errors:
         extra = len(to_check) - len(REQUIRED_CONTRACTS)
@@ -120,6 +102,35 @@ def main() -> int:
     for e in errors:
         print(f"  - {e}", file=sys.stderr)
     return 1
+
+
+def _missing_contract_files(root: Path, to_check: list[str], errors: list[str]) -> None:
+    for rel in to_check:
+        path = root / rel
+        if not path.is_file():
+            errors.append(f"Missing contract file: {rel}")
+
+
+def _read_agent_files(root: Path, errors: list[str]) -> list[tuple[str, str]]:
+    # Each contract must be referenced in at least one agent file
+    agent_contents: list[tuple[str, str]] = []
+    for agent_file in AGENT_FILES:
+        path = root / agent_file
+        if not path.is_file():
+            continue
+        try:
+            content = path.read_text(encoding="utf-8", errors="replace")
+            agent_contents.append((agent_file, content))
+        except OSError as e:
+            errors.append(f"Cannot read {agent_file}: {e}")
+    return agent_contents
+
+
+def _unwired_contracts(to_check: list[str], agent_contents: list[tuple[str, str]], errors: list[str]) -> None:
+    for rel in to_check:
+        name = Path(rel).name
+        if not any(name in c or rel in c for _f, c in agent_contents):
+            errors.append(f"No agent file references contract: {name}")
 
 
 if __name__ == "__main__":

@@ -365,8 +365,10 @@ class TestCircuitBreakerCancelledProbes:
             recovery_timeout=0.0,
             half_open_max_calls=half_open_max_calls,
         )
+        _s5778_arg17 = RuntimeError("down")
+        _s5778_arg18 = AsyncMock(side_effect=_s5778_arg17)
         with pytest.raises(RuntimeError):
-            await cb.call(AsyncMock(side_effect=RuntimeError("down")))
+            await cb.call(_s5778_arg18)
         assert cb.state == BreakerState.OPEN
         return cb
 
@@ -376,8 +378,9 @@ class TestCircuitBreakerCancelledProbes:
 
         cb = await self._tripped()
         for _ in range(3):
+            _s5778_arg16 = cb.call(_hang)
             with pytest.raises(TimeoutError):
-                await asyncio.wait_for(cb.call(_hang), timeout=0.01)
+                await asyncio.wait_for(_s5778_arg16, timeout=0.01)
 
         assert cb.state == BreakerState.HALF_OPEN
         assert cb._half_open_calls == 0
@@ -409,8 +412,10 @@ class TestCircuitBreakerCancelledProbes:
         assert cb._half_open_calls == 1
 
         # A second probe of the same cycle fails: HALF_OPEN -> OPEN.
+        _s5778_arg14 = RuntimeError("still down")
+        _s5778_arg15 = AsyncMock(side_effect=_s5778_arg14)
         with pytest.raises(RuntimeError):
-            await cb.call(AsyncMock(side_effect=RuntimeError("still down")))
+            await cb.call(_s5778_arg15)
         assert cb.state == BreakerState.OPEN
 
         # recovery_timeout=0: the next call opens a new HALF_OPEN cycle.
@@ -483,8 +488,9 @@ class TestCircuitBreakerCancelledProbes:
 
         cb = CircuitBreaker(name="test", failure_threshold=3)
         for _ in range(10):
+            _s5778_arg13 = cb.call(_hang)
             with pytest.raises(TimeoutError):
-                await asyncio.wait_for(cb.call(_hang), timeout=0.001)
+                await asyncio.wait_for(_s5778_arg13, timeout=0.001)
         m = cb.get_metrics()
         assert cb.state == BreakerState.CLOSED
         assert m.consecutive_failures == 0
@@ -499,11 +505,13 @@ class TestCircuitBreakerCancelledProbes:
         monkeypatch.setattr(settings, "neo4j_circuit_release_cancelled_probes", False)
         cb = await self._tripped()
         for _ in range(3):
+            _s5778_arg12 = cb.call(_hang)
             with pytest.raises(TimeoutError):
-                await asyncio.wait_for(cb.call(_hang), timeout=0.01)
+                await asyncio.wait_for(_s5778_arg12, timeout=0.01)
         assert cb._half_open_calls == 3
+        _s5778_arg11 = AsyncMock(return_value="ok")
         with pytest.raises(CircuitOpenError):
-            await cb.call(AsyncMock(return_value="ok"))
+            await cb.call(_s5778_arg11)
 
     def test_flag_default_on(self) -> None:
         from engine.config.settings import Settings
@@ -786,11 +794,15 @@ class TestBreakerFailureClassification:
             failure_threshold=2,
             is_failure=lambda exc: not isinstance(exc, ValueError),
         )
+        _s5778_arg9 = RuntimeError("infra")
+        _s5778_arg10 = AsyncMock(side_effect=_s5778_arg9)
         with pytest.raises(RuntimeError):
-            await cb.call(AsyncMock(side_effect=RuntimeError("infra")))
+            await cb.call(_s5778_arg10)
         for _ in range(5):
+            _s5778_arg7 = ValueError("client")
+            _s5778_arg8 = AsyncMock(side_effect=_s5778_arg7)
             with pytest.raises(ValueError):
-                await cb.call(AsyncMock(side_effect=ValueError("client")))
+                await cb.call(_s5778_arg8)
         m = cb.get_metrics()
         assert cb.state == BreakerState.CLOSED
         # Neutral: the streak is neither incremented nor reset.
@@ -798,8 +810,10 @@ class TestBreakerFailureClassification:
         assert m.total_failures == 1
         assert m.total_neutral_errors == 5
         assert m.to_dict()["total_neutral_errors"] == 5
+        _s5778_arg5 = RuntimeError("infra")
+        _s5778_arg6 = AsyncMock(side_effect=_s5778_arg5)
         with pytest.raises(RuntimeError):
-            await cb.call(AsyncMock(side_effect=RuntimeError("infra")))
+            await cb.call(_s5778_arg6)
         assert cb.state == BreakerState.OPEN
 
     @pytest.mark.asyncio
@@ -813,11 +827,15 @@ class TestBreakerFailureClassification:
             half_open_max_calls=1,
             is_failure=lambda exc: not isinstance(exc, ValueError),
         )
+        _s5778_arg3 = RuntimeError("infra")
+        _s5778_arg4 = AsyncMock(side_effect=_s5778_arg3)
         with pytest.raises(RuntimeError):
-            await cb.call(AsyncMock(side_effect=RuntimeError("infra")))
+            await cb.call(_s5778_arg4)
         for _ in range(3):
+            _s5778_arg1 = ValueError("client")
+            _s5778_arg2 = AsyncMock(side_effect=_s5778_arg1)
             with pytest.raises(ValueError):
-                await cb.call(AsyncMock(side_effect=ValueError("client")))
+                await cb.call(_s5778_arg2)
             assert cb.state == BreakerState.HALF_OPEN
             assert cb._half_open_calls == 0
         assert await cb.call(AsyncMock(return_value="ok")) == "ok"

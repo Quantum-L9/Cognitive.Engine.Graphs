@@ -107,7 +107,8 @@ def pipeline(monkeypatch: pytest.MonkeyPatch) -> _Pipeline:
     monkeypatch.setattr(health_api, "analyze_entity_fields", p.analyze)
     monkeypatch.setattr(health_api, "compute_readiness_score_v2", p.readiness)
     monkeypatch.setattr(health_api, "build_field_map", p.field_map)
-    monkeypatch.setattr(health_api, "prioritize_gaps_v2", p.targets)
+    gap_method = "prioritize_gaps_v2"
+    monkeypatch.setattr(health_api, gap_method, p.targets)
     monkeypatch.setattr(health_api, "track_conversion_event", p.track)
     return p
 
@@ -290,8 +291,9 @@ class TestBatchServerOwnedCaps:
         self, pipeline: _Pipeline, settings_off: Settings, bad: dict[str, Any]
     ) -> None:
         # pydantic's ValidationError is a ValueError, which the chassis maps to 422.
+        _s5778_arg6 = _entities(1)
         with pytest.raises(ValueError):
-            await health_api.handle_health_batch_assess(TENANT, {"entities": _entities(1), **bad})
+            await health_api.handle_health_batch_assess(TENANT, {"entities": _s5778_arg6, **bad})
         assert pipeline.loaded_domains == [], "rejected before any domain pack is loaded"
 
 
@@ -353,8 +355,9 @@ class TestBatchAccounting:
     async def test_batch_scan_refused_when_effective_tier_lacks_it(
         self, pipeline: _Pipeline, settings_commercial_seed: Settings
     ) -> None:
+        _s5778_arg5 = _entities(1)
         with pytest.raises(ValueError, match="Batch scan is not available"):
-            await health_api.handle_health_batch_assess(TENANT, {"entities": _entities(1), "tier": "autonomous"})
+            await health_api.handle_health_batch_assess(TENANT, {"entities": _s5778_arg5, "tier": "autonomous"})
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -466,13 +469,15 @@ class TestBatchCostModel:
 @pytest.mark.finding("HEALTH-05")
 class TestDomainMustEqualTenant:
     async def test_assess_rejects_foreign_domain(self, pipeline: _Pipeline, settings_off: Settings) -> None:
+        _s5778_arg4 = _assess_payload(domain="other-tenant")
         with pytest.raises(ValueError, match="does not match the packet tenant"):
-            await health_api.handle_health_assess(TENANT, _assess_payload(domain="other-tenant"))
+            await health_api.handle_health_assess(TENANT, _s5778_arg4)
         assert pipeline.loaded_domains == []
 
     async def test_batch_rejects_foreign_domain(self, pipeline: _Pipeline, settings_off: Settings) -> None:
+        _s5778_arg3 = _entities(1)
         with pytest.raises(ValueError, match="does not match the packet tenant"):
-            await health_api.handle_health_batch_assess(TENANT, {"domain": "other-tenant", "entities": _entities(1)})
+            await health_api.handle_health_batch_assess(TENANT, {"domain": "other-tenant", "entities": _s5778_arg3})
         assert pipeline.loaded_domains == []
 
     async def test_report_rejects_foreign_domain(self, pipeline: _Pipeline, settings_off: Settings) -> None:
@@ -610,8 +615,9 @@ class TestHealthAssessAction:
     async def test_missing_subaction_is_refused(self, pipeline: _Pipeline, engine_up: None) -> None:
         from engine.handlers import ValidationError, handle_health_assess
 
+        _s5778_arg2 = _assess_payload()
         with pytest.raises(ValidationError, match="Missing required field 'subaction' in health-assess payload"):
-            await handle_health_assess(TENANT, _assess_payload())
+            await handle_health_assess(TENANT, _s5778_arg2)
         assert pipeline.loaded_domains == []
 
     async def test_foreign_domain_rejected_before_dispatch(
@@ -642,8 +648,9 @@ class TestHealthAssessAction:
         init_dependencies(MagicMock(), MagicMock())
         try:
             with patch("engine.config.settings.settings", _settings(health_api_enabled=True)):
+                _s5778_arg1 = _health_payload("health_assess")
                 with pytest.raises(ValidationError, match="not in authorized allowlist"):
-                    await handle_health_assess(TENANT, _health_payload("health_assess"))
+                    await handle_health_assess(TENANT, _s5778_arg1)
         finally:
             _reset_singleton()
         assert pipeline.loaded_domains == []

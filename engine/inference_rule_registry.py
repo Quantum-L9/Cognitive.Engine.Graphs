@@ -214,34 +214,12 @@ def infer_company_size_tier(entity: dict, ctx: InferenceContext) -> InferenceRes
     to revenue instead of discarding both. Off: the legacy ``or`` chain and
     one shared parse.
     """
-    if settings.inference_input_parsing_strict_enabled:
-        emp = _first_present(entity, "employee_count", "employees")
-        revenue = _first_present(entity, "annual_revenue_usd", "revenue")
-        if emp is None and revenue is None:
-            return None
-        emp_n = _parse_number(emp, int)
-        rev_n = _parse_number(revenue, float)
-    else:
-        emp = entity.get("employee_count") or entity.get("employees")
-        revenue = entity.get("annual_revenue_usd") or entity.get("revenue")
-        if emp is None and revenue is None:
-            return None
-        try:
-            emp_n = int(emp) if emp is not None else None
-            rev_n = float(revenue) if revenue is not None else None
-        except (TypeError, ValueError):
-            return None
+    parsed = _parse_company_size_inputs(entity)
+    if parsed is None:
+        return None
+    emp_n, rev_n = parsed
     if emp_n is not None:
-        if emp_n < 10:
-            tier, conf = "micro", 0.90
-        elif emp_n < 50:
-            tier, conf = "small", 0.88
-        elif emp_n < 250:
-            tier, conf = "mid_market", 0.85
-        elif emp_n < 1000:
-            tier, conf = "enterprise", 0.83
-        else:
-            tier, conf = "large_enterprise", 0.88
+        tier, conf = _tier_from_employee_count(emp_n)
         return InferenceResult(
             field_name="company_size_tier",
             value=tier,
@@ -251,14 +229,7 @@ def infer_company_size_tier(entity: dict, ctx: InferenceContext) -> InferenceRes
         )
     # fallback: revenue-only
     if rev_n is not None:
-        if rev_n < 1_000_000:
-            tier, conf = "micro", 0.70
-        elif rev_n < 10_000_000:
-            tier, conf = "small", 0.68
-        elif rev_n < 100_000_000:
-            tier, conf = "mid_market", 0.65
-        else:
-            tier, conf = "enterprise", 0.65
+        tier, conf = _tier_from_revenue(rev_n)
         return InferenceResult(
             field_name="company_size_tier",
             value=tier,
@@ -267,6 +238,50 @@ def infer_company_size_tier(entity: dict, ctx: InferenceContext) -> InferenceRes
             rationale=f"annual_revenue={rev_n} (fallback)",
         )
     return None
+
+
+def _parse_company_size_inputs(entity: dict) -> tuple[int | None, float | None] | None:
+    """Parse employee count and revenue; None when both are absent or the legacy parse fails."""
+    if settings.inference_input_parsing_strict_enabled:
+        emp = _first_present(entity, "employee_count", "employees")
+        revenue = _first_present(entity, "annual_revenue_usd", "revenue")
+        if emp is None and revenue is None:
+            return None
+        return _parse_number(emp, int), _parse_number(revenue, float)
+    emp = entity.get("employee_count") or entity.get("employees")
+    revenue = entity.get("annual_revenue_usd") or entity.get("revenue")
+    if emp is None and revenue is None:
+        return None
+    try:
+        emp_n = int(emp) if emp is not None else None
+        rev_n = float(revenue) if revenue is not None else None
+    except (TypeError, ValueError):
+        return None
+    return emp_n, rev_n
+
+
+def _tier_from_employee_count(emp_n: int) -> tuple[str, float]:
+    """Company-size tier and confidence from employee count."""
+    if emp_n < 10:
+        return "micro", 0.90
+    if emp_n < 50:
+        return "small", 0.88
+    if emp_n < 250:
+        return "mid_market", 0.85
+    if emp_n < 1000:
+        return "enterprise", 0.83
+    return "large_enterprise", 0.88
+
+
+def _tier_from_revenue(rev_n: float) -> tuple[str, float]:
+    """Company-size tier and confidence from annual revenue."""
+    if rev_n < 1_000_000:
+        return "micro", 0.70
+    if rev_n < 10_000_000:
+        return "small", 0.68
+    if rev_n < 100_000_000:
+        return "mid_market", 0.65
+    return "enterprise", 0.65
 
 
 @register_inference_rule("infer_email_domain_from_website")
@@ -334,40 +349,51 @@ def infer_geography_from_postal_code(entity: dict, ctx: InferenceContext) -> Inf
         return None
     postal_str = str(postal).strip().upper()
     if settings.inference_geo_usps_zones_enabled:
-        country = entity.get("country")
-        declared = "" if country is None else str(country).strip().lower()
-        if declared and declared not in _US_COUNTRY_DESIGNATIONS:
-            return None
-        if not re.match(r"^\d{5}(-\d{4})?$", postal_str):
-            return None
-        return InferenceResult(
-            field_name="region",
-            value=_USPS_ZONE_REGION[postal_str[0]],
-            confidence=0.82,
-            rule_name="infer_geography_from_postal_code",
-            rationale=f"US zip={postal_str}",
-        )
-    # US zip
-    if re.match(r"^\d{5}(-\d{4})?$", postal_str):
-        prefix = int(postal_str[:5])
-        if prefix < 20000:
-            region = "Northeast"
-        elif prefix < 30000:
-            region = "Southeast"
-        elif prefix < 50000:
-            region = "Midwest"
-        elif prefix < 80000:
-            region = "South"
-        else:
-            region = "West"
-        return InferenceResult(
-            field_name="region",
-            value=region,
-            confidence=0.82,
-            rule_name="infer_geography_from_postal_code",
-            rationale=f"US zip={postal_str}",
-        )
-    return None
+        return _usps_zone_geography(entity, postal_str)
+    return _legacy_zip_geography(postal_str)
+
+
+def _usps_zone_geography(entity: dict, postal_str: str) -> InferenceResult | None:
+    """USPS first-digit zone inference; a non-US declared country yields nothing."""
+    country = entity.get("country")
+    declared = "" if country is None else str(country).strip().lower()
+    if declared and declared not in _US_COUNTRY_DESIGNATIONS:
+        return None
+    if not re.match(r"^\d{5}(-\d{4})?$", postal_str):
+        return None
+    return InferenceResult(
+        field_name="region",
+        value=_USPS_ZONE_REGION[postal_str[0]],
+        confidence=0.82,
+        rule_name="infer_geography_from_postal_code",
+        rationale=f"US zip={postal_str}",
+    )
+
+
+def _legacy_zip_region(prefix: int) -> str:
+    """Legacy five-digit ZIP threshold ladder."""
+    if prefix < 20000:
+        return "Northeast"
+    if prefix < 30000:
+        return "Southeast"
+    if prefix < 50000:
+        return "Midwest"
+    if prefix < 80000:
+        return "South"
+    return "West"
+
+
+def _legacy_zip_geography(postal_str: str) -> InferenceResult | None:
+    """Legacy US ZIP inference from the five-digit prefix."""
+    if not re.match(r"^\d{5}(-\d{4})?$", postal_str):
+        return None
+    return InferenceResult(
+        field_name="region",
+        value=_legacy_zip_region(int(postal_str[:5])),
+        confidence=0.82,
+        rule_name="infer_geography_from_postal_code",
+        rationale=f"US zip={postal_str}",
+    )
 
 
 @register_inference_rule("infer_icp_fit_score")
