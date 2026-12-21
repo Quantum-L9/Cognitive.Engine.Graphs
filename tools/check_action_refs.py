@@ -62,28 +62,9 @@ def main() -> int:
 
     for path in sorted(WORKFLOW_DIR.glob("*.y*ml")):
         for lineno, line in enumerate(path.read_text().splitlines(), 1):
-            stripped = line.split("#", 1)[0]  # ignore pure comments
-            if FRANKENREF.search(stripped):
-                violations.append(f"{path}:{lineno}: malformed SHA+tag Frankenref: {line.strip()}")
-                continue
-            m = USES_LINE.match(stripped)
-            if not m:
-                continue
-            reference = m.group("reference")
-            if reference.startswith("./"):
-                continue  # local composite action
-            action_ref = EXTERNAL_ACTION.match(reference)
-            if not action_ref:
-                violations.append(f"{path}:{lineno}: invalid non-local action reference: {line.strip()}")
-                continue
-            action, ref = action_ref.group("action"), action_ref.group("ref")
-            if f"{action}@{ref}" == CORE_INSTALLER:
-                continue
-            if not FULL_SHA.match(ref):
-                violations.append(
-                    f"{path}:{lineno}: external action must be SHA-pinned: "
-                    f"{action}@{ref} (convention: @<40-hex-sha> # v<version>)"
-                )
+            violation = _line_violation(path, lineno, line)
+            if violation is not None:
+                violations.append(violation)
 
     if violations:
         print(f"\n{len(violations)} invalid action reference(s) found:")
@@ -92,6 +73,30 @@ def main() -> int:
         return 1
     print("action-ref check passed")
     return 0
+
+
+def _line_violation(path: pathlib.Path, lineno: int, line: str) -> str | None:
+    stripped = line.split("#", 1)[0]  # ignore pure comments
+    if FRANKENREF.search(stripped):
+        return f"{path}:{lineno}: malformed SHA+tag Frankenref: {line.strip()}"
+    m = USES_LINE.match(stripped)
+    if not m:
+        return None
+    reference = m.group("reference")
+    if reference.startswith("./"):
+        return None  # local composite action
+    action_ref = EXTERNAL_ACTION.match(reference)
+    if not action_ref:
+        return f"{path}:{lineno}: invalid non-local action reference: {line.strip()}"
+    action, ref = action_ref.group("action"), action_ref.group("ref")
+    if f"{action}@{ref}" == CORE_INSTALLER:
+        return None
+    if not FULL_SHA.match(ref):
+        return (
+            f"{path}:{lineno}: external action must be SHA-pinned: "
+            f"{action}@{ref} (convention: @<40-hex-sha> # v<version>)"
+        )
+    return None
 
 
 if __name__ == "__main__":

@@ -168,8 +168,10 @@ class _Writer:
 @pytest.mark.asyncio
 async def test_hydrator_feature_gate_and_atomic_revision_chain() -> None:
     disabled = _Writer()
+    _s5778_arg4 = IdeaPortfolioHydrator(disabled)
+    _s5778_arg3 = _envelope()
     with pytest.raises(IdeaPortfolioHydrationError, match="disabled"):
-        await IdeaPortfolioHydrator(disabled).apply(_envelope())
+        await _s5778_arg4.apply(_s5778_arg3)
     assert disabled.calls == 0
 
     writer = _Writer()
@@ -186,6 +188,8 @@ async def test_hydrator_feature_gate_and_atomic_revision_chain() -> None:
     assert len(replay.tx.calls) == 1
 
     conflict = _Writer(_digest("e"))
+    _s5778_arg2 = IdeaPortfolioHydrator(conflict, enabled=True)
+    _s5778_arg1 = _envelope()
     with pytest.raises(IdeaPortfolioHydrationError, match="expected parent"):
-        await IdeaPortfolioHydrator(conflict, enabled=True).apply(_envelope())
+        await _s5778_arg2.apply(_s5778_arg1)
     assert len(conflict.tx.calls) == 1

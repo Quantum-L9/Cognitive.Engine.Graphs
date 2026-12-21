@@ -47,6 +47,26 @@ def _digest(value: Any) -> str:
     return "sha256:" + hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
 
 
+def _normalize_replay_event(raw: Any) -> dict[str, Any]:
+    """Validate and normalize one recorded replay event."""
+    if not isinstance(raw, dict):
+        raise ReplayError("each event must be an object")
+    missing = [f for f in REQUIRED_EVENT_FIELDS if not str(raw.get(f) or "").strip()]
+    if missing:
+        raise ReplayError(f"event missing required fields: {missing}")
+    event = {
+        "action": str(raw["action"]).strip(),
+        "packet_id": str(raw["packet_id"]).strip(),
+        "tenant": str(raw["tenant"]).strip(),
+    }
+    for optional in ("correlation_id", "source_model", "source_id", "observed_at"):
+        if raw.get(optional) is not None:
+            event[optional] = str(raw[optional])
+    if isinstance(raw.get("payload"), dict):
+        event["payload"] = raw["payload"]
+    return event
+
+
 def load_replay_input(document: dict[str, Any]) -> dict[str, Any]:
     """Validate a recorded-event replay document; never mutates Gate or opens network."""
     if not isinstance(document, dict):
@@ -59,24 +79,7 @@ def load_replay_input(document: dict[str, Any]) -> dict[str, Any]:
     events = document.get("events")
     if not isinstance(events, list):
         raise ReplayError("events must be a list")
-    normalized: list[dict[str, Any]] = []
-    for raw in events:
-        if not isinstance(raw, dict):
-            raise ReplayError("each event must be an object")
-        missing = [f for f in REQUIRED_EVENT_FIELDS if not str(raw.get(f) or "").strip()]
-        if missing:
-            raise ReplayError(f"event missing required fields: {missing}")
-        event = {
-            "action": str(raw["action"]).strip(),
-            "packet_id": str(raw["packet_id"]).strip(),
-            "tenant": str(raw["tenant"]).strip(),
-        }
-        for optional in ("correlation_id", "source_model", "source_id", "observed_at"):
-            if raw.get(optional) is not None:
-                event[optional] = str(raw[optional])
-        if isinstance(raw.get("payload"), dict):
-            event["payload"] = raw["payload"]
-        normalized.append(event)
+    normalized = [_normalize_replay_event(raw) for raw in events]
     # RU-106 / CEG-COR-129: the event's own digest breaks key ties, so the
     # order (and outcome_set_hash) does not depend on the input order.
     normalized.sort(key=lambda e: (e["packet_id"], e["action"], e["tenant"], _digest(e)))

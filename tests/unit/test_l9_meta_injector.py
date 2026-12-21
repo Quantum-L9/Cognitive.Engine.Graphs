@@ -539,3 +539,54 @@ def test_docs_exclusion_excludes_no_tracked_non_docs_path(monkeypatch: pytest.Mo
     monkeypatch.setattr(inj, "EXCLUDED_PATTERNS", {k: v for k, v in inj.EXCLUDED_PATTERNS.items() if k != "docs/**"})
     without_rule = {p for p in non_docs if inj.is_excluded(p)}
     assert with_rule == without_rule
+
+
+def test_root_reports_are_excluded_except_registered_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Root reports/** is documentation; missing L9_META must not fail C-18 unless registered."""
+    assert inj.is_excluded("reports/gmp/GMP-Report-136-Build-sonar-failure-remediation-plan.md")
+    assert inj.is_excluded("reports/GMP-Report-132-Fix-Residual-PreExisting-Issues.md")
+    assert inj.is_excluded("reports/hoprag_ceg_enhancement_program.md")
+    assert inj.is_excluded("reports/end-session/session-handoff/example.md")
+    assert not inj.is_excluded("engine/boot.py")
+    assert not inj.is_excluded("reports/GAP-ANALYSIS-Audit-Harness-and-Spec-Coverage.md")
+    registered = inj.FileMeta(
+        "reports/gmp/GMP-Report-999-example.md",
+        "engine-specific",
+        ["reports"],
+        ["gmp-report"],
+        "engine-team",
+    )
+    assert inj.is_excluded("reports/gmp/GMP-Report-999-example.md")
+    monkeypatch.setattr(inj, "FILE_REGISTRY", [*inj.FILE_REGISTRY, registered])
+    assert not inj.is_excluded("reports/gmp/GMP-Report-999-example.md")
+
+
+def test_unregistered_report_without_header_does_not_fail_check(scratch_repo: Path) -> None:
+    """A new report with no L9_META header is outside C-18 and must not fail `check`."""
+    _write(scratch_repo, "reports/gmp/GMP-Report-999-example.md", "# GMP-999\n")
+    _git(scratch_repo, "add", "--", "reports/gmp/GMP-Report-999-example.md")
+    assert _verdict(["check", "--root", str(scratch_repo)]) == 0
+
+
+def test_registered_report_is_still_validated(scratch_repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Registering a report carves it back into C-18, matching the docs/** rule."""
+    registered = inj.FileMeta(
+        "reports/gmp/GMP-Report-999-example.md",
+        "engine-specific",
+        ["reports"],
+        ["gmp-report"],
+        "engine-team",
+    )
+    monkeypatch.setattr(inj, "FILE_REGISTRY", [*inj.FILE_REGISTRY, registered])
+    _write(scratch_repo, "reports/gmp/GMP-Report-999-example.md", "# GMP-999, header stripped\n")
+    _git(scratch_repo, "add", "--", "reports/gmp/GMP-Report-999-example.md")
+    assert _verdict(["check", "--root", str(scratch_repo)]) == 1
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["engine/reports/readme.md", "agents/cursor/reports/note.md", "reportsx/a.md", "tools/reports.py"],
+)
+def test_reports_pattern_matches_no_non_root_reports_path(path: str) -> None:
+    """The root-anchored reports/** pattern matches nothing outside root reports/."""
+    assert not inj.glob_match(path, "reports/**")

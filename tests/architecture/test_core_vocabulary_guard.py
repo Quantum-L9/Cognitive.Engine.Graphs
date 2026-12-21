@@ -434,22 +434,25 @@ def test_stale_baseline_entry_is_reported(tmp_path: Path) -> None:
 
 def test_unparseable_core_file_fails_closed(tmp_path: Path) -> None:
     root = _tree(tmp_path, {"engine/a.py": "def broken(:\n"})
+    _s5778_arg3 = load_denylist()
     with pytest.raises(GuardError, match=r"engine/a\.py: cannot be parsed"):
-        scan_core(root, load_denylist())
+        scan_core(root, _s5778_arg3)
 
 
 def test_undecodable_core_file_fails_closed(tmp_path: Path) -> None:
     root = _tree(tmp_path, {})
     (root / "chassis" / "a.py").write_bytes(b"X = '\xff\xfe'\n")
+    _s5778_arg2 = load_denylist()
     with pytest.raises(GuardError, match=r"chassis/a\.py: unreadable"):
-        scan_core(root, load_denylist())
+        scan_core(root, _s5778_arg2)
 
 
 def test_empty_core_tree_fails_closed(tmp_path: Path) -> None:
     (tmp_path / "engine").mkdir()
     (tmp_path / "engine" / "a.py").write_text(_CLEAN, encoding="utf-8")
+    _s5778_arg1 = load_denylist()
     with pytest.raises(GuardError, match=r"chassis/: no Python source found"):
-        scan_core(tmp_path, load_denylist())
+        scan_core(tmp_path, _s5778_arg1)
 
 
 def test_denylist_without_provenance_is_refused(tmp_path: Path) -> None:

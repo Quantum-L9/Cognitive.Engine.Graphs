@@ -40,9 +40,9 @@ from pathlib import Path
 
 class GitGuardianOutcome(StrEnum):
     SCANNED_CLEAN = "SCANNED_CLEAN"
-    SECRET_DETECTED = "SECRET_DETECTED"  # noqa: S105 -- an outcome name, not a credential
+    SECRET_DETECTED = "SECRET_DETECTED"  # noqa: S105  # NOSONAR
     KEY_ABSENT = "KEY_ABSENT"
-    TOKEN_LACKS_SCOPE = "TOKEN_LACKS_SCOPE"  # noqa: S105 -- an outcome name, not a credential
+    TOKEN_LACKS_SCOPE = "TOKEN_LACKS_SCOPE"  # noqa: S105  # NOSONAR
     CONTAINER_FAILED_TO_START = "CONTAINER_FAILED_TO_START"
     SCANNER_FAILED = "SCANNER_FAILED"
 
@@ -148,31 +148,68 @@ def _unignored_incidents(report: str) -> tuple[int, list[str]] | None:
         if not (isinstance(entities, list) and isinstance(errors, list) and isinstance(scans, list)) or errors:
             return None
         pending.extend(scans)
-        nested = 0
-        for scan in scans:
-            total = scan.get("total_incidents") if isinstance(scan, dict) else None
-            if type(total) is not int:
-                return None
-            nested += total
-        listed = 0
-        for entity in entities:
-            incidents = entity.get("incidents") if isinstance(entity, dict) else None
-            if not isinstance(incidents, list) or not all(isinstance(incident, dict) for incident in incidents):
-                return None
-            if entity.get("total_incidents", len(incidents)) != len(incidents):
-                return None
-            listed += len(incidents)
-            for incident in incidents:
-                reason = incident.get("ignore_reason")
-                if reason is None:
-                    unignored += 1
-                elif isinstance(reason, dict) and isinstance(reason.get("kind"), str) and reason["kind"]:
-                    ignored_kinds.append(reason["kind"])
-                else:
-                    return None
+        nested = _nested_incident_total(scans)
+        if nested is None:
+            return None
+        counted = _entity_incident_counts(entities, ignored_kinds)
+        if counted is None:
+            return None
+        listed, added_unignored = counted
+        unignored += added_unignored
         if collection["total_incidents"] != listed + nested:
             return None
     return unignored, ignored_kinds
+
+
+def _nested_incident_total(scans: list[object]) -> int | None:
+    nested = 0
+    for scan in scans:
+        total = scan.get("total_incidents") if isinstance(scan, dict) else None
+        if type(total) is not int:
+            return None
+        nested += total
+    return nested
+
+
+def _entity_incident_counts(entities: list[object], ignored_kinds: list[str]) -> tuple[int, int] | None:
+    listed = 0
+    unignored = 0
+    for entity in entities:
+        counted = _one_entity_incidents(entity, ignored_kinds)
+        if counted is None:
+            return None
+        entity_listed, entity_unignored = counted
+        listed += entity_listed
+        unignored += entity_unignored
+    return listed, unignored
+
+
+def _one_entity_incidents(entity: object, ignored_kinds: list[str]) -> tuple[int, int] | None:
+    incidents = entity.get("incidents") if isinstance(entity, dict) else None
+    if not isinstance(incidents, list) or not all(isinstance(incident, dict) for incident in incidents):
+        return None
+    if entity.get("total_incidents", len(incidents)) != len(incidents):
+        return None
+    unignored = 0
+    for incident in incidents:
+        outcome = _incident_ignore_kind(incident)
+        if outcome is False:
+            return None
+        if outcome is None:
+            unignored += 1
+        else:
+            ignored_kinds.append(outcome)
+    return len(incidents), unignored
+
+
+def _incident_ignore_kind(incident: dict[str, object]) -> str | bool | None:
+    """None if unignored, the ignore kind, or False when the reason is malformed."""
+    reason = incident.get("ignore_reason")
+    if reason is None:
+        return None
+    if isinstance(reason, dict) and isinstance(reason.get("kind"), str) and reason["kind"]:
+        return reason["kind"]
+    return False
 
 
 def classify_gitguardian(
@@ -355,26 +392,39 @@ def quality_gate_verdict(job_results: dict[str, str], secrets_native: str) -> Ga
             executed.append(job)
             lines.append(f"EXECUTED      {job}: success")
             continue
-        try:
-            native = GitGuardianOutcome(secrets_native)
-        except ValueError:
-            failed.append(job)
-            lines.append(
-                f"FAILED        {job}: job concluded 'success' with no recognised native outcome "
-                f"('{secrets_native}'); it cannot be counted as an executed scan"
-            )
-            continue
-        if native is GitGuardianOutcome.SCANNED_CLEAN:
-            executed.append(job)
-            lines.append(f"EXECUTED      {job}: {native.value}")
-        elif native in ADVISORY_NOT_EXECUTED_GITGUARDIAN:
-            not_executed.append(job)
-            lines.append(f"NOT EXECUTED  {job}: {native.value} (advisory skip under the existing policy)")
-        else:
-            failed.append(job)
-            lines.append(f"FAILED        {job}: job concluded 'success' but the native outcome is {native.value}")
+        _record_secrets_success(job, secrets_native, executed, not_executed, failed, lines=lines)
 
     return GateVerdict(not failed, tuple(executed), tuple(not_executed), tuple(failed), tuple(lines))
+
+
+def _record_secrets_success(
+    job: str,
+    secrets_native: str,
+    executed: list[str],
+    not_executed: list[str],
+    failed: list[str],
+    *,
+    lines: list[str],
+) -> None:
+    try:
+        native = GitGuardianOutcome(secrets_native)
+    except ValueError:
+        failed.append(job)
+        lines.append(
+            f"FAILED        {job}: job concluded 'success' with no recognised native outcome "
+            f"('{secrets_native}'); it cannot be counted as an executed scan"
+        )
+        return
+    if native is GitGuardianOutcome.SCANNED_CLEAN:
+        executed.append(job)
+        lines.append(f"EXECUTED      {job}: {native.value}")
+        return
+    if native in ADVISORY_NOT_EXECUTED_GITGUARDIAN:
+        not_executed.append(job)
+        lines.append(f"NOT EXECUTED  {job}: {native.value} (advisory skip under the existing policy)")
+        return
+    failed.append(job)
+    lines.append(f"FAILED        {job}: job concluded 'success' but the native outcome is {native.value}")
 
 
 def run_quality_gate() -> int:
