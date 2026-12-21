@@ -79,22 +79,32 @@ def _clean_state() -> Iterator[None]:
 
 @pytest.mark.usefixtures("_flag_on")
 async def test_a_raw_transaction_timeout_is_an_outage() -> None:
+    _s5778_arg14 = _neo4j(TIMEOUT_CODE, "timed out")
+    _s5778_arg15 = _driver(exc=_s5778_arg14)
     with pytest.raises(EvidenceUnavailableError, match="unavailable"):
-        await _read(_driver(exc=_neo4j(TIMEOUT_CODE, "timed out")))
+        await _read(_s5778_arg15)
 
 
 @pytest.mark.usefixtures("_flag_on")
 async def test_a_translated_transaction_timeout_is_an_outage() -> None:
+    _s5778_arg11 = _neo4j(TIMEOUT_CODE, "timed out")
+    _s5778_arg12 = _translated(_s5778_arg11)
+    _s5778_arg13 = _driver(exc=_s5778_arg12)
     with pytest.raises(EvidenceUnavailableError, match="unavailable"):
-        await _read(_driver(exc=_translated(_neo4j(TIMEOUT_CODE, "timed out"))))
+        await _read(_s5778_arg13)
 
 
 @pytest.mark.usefixtures("_flag_on")
 async def test_a_translated_connection_error_is_an_outage_and_a_raw_one_is_unchanged() -> None:
+    _s5778_arg9 = ServiceUnavailable("connection refused")
+    _s5778_arg10 = _driver(exc=_s5778_arg9)
     with pytest.raises(EvidenceUnavailableError):
-        await _read(_driver(exc=ServiceUnavailable("connection refused")))
+        await _read(_s5778_arg10)
+    _s5778_arg6 = ServiceUnavailable("connection refused")
+    _s5778_arg7 = _translated(_s5778_arg6)
+    _s5778_arg8 = _driver(exc=_s5778_arg7)
     with pytest.raises(EvidenceUnavailableError):
-        await _read(_driver(exc=_translated(ServiceUnavailable("connection refused"))))
+        await _read(_s5778_arg8)
 
 
 @pytest.mark.parametrize(
@@ -112,14 +122,18 @@ async def test_a_translated_connection_error_is_an_outage_and_a_raw_one_is_uncha
 async def test_wrong_questions_still_propagate(defect: Exception) -> None:
     if isinstance(defect, Neo4jError) and not isinstance(defect, CypherSyntaxError):
         assert isinstance(defect, AuthError)
+    _s5778_arg5 = _driver(exc=defect)
     with pytest.raises(type(defect)):
-        await _read(_driver(exc=defect))
+        await _read(_s5778_arg5)
 
 
 async def test_flag_off_a_translated_timeout_propagates(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "score_malformed_evidence_abstention_enabled", False)
+    _s5778_arg2 = _neo4j(TIMEOUT_CODE, "timed out")
+    _s5778_arg3 = _translated(_s5778_arg2)
+    _s5778_arg4 = _driver(exc=_s5778_arg3)
     with pytest.raises(ExecutionError):
-        await _read(_driver(exc=_translated(_neo4j(TIMEOUT_CODE, "timed out"))))
+        await _read(_s5778_arg4)
 
 
 @pytest.mark.usefixtures("_flag_on", "_clean_state")
@@ -186,5 +200,6 @@ async def test_only_malformed_evidence_with_a_list_revision_still_reads() -> Non
 def test_flag_off_the_legacy_revision_comparison_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "score_malformed_evidence_abstention_enabled", False)
     assert _single_revision(_rows("r1", "r1")) == "r1"
+    _s5778_arg1 = _rows(["r1", "r2"])
     with pytest.raises(TypeError, match="unhashable"):
-        _single_revision(_rows(["r1", "r2"]))
+        _single_revision(_s5778_arg1)

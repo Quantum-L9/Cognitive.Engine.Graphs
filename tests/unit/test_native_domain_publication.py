@@ -47,6 +47,9 @@ def test_publisher_refuses_unreviewed_stage(tmp_path: Path, version: str) -> Non
     from tools.publish_domain_pack import publish_pack
 
     path = source(tmp_path / "input", draft(version))
+    _s5778_arg3 = path.read_bytes()
+    _s5778_arg4 = hashlib.sha256(_s5778_arg3)
+    _s5778_arg5 = _s5778_arg4.hexdigest()
     with pytest.raises((owner.DomainSpecError, owner.DomainNotFoundError), match="stage"):
         publish_pack(
             path,
@@ -54,7 +57,7 @@ def test_publisher_refuses_unreviewed_stage(tmp_path: Path, version: str) -> Non
             tenant_id="acme",
             reviewed_by="Test Reviewer",
             approval_ref="test-only:approval",
-            reviewed_input_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+            reviewed_input_sha256=_s5778_arg5,
         )
     assert not (tmp_path / "store" / "acme" / "current.json").exists()
 
@@ -132,15 +135,17 @@ def test_idempotence_does_not_rewrite_review_history(tmp_path: Path) -> None:
 @pytest.mark.parametrize("version", ["1.0.0-reviewed", "0.9.0-production"])
 def test_stage_and_version_downgrade_requires_explicit_rollback(tmp_path: Path, version: str) -> None:
     first = publish(tmp_path, draft("1.0.0-production"))
+    _s5778_arg2 = draft(version)
     with pytest.raises(owner.DomainSpecError, match="downgrade"):
-        publish(tmp_path, draft(version))
+        publish(tmp_path, _s5778_arg2)
     assert json.loads((tmp_path / "store" / "acme" / "current.json").read_text())["sha256"] == first["sha256"]
 
 
 def test_same_version_changed_bytes_refused(tmp_path: Path) -> None:
     publish(tmp_path)
+    _s5778_arg1 = draft()
     with pytest.raises(owner.DomainSpecError, match="new version"):
-        publish(tmp_path, draft() + b"# reviewed edit without version bump\n")
+        publish(tmp_path, _s5778_arg1 + b"# reviewed edit without version bump\n")
 
 
 def test_tampered_prior_revision_cannot_be_rolled_back(tmp_path: Path) -> None:

@@ -481,9 +481,10 @@ class TestPlasticosMatchScoringProof:
 
         from engine.handlers import ValidationError
 
+        _s5778_arg2 = _buyer_query()
         with pytest.raises(ValidationError, match="exceeding 1.0"):
             _match(
-                {"query": _buyer_query(), "match_direction": BUYER, "top_n": 5, "weights": {"w_geo": 0.9}},
+                {"query": _s5778_arg2, "match_direction": BUYER, "top_n": 5, "weights": {"w_geo": 0.9}},
             )
         accepted, driver = _match(
             {
@@ -504,10 +505,11 @@ class TestPlasticosMatchScoringProof:
         assert accepted["status"] == "success"
         match_calls = [call for call in driver.calls if "LIMIT $top_n" in call["cypher"]]
         assert "(0.2 * geo_proximity)" in match_calls[0]["cypher"]
+        _s5778_arg1 = _buyer_query()
         with pytest.raises(ValidationError, match="not a finite number"):
             _match(
                 {
-                    "query": _buyer_query(),
+                    "query": _s5778_arg1,
                     "match_direction": BUYER,
                     "top_n": 5,
                     "weights": {"w_geo": math.nan},

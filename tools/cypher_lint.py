@@ -131,14 +131,14 @@ MESSAGE_LISTS = frozenset(
 MESSAGE_KWARGS = MESSAGE_NAMES | frozenset({"resource", "title", "gate_impact", "crm_field_name"})
 
 _LIMIT_SKIP_RE = re.compile(r"\b(?:LIMIT|SKIP)$")
-_WAIVER_RE = re.compile(r"#\s*cypher-lint:\s*allow\b\s*(?P<reason>.*)$")
+_WAIVER_RE = re.compile(r"#\s*cypher-lint:\s*allow\b(?P<reason>.*)$")
 
 # Cypher-likeness of the literal text, interpolations replaced by "X".
 _CYPHER_TEXT_RE = re.compile(
     r"\b(?:MATCH|MERGE|CREATE|DELETE|DETACH|SET|REMOVE|WHERE|WITH|RETURN|CALL|YIELD|UNWIND|LIMIT|SKIP"
     r"|ORDER BY|UNION|FOREACH|EXISTS|OPTIONAL|CASE|WHEN|THEN|ELSE|END|AND|OR|NOT|XOR|IS NULL|IS NOT NULL"
     r"|DISTINCT|coalesce|toFloat|toString|toInteger|datetime|duration|point)\b"
-    r"|-\[|\]->|<-\[|\bcandidate\.|\$query\.|\$X\b|\(\s*\w*\s*:\s*X"
+    r"|-\[|\]->|<-\[|\bcandidate\.|\$query\.|\$X\b|\((?:\s*\w+)?\s*:\s*X"
 )
 _FRAGMENT_FUNC_RE = re.compile(
     r"compile|assemble|cypher|query|clause|predicate|fragment|expr|where|_ref$|_pattern|render|generate",
@@ -152,13 +152,13 @@ _FRAGMENT_LIST_RE = re.compile(
     r"exprs|clauses|parts|cases|statements|fragments|predicates|conditions|filters|lines", re.IGNORECASE
 )
 # A message-named assignment is still scanned when its text is query-shaped.
-_QUERY_STRUCTURE_RE = re.compile(r"\(\s*\w*\s*:\s*X|-\[|\]->|<-\[")
+_QUERY_STRUCTURE_RE = re.compile(r"\((?:\s*\w+)?\s*:\s*X|-\[|\]->|<-\[")
 _CLAUSE_KEYWORD_RE = re.compile(
     r"\b(?:OPTIONAL MATCH|MATCH|MERGE|CREATE|DETACH DELETE|DELETE|SET|REMOVE|WHERE|WITH|RETURN|CALL|YIELD"
     r"|UNWIND|ORDER BY|FOREACH|UNION)\b"
 )
 _PERCENT_SPEC_RE = re.compile(
-    r"%(?:\((?P<key>[^)]*)\))?[#0\- +]*(?:\*|\d+)?(?:\.(?:\*|\d+))?[hlL]?(?P<conv>[diouxXeEfFgGcrsa%])"
+    r"%(?:\((?P<key>[^)]*)\))?[#0 +\-]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[hlL]?(?P<conv>[diouxXeEfFgGcrsa%])"
 )
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
 SINK_CALLS = frozenset({"execute_query", "execute_write", "run", "_raw_execute_query", "_raw_execute_write"})
@@ -257,48 +257,69 @@ class _ModuleFacts:
         self.safe_attrs: set[str] = set()
         self.raw_attrs: set[str] = set()
         self.safe_funcs: set[str] = set()
-        self.parents: dict[ast.AST, ast.AST] = {}
-        for parent in ast.walk(tree):
-            for child in ast.iter_child_nodes(parent):
-                self.parents[child] = parent
+        self.parents = _parent_map(tree)
         self._scopes: dict[ast.AST, _Scope] = {tree: _Scope(tree, None)}
         for node in ast.walk(tree):
             if isinstance(node, _SCOPE_NODES):
                 self._scopes[node] = _Scope(node, None)
-        for node, scope in self._scopes.items():
-            if node is not tree:
-                # A nested function's parent scope is the function that
-                # contains it (closures see enclosing bindings), else the
-                # scope that contains the parent node.
-                parent_node = self.parents[node]
-                scope.parent = self._scopes.get(parent_node) or self.scope_of(parent_node)
+        self._link_scopes(tree)
         self._functions: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
         for node in ast.walk(tree):
-            if isinstance(node, ast.Assign):
-                scope = self.scope_of(node)
-                scope.assignments.extend((target, node.value) for target in node.targets)
-                binding = _Binding(scope, node, node.value, "assign", _end(node))
-                for target in node.targets:
-                    scope.bind(binding, target)
-            elif (isinstance(node, (ast.AnnAssign, ast.AugAssign)) and node.value is not None) or isinstance(
-                node, ast.NamedExpr
-            ):
-                scope = self.scope_of(node)
-                scope.assignments.append((node.target, node.value))
-                kind = "walrus" if isinstance(node, ast.NamedExpr) else "assign"
-                scope.bind(_Binding(scope, node, node.value, kind, _end(node)), node.target)
-            elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
-                scope = self.scope_of(node)
-                scope.loops.append((node.target, node.iter))
-                kind = "comp" if isinstance(node, ast.comprehension) else "loop"
-                scope.bind(_Binding(scope, node, node.iter, kind, _end(node.iter)), node.target)
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                self._functions.append(node)
+            self._record_node(node)
         self._generation = 0
         self._name_memo: dict[int, tuple[int, tuple[bool, bool]]] = {}
         self._in_progress: set[int] = set()
         self._cycle_hit = False
         self._fixpoint()
+
+    def _link_scopes(self, tree: ast.Module) -> None:
+        for node, scope in self._scopes.items():
+            if node is tree:
+                continue
+            # A nested function's parent scope is the function that
+            # contains it (closures see enclosing bindings), else the
+            # scope that contains the parent node.
+            parent_node = self.parents[node]
+            scope.parent = self._scopes.get(parent_node) or self.scope_of(parent_node)
+
+    def _record_node(self, node: ast.AST) -> None:
+        if isinstance(node, ast.Assign):
+            self._record_assign(node)
+            return
+        if isinstance(node, (ast.AnnAssign, ast.AugAssign)) and node.value is not None:
+            self._record_ann_or_aug(node)
+            return
+        if isinstance(node, ast.NamedExpr):
+            self._record_named(node)
+            return
+        if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            self._record_loop(node)
+            return
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            self._functions.append(node)
+
+    def _record_assign(self, node: ast.Assign) -> None:
+        scope = self.scope_of(node)
+        scope.assignments.extend((target, node.value) for target in node.targets)
+        binding = _Binding(scope, node, node.value, "assign", _end(node))
+        for target in node.targets:
+            scope.bind(binding, target)
+
+    def _record_ann_or_aug(self, node: ast.AnnAssign | ast.AugAssign) -> None:
+        scope = self.scope_of(node)
+        scope.assignments.append((node.target, node.value))
+        scope.bind(_Binding(scope, node, node.value, "assign", _end(node)), node.target)
+
+    def _record_named(self, node: ast.NamedExpr) -> None:
+        scope = self.scope_of(node)
+        scope.assignments.append((node.target, node.value))
+        scope.bind(_Binding(scope, node, node.value, "walrus", _end(node)), node.target)
+
+    def _record_loop(self, node: ast.For | ast.AsyncFor | ast.comprehension) -> None:
+        scope = self.scope_of(node)
+        scope.loops.append((node.target, node.iter))
+        kind = "comp" if isinstance(node, ast.comprehension) else "loop"
+        scope.bind(_Binding(scope, node, node.iter, kind, _end(node.iter)), node.target)
 
     def scope_of(self, node: ast.AST) -> _Scope:
         """The lexical scope a node's bindings belong to (its nearest enclosing function, else module)."""
@@ -318,25 +339,33 @@ class _ModuleFacts:
         """
         changed = True
         while changed:
-            changed = False
-            for scope in self._scopes.values():
-                for target, value in [*scope.assignments, *scope.loops]:
-                    if self.is_safe(value, scope):
-                        changed |= self._mark(target, self.safe_attrs)
-                    if self.is_raw(value, scope):
-                        changed |= self._mark(target, self.raw_attrs)
-            for fn in self._functions:
-                if fn.name in self.safe_funcs:
-                    continue
-                # Only the function's own returns count — a validated return
-                # inside a nested helper says nothing about the outer function.
-                returns = [n.value for n in _own_nodes(fn) if isinstance(n, ast.Return) and n.value is not None]
-                fn_scope = self._scopes[fn]
-                if returns and all(self.is_safe(r, fn_scope) for r in returns):
-                    self.safe_funcs.add(fn.name)
-                    changed = True
+            changed = self._fixpoint_attrs() | self._fixpoint_funcs()
             if changed:
                 self._generation += 1
+
+    def _fixpoint_attrs(self) -> bool:
+        changed = False
+        for scope in self._scopes.values():
+            for target, value in [*scope.assignments, *scope.loops]:
+                if self.is_safe(value, scope):
+                    changed |= self._mark(target, self.safe_attrs)
+                if self.is_raw(value, scope):
+                    changed |= self._mark(target, self.raw_attrs)
+        return changed
+
+    def _fixpoint_funcs(self) -> bool:
+        changed = False
+        for fn in self._functions:
+            if fn.name in self.safe_funcs:
+                continue
+            # Only the function's own returns count — a validated return
+            # inside a nested helper says nothing about the outer function.
+            returns = [n.value for n in _own_nodes(fn) if isinstance(n, ast.Return) and n.value is not None]
+            fn_scope = self._scopes[fn]
+            if returns and all(self.is_safe(r, fn_scope) for r in returns):
+                self.safe_funcs.add(fn.name)
+                changed = True
+        return changed
 
     @staticmethod
     def _mark(target: ast.expr, attrs: set[str]) -> bool:
@@ -364,8 +393,14 @@ class _ModuleFacts:
         if binding.kind in {"comp", "walrus"}:
             return False
         if binding.kind == "loop":
-            body = getattr(stmt, "body", [])
-            return any(anc in body for anc in self._ancestors(use)) if body else False
+            return self._loop_dominates(stmt, use)
+        return self._stmt_dominates(stmt, use)
+
+    def _loop_dominates(self, stmt: ast.AST, use: ast.AST) -> bool:
+        body = getattr(stmt, "body", [])
+        return any(anc in body for anc in self._ancestors(use)) if body else False
+
+    def _stmt_dominates(self, stmt: ast.AST, use: ast.AST) -> bool:
         container = self.parents.get(stmt)
         if container is None:
             return False
@@ -380,12 +415,9 @@ class _ModuleFacts:
     def _reaching(self, use: ast.Name, use_scope: _Scope, def_scope: _Scope) -> list[_Binding]:
         """The bindings of ``use.id`` that may reach *use*."""
         binds = def_scope.bindings[use.id]
-        # Comprehension targets bind only inside their own comprehension.
-        for anc in self._ancestors(use):
-            if isinstance(anc, _COMPREHENSIONS):
-                own = [b for b in binds if b.kind == "comp" and any(b.stmt is g for g in anc.generators)]
-                if own:
-                    return own
+        own = self._comprehension_bindings(use, binds)
+        if own:
+            return own
         binds = [b for b in binds if b.kind != "comp"]
         if def_scope is not use_scope:
             return binds  # closure / module global: no flow information
@@ -398,6 +430,15 @@ class _ModuleFacts:
             last = max(dominating, key=lambda b: b.effect)
             return [b for b in preceding if b.effect >= last.effect]
         return preceding
+
+    def _comprehension_bindings(self, use: ast.Name, binds: list[_Binding]) -> list[_Binding]:
+        """Comprehension targets bind only inside their own comprehension."""
+        for anc in self._ancestors(use):
+            if isinstance(anc, _COMPREHENSIONS):
+                own = [b for b in binds if b.kind == "comp" and any(b.stmt is g for g in anc.generators)]
+                if own:
+                    return own
+        return []
 
     def _name_facts(self, use: ast.Name, scope: _Scope) -> tuple[bool, bool]:
         """(validated, raw) for a name use. Raw wins: a name with any reaching raw binding is not validated."""
@@ -437,6 +478,12 @@ class _ModuleFacts:
     # -- validated? --
 
     def is_safe(self, expr: ast.expr, scope: _Scope) -> bool:
+        known = self._is_safe_simple(expr, scope)
+        if known is not None:
+            return known
+        return self._is_safe_compound(expr, scope)
+
+    def _is_safe_simple(self, expr: ast.expr, scope: _Scope) -> bool | None:
         if isinstance(expr, ast.Constant):
             return isinstance(expr.value, str)
         if isinstance(expr, ast.Name):
@@ -444,20 +491,21 @@ class _ModuleFacts:
         if isinstance(expr, ast.Attribute):
             return isinstance(expr.value, ast.Name) and expr.value.id == "self" and expr.attr in self.safe_attrs
         if isinstance(expr, ast.Call):
-            name = _call_name(expr)
-            if name in SANITIZERS or (name in self.safe_funcs and self._is_local_call(expr)):
-                return True
-            if name in NUMERIC_CASTS and isinstance(expr.func, ast.Name):
-                return True  # a number cannot carry Cypher
-            # ", ".join(<validated iterable>)
-            if (
-                isinstance(expr.func, ast.Attribute)
-                and expr.func.attr == "join"
-                and isinstance(expr.func.value, ast.Constant)
-                and len(expr.args) == 1
-            ):
-                return self.is_safe(expr.args[0], scope)
-            return False
+            return self._is_safe_call(expr, scope)
+        return None
+
+    def _is_safe_call(self, expr: ast.Call, scope: _Scope) -> bool:
+        name = _call_name(expr)
+        if name in SANITIZERS or (name in self.safe_funcs and self._is_local_call(expr)):
+            return True
+        if name in NUMERIC_CASTS and isinstance(expr.func, ast.Name):
+            return True  # a number cannot carry Cypher
+        # ", ".join(<validated iterable>)
+        if _is_str_join(expr):
+            return self.is_safe(expr.args[0], scope)
+        return False
+
+    def _is_safe_compound(self, expr: ast.expr, scope: _Scope) -> bool:
         if isinstance(expr, ast.JoinedStr):
             return all(self.is_safe(v.value, scope) for v in expr.values if isinstance(v, ast.FormattedValue))
         if isinstance(expr, ast.FormattedValue):
@@ -469,46 +517,87 @@ class _ModuleFacts:
         if isinstance(expr, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
             return self.is_safe(expr.elt, scope)
         if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
-            return bool(expr.elts) and all(self.is_safe(e, scope) for e in expr.elts)
+            return self._is_safe_seq(expr, scope)
         if isinstance(expr, ast.Dict):
-            # a literal allow-list: `_OPERATORS[gate.operator]` raises on anything else
-            return bool(expr.values) and all(v is not None and self.is_safe(v, scope) for v in expr.values)
+            return self._is_safe_dict(expr, scope)
         if isinstance(expr, ast.Subscript):
             return self.is_safe(expr.value, scope)
         return False
 
+    def _is_safe_seq(self, expr: ast.List | ast.Tuple | ast.Set, scope: _Scope) -> bool:
+        return bool(expr.elts) and all(self.is_safe(e, scope) for e in expr.elts)
+
+    def _is_safe_dict(self, expr: ast.Dict, scope: _Scope) -> bool:
+        # a literal allow-list: `_OPERATORS[gate.operator]` raises on anything else
+        return bool(expr.values) and all(v is not None and self.is_safe(v, scope) for v in expr.values)
+
     # -- raw domain-spec value? --
 
     def is_raw(self, expr: ast.expr, scope: _Scope) -> bool:
+        known = self._is_raw_simple(expr, scope)
+        if known is not None:
+            return known
+        return self._is_raw_compound(expr, scope)
+
+    def _is_raw_simple(self, expr: ast.expr, scope: _Scope) -> bool | None:
         if isinstance(expr, ast.Name):
             return self._name_facts(expr, scope)[1]
         if isinstance(expr, ast.Attribute):
-            root = _attribute_root(expr)
-            if root in RAW_ROOTS:
-                return True
-            if isinstance(expr.value, ast.Name) and expr.value.id == "self":
-                return expr.attr in self.raw_attrs
-            return _attribute_chain_has_raw_segment(expr)
+            return self._is_raw_attr(expr)
         if isinstance(expr, ast.Call):
-            name = _call_name(expr)
-            if name in SANITIZERS or name in NUMERIC_CASTS or (name in self.safe_funcs and self._is_local_call(expr)):
-                return False
-            if isinstance(expr.func, ast.Attribute) and expr.func.attr in {"get", "pop", "strip", "lower", "upper"}:
-                return self.is_raw(expr.func.value, scope)
-            if isinstance(expr.func, ast.Name) and expr.func.id == "str":
-                return bool(expr.args) and self.is_raw(expr.args[0], scope)
+            return self._is_raw_call(expr, scope)
+        return None
+
+    def _is_raw_attr(self, expr: ast.Attribute) -> bool:
+        root = _attribute_root(expr)
+        if root in RAW_ROOTS:
+            return True
+        if isinstance(expr.value, ast.Name) and expr.value.id == "self":
+            return expr.attr in self.raw_attrs
+        return _attribute_chain_has_raw_segment(expr)
+
+    def _is_raw_call(self, expr: ast.Call, scope: _Scope) -> bool:
+        name = _call_name(expr)
+        if name in SANITIZERS or name in NUMERIC_CASTS or (name in self.safe_funcs and self._is_local_call(expr)):
             return False
+        if isinstance(expr.func, ast.Attribute) and expr.func.attr in {"get", "pop", "strip", "lower", "upper"}:
+            return self.is_raw(expr.func.value, scope)
+        if isinstance(expr.func, ast.Name) and expr.func.id == "str":
+            return bool(expr.args) and self.is_raw(expr.args[0], scope)
+        return False
+
+    def _is_raw_compound(self, expr: ast.expr, scope: _Scope) -> bool:
         if isinstance(expr, ast.BoolOp):
             return any(self.is_raw(v, scope) for v in expr.values)
         if isinstance(expr, ast.IfExp):
             return self.is_raw(expr.body, scope) or self.is_raw(expr.orelse, scope)
         if isinstance(expr, ast.Subscript):
-            if isinstance(expr.value, ast.Name) and expr.value.id in RAW_ROOTS:
-                return True
-            return self.is_raw(expr.value, scope)
+            return self._is_raw_subscript(expr, scope)
         if isinstance(expr, ast.JoinedStr):
             return any(self.is_raw(v.value, scope) for v in expr.values if isinstance(v, ast.FormattedValue))
         return False
+
+    def _is_raw_subscript(self, expr: ast.Subscript, scope: _Scope) -> bool:
+        if isinstance(expr.value, ast.Name) and expr.value.id in RAW_ROOTS:
+            return True
+        return self.is_raw(expr.value, scope)
+
+
+def _parent_map(tree: ast.AST) -> dict[ast.AST, ast.AST]:
+    parents: dict[ast.AST, ast.AST] = {}
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parents[child] = parent
+    return parents
+
+
+def _is_str_join(expr: ast.Call) -> bool:
+    return (
+        isinstance(expr.func, ast.Attribute)
+        and expr.func.attr == "join"
+        and isinstance(expr.func.value, ast.Constant)
+        and len(expr.args) == 1
+    )
 
 
 def _call_name(call: ast.Call) -> str:
@@ -568,45 +657,114 @@ def _only_diagnostic_uses(assign: ast.AST, target: str, parents: dict[ast.AST, a
     return bool(uses) and all(_is_diagnostic_use(u, parents) for u in uses)
 
 
+def _dict_child_is_message(parent: ast.Dict, child: ast.AST) -> bool:
+    for key, value in zip(parent.keys, parent.values, strict=True):
+        if value is child and isinstance(key, ast.Constant) and key.value in MESSAGE_NAMES:
+            return True
+    return False
+
+
+def _call_is_message_context(parent: ast.Call, child: ast.AST) -> bool:
+    name = _call_name(parent)
+    if name in SANITIZERS and child in parent.args:
+        return True  # sanitize_label(f"_prior_{dim.name}") — validated by the call around it
+    if name in LOG_METHODS or name in {"print", "warn"}:
+        return True
+    if name.endswith(("Error", "Exception", "Warning")):
+        return True
+    return _call_appends_message_list(parent, name)
+
+
+def _call_appends_message_list(parent: ast.Call, name: str) -> bool:
+    return (
+        name in {"append", "extend"}
+        and isinstance(parent.func, ast.Attribute)
+        and isinstance(parent.func.value, ast.Name)
+        and parent.func.value.id in MESSAGE_LISTS
+    )
+
+
+def _assign_message_verdict(
+    parent: ast.Assign | ast.AnnAssign | ast.AugAssign,
+    text: str,
+    parents: dict[ast.AST, ast.AST],
+) -> bool | None:
+    targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
+    names = [t.id for t in targets if isinstance(t, ast.Name) and t.id in MESSAGE_NAMES]
+    if not names:
+        return None
+    # A message-like name does not hide a query-shaped string, unless every
+    # read of it only reaches an exception or a logger (it is never executed).
+    return not _looks_like_query(text) or all(_only_diagnostic_uses(parent, n, parents) for n in names)
+
+
+def _message_parent_verdict(parent: ast.AST, child: ast.AST, text: str, parents: dict[ast.AST, ast.AST]) -> bool | None:
+    """True/False when *parent* decides diagnostic context; None to keep walking."""
+    if isinstance(parent, ast.Raise):
+        return True
+    if isinstance(parent, ast.keyword) and parent.arg in MESSAGE_KWARGS:
+        return True
+    if isinstance(parent, ast.Dict) and _dict_child_is_message(parent, child):
+        return True
+    if isinstance(parent, ast.Call) and _call_is_message_context(parent, child):
+        return True
+    if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+        verdict = _assign_message_verdict(parent, text, parents)
+        if verdict is not None:
+            return verdict
+    if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module)):
+        return False
+    return None
+
+
 def _is_message_context(node: ast.AST, parents: dict[ast.AST, ast.AST], text: str = "") -> bool:
     """Diagnostic text, not Cypher: skip by AST context."""
     child: ast.AST = node
     while child in parents:
         parent = parents[child]
-        if isinstance(parent, ast.Raise):
-            return True
-        if isinstance(parent, ast.keyword) and parent.arg in MESSAGE_KWARGS:
-            return True
-        if isinstance(parent, ast.Dict):
-            for key, value in zip(parent.keys, parent.values, strict=True):
-                if value is child and isinstance(key, ast.Constant) and key.value in MESSAGE_NAMES:
-                    return True
-        if isinstance(parent, ast.Call):
-            name = _call_name(parent)
-            if name in SANITIZERS and child in parent.args:
-                return True  # sanitize_label(f"_prior_{dim.name}") — validated by the call around it
-            if name in LOG_METHODS or name in {"print", "warn"}:
-                return True
-            if name.endswith(("Error", "Exception", "Warning")):
-                return True
-            if (
-                name in {"append", "extend"}
-                and isinstance(parent.func, ast.Attribute)
-                and isinstance(parent.func.value, ast.Name)
-                and parent.func.value.id in MESSAGE_LISTS
-            ):
-                return True
-        if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
-            targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
-            names = [t.id for t in targets if isinstance(t, ast.Name) and t.id in MESSAGE_NAMES]
-            if names:
-                # A message-like name does not hide a query-shaped string, unless every
-                # read of it only reaches an exception or a logger (it is never executed).
-                return not _looks_like_query(text) or all(_only_diagnostic_uses(parent, n, parents) for n in names)
-        if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Module)):
-            return False
+        verdict = _message_parent_verdict(parent, child, text, parents)
+        if verdict is not None:
+            return verdict
         child = parent
     return False
+
+
+def _call_is_cypher_sink(parent: ast.Call) -> bool:
+    name = _call_name(parent)
+    if name in SINK_CALLS:
+        return True
+    return (
+        name in {"append", "extend"}
+        and isinstance(parent.func, ast.Attribute)
+        and isinstance(parent.func.value, ast.Name)
+        and bool(_FRAGMENT_LIST_RE.search(parent.func.value.id))
+    )
+
+
+def _assign_is_cypher_fragment(parent: ast.Assign | ast.AnnAssign | ast.AugAssign | ast.NamedExpr) -> bool:
+    targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
+    return any(
+        (isinstance(t, ast.Name) and _FRAGMENT_NAME_RE.search(t.id))
+        or (isinstance(t, ast.Attribute) and _FRAGMENT_NAME_RE.search(t.attr))
+        for t in targets
+    )
+
+
+def _cypher_parent_verdict(parent: ast.AST) -> bool | None:
+    """True/False when *parent* decides Cypher candidacy; None to keep walking."""
+    if isinstance(parent, ast.keyword) and parent.arg in SINK_KWARGS:
+        return True
+    if isinstance(parent, ast.Call) and _call_is_cypher_sink(parent):
+        return True
+    if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and _assign_is_cypher_fragment(
+        parent
+    ):
+        return True
+    if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return bool(_FRAGMENT_FUNC_RE.search(parent.name))
+    if isinstance(parent, ast.Module):
+        return False
+    return None
 
 
 def _is_cypher_candidate(node: ast.AST, parents: dict[ast.AST, ast.AST], text: str) -> bool:
@@ -616,31 +774,9 @@ def _is_cypher_candidate(node: ast.AST, parents: dict[ast.AST, ast.AST], text: s
     child: ast.AST = node
     while child in parents:
         parent = parents[child]
-        if isinstance(parent, ast.keyword) and parent.arg in SINK_KWARGS:
-            return True
-        if isinstance(parent, ast.Call):
-            name = _call_name(parent)
-            if name in SINK_CALLS:
-                return True
-            if (
-                name in {"append", "extend"}
-                and isinstance(parent.func, ast.Attribute)
-                and isinstance(parent.func.value, ast.Name)
-                and _FRAGMENT_LIST_RE.search(parent.func.value.id)
-            ):
-                return True
-        if isinstance(parent, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
-            targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
-            if any(
-                (isinstance(t, ast.Name) and _FRAGMENT_NAME_RE.search(t.id))
-                or (isinstance(t, ast.Attribute) and _FRAGMENT_NAME_RE.search(t.attr))
-                for t in targets
-            ):
-                return True
-        if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            return bool(_FRAGMENT_FUNC_RE.search(parent.name))
-        if isinstance(parent, ast.Module):
-            return False
+        verdict = _cypher_parent_verdict(parent)
+        if verdict is not None:
+            return verdict
         child = parent
     return False
 
@@ -648,27 +784,36 @@ def _is_cypher_candidate(node: ast.AST, parents: dict[ast.AST, ast.AST], text: s
 # ── classification ──────────────────────────────────────────────────────────
 
 
+_VALIDATED_TAIL_FAILURES = {
+    "`": "back-quoted identifier is not validated (sanitize_database_name / sanitize_label)",
+    "$": "parameter name is not validated — derive it from sanitize_label() or a literal",
+    ":": "label / relationship type is not validated (sanitize_label)",
+    ".": "property name is not validated (sanitize_label)",
+}
+
+
+def _classify_validated_tail(
+    tail: str, before: str, expr: ast.expr, facts: _ModuleFacts, scope: _Scope
+) -> str | bool | None:
+    """Failure text, None when the tail is validated, or False when *tail* is not a validated role."""
+    if tail == "." and before.endswith(".."):
+        return False
+    failure = _VALIDATED_TAIL_FAILURES.get(tail)
+    if failure is None:
+        return False
+    if not facts.is_safe(expr, scope):
+        return failure
+    return None
+
+
 def _classify(before: str, expr: ast.expr, facts: _ModuleFacts, scope: _Scope) -> str | None:
     """Return the failure kind for one interpolation, or None when it is acceptable."""
     tail = before[-1:] if before else ""
     if tail in {"'", '"'}:
         return "quoted value interpolation — pass the value as a $parameter"
-    if tail == "`":
-        if not facts.is_safe(expr, scope):
-            return "back-quoted identifier is not validated (sanitize_database_name / sanitize_label)"
-        return None
-    if tail == "$":
-        if not facts.is_safe(expr, scope):
-            return "parameter name is not validated — derive it from sanitize_label() or a literal"
-        return None
-    if tail == ":":
-        if not facts.is_safe(expr, scope):
-            return "label / relationship type is not validated (sanitize_label)"
-        return None
-    if tail == "." and not before.endswith(".."):
-        if not facts.is_safe(expr, scope):
-            return "property name is not validated (sanitize_label)"
-        return None
+    validated = _classify_validated_tail(tail, before, expr, facts, scope)
+    if validated is not False:
+        return validated
     if _LIMIT_SKIP_RE.search(before.rstrip()):
         return "LIMIT / SKIP bound interpolated — pass it as a $parameter"
     if facts.is_safe(expr, scope):
@@ -796,20 +941,24 @@ def _percent_template(node: ast.BinOp) -> _Template | None:
             text += "%"
             continue
         text += "X"
-        key = match.group("key")
-        args: list[ast.expr]
-        if key is not None:
-            # A literal dict, or a runtime mapping (`% params`) read as params[key].
-            args = _mapping_items(right, key)
-        elif positional is not None:
-            args = [positional[index]] if index < len(positional) else []
-            index += 1
-        else:
-            args = [right] if index == 0 else []
-            index += 1
+        args, index = _percent_args(match, right, positional, index)
         parts.extend((literal, arg) for arg in args if not isinstance(arg, ast.Starred))
     text += fmt[pos:]
     return text, parts
+
+
+def _percent_args(
+    match: re.Match[str], right: ast.expr, positional: list[ast.expr] | None, index: int
+) -> tuple[list[ast.expr], int]:
+    key = match.group("key")
+    if key is not None:
+        # A literal dict, or a runtime mapping (`% params`) read as params[key].
+        return _mapping_items(right, key), index
+    if positional is not None:
+        args = [positional[index]] if index < len(positional) else []
+        return args, index + 1
+    args = [right] if index == 0 else []
+    return args, index + 1
 
 
 def _format_template(node: ast.Call) -> _Template | None:
@@ -834,23 +983,34 @@ def _format_template(node: ast.Call) -> _Template | None:
         text += "X"
         base = re.split(r"[.\[]", field_name, maxsplit=1)[0]
         access = field_name[len(base) :]
-        args: list[ast.expr] = []
-        if base == "":
-            if not star_args and auto < len(node.args):
-                args = [node.args[auto]]
-            auto += 1
-        elif base.isdigit():
-            i = int(base)
-            if not star_args and i < len(node.args):
-                args = [node.args[i]]
-        elif base in keywords:
-            args = [keywords[base]]
-        else:
-            # `.format(**params)`: the field reads params[base].
-            args = [_item(mapping, base) for mapping in unpacked]
+        args, auto = _format_field_args(base, node, star_args, auto, keywords, unpacked=unpacked)
         # `{0.threshold}` / `{0[key]}` interpolate the accessed value, as an f-string would.
         parts.extend((literal, _field_access(arg, access)) for arg in args)
     return text, parts
+
+
+def _format_field_args(
+    base: str,
+    node: ast.Call,
+    star_args: bool,
+    auto: int,
+    keywords: dict[str, ast.expr],
+    *,
+    unpacked: list[ast.expr],
+) -> tuple[list[ast.expr], int]:
+    if base == "":
+        args: list[ast.expr] = []
+        if not star_args and auto < len(node.args):
+            args = [node.args[auto]]
+        return args, auto + 1
+    if base.isdigit():
+        i = int(base)
+        args = [node.args[i]] if not star_args and i < len(node.args) else []
+        return args, auto
+    if base in keywords:
+        return [keywords[base]], auto
+    # `.format(**params)`: the field reads params[base].
+    return [_item(mapping, base) for mapping in unpacked], auto
 
 
 def _template(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> _Template | None:

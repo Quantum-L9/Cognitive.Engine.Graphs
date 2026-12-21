@@ -164,34 +164,12 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
         # Extract Authorization header
         auth_header = request.headers.get("Authorization")
         if not auth_header:
-            logger.warning(
-                "Missing Authorization header: %s %s from %s",
-                request.method,
-                path,
-                request.client.host if request.client else "unknown",
-            )
-            return JSONResponse(
-                status_code=401,
-                content={
-                    "status": "error",
-                    "detail": "Missing Authorization header",
-                    "hint": "Include header: Authorization: Bearer <L9_API_KEY>",
-                },
-            )
+            return _missing_authorization(request, path)
 
         # Validate Bearer scheme
         parts = auth_header.split(" ", 1)
         if len(parts) != 2 or parts[0].lower() != "bearer":
-            # AUTH-LOG-REDACT: never the scheme text. A header without a space is the token
-            # itself (``Authorization: <key>``), so only the part count is logged.
-            logger.warning("Malformed Authorization header: expected 'Bearer <token>' (%d part(s))", len(parts))
-            return JSONResponse(
-                status_code=401,
-                content={
-                    "status": "error",
-                    "detail": "Malformed Authorization header — expected: Bearer <token>",
-                },
-            )
+            return _malformed_authorization(len(parts))
 
         token = parts[1]
 
@@ -200,19 +178,7 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
             token.encode("utf-8"),
             self._api_key_bytes,
         ):
-            logger.warning(
-                "Invalid API key: %s %s from %s",
-                request.method,
-                path,
-                request.client.host if request.client else "unknown",
-            )
-            return JSONResponse(
-                status_code=403,
-                content={
-                    "status": "error",
-                    "detail": "Invalid API key",
-                },
-            )
+            return _invalid_api_key(request, path)
 
         # ── W3-01: Tenant Authorization Enforcement ──────────────────
         if self._tenant_auth_enabled:
@@ -245,3 +211,49 @@ class BearerAuthMiddleware(BaseHTTPMiddleware):
                 # chassis.chassis_app._enforce_token_tenant (RU-082).
 
         return await call_next(request)
+
+
+def _missing_authorization(request: Request, path: str) -> JSONResponse:
+    logger.warning(
+        "Missing Authorization header: %s %s from %s",
+        request.method,
+        path,
+        request.client.host if request.client else "unknown",
+    )
+    return JSONResponse(
+        status_code=401,
+        content={
+            "status": "error",
+            "detail": "Missing Authorization header",
+            "hint": "Include header: Authorization: Bearer <L9_API_KEY>",
+        },
+    )
+
+
+def _malformed_authorization(part_count: int) -> JSONResponse:
+    # AUTH-LOG-REDACT: never the scheme text. A header without a space is the token
+    # itself (``Authorization: <key>``), so only the part count is logged.
+    logger.warning("Malformed Authorization header: expected 'Bearer <token>' (%d part(s))", part_count)
+    return JSONResponse(
+        status_code=401,
+        content={
+            "status": "error",
+            "detail": "Malformed Authorization header — expected: Bearer <token>",
+        },
+    )
+
+
+def _invalid_api_key(request: Request, path: str) -> JSONResponse:
+    logger.warning(
+        "Invalid API key: %s %s from %s",
+        request.method,
+        path,
+        request.client.host if request.client else "unknown",
+    )
+    return JSONResponse(
+        status_code=403,
+        content={
+            "status": "error",
+            "detail": "Invalid API key",
+        },
+    )

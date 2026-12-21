@@ -67,6 +67,7 @@ async def adaptive_weight_discovery(
     list[WeightVector]
         Pareto-non-dominated weight vectors sorted by ``ndcg_score`` desc.
     """
+    del alpha_init  # retained for signature compatibility; sampling uses a fixed seed
     if not dimension_names:
         logger.warning("adaptive_weight_discovery called with empty dimension_names")
         return []

@@ -434,5 +434,7 @@ class TestCounterfactualDedupeAndLabel:
             CounterfactualGenerator(spec, driver, "test_db")  # type: ignore[call-arg]
 
     def test_unsafe_label_is_refused(self) -> None:
+        _s5778_arg2 = _make_spec()
+        _s5778_arg1 = _mock_driver()
         with pytest.raises(ValueError):
-            CounterfactualGenerator(_make_spec(), _mock_driver(), "test_db", outcome_label="X) DETACH DELETE (n")
+            CounterfactualGenerator(_s5778_arg2, _s5778_arg1, "test_db", outcome_label="X) DETACH DELETE (n")

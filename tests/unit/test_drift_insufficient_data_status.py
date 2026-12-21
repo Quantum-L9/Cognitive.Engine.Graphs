@@ -228,5 +228,6 @@ def test_flag_off_canonical_off_mixed_samples_stay_mains(monkeypatch: pytest.Mon
     nan_report = _calibrator().detect_score_drift([0.2, _NAN], [0.3])
     assert math.isnan(nan_report.historical_mean)
     assert nan_report.status is None
+    _s5778_arg1 = _calibrator()
     with pytest.raises(TypeError):
-        _calibrator().detect_score_drift([0.2, None], [0.3])  # type: ignore[list-item]
+        _s5778_arg1.detect_score_drift([0.2, None], [0.3])  # type: ignore[list-item]

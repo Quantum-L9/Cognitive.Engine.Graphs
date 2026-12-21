@@ -51,6 +51,44 @@ from engine.traversal.pseudo_query import (
     PseudoQueryGenerator,
 )
 
+
+def _triplet_embedding(embedding: Any) -> Any:
+    """Numpy array for a stored embedding, or None when absent."""
+    return __import__("numpy").array(embedding) if embedding else None
+
+
+def _edge_triplet(passage_id: str, triplet: Any) -> EdgeTriplet:
+    """One merge-ready edge triplet from a generated question."""
+    return EdgeTriplet(
+        vertex_id=passage_id,
+        question=triplet.question,
+        keywords=triplet.keywords,
+        embedding=_triplet_embedding(triplet.embedding),
+    )
+
+
+def _edge_triplets(passage_queries: list[PassageQueries]) -> tuple[list[EdgeTriplet], list[EdgeTriplet]]:
+    """Outgoing and incoming triplets for every generated passage query."""
+    outgoing_triplets: list[EdgeTriplet] = []
+    incoming_triplets: list[EdgeTriplet] = []
+    for pq in passage_queries:
+        outgoing_triplets.extend(_edge_triplet(pq.passage_id, triplet) for triplet in pq.outgoing)
+        incoming_triplets.extend(_edge_triplet(pq.passage_id, triplet) for triplet in pq.incoming)
+    return outgoing_triplets, incoming_triplets
+
+
+def _edge_dict(edge: Any) -> dict[str, Any]:
+    """Graph-store payload for one merged edge."""
+    return {
+        "source_id": edge.source_id,
+        "target_id": edge.target_id,
+        "similarity": edge.similarity,
+        "question": edge.source_question,
+        "jaccard_score": edge.jaccard_score,
+        "cosine_score": edge.cosine_score,
+    }
+
+
 logger = logging.getLogger(__name__)
 
 
@@ -189,100 +227,7 @@ class GraphIndexBuilder:
             return result
 
         try:
-            # Step 1: Get vertex count for density calculation
-            vertex_count = await self._store.get_vertex_count(passage_label)
-            logger.info("Found %d %s vertices", vertex_count, passage_label)
-
-            if vertex_count == 0:
-                return result
-
-            # Step 2: Fetch and process passages in batches
-            all_passage_queries: list[PassageQueries] = []
-            offset = 0
-            batch_size = self._config.index_batch_size
-
-            while offset < vertex_count:
-                passages = await self._store.fetch_passages(
-                    label=passage_label,
-                    batch_size=batch_size,
-                    offset=offset,
-                )
-                if not passages:
-                    break
-
-                batch_queries = self._query_gen.generate_batch(
-                    passages=passages,
-                    n_incoming=self._config.n_incoming_questions,
-                    m_outgoing=self._config.m_outgoing_questions,
-                )
-                all_passage_queries.extend(batch_queries)
-
-                result.passages_processed += len(passages)
-                offset += batch_size
-
-                logger.info(
-                    "Processed %d/%d passages",
-                    result.passages_processed,
-                    vertex_count,
-                )
-
-            # Count total questions generated
-            for pq in all_passage_queries:
-                result.questions_generated += len(pq.incoming) + len(pq.outgoing)
-
-            # Step 3: Build triplet lists for edge merging
-            outgoing_triplets: list[EdgeTriplet] = []
-            incoming_triplets: list[EdgeTriplet] = []
-
-            for pq in all_passage_queries:
-                for triplet in pq.outgoing:
-                    outgoing_triplets.append(
-                        EdgeTriplet(
-                            vertex_id=pq.passage_id,
-                            question=triplet.question,
-                            keywords=triplet.keywords,
-                            embedding=(__import__("numpy").array(triplet.embedding) if triplet.embedding else None),
-                        )
-                    )
-                for triplet in pq.incoming:
-                    incoming_triplets.append(
-                        EdgeTriplet(
-                            vertex_id=pq.passage_id,
-                            question=triplet.question,
-                            keywords=triplet.keywords,
-                            embedding=(__import__("numpy").array(triplet.embedding) if triplet.embedding else None),
-                        )
-                    )
-
-            # Step 4: Merge edges
-            merge_result: MergeResult = self._merger.merge_edges(
-                outgoing_triplets=outgoing_triplets,
-                incoming_triplets=incoming_triplets,
-                vertex_count=vertex_count,
-            )
-            result.density_limit = merge_result.density_limit
-
-            # Step 5: Write edges to graph
-            edge_dicts: list[dict[str, Any]] = []
-            for edge in merge_result.edges:
-                edge_dicts.append(
-                    {
-                        "source_id": edge.source_id,
-                        "target_id": edge.target_id,
-                        "similarity": edge.similarity,
-                        "question": edge.source_question,
-                        "jaccard_score": edge.jaccard_score,
-                        "cosine_score": edge.cosine_score,
-                    }
-                )
-
-            if edge_dicts:
-                edges_written = await self._store.write_edges(
-                    edges=edge_dicts,
-                    edge_type="HOPRAG_EDGE",
-                )
-                result.edges_created = edges_written
-
+            await self._build_index(passage_label, result)
         # broad-except retained (#642): any store failure is recorded on the build result (parked module)
         except Exception as exc:
             error_msg = f"Index build failed: {exc!s}"
@@ -300,3 +245,65 @@ class GraphIndexBuilder:
         )
 
         return result
+
+    async def _build_index(self, passage_label: str, result: IndexBuildResult) -> None:
+        """Run the index pipeline and write statistics onto ``result``."""
+        vertex_count = await self._store.get_vertex_count(passage_label)
+        logger.info("Found %d %s vertices", vertex_count, passage_label)
+        if vertex_count == 0:
+            return
+        all_passage_queries = await self._collect_passage_queries(passage_label, vertex_count, result)
+        for pq in all_passage_queries:
+            result.questions_generated += len(pq.incoming) + len(pq.outgoing)
+        outgoing_triplets, incoming_triplets = _edge_triplets(all_passage_queries)
+        merge_result: MergeResult = self._merger.merge_edges(
+            outgoing_triplets=outgoing_triplets,
+            incoming_triplets=incoming_triplets,
+            vertex_count=vertex_count,
+        )
+        result.density_limit = merge_result.density_limit
+        await self._write_merged_edges(merge_result, result)
+
+    async def _collect_passage_queries(
+        self,
+        passage_label: str,
+        vertex_count: int,
+        result: IndexBuildResult,
+    ) -> list[PassageQueries]:
+        """Fetch passages in batches and generate pseudo-queries."""
+        all_passage_queries: list[PassageQueries] = []
+        offset = 0
+        batch_size = self._config.index_batch_size
+        while offset < vertex_count:
+            passages = await self._store.fetch_passages(
+                label=passage_label,
+                batch_size=batch_size,
+                offset=offset,
+            )
+            if not passages:
+                break
+            batch_queries = self._query_gen.generate_batch(
+                passages=passages,
+                n_incoming=self._config.n_incoming_questions,
+                m_outgoing=self._config.m_outgoing_questions,
+            )
+            all_passage_queries.extend(batch_queries)
+            result.passages_processed += len(passages)
+            offset += batch_size
+            logger.info(
+                "Processed %d/%d passages",
+                result.passages_processed,
+                vertex_count,
+            )
+        return all_passage_queries
+
+    async def _write_merged_edges(self, merge_result: MergeResult, result: IndexBuildResult) -> None:
+        """Write merged HopRAG edges to the graph store."""
+        edge_dicts = [_edge_dict(edge) for edge in merge_result.edges]
+        if not edge_dicts:
+            return
+        edges_written = await self._store.write_edges(
+            edges=edge_dicts,
+            edge_type="HOPRAG_EDGE",
+        )
+        result.edges_created = edges_written
