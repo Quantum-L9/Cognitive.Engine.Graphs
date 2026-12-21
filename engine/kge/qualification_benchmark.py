@@ -10,9 +10,9 @@ parked-state behavior, graph state, or production scores.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Callable, Iterable, Mapping, Sequence
 
 import numpy as np
 
@@ -128,7 +128,9 @@ def materialize_temporal_splits(
     validation = tuple(event for event in ordered if train_cutoff <= event.parsed_timestamp() < validation_cutoff)
     test = tuple(event for event in ordered if validation_cutoff <= event.parsed_timestamp() < test_cutoff)
 
-    def examples_for(events_in_split: Sequence[TemporalTriple], split: str, cutoff: datetime) -> tuple[LinkPredictionExample, ...]:
+    def examples_for(
+        events_in_split: Sequence[TemporalTriple], split: str, cutoff: datetime
+    ) -> tuple[LinkPredictionExample, ...]:
         visible = {event.key() for event in ordered if event.parsed_timestamp() < cutoff}
         known_by_query: dict[tuple[str, str], set[str]] = {}
         for head, relation, tail in sorted(visible):
@@ -182,7 +184,7 @@ class TransEBaseline:
         self.loss_curve: list[float] = []
         self._known_tails: dict[tuple[str, str], set[str]] = {}
 
-    def fit(self, triples: Sequence[TemporalTriple], *, entity_ids: Sequence[str] | None = None) -> "TransEBaseline":
+    def fit(self, triples: Sequence[TemporalTriple], *, entity_ids: Sequence[str] | None = None) -> TransEBaseline:
         if not triples:
             raise ValueError("at least one training triple is required")
         entities = sorted(set(entity_ids or ()) | {item.head for item in triples} | {item.tail for item in triples})
@@ -206,20 +208,36 @@ class TransEBaseline:
                 loss = max(0.0, self.config.margin + positive_distance - negative_distance)
                 total += loss
                 if loss:
-                    self._update(item.head, item.relation, item.tail, negative_tail, positive_distance, negative_distance)
+                    self._update(
+                        item.head, item.relation, item.tail, negative_tail, positive_distance, negative_distance
+                    )
             self.loss_curve.append(round(total / len(ordered), 10))
         return self
 
     def _negative_tail(self, item: TemporalTriple, entities: tuple[str, ...], index: int) -> str:
-        allowed = [candidate for candidate in entities if candidate not in self._known_tails[(item.head, item.relation)]]
+        allowed = [
+            candidate for candidate in entities if candidate not in self._known_tails[(item.head, item.relation)]
+        ]
         if not allowed:
             raise ValueError("training data has no valid filtered negative tail")
         return allowed[index % len(allowed)]
 
     def _distance(self, head: str, relation: str, tail: str) -> float:
-        return float(np.linalg.norm(self.entity_embeddings[head] + self.relation_embeddings[relation] - self.entity_embeddings[tail]))
+        return float(
+            np.linalg.norm(
+                self.entity_embeddings[head] + self.relation_embeddings[relation] - self.entity_embeddings[tail]
+            )
+        )
 
-    def _update(self, head: str, relation: str, positive_tail: str, negative_tail: str, positive_distance: float, negative_distance: float) -> None:
+    def _update(
+        self,
+        head: str,
+        relation: str,
+        positive_tail: str,
+        negative_tail: str,
+        positive_distance: float,
+        negative_distance: float,
+    ) -> None:
         del positive_distance, negative_distance
         h = self.entity_embeddings[head]
         r = self.relation_embeddings[relation]
@@ -236,7 +254,11 @@ class TransEBaseline:
         n -= step * negative_grad
 
     def score(self, head: str, relation: str, tail: str) -> float:
-        if head not in self.entity_embeddings or relation not in self.relation_embeddings or tail not in self.entity_embeddings:
+        if (
+            head not in self.entity_embeddings
+            or relation not in self.relation_embeddings
+            or tail not in self.entity_embeddings
+        ):
             raise KeyError("TransE score identity is not in the fitted training vocabulary")
         return -self._distance(head, relation, tail)
 

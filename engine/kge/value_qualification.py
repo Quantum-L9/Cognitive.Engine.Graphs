@@ -9,8 +9,8 @@ labels produce an explicit ``Unknown`` result rather than a fabricated lift.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Mapping, Sequence
 
 
 class ValueQualificationError(ValueError):
@@ -95,7 +95,9 @@ def evaluate_value_matrix(
             raise ValueQualificationError("all models must use the identical query/candidate universe")
         normalized[name] = indexed
     assert universe is not None
-    labels_complete = all(row.outcome_success is not None for indexed in normalized.values() for row in indexed.values())
+    labels_complete = all(
+        row.outcome_success is not None for indexed in normalized.values() for row in indexed.values()
+    )
     result: dict[str, object] = {
         "schema": "ceg.kge-value-qualification/v1",
         "status": "computed" if labels_complete else "Unknown",
@@ -121,8 +123,7 @@ def evaluate_value_matrix(
         for row in indexed.values():
             by_query.setdefault(row.query_id, []).append(row)
         return {
-            query: sorted(rows, key=lambda item: (item.rank, item.candidate_id))[:k]
-            for query, rows in by_query.items()
+            query: sorted(rows, key=lambda item: (item.rank, item.candidate_id))[:k] for query, rows in by_query.items()
         }
 
     baseline_top = top_k(normalized[baseline_model])

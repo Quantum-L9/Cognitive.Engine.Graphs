@@ -5,6 +5,7 @@ DomainSpec/GraphDriver and the already-existing CompoundE3D implementation.
 It does not create a registry or a second scoring path.  Scores are written at
 exactly ``(candidate, relation)`` grain and are query-independent.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -116,12 +117,24 @@ def graph_snapshot_fingerprint(triples: tuple[KGETriple, ...]) -> str:
     return "sha256:" + _digest([asdict(t) for t in triples])
 
 
-def deterministic_model_id(
-    tenant: str, domain_id: str, spec_hash: str, snapshot_hash: str, kge: KGESpec
-) -> str:
+def deterministic_model_id(tenant: str, domain_id: str, spec_hash: str, snapshot_hash: str, kge: KGESpec) -> str:
     if tenant != domain_id:
         raise KGERuntimeError("KGE model identity refused: tenant/domain mismatch")
-    return "kge_" + _digest({"tenant": tenant, "domain": domain_id, "spec": spec_hash, "snapshot": snapshot_hash, "model": kge.model, "dim": kge.embeddingdim, "seed": kge.seed, "relations": sorted(kge.trainingrelations)})[:32]
+    return (
+        "kge_"
+        + _digest(
+            {
+                "tenant": tenant,
+                "domain": domain_id,
+                "spec": spec_hash,
+                "snapshot": snapshot_hash,
+                "model": kge.model,
+                "dim": kge.embeddingdim,
+                "seed": kge.seed,
+                "relations": sorted(kge.trainingrelations),
+            }
+        )[:32]
+    )
 
 
 def serialize_model(model: CompoundE3D) -> dict[str, Any]:
@@ -133,12 +146,8 @@ def serialize_model(model: CompoundE3D) -> dict[str, Any]:
         "training_relations": sorted(model.config.training_relations),
         "entity_embeddings": {key: value.tolist() for key, value in sorted(model._entity_embeddings.items())},
         "relation_embeddings": {key: value.tolist() for key, value in sorted(model._relation_embeddings.items())},
-        "head_ops": {
-            key: [op.to_dict() for op in value] for key, value in sorted(model._head_ops.items())
-        },
-        "tail_ops": {
-            key: [op.to_dict() for op in value] for key, value in sorted(model._tail_ops.items())
-        },
+        "head_ops": {key: [op.to_dict() for op in value] for key, value in sorted(model._head_ops.items())},
+        "tail_ops": {key: [op.to_dict() for op in value] for key, value in sorted(model._tail_ops.items())},
         "platt": {"alpha": model._platt_alpha, "beta": model._platt_beta},
     }
 
@@ -171,12 +180,10 @@ def restore_model(artifact: dict[str, Any]) -> CompoundE3D:
     model._entity_embeddings = vectors(entity_values, "entity")
     model._relation_embeddings = vectors(relation_values, "relation")
     model._head_ops = {
-        str(key): [transformation_from_dict(value) for value in values]
-        for key, values in sorted(head_values.items())
+        str(key): [transformation_from_dict(value) for value in values] for key, values in sorted(head_values.items())
     }
     model._tail_ops = {
-        str(key): [transformation_from_dict(value) for value in values]
-        for key, values in sorted(tail_values.items())
+        str(key): [transformation_from_dict(value) for value in values] for key, values in sorted(tail_values.items())
     }
     model._platt_alpha = float(platt["alpha"])
     model._platt_beta = float(platt["beta"])
@@ -240,7 +247,12 @@ def _write_cypher(label: str, id_prop: str, score_prop: str) -> str:
 
 
 async def write_scores(
-    graph_driver: GraphDriver, tenant: str, domain_id: str, spec: DomainSpec, receipt: KGEModelReceipt, scores: list[dict[str, Any]]
+    graph_driver: GraphDriver,
+    tenant: str,
+    domain_id: str,
+    spec: DomainSpec,
+    receipt: KGEModelReceipt,
+    scores: list[dict[str, Any]],
 ) -> int:
     if tenant != domain_id:
         raise KGERuntimeError("KGE writeback refused: tenant/domain mismatch")
@@ -248,14 +260,22 @@ async def write_scores(
     for row in scores:
         label = sanitize_label(str(row["candidate_label"]))
         relation = sanitize_label(str(row["relation"]))
-        grouped.setdefault((label, relation), []).append({"candidate": str(row["candidate"]), "score": float(row["score"])})
+        grouped.setdefault((label, relation), []).append(
+            {"candidate": str(row["candidate"]), "score": float(row["score"])}
+        )
     written = 0
     for (label, relation), batch in sorted(grouped.items()):
         prop = sanitize_label("kge_score_" + relation)
         id_prop = sanitize_label(node_id_property(spec, label))
         result = await graph_driver.execute_write(
             cypher=_write_cypher(label, id_prop, prop),
-            parameters={"scores": batch, "tenant": tenant, "model_id": receipt.model_id, "spec_digest": receipt.spec_digest, "snapshot": receipt.graph_snapshot_fingerprint},
+            parameters={
+                "scores": batch,
+                "tenant": tenant,
+                "model_id": receipt.model_id,
+                "spec_digest": receipt.spec_digest,
+                "snapshot": receipt.graph_snapshot_fingerprint,
+            },
             database=domain_id,
         )
         written += int((result or {}).get("written", len(batch))) if isinstance(result, dict) else len(batch)
@@ -315,10 +335,7 @@ async def cleanup_lifecycle_writes(
     """Remove only the model-owned state from a failed lifecycle attempt."""
     if tenant != domain_id or receipt.tenant != tenant:
         raise KGERuntimeError("KGE cleanup refused: tenant/domain mismatch")
-    grouped = {
-        (sanitize_label(str(row["candidate_label"])), sanitize_label(str(row["relation"])))
-        for row in scores
-    }
+    grouped = {(sanitize_label(str(row["candidate_label"])), sanitize_label(str(row["relation"]))) for row in scores}
     for label, relation in sorted(grouped):
         id_prop = sanitize_label(node_id_property(spec, label))
         score_prop = sanitize_label("kge_score_" + relation)
@@ -354,6 +371,7 @@ async def run_lifecycle(graph_driver: GraphDriver, tenant: str, domain_id: str, 
     spec_hash = spec_digest(spec)
     model_id = deterministic_model_id(tenant, domain_id, spec_hash, snapshot, spec.kge)
     from engine.kge.parked import construct_compound_e3d
+
     model = construct_compound_e3d(spec.kge)
     model.train([(t.head, t.relation, t.tail) for t in triples])
     cohort = tuple(sorted({t.head for t in triples}))

@@ -10,7 +10,6 @@ from engine.kge.qualification_benchmark import (
     materialize_temporal_splits,
 )
 
-
 pytestmark = pytest.mark.unit
 
 
@@ -38,7 +37,9 @@ def events() -> list[TemporalTriple]:
     ]
 
 
-def test_temporal_materializer_has_disjoint_chronological_splits_and_manifest_candidates(manifest: TemporalBenchmarkManifest) -> None:
+def test_temporal_materializer_has_disjoint_chronological_splits_and_manifest_candidates(
+    manifest: TemporalBenchmarkManifest,
+) -> None:
     splits = materialize_temporal_splits(events(), manifest)
     assert [item.event_id for item in splits.train] == ["e1", "e2"]
     assert [item.event_id for item in splits.validation] == ["e3", "e4"]
@@ -57,7 +58,9 @@ def test_temporal_materializer_rejects_tenant_and_candidate_leakage(manifest: Te
         materialize_temporal_splits(bad_entity, manifest)
 
 
-def test_transe_replay_is_deterministic_and_filtered_evaluation_is_available(manifest: TemporalBenchmarkManifest) -> None:
+def test_transe_replay_is_deterministic_and_filtered_evaluation_is_available(
+    manifest: TemporalBenchmarkManifest,
+) -> None:
     splits = materialize_temporal_splits(events(), manifest)
     config = TransEConfig(embedding_dim=8, epochs=4, learning_rate=0.02)
     first = TransEBaseline(config, seed=7).fit(splits.train, entity_ids=manifest.candidate_entity_ids)
@@ -66,21 +69,28 @@ def test_transe_replay_is_deterministic_and_filtered_evaluation_is_available(man
     metrics = first.evaluate(splits.validation_examples)
     assert metrics.objective_name == "transe_filtered_link_prediction"
     assert metrics.query_count == 2
-    assert all(value >= 0.0 for value in (metrics.filtered_mrr, metrics.hits_at_1, metrics.hits_at_3, metrics.hits_at_10))
+    assert all(
+        value >= 0.0 for value in (metrics.filtered_mrr, metrics.hits_at_1, metrics.hits_at_3, metrics.hits_at_10)
+    )
 
 
 def test_manifest_requires_authorization_and_strict_cutoff_order() -> None:
     with pytest.raises(ValueError, match="authorized manifest"):
         TemporalBenchmarkManifest(
-            tenant="t", dataset_id="d", snapshot_id="s",
+            tenant="t",
+            dataset_id="d",
+            snapshot_id="s",
             train_cutoff="2025-01-01T00:00:00+00:00",
             validation_cutoff="2025-01-02T00:00:00+00:00",
             test_cutoff="2025-01-03T00:00:00+00:00",
-            candidate_entity_ids=("a",), authorization_status="unknown",
+            candidate_entity_ids=("a",),
+            authorization_status="unknown",
         )
     with pytest.raises(ValueError, match="train_cutoff"):
         TemporalBenchmarkManifest(
-            tenant="t", dataset_id="d", snapshot_id="s",
+            tenant="t",
+            dataset_id="d",
+            snapshot_id="s",
             train_cutoff="2025-01-02T00:00:00+00:00",
             validation_cutoff="2025-01-01T00:00:00+00:00",
             test_cutoff="2025-01-03T00:00:00+00:00",

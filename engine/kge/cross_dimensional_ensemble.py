@@ -40,8 +40,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from engine.kge.parked import require_unparked
 from engine.kge.errors import KGEConfigurationError
+from engine.kge.parked import require_unparked
 
 logger = logging.getLogger(__name__)
 
