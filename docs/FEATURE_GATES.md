@@ -432,6 +432,97 @@ Off, both handlers are byte-identical and the two keys are ignored. Witness:
 `tests/unit/test_outcome_evaluation_binding.py` (goldens taken before the change) and
 `tests/integration/test_outcome_evaluation_binding_real_graph.py`.
 
+### Outcome fingerprint from the recorded match (WP3, `OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED`, default off)
+
+| Feature | Flag | Default | Compose | Status |
+|---|---|---|---|---|
+| Outcome fingerprint from the recorded match (WP3) | `OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED` (`outcome_fingerprint_from_recorded_match_enabled`) | `False` | unset | inactive; on, `outcomes` writes the outcome with the scores CEG itself recorded for the cited match and candidate. Off: byte-identical, no store read |
+
+`outcome_fingerprint_from_recorded_match_enabled` is `False` by default. A consumer reports an
+outcome with `match_id`, `candidate_id` and `outcome`, and no scores. The outcome node then holds
+no `dimension_scores`, so weight learning has nothing to read. The packet id a consumer holds
+(`match_packet_id`) is the id of the wire packet, which is never a `packet_store` row, so it cannot
+find the match. `match_id` can: it is the `query_id` in the body of CEG's own stored response.
+
+With the flag on, `handle_outcomes`:
+
+1. Validates the caller's fingerprint as before. A request the writer refuses reads no store.
+2. Reads `PacketStore.get_match_response(tenant, match_id)`.
+3. Finds the cited candidate among the recommended rows, by the id property of each candidate
+   label of the recorded `match_direction` (the property `handle_match` identified its rows by).
+4. Resolved, writes the outcome with the record in place of the caller's claims:
+
+   | Fingerprint key | Value written |
+   |---|---|
+   | `dimension_scores` | the recorded row's. A record without per-dimension scores removes the caller's |
+   | `active_dimensions` | the recorded dimensions |
+   | `candidate_count` | the recorded `total_candidates` (the number of recommended rows when the body holds no usable count) |
+   | `dimension_weights` | the recorded `scoring_meta.weights_used`, only when the match recorded its effective weights (below). Otherwise the caller's value, normally absent, is left |
+   | `gates_passed`, `match_direction`, `was_selected` | the caller's, unchanged. The recorded direction is not written to the node |
+
+5. Takes nothing from the record, and writes the caller's fingerprint exactly as today, when:
+   - the store has no usable record (store off, no row, two rows, a malformed body, a store error);
+   - the recorded direction names no candidate label of the served spec;
+   - the candidate was not recommended in that match (absent, gate-excluded, abstained, served twice);
+   - the payload's `spec_digest` or `evaluation_id` differs from the recorded match's, or
+     `fingerprint.match_direction` differs from the recorded direction. Scoring context from one
+     spec revision, evaluation or direction is never mixed into an outcome that names another.
+     The comparison reads the payload keys whether or not "Outcome evaluation binding" is on.
+6. Stores where the scores came from, in both writer forms, through `$` parameters. All four are
+   reserved outcome properties:
+
+   | Node property | Value |
+   |---|---|
+   | `scoring_context_source` | `ceg_recorded_match`; `caller` when nothing resolved and the caller sent `dimension_scores`; `none` otherwise |
+   | `scoring_context_weights_recorded` | whether the match recorded its effective weights. Null unless resolved |
+   | `scoring_context_candidate_rank` | 1-based rank among the recommended rows served. Null unless resolved |
+   | `scoring_context_match_packet_id` | the `packet_store` row of CEG's response. Null unless resolved |
+
+7. Adds `scoring_context` to the reply: `recorded`, `caller` or `none`.
+8. Under `OUTCOME_PERSISTENCE_ENABLED` (§10), links the outcome to the resolved row
+   (`record_outcome`), so the update hits without a caller `match_packet_id`. Nothing resolved:
+   the caller's `match_packet_id` is used as before.
+
+A keyed replay (`outcome_id` already recorded) reads no store. One graph read by `outcome_id`
+precedes the store read; a failure of that read raises `ExecutionError` and writes nothing. The
+replay's reply reports the stored `scoring_context_source`. An outcome stored before the flag has
+none: it reports `caller` when it holds `dimension_scores`, else `none`. The sync `outcome` path
+does not take the record.
+
+**Prerequisites.** Each one missing means nothing resolves, and the outcome is written as today.
+
+- `PACKET_STORE_ENABLED=true` and `PACKET_STORE_DSN` at match time, so the match response is
+  stored (§7), and at outcome time, so it can be read. With the store off, every outcome under this
+  flag logs one `store_disabled` warning.
+- `engine/packet/packet_store.sql` re-applied: it adds the `match_query_id` column, its insert
+  trigger and `idx_ps_match_query`. A database without the column answers no record.
+- Match responses stored before the DDL was re-applied have a null `match_query_id` and are not
+  found, unless an operator runs the backfill documented beside the column in
+  `packet_store.sql`.
+- Effective weights are recorded only when `MATCH_EVALUATION_COORDINATES_ENABLED` was on at
+  match time. Without it `scoring_meta.weights_used` is the request's weights, which are not
+  taken; scores, dimensions and count still are.
+- `MATCH_DIMENSION_PROJECTION` on at match time (ships `True`), or the record has no
+  per-dimension scores.
+
+**Residual assumptions.**
+
+- The tenant stored on the match row (`actor_tenant`) is assumed equal to the tenant
+  `handle_outcomes` receives. This is unverified for Gate-routed packets. If they differ, the
+  lookup finds no row and nothing resolves; it never returns another tenant's row.
+- The stored response is the redacted one. A pack whose `compliance.pii` transforms the
+  candidate's id property stores a value `candidate_id` does not equal, so nothing resolves.
+- An outcome without an evaluation binding is not checked against the served revision: scores
+  recorded under an earlier spec revision are attached, with that revision's dimension names.
+
+Off, `outcomes` is byte-identical: the same Cypher, parameters and reply, and no store or graph
+read is added. Outcomes written while the flag was on keep the four properties; no reader depends
+on them with the flag off. `apply_weight_proposal`, `score_feedback` and the signal-weight learner
+are unchanged. Witness: `tests/unit/test_outcome_recorded_match_fingerprint.py` (flag-off goldens
+taken before OUTCOME-BIND), `tests/unit/test_match_scoring_context.py`, and
+`tests/integration/test_outcome_recorded_match_fingerprint.py` (real Neo4j and PostgreSQL: a real
+match stored through `PacketStore.persist`, then an outcome with no fingerprint).
+
 ### Outcome unattached signal (OUTCOME-UNATTACHED, `OUTCOME_UNATTACHED_SIGNAL_ENABLED`, default off)
 
 `outcome_unattached_signal_enabled` is `False` by default. `outcomes` records the outcome node and
