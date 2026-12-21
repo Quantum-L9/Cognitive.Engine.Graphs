@@ -184,11 +184,12 @@ def check(p: Problem, selection: list[str]) -> dict[str, Any]:
     # known terms only: a missing utility or interaction is never priced as zero evidence
     terms: list[float] = [u for s in sel if s in by_id and (u := by_id[s].utility) is not None]
     terms += [v for q in p.interactions if q.a in sel and q.b in sel and (v := q.value) is not None]
-    if unknown:
-        use: dict[str, float | None] = dict.fromkeys(p.budgets)
-    else:
-        use = {n: math.fsum(by_id[s].cost[n] for s in sel if s in by_id) for n in p.budgets}
-        bad += [f"budget {n}" for n, v in use.items() if v > p.budgets[n] + 1e-9 * max(1.0, p.budgets[n])]
+    use: dict[str, float | None] = dict.fromkeys(p.budgets)
+    if not unknown:
+        spent = {n: math.fsum(by_id[s].cost[n] for s in sel if s in by_id) for n in p.budgets}
+        bad += [f"budget {n}" for n, v in spent.items() if v > p.budgets[n] + 1e-9 * max(1.0, p.budgets[n])]
+        for name, amount in spent.items():
+            use[name] = amount
     hi = len(p.candidates) if p.max_selected is None else p.max_selected
     if not p.min_selected <= len(sel) <= hi:
         bad.append("cardinality")
