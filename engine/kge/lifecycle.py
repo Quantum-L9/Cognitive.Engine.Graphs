@@ -368,7 +368,6 @@ async def cleanup_lifecycle_writes(
         raise KGERuntimeError("KGE cleanup refused: tenant/domain mismatch")
     grouped = {(sanitize_label(str(row["candidate_label"])), sanitize_label(str(row["relation"]))) for row in scores}
     for label, relation in sorted(grouped):
-        id_prop = sanitize_label(node_id_property(spec, label))
         score_prop = sanitize_label("kge_score_" + relation)
         node = f"(n:{label})"
         removal = f"n.{score_prop}"
