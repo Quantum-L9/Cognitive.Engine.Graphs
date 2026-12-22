@@ -36,6 +36,7 @@ an authenticated identity: the caller is whoever holds ``admin:write``.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 from collections.abc import Callable
@@ -78,6 +79,46 @@ REVERT_KEY = "revert_recalculation_id"
 # A write that loses a key race rolls back and is judged again from what the
 # winner committed. Under the constraints it cannot lose twice; the bound is a backstop.
 WRITE_ATTEMPTS = 3
+
+# What each admission constraint is once it exists: a node uniqueness constraint
+# on (label, properties). An "already exists" answer to its CREATE is taken for
+# success only when SHOW CONSTRAINTS returns exactly this under its name.
+EXPECTED_CONSTRAINTS: dict[str, tuple[str, tuple[str, ...]]] = {
+    DIMENSION_WEIGHT_IDENTITY_CONSTRAINT: ("DimensionWeight", ("tenant", "dimension")),
+    "ceg_weight_admission_key": ("DimensionWeightChange", ("admission_key",)),
+}
+# "UNIQUENESS" is the type SHOW CONSTRAINTS reports on Neo4j 5; later releases spell it out.
+_UNIQUENESS_TYPES = frozenset({"UNIQUENESS", "NODE_PROPERTY_UNIQUENESS"})
+
+# The server's answers to CREATE CONSTRAINT ... IF NOT EXISTS when a constraint, or an
+# index, of that name or schema is already there (Status.Schema, Neo4j 5.18.1). Concurrent
+# first callers can draw one: a peer created the constraint, or a peer's creation failed
+# and the server left its index behind (observed: IndexWithNameAlreadyExists). Any other
+# code is a refusal as before.
+ALREADY_EXISTS_CODES = frozenset(
+    {
+        "Neo.ClientError.Schema.ConstraintAlreadyExists",
+        "Neo.ClientError.Schema.ConstraintWithNameAlreadyExists",
+        "Neo.ClientError.Schema.EquivalentSchemaRuleAlreadyExists",
+        "Neo.ClientError.Schema.IndexAlreadyExists",
+        "Neo.ClientError.Schema.IndexWithNameAlreadyExists",
+    }
+)
+CONSTRAINT_BY_NAME_CYPHER = (
+    "SHOW CONSTRAINTS YIELD name, type, entityType, labelsOrTypes, properties WHERE name = $name "
+    "RETURN name, type, entityType, labelsOrTypes, properties"
+)
+# An index of the constraint's name that no constraint owns: a creation in flight, or its leftover.
+UNOWNED_INDEX_CYPHER = (
+    "SHOW INDEXES YIELD name, state, owningConstraint WHERE name = $name AND owningConstraint IS NULL "
+    "RETURN name, state"
+)
+# A creation in flight shows its index before its constraint, so an index without a
+# constraint is judged a leftover only after SETTLE_POLLS reads, SETTLE_INTERVAL_SECONDS apart.
+SETTLE_POLLS = 12
+SETTLE_INTERVAL_SECONDS = 0.25
+# A constraint whose leftovers a peer removed is created again, this many attempts in all.
+CREATE_ATTEMPTS = 3
 
 WEIGHT_ADMISSION_DISABLED_MESSAGE = (
     "Learned weight admission is disabled. apply_weight_proposal admits or reverts a recorded "
@@ -549,7 +590,8 @@ async def _ensure_constraints(graph_driver: GraphDriver, tenant: str) -> None:
     when concurrent first callers deadlock on the schema lock. Where a dimension
     already stores two DimensionWeight nodes the identity constraint cannot
     exist, so the store cannot serialize admissions: nothing is written until
-    it is repaired.
+    it is repaired. The same holds where a failed concurrent creation left the
+    constraint's index behind (``_created_by_a_peer``).
     """
     present = {
         row["name"]
@@ -569,11 +611,95 @@ async def _ensure_constraints(graph_driver: GraphDriver, tenant: str) -> None:
                     f"exactly one per dimension (constraint {name}); nothing was written"
                 )
                 raise WeightAdmissionStoreError(msg)
+        await _create_constraint(graph_driver, tenant, name, statement)
+
+
+def _is_expected_constraint(name: str, row: dict[str, Any]) -> bool:
+    """Whether a SHOW CONSTRAINTS row is the uniqueness constraint admission relies on under ``name``."""
+    label, properties = EXPECTED_CONSTRAINTS[name]
+    return (
+        row.get("type") in _UNIQUENESS_TYPES
+        and row.get("entityType") == "NODE"
+        and list(row.get("labelsOrTypes") or []) == [label]
+        and list(row.get("properties") or []) == list(properties)
+    )
+
+
+async def _create_constraint(graph_driver: GraphDriver, tenant: str, name: str, statement: str) -> None:
+    """Create one admission constraint; an "already exists" answer is settled from the schema.
+
+    Concurrent first callers each send the CREATE. The server can answer one of
+    them that the constraint or its index already exists: that is success only
+    once the expected constraint is read back. Where neither it nor an index of
+    its name is left, a peer's failed creation was removed and it is created
+    again. Any other error is a refusal as before; nothing is ever dropped here.
+    """
+    refusal = f"Weight admission could not create the constraint {name}; nothing was written"
+    answer: ClientError | DatabaseError | None = None
+    for _ in range(CREATE_ATTEMPTS):
         try:
             await graph_driver.execute_write(cypher=statement, parameters={}, database=tenant)
         except (ClientError, DatabaseError) as exc:
-            msg = f"Weight admission could not create the constraint {name}; nothing was written"
-            raise WeightAdmissionStoreError(msg) from exc
+            if exc.code not in ALREADY_EXISTS_CODES:
+                raise WeightAdmissionStoreError(refusal) from exc
+            answer = exc
+        else:
+            return
+        if await _created_by_a_peer(graph_driver, tenant, name, answer):
+            return
+    raise WeightAdmissionStoreError(refusal) from answer
+
+
+async def _created_by_a_peer(
+    graph_driver: GraphDriver, tenant: str, name: str, answer: ClientError | DatabaseError
+) -> bool:
+    """Settle an "already exists" answer: True when the expected constraint is there, False when nothing is.
+
+    A creation in flight shows its index before its constraint, so an index of
+    that name without a constraint is read again for a bounded time. One still
+    there afterwards was left by a creation that failed (Neo4j 5.18.1 leaves it
+    when the creating transaction is the deadlock victim): the server refuses
+    every later CREATE of the constraint until that index is dropped, and that
+    is the operator's to do, never this code's.
+    """
+    state = None
+    for poll in range(SETTLE_POLLS):
+        if poll:
+            await asyncio.sleep(SETTLE_INTERVAL_SECONDS)
+        constraints = await graph_driver.execute_query(
+            CONSTRAINT_BY_NAME_CYPHER, parameters={"name": name}, database=tenant
+        )
+        if constraints:
+            found = dict(constraints[0])
+            if _is_expected_constraint(name, found):
+                logger.info(
+                    "Weight admission constraint %s for tenant=%s was created by a concurrent caller", name, tenant
+                )
+                return True
+            label, properties = EXPECTED_CONSTRAINTS[name]
+            msg = (
+                f"Weight admission needs the constraint {name} in database {tenant!r} to be a node uniqueness "
+                f"constraint on {label}({', '.join(properties)}), and a different constraint holds that name "
+                f"({found.get('type')} on {found.get('labelsOrTypes')}{found.get('properties')}); nothing was written"
+            )
+            raise WeightAdmissionStoreError(msg) from answer
+        unowned = await graph_driver.execute_query(UNOWNED_INDEX_CYPHER, parameters={"name": name}, database=tenant)
+        if not unowned:
+            return False
+        state = unowned[0].get("state")
+    index = sanitize_label(name)
+    logger.warning(
+        "Weight admission refused for tenant=%s: index %s exists without its constraint (state %s)",
+        tenant,
+        index,
+        state,
+    )
+    msg = (
+        f"Weight admission cannot create the constraint {name} in database {tenant!r}: an index named {index} "
+        f"exists there without its constraint (state {state}), left by a concurrent creation that failed; once no "
+        f"other admission is running, run DROP INDEX {index} in that database and retry; nothing was written"
+    )
+    raise WeightAdmissionStoreError(msg) from answer
 
 
 async def _write(graph_driver: GraphDriver, plan: _Plan) -> tuple[list[Verdict], bool]:
