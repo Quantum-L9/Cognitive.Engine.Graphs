@@ -981,6 +981,15 @@ class Settings(BaseSettings):
     # database runs no schema statement per request. Off: the per-write auto-commit statement.
     # FEATURE_GATES "Outcome id constraint ensure".
     outcome_id_constraint_ensure_enabled: bool = False
+    # CIC01-C3 (convergence, measured): relationship sync and a keyed outcome write each ran one
+    # schema statement per request (`CREATE CONSTRAINT ... IF NOT EXISTS`, or `SHOW CONSTRAINTS`
+    # under outcome_id_constraint_ensure_enabled) for a constraint a database needs once: 1 of the
+    # 2 driver round trips of such a request. On: a constraint this process confirmed is not
+    # ensured again for 30 s, per (driver, database, constraint statement), in a bounded memo on
+    # EngineState; the first request, a request after expiry, a failed ensure and a failed guarded
+    # write all ensure before writing, as today. Off: one ensure per request, statements and order
+    # unchanged. FEATURE_GATES "Constraint ensure memo".
+    constraint_ensure_memo_enabled: bool = False
     # L8 item 3: an outcome whose payload names `query_entity_id` is also linked
     # the way `preference_attention` reads it — (query entity)-[outcome_relation]
     # ->(outcome), the outcome under the dimension's success property, the

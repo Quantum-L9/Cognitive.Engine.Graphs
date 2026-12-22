@@ -66,6 +66,12 @@ INFERENCE_STAGE_BOUNDARY: dict[str, str] = {
     "retention": "not_observed_by_ceg",
     "result_persistence": "not_observed_by_ceg",
 }
+# constraint_ensure_memo_enabled: how long a request-path constraint this process confirmed is not
+# ensured again, and how many confirmations are kept (C-24: bounded and expiring). The TTL is the
+# bound an operator can rely on: a constraint dropped while the process runs is ensured again by
+# the first request that needs it more than this many seconds after the last confirmation.
+CONSTRAINT_MEMO_TTL_SECONDS = 30.0
+CONSTRAINT_MEMO_MAX_ENTRIES = 1024
 
 
 class EngineState:
@@ -99,6 +105,10 @@ class EngineState:
         self._inference_stage_overflow: int = 0
         # M2-L7: the obligation recovery task (graph_inference_obligation_recovery_enabled), if started.
         self._inference_recovery_task: asyncio.Task[Any] | None = None
+        # constraint_ensure_memo_enabled: (database, constraint statement) -> monotonic time of the
+        # confirmation, and the driver that made them. Bounded and expiring (constants above).
+        self._confirmed_constraints: dict[tuple[str, str], float] = {}
+        self._confirmed_constraints_driver: object | None = None
 
     # ------------------------------------------------------------------
     # Properties (read-only after initialization)
@@ -271,6 +281,7 @@ class EngineState:
             self._tenant_allowlist = None
             self._db_pool = None
             self._inference_constraint_databases.clear()  # confirmations belong to the old driver
+            self._clear_confirmed_constraints()
             self._shutdown_time = time.time()
             self._initialized = False
             logger.info("EngineState shut down at %.3f", self._shutdown_time)
@@ -289,9 +300,60 @@ class EngineState:
         self._inference_constraint_databases = set()
         self._inference_stage_counts = {}
         self._inference_stage_overflow = 0
+        self._clear_confirmed_constraints()
         self.cancel_inference_recovery_task()
         self._lock = asyncio.Lock()
         self._lifecycle_token = object()
+
+    # ------------------------------------------------------------------
+    # Confirmed request-path constraints (constraint_ensure_memo_enabled)
+    # ------------------------------------------------------------------
+
+    def constraint_confirmed(self, driver: object, database: str, statement: str) -> bool:
+        """Whether ``driver`` confirmed ``statement``'s constraint in ``database`` within the TTL.
+
+        ``statement`` is the whole ``CREATE CONSTRAINT`` text (name, label or
+        relationship type, properties), so one constraint never answers for
+        another and one database never answers for another. An expired entry is
+        dropped and reads as unconfirmed; so does every entry of another driver.
+        """
+        if driver is not self._confirmed_constraints_driver:
+            return False
+        key = (database, statement)
+        confirmed_at = self._confirmed_constraints.get(key)
+        if confirmed_at is None:
+            return False
+        if time.monotonic() - confirmed_at >= CONSTRAINT_MEMO_TTL_SECONDS:
+            del self._confirmed_constraints[key]
+            return False
+        return True
+
+    def confirm_constraint(self, driver: object, database: str, statement: str, asked_at: float) -> None:
+        """Record that ``driver`` confirmed ``statement``'s constraint in ``database``.
+
+        Call only after the ensure returned. ``asked_at`` is ``time.monotonic()``
+        taken before the ensure was sent, so a confirmation is never counted for
+        longer than the TTL after the moment the database last answered for it.
+        Another driver's confirmations are discarded; at the bound the oldest
+        confirmation is.
+        """
+        if driver is not self._confirmed_constraints_driver:
+            self._confirmed_constraints = {}
+            self._confirmed_constraints_driver = driver
+        memo = self._confirmed_constraints
+        key = (database, statement)
+        if key not in memo and len(memo) >= CONSTRAINT_MEMO_MAX_ENTRIES:
+            del memo[min(memo, key=memo.__getitem__)]
+        memo[key] = asked_at
+
+    def forget_constraints(self, database: str) -> None:
+        """Drop every confirmation for ``database``: its next guarded request ensures again."""
+        for key in [key for key in self._confirmed_constraints if key[0] == database]:
+            del self._confirmed_constraints[key]
+
+    def _clear_confirmed_constraints(self) -> None:
+        self._confirmed_constraints = {}
+        self._confirmed_constraints_driver = None
 
     # ------------------------------------------------------------------
     # M2-L6: graph-read inference stage counters (graph_inference_stage_counters_enabled)

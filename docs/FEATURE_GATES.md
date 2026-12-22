@@ -101,6 +101,7 @@ independently of the code default.
 | Declared Temporal Value Types | `SYNC_TEMPORAL_NATIVE_VALUES_ENABLED` (`sync_temporal_native_values_enabled`), `EGRESS_VALUE_NORMALISATION_ENABLED` (`egress_value_normalisation_enabled`), `FRESHNESS_GATE_DECLARED_TEMPORAL_ENABLED` (`freshness_gate_declared_temporal_enabled`) | `True` | unset | active (hardening, D1); declared datetime/date/duration stored as native Neo4j temporals, timezone-naive datetimes refused at sync; egress temporals → ISO-8601, non-finite floats → `EgressValueError`; freshness on a date property compares against `date()` — see "Declared temporal value types" |
 | ISO 8601 Duration Grammar | `ISO8601_DURATION_STRICT_ENABLED` (`iso8601_duration_strict_enabled`) | `True` | unset | active (hardening, L1-duration); a declared duration accepts exactly ISO 8601 `P[nY][nM][nW][nD][T[nH][nM][nS]]`, with a fraction only on the last component; off restores the legacy regex — see "ISO 8601 duration grammar" |
 | Relationship Sync Audit On Commit | `RELATIONSHIP_SYNC_AUDIT_ON_COMMIT_ENABLED` (`relationship_sync_audit_on_commit_enabled`) | `True` | unset | active (hardening); refused/rolled-back batches leave no success audit record — see §28 |
+| Constraint Ensure Memo | `CONSTRAINT_ENSURE_MEMO_ENABLED` (`constraint_ensure_memo_enabled`) | `False` | unset | dormant (efficiency, CIC01-C3); relationship sync and a keyed outcome write ensure their uniqueness constraint once per database and constraint per process within a 30 s bounded memo, instead of once per request; off = one ensure per request, statements and order unchanged — see §30 "Constraint ensure memo" |
 | Observed Association Required | `OBSERVED_ASSOCIATION_REQUIRED` (`observed_association_required`) | `False` | unset | staged (D-9, #386); a present `observed_association` is always checked; on, an observed row on an `observedfrom` endpoint must carry one — see §28 |
 | Evidence Identity Per Type | `EVIDENCE_IDENTITY_PER_TYPE_ENABLED` (`evidence_identity_per_type_enabled`) | `True` | unset | active; score dedupes on `(relationship_type, evidence_ref)`; `false` restores `evidence_ref` alone — see §28 |
 | Domain Database Provisioning | `AUTO_CREATE_DOMAIN_DATABASE` (`auto_create_domain_database`) | `False` | unset | dormant; create the tenant domain database on first use — see §14 |
@@ -2504,6 +2505,11 @@ Neo4j Enterprise 5.7+; nothing written"). Node sync is unaffected.
 upgraded, relationship sync fails closed in production. Tracked in
 `.claude/rules/system-state.md` (Pending Operator Actions).
 
+The constraint is ensured (`CREATE CONSTRAINT ... IF NOT EXISTS`) before every
+relationship write. `constraint_ensure_memo_enabled` (§30 "Constraint ensure memo",
+default off) reduces that to once per database and relationship type per process
+within 30 s; a failed ensure is never remembered, so the refusal above is unchanged.
+
 ### Validation
 
 `tests/unit/test_relationship_sync.py` (flag off/on, node sync unchanged,
@@ -3741,6 +3747,67 @@ domain database. See `docs/runbooks/closed-loop-activation.md`.
 
 Tests: `tests/unit/test_outcome_id_constraint_ensure.py`,
 `tests/integration/test_outcome_id_constraint_concurrency.py`.
+
+### Constraint ensure memo (`constraint_ensure_memo_enabled`, default `False`) — CIC01-C3
+
+Relationship sync (§28) and a keyed `outcomes` write each sent one schema statement per
+request for a constraint a database needs once: `CREATE CONSTRAINT ... IF NOT EXISTS` in
+an auto-commit transaction, or the `SHOW CONSTRAINTS` read under
+`outcome_id_constraint_ensure_enabled`. A schema statement cannot share a transaction with
+the write, so it is its own round trip: 1 of the 2 driver calls of such a request.
+
+Measured 2026-12-22 on neo4j:5.18-enterprise (single instance, synthetic pack, one row per
+request, flag off and on alternated in one process, 300 requests per arm, median of 3 runs):
+
+| Request | Driver calls | Median, sequential | Median, 8 concurrent |
+|---|---|---|---|
+| relationship `sync`, off | 2.0 | 17.6 ms | 163.8 ms |
+| relationship `sync`, on | 1.0 | 15.1 ms | 117.4 ms |
+| keyed `outcomes`, off | 2.0 | 7.8 ms | 31.1 ms |
+| keyed `outcomes`, on | 1.0 | 5.6 ms | 20.5 ms |
+
+A cluster, where a schema statement is routed to the leader, is NOT RUN.
+
+On:
+
+- A constraint this process confirmed is not ensured again for 30 s
+  (`engine.state.CONSTRAINT_MEMO_TTL_SECONDS`). The memo is `EngineState`'s. Its key is the
+  database and the whole `CREATE CONSTRAINT` statement (name, label or relationship type,
+  properties), and it belongs to the driver that confirmed it. It holds at most 1024
+  confirmations (`CONSTRAINT_MEMO_MAX_ENTRIES`), evicting the oldest. Shutdown, reset and a
+  different driver clear it.
+- A confirmation is recorded only after the ensure returned, and is aged from the moment
+  before the ensure was sent. A failed ensure is not remembered: the request fails closed as
+  before (`ExecutionError`, nothing written) and the next request ensures again. Concurrent
+  first requests each run the idempotent statement; none skips it on another's unfinished one.
+- A guarded write that fails, by a constraint violation or any other database error, drops
+  the database's confirmations, so the next request ensures again.
+- Both ensure forms are covered: with `outcome_id_constraint_ensure_enabled` on, the
+  `SHOW CONSTRAINTS` read is what runs once.
+
+**The bound.** A constraint dropped while the process runs is not noticed until the
+confirmation expires. For up to 30 s after the last confirmation, a relationship sync or a
+keyed outcome for that database is written without it; the first such request after that
+creates it again, or fails closed if it cannot. Measured with the constraint dropped from a
+second connection and one request per second: back after 30.3 s (relationship sync) and
+30.8 s (keyed outcomes). Off, the window is one request. Drop a guarded constraint only
+with its writers stopped, or with this flag off.
+
+Off: one ensure per request; the statements and their order are unchanged.
+
+Unchanged in both states: weight admission (`ceg_dimension_weight_identity`,
+`ceg_weight_admission_key`: one `SHOW CONSTRAINTS` read per approved admission),
+`init_schema` at boot and by admin, and the obligation constraint check (already once per
+database per process).
+
+A test that drops a guarded constraint under a live process and expects the next request to
+create it again must also call `get_state().forget_constraints(<database>)`.
+`tests/integration/test_outcome_id_constraint_concurrency.py::test_concurrent_first_keyed_outcomes_all_record`
+does not, and fails from its second round with this flag on; the same scenario with the
+confirmation dropped is `test_flag_on_concurrent_first_keyed_outcomes_on_an_unseen_database_all_record`.
+
+Tests: `tests/unit/test_constraint_ensure_memo.py`,
+`tests/integration/test_constraint_ensure_memo.py`.
 
 ### Partial feedback results (`feedback_partial_results_enabled`, default `True`) — FEEDBACK-PARTIAL-01
 
