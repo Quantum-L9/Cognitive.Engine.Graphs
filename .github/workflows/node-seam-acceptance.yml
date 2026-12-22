@@ -146,7 +146,8 @@ jobs:
           path: _siblings/Cognitive.Engine.Graphs
           persist-credentials: false
 
-      # From here to the secret scan every step is one step of Gate's rail.
+      # From here to the secret scan every `run:` but the uv bootstrap is one
+      # step of Gate's rail.
 
       # The three resolved commits: source_revisions.json and the job summary.
       - name: Record source revisions
