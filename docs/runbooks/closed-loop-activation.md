@@ -221,6 +221,17 @@ never admissible (`no_evidence`).
 
 ### Admit (approver's decision, per candidate)
 
+**No production route yet.** CEG's `/v1/execute` accepts only packets Gate authored
+(`L9_ENFORCE_GATE_ONLY_INGRESS`, on by default), and Gate never routes `admin`
+(`engine/handlers.py`, HEALTH-01). The payloads below therefore need a CEG outside staging and
+production with that check off. The production route is the founder's decision
+(`docs/campaigns/commercial-intelligence-convergence-01-12-22-26/REPORT.md` section 7). No reply
+returns the `recalculation_id`; read it from the recorded recalculation in Neo4j.
+
+Make the first admission on a database singly. Two concurrent first admissions can leave an
+orphaned index (a Neo4j fault seen on 5.18.1); CEG then refuses every admission and names the
+index and the repair.
+
 `admin` action, payload:
 
 ```json

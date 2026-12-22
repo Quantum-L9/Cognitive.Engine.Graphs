@@ -20,6 +20,7 @@ and no deployed pack is changed by this repository.
   prints the tables below.
 - Pack: the shipped PlasticOS design pack plus the mapping in
   `tests/fixtures/plasticos_relationship_mapping.py`.
+  Since pack 1.7.0 (#821) the shipped pack carries the mapping itself.
 
 ## The mapping
 

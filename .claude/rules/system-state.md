@@ -41,6 +41,14 @@ Merged since #709, all on 2026-12-05:
 - **Issues closed as completed** on 2026-12-05, with evidence comments: #462, #503, #504, #513, #536, #537, #550 and #624. #624 was fixed by #631.
 - **Campaign handoff:** `docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/HANDOFF.md`.
 
+**2026-12-22 update (main 4c50afd1).** The table above is the 2026-12-05 state; #703 was closed
+unmerged, and no pull request was open before the report's own. Commercial intelligence
+convergence 01, Phase 1, merged #855 to #861: stale integration tests, constraint memo, pack parse
+reuse, the node seam proof (Gate's harness run from a checkout), orphaned-index detection for weight
+admission, and the Odoo consumer rail. Bot pin pull requests #839, #849, #851 and #853 were closed
+unmerged. Report and qualified five-repository set:
+`docs/campaigns/commercial-intelligence-convergence-01-12-22-26/REPORT.md`.
+
 The seL4 upgrade PRs #57, #58, #59, #60, #64 (Waves 1-5), #63 (Wave 6), #65 and #66 were all merged on 2026-03-23 to 2026-03-25 (GitHub `merged: true`).
 
 ## Dormant Subsystems
