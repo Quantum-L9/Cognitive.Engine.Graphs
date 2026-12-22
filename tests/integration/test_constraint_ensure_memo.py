@@ -18,9 +18,12 @@ guarantee their constraints give is unchanged.
   still refused down to one edge while neither of them ensured the constraint
   (both rode the memo), and concurrent first writes of one ``outcome_id`` still
   record one node.
-* A constraint dropped while the process runs is created again by the first
-  request after the memo's TTL (``engine.state.CONSTRAINT_MEMO_TTL_SECONDS``,
-  shortened here so the test does not sleep 30 s; the unit suite pins the value).
+* A constraint dropped while the process runs is not created again while the
+  process's confirmation holds, and is created again by the first request after
+  that confirmation expires. Neither half races the wall clock: the memo's TTL
+  (``engine.state.CONSTRAINT_MEMO_TTL_SECONDS``; the unit suite pins its value)
+  is lengthened so a slow host cannot expire the confirmation mid-test, and the
+  expiry is made by ageing the confirmation past the TTL, not by sleeping.
 * Concurrent first callers on a database the process has not confirmed still all
   record (the scenario of test_outcome_id_constraint_concurrency.py, with the
   process's confirmation dropped as well as the constraint).
@@ -59,7 +62,7 @@ SUBJECTS = ["creamery.cave:101", "creamery.cave:102"]
 AFFINEUR = "creamery.affineur:7"
 EDGE_CONSTRAINT = "ceg_relationship_evidence_TENDED_BY"
 OUTCOME_CONSTRAINT = "ceg_outcome_id_DockingResult"
-SHORT_TTL = 2.0
+LONG_TTL = 3600.0
 CALLERS = 8
 ROUNDS = 4
 
@@ -77,6 +80,21 @@ async def _constraint_present(driver: GraphDriver, database: str, name: str) -> 
 async def _drop(driver: GraphDriver, database: str, name: str) -> None:
     await driver.execute_query(f"DROP CONSTRAINT {name} IF EXISTS", parameters={}, database=database)
     assert not await _constraint_present(driver, database, name)
+
+
+def _expire(driver: GraphDriver, database: str) -> None:
+    """Age every confirmation this process holds for ``database`` just past the memo's TTL.
+
+    The call the handler makes (``confirm_constraint``) with a stamp older than
+    the TTL, so the memo's own expiry decides the next request and no test
+    sleeps. Fails when the process holds no confirmation to age.
+    """
+    state = state_module.get_state()
+    stale = time.monotonic() - state_module.CONSTRAINT_MEMO_TTL_SECONDS - 0.001
+    held = [statement for held_database, statement in state._confirmed_constraints if held_database == database]
+    assert held, f"this process holds no constraint confirmation for {database}"
+    for statement in held:
+        state.confirm_constraint(driver, database, statement, stale)
 
 
 class _Spy:
@@ -227,9 +245,8 @@ async def test_flag_on_a_dropped_relationship_constraint_is_recreated_within_the
     caves: GraphDriver, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(settings, FLAG, True)
-    monkeypatch.setattr(state_module, "CONSTRAINT_MEMO_TTL_SECONDS", SHORT_TTL)
+    monkeypatch.setattr(state_module, "CONSTRAINT_MEMO_TTL_SECONDS", LONG_TTL)
     await _sync(_edge("evidence:ttl:1"))
-    confirmed_by = time.monotonic()  # the confirmation is no younger than this
     assert await _constraint_present(caves, CAVES, EDGE_CONSTRAINT)
 
     await _drop(caves, CAVES, EDGE_CONSTRAINT)
@@ -238,7 +255,7 @@ async def test_flag_on_a_dropped_relationship_constraint_is_recreated_within_the
     assert not await _constraint_present(caves, CAVES, EDGE_CONSTRAINT)
 
     # The first request after the TTL ensures again, with no error on the write path to prompt it.
-    await asyncio.sleep(max(0.0, SHORT_TTL - (time.monotonic() - confirmed_by)))
+    _expire(caves, CAVES)
     await _sync(_edge("evidence:ttl:3"))
     assert await _constraint_present(caves, CAVES, EDGE_CONSTRAINT)
     assert len(await _refs(caves)) == 3
@@ -348,15 +365,14 @@ async def test_flag_on_concurrent_first_keyed_outcomes_on_an_unseen_database_all
 async def test_flag_on_a_dropped_outcome_constraint_is_recreated_within_the_ttl(
     orbital: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(state_module, "CONSTRAINT_MEMO_TTL_SECONDS", SHORT_TTL)
+    monkeypatch.setattr(state_module, "CONSTRAINT_MEMO_TTL_SECONDS", LONG_TTL)
     await handle_outcomes(ORBITAL, _outcome("ttl-1", 1))
-    confirmed_by = time.monotonic()
     assert await _constraint_present(orbital, ORBITAL, OUTCOME_CONSTRAINT)
 
     await _drop(orbital, ORBITAL, OUTCOME_CONSTRAINT)
     await handle_outcomes(ORBITAL, _outcome("ttl-2", 2))
     assert not await _constraint_present(orbital, ORBITAL, OUTCOME_CONSTRAINT)
 
-    await asyncio.sleep(max(0.0, SHORT_TTL - (time.monotonic() - confirmed_by)))
+    _expire(orbital, ORBITAL)
     await handle_outcomes(ORBITAL, _outcome("ttl-3", 3))
     assert await _constraint_present(orbital, ORBITAL, OUTCOME_CONSTRAINT)
