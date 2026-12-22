@@ -66,8 +66,14 @@ in Gate's `L9_VERIFYING_KEYS_JSON`. On the Odoo side:
 
 | Where | What |
 |---|---|
-| `ir.config_parameter` | `plasticos.gate.url`, `local_node=odoo`, `org_id`, `signing_key_id=odoo-e2e`, `signing_algorithm=hmac-sha256`, `verify_response_signatures=1` |
-| process env (never ICP) | `PLASTICOS_GATE_SIGNING_KEY` (Odoo's secret), `PLASTICOS_GATE_VERIFYING_KEYS_JSON` (`{"gate-e2e": …}`, so Odoo can verify Gate's replies) |
+| `ir.config_parameter` | capability switches and `plasticos.gate.org_id` only; no connection setting is read from here |
+| process env (never ICP) | what Gate_SDK 1.3.4 reads for ed25519: `GATE_URL`, `L9_NODE_NAME=odoo`, `L9_SIGNING_KEY_ID=odoo-e2e`, `L9_SIGNING_ALGORITHM=ed25519`, `L9_SIGNING_PRIVATE_KEY`, `L9_VERIFYING_KEYS_JSON` (`{"gate-e2e": …}`, Gate's public key), `L9_VERIFYING_KEY_ALGORITHMS_JSON`, `L9_REQUIRE_SIGNATURE=true` |
+
+Gate also needs a caller record for the key (`L9_KEY_ALLOWED_ACTIONS_JSON`): node
+`odoo`, kind `consumer`, tenant `plasticos`, actions `converge` and `match`. It
+grants no `principals`, as Gate's `deploy/README_DEPLOY.md` documents it. Gate
+refuses a packet that names anyone else in its tenant block (R8), so this rail
+also proves that Odoo names only its node and tenant (IB-Odoo_19 #851).
 
 The worker nodes' keyrings are **not** widened. EIE and CEG only ever verify
 Gate, which re-signs every hop.
@@ -94,6 +100,11 @@ Gate, which re-signs every hop.
 | `O_G1…G4` | finding | What an **admitted** consumer key can also do (authorization gaps; reported, not gated) |
 
 ## Proving a Gate_SDK change (L9-PARTICIPATION-01)
+
+**Not usable at present.** `compose.sdk-participation.yml`, the adoption diffs and the
+minimal node's key still assume shared-secret signing and list-shaped caller grants,
+and Gate refuses both. `run_odoo_e2e.sh` stops with a message when the mode is asked
+for. The text below describes it as it last ran.
 
 ```bash
 bash tests/e2e/constellation_odoo/scripts/build_images_odoo.sh sdk-participation
@@ -135,7 +146,7 @@ These are read back from image labels and the bundle, and printed in the verdict
 4. **EIE `L9_ENVIRONMENT=test`** for the business phase only. The deterministic source is
    refused in staging, by design. Gate stays `staging` with mandatory signatures.
 5. **`plasticos.gate.allow_insecure_http=1`.** Inside the Docker network Gate speaks plain HTTP.
-   Integrity comes from HMAC packet signatures, not TLS.
+   Integrity comes from ed25519 packet signatures, not TLS.
 6. **SDK participation mode only:** the Gate_SDK overlay (`io.l9.e2e.sdk_overlay`) on every
    image and the adoption diffs (`io.l9.e2e.sdk_adoption`) on EIE and CEG. Both disappear once
    the Gate_SDK release is on `@v1` and EIE/CEG adopt it in their own repositories.

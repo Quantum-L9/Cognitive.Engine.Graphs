@@ -11,10 +11,11 @@ verdict lands in flows/*.json for assert_odoo_evidence.py.
 
 from __future__ import annotations
 
+import http.client
 import json
+import os
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
 SDK_NODES = {"enrichment-engine", "graph", "sdk-minimal-node"}
@@ -71,8 +72,10 @@ def registry(bundle: Path, nodes: int) -> int:
     current: list[str] = []
     while time.time() - t0 < 120:
         try:
-            with urllib.request.urlopen("http://127.0.0.1:19000/v1/registry", timeout=4) as resp:
-                current = sorted(json.load(resp))
+            # Gate's registry read needs its admin token (from the environment, never argv).
+            gate = http.client.HTTPConnection("127.0.0.1", 19000, timeout=4)
+            gate.request("GET", "/v1/registry", headers={"X-Admin-Token": os.environ.get("L9E2E_ADMIN_TOKEN", "")})
+            current = sorted(json.load(gate.getresponse()))
         except Exception:  # Gate is restarting
             current = []
         for name in current:
