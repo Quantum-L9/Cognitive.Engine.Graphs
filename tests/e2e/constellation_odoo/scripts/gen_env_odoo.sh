@@ -35,8 +35,7 @@ for line in open(base_path):
     if sep:
         env[k] = v.strip("'")
 
-required = ("L9E2E_ODOO_KEY", "L9E2E_ODOO_VERIFYING_KEY", "L9E2E_VERIFYING_KEYS_JSON")
-missing = [name for name in required if not env.get(name)]
+missing = [f"L9E2E_{name}" for name in ("ODOO_KEY", "ODOO_VERIFYING_KEY", "VERIFYING_KEYS_JSON") if not env.get(f"L9E2E_{name}")]
 if missing:
     sys.exit("FATAL: the base env file has no " + ", ".join(missing)
              + "; regenerate it with Constellation.Gate tests/e2e/docker/scripts/gen_env.sh")
