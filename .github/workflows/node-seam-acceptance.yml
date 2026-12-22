@@ -28,8 +28,9 @@
 # the per-run credentials, the three virtualenv builds, the pytest command, the
 # verdict and its floors and the secret scan are read from that Gate commit.
 # What is restated here is what only a workflow can hold: the checkouts, Python
-# and uv, the harness's input paths, the two configuration names, and the order
-# and `if:` of the steps (as in Gate's live-seam-nightly.yml).
+# and uv (CEG's own hash-locked bootstrap), the harness's input paths, the two
+# configuration names, and the order and `if:` of the steps (as in Gate's
+# live-seam-nightly.yml).
 #
 # Gate floats. There is no pin and no binding: `ref: main` is resolved to an
 # exact commit by the checkout, and the rail's first step records the three
@@ -158,9 +159,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      # The same commit Gate's seam workflows pin.
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      # uv builds the two sibling venvs. It comes from CEG's own hash-locked
+      # bootstrap, as in ci.yml: the version EIE and CEG lock with, and no
+      # action this repository does not already use.
+      - name: Install uv (hash-locked)
+        run: bash _siblings/Cognitive.Engine.Graphs/tools/deps/install_locked.sh uv
 
       - name: Gate venv (requirements locks)
         run: bash constellation-gate/tests/e2e/seam/run_live_seam.sh gate-venv

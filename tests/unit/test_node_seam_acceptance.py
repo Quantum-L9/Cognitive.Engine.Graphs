@@ -66,6 +66,11 @@ RAIL_STEPS = {
     "scan": "scan",
 }
 SIBLINGS = "_siblings"
+# uv for the sibling venvs: this repository's own hash-locked bootstrap (ci.yml).
+UV_STEP = "Install uv (hash-locked)"
+UV_BOOTSTRAP = f"bash {SIBLINGS}/Cognitive.Engine.Graphs/tools/deps/install_locked.sh uv"
+# The actions the repository's other workflows already pin; this one adds none.
+ACTIONS = {"actions/checkout", "actions/setup-python", "actions/upload-artifact"}
 COMMIT = re.compile(r"\b[0-9a-f]{40}\b")
 PINNED_ACTION = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
 
@@ -140,7 +145,22 @@ def test_every_action_is_pinned_by_commit_and_none_is_gate_s() -> None:
     for reference in used:
         assert PINNED_ACTION.fullmatch(reference), reference
         assert not reference.startswith("Quantum-L9/"), reference
+    assert {reference.split("@", 1)[0] for reference in used} == ACTIONS
     assert "continue-on-error" not in _code()
+
+
+def test_uv_is_this_repository_s_hash_locked_bootstrap() -> None:
+    """The rail needs `uv` on PATH for the two sibling venvs. It is the version
+    CEG and EIE lock with, installed with pip --require-hashes from the CEG
+    checkout, after Python is set up and before the rail builds a venv."""
+    steps = _steps()
+    names = [step.get("name") for step in steps]
+    uv = steps[names.index(UV_STEP)]
+    assert uv["run"] == UV_BOOTSTRAP
+    assert "if" not in uv
+    assert _index("python") < names.index(UV_STEP) < names.index("Gate venv (requirements locks)")
+    assert (ROOT / "tools" / "deps" / "install_locked.sh").is_file()
+    assert (ROOT / "tools" / "deps" / "uv-bootstrap.txt").is_file()
 
 
 def test_no_privileged_trigger_and_read_only_permissions() -> None:
@@ -314,11 +334,14 @@ def test_every_seam_step_is_one_call_of_gate_s_rail() -> None:
     steps = _steps()
     tail = steps[_index("revisions") :]
     called = {step.get("id") or step["name"]: step["run"] for step in tail if "run" in step}
+    assert called.pop(UV_STEP) == UV_BOOTSTRAP
     assert called == {step: f"{RAIL_CALL} {name}" for step, name in RAIL_STEPS.items()}
     assert list(called) == list(RAIL_STEPS)
-    # The only other command in the job is the guard.
-    runs = [step for step in steps if "run" in step]
-    assert [step.get("id") or step["name"] for step in runs] == ["read-token", *RAIL_STEPS]
+    # The only other commands in the job are the guard and the uv bootstrap.
+    runs = [step.get("id") or step["name"] for step in steps if "run" in step]
+    assert sorted(runs) == sorted(["read-token", UV_STEP, *RAIL_STEPS])
+    rail = [step for step in tail if str(step.get("run", "")).startswith(RAIL_CALL)]
+    assert [step.get("id") or step["name"] for step in rail] == list(RAIL_STEPS)
     for step in tail:
         assert "working-directory" not in step, step.get("name")
         assert "shell" not in step, step.get("name")
