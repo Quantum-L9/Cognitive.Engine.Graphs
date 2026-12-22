@@ -334,7 +334,8 @@ def test_every_seam_step_is_one_call_of_gate_s_rail() -> None:
     steps = _steps()
     tail = steps[_index("revisions") :]
     called = {step.get("id") or step["name"]: step["run"] for step in tail if "run" in step}
-    assert called.pop(UV_STEP) == UV_BOOTSTRAP
+    uv_bootstrap = called.pop(UV_STEP)
+    assert uv_bootstrap == UV_BOOTSTRAP
     assert called == {step: f"{RAIL_CALL} {name}" for step, name in RAIL_STEPS.items()}
     assert list(called) == list(RAIL_STEPS)
     # The only other commands in the job are the guard and the uv bootstrap.
