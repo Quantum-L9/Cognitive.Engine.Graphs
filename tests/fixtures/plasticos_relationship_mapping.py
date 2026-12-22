@@ -22,13 +22,10 @@ closed ``plasticos.load`` rows (pickup site -> delivery site) through EIE's
 * one relationship endpoint ``/v1/sync/transacted-with`` (Facility -> Facility)
   whose ``observedfrom`` names the Odoo association key.
 
-The design pack file is not edited here: its bytes are hash-pinned and an open
-pull request (#804) owns them. Tests build the mapped pack from the shipped pack
-plus this declaration, so the proof runs on the real PlasticOS pack.
-
-``with_relationship_mapping`` declares only what is missing. Once the pack file
-itself carries the mapping (the follow-up stacked on #804), it returns the pack
-unchanged, so these tests hold before and after that edit, in either merge order.
+The shipped design pack carries this mapping since pack 1.7.0 (#821), so
+``with_relationship_mapping`` returns the pack unchanged today. It still declares
+only what is missing, which keeps these tests valid against an older pack that
+lacks the namespace or the endpoint.
 """
 
 from __future__ import annotations
