@@ -81,6 +81,36 @@ constellation repo:
 |---|---|---|---|
 | 2026-10-29 | `integration` — *Integration Tests (Neo4j Enterprise + PostgreSQL)* | Runs `pytest tests/integration -p no:xdist` against `neo4j:5.18-enterprise` (GDS plugin, Enterprise evaluation licence accepted for CI, owner-approved) and `postgres:16` service containers, with `CEG_REQUIRE_INTEGRATION=1` so `tests/conftest.py` fails instead of skipping when a service or dependency is missing | Advisory: not in the `ci-gate` fan-in and not a required check |
 
+### Constellation.Gate's seam harness: checked out and run, not called
+
+`.github/workflows/node-seam-acceptance.yml` is CEG's only pre-merge proof of the
+live EIE <-> Gate <-> CEG seam. It is not a constellation CI component and adds no
+test logic of its own: it runs Constellation.Gate's seam harness with CEG as the
+node under test.
+
+| | |
+|---|---|
+| Mechanism | Checkout and run (owner decision 2026-12-22). The job checks out Constellation.Gate (`main`), Enrichment.Inference.Engine (`main`) and CEG (this run's commit), then runs Gate's rail, `constellation-gate/tests/e2e/seam/run_live_seam.sh`, from the Gate checkout, one rail step per workflow step |
+| Why not a reusable-workflow call | Gate is private and CEG is public. A public repository cannot call a reusable workflow that lives in a private one: the earlier `uses: Quantum-L9/Constellation.Gate/.github/workflows/accept-node-seam.yml@<sha>` failed at startup, with no job, on every run, so the proof never ran |
+| Owner of the harness | Gate. The Neo4j and Postgres images and digests, the per-run credentials, the three virtualenv builds, the pytest command, the verdict and its floors (19 live tests for `default` and 10 for `two-writer` when this was written) and the secret scan are read from the Gate commit checked out. CEG's workflow restates only the checkouts, Python and uv (CEG's own hash-locked bootstrap, `tools/deps/install_locked.sh uv`), the harness's input paths, the two configuration names and the order and `if:` of the steps |
+| Gate revision | Floats at Gate's `main` head. The checkout resolves it to an exact commit and the rail's first step records the three commits in the evidence bundle (`source_revisions.json`) and the job summary. Nothing is pinned by hand |
+| Accepted cost | A CEG pull request can go red because Gate's or EIE's `main` moved, not because of the pull request. The recorded commits say which |
+| Secret | `L9_GITHUB_READ_TOKEN`, on the Gate checkout only. A run without it fails at the first step, naming it. Only a fork pull request is skipped |
+| Gating | Informs. It does not block until the owner makes it a required check |
+| Held by | `tests/unit/test_node_seam_acceptance.py` |
+
+There is no binding for it in `.l9/bindings.yaml`. The earlier `gate-seam-acceptance`
+workflow-ref binding moved the `uses:` ref of the call that never ran, and is
+removed. Engine-managed pinning of the Gate checkout is blocked on `l9-ci-core`:
+the binding class that moves a checkout pin (`workflow-env`) reads the producer
+with the consumer's token, which cannot read a private producer, and a blocked
+binding turns the consumer's binding run red. Until the engine can read a private
+producer for that class, Gate floats.
+
+The job runs Gate's test suite in a public repository's workflow, so its job log
+and its evidence artifact are public. Gate's scan refuses a bundle that holds a
+per-run secret or a credential shape before the upload.
+
 ## What's NOT wired: `l9-harness` and `l9-assurance`
 
 Neither repo is integrated here. The only mention of `l9-harness` anywhere
