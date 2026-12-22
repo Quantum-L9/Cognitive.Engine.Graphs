@@ -18,7 +18,7 @@
 # Consumer admission: Gate's verifying keyring is widened with exactly one
 # consumer identity (odoo-e2e). The worker nodes' keyrings are NOT widened —
 # they only ever verify Gate. Everything else about Gate is unchanged
-# (staging, signatures mandatory, replay guard on, registry starts empty).
+# (staging, signatures mandatory, replay guard on, static rail registry).
 
 networks:
   odoo_gate_net: { name: l9e2e_odoo_gate }
@@ -28,11 +28,24 @@ services:
   gate:
     networks: [control_net, gate_eie_net, gate_ceg_net, odoo_gate_net]
     environment:
-      # gate-e2e, eie-e2e, ceg-e2e + the one admitted consumer, odoo-e2e.
+      # gate-e2e, eie-e2e, ceg-e2e + the one admitted consumer, odoo-e2e
+      # (public ed25519 keys; the base rail signs ed25519 on every identity).
       L9_VERIFYING_KEYS_JSON: ${L9E2E_GATE_VERIFYING_KEYS_JSON:?gate keyring incl. odoo-e2e required}
-      # The consumer gets exactly what Odoo calls in production: EIE converge
-      # and CEG match. Worker key ids stay unscoped.
-      L9_KEY_ALLOWED_ACTIONS_JSON: '{"odoo-e2e": ["converge", "match"]}'
+      L9_VERIFYING_KEY_ALGORITHMS_JSON: '{"gate-e2e": "ed25519", "eie-e2e": "ed25519", "ceg-e2e": "ed25519", "odoo-e2e": "ed25519"}'
+      # The base rail's three caller records, unchanged, plus Odoo's: exactly
+      # what Odoo's consumer identity calls in production, EIE converge and CEG
+      # match, as node `odoo` for tenant `plasticos` (Gate deploy/README_DEPLOY.md).
+      # Gate takes one caller record per key id (node, kind, tenants, actions);
+      # the earlier list-of-actions shape is refused at startup.
+      L9_KEY_ALLOWED_ACTIONS_JSON: >-
+        {"gate-e2e": {"node": "e2e-driver", "kind": "consumer", "tenants": ["plasticos"],
+        "actions": ["graph-inference-result", "sync", "match", "graph-query"]},
+        "eie-e2e": {"node": "enrichment-engine", "kind": "worker", "tenants": ["plasticos"],
+        "actions": ["sync"]},
+        "ceg-e2e": {"node": "graph", "kind": "worker", "tenants": ["plasticos"],
+        "actions": ["graph-inference-result"]},
+        "odoo-e2e": {"node": "odoo", "kind": "consumer", "tenants": ["plasticos"],
+        "actions": ["converge", "match"]}}
 
   # Short re-registration intervals so the Gate-restart recovery check
   # (GATE_RESTART_RECOVERY) completes in seconds instead of the 300 s default.
@@ -70,11 +83,20 @@ services:
       - ${L9E2E_ODOO_REPO:?path to IB-Odoo_19 checkout required}:/mnt/extra-addons:ro
       - ${L9E2E_ODOO_SCRIPTS:?path to this rail scripts dir required}:/l9e2e:ro
     environment:
-      # Real Odoo process env. Secrets reach the addon only through the env
-      # variables plasticos_gate/services/gate_config.py reads; nothing is
-      # written to ir.config_parameter.
-      PLASTICOS_GATE_SIGNING_KEY: ${L9E2E_ODOO_KEY:?odoo signing key required}
-      PLASTICOS_GATE_VERIFYING_KEYS_JSON: ${L9E2E_ODOO_GATE_VERIFYING_KEYS_JSON:?gate response key required}
+      # Real Odoo process env: the Gate_SDK connection plane that
+      # plasticos_gate/services/gate_config.py hands to the SDK's own builder
+      # (get_gate_client_config_from_env). Nothing is written to
+      # ir.config_parameter. Gate_SDK 1.3.4 reads an ed25519 private key from
+      # L9_SIGNING_PRIVATE_KEY (it refuses L9_SIGNING_KEY with ed25519) and needs
+      # the algorithm of a raw 32-byte verifying key declared.
+      GATE_URL: http://gate:9000
+      L9_NODE_NAME: odoo
+      L9_SIGNING_ALGORITHM: ed25519
+      L9_SIGNING_PRIVATE_KEY: ${L9E2E_ODOO_KEY:?odoo signing key required}
+      L9_SIGNING_KEY_ID: odoo-e2e
+      L9_VERIFYING_KEYS_JSON: ${L9E2E_ODOO_GATE_VERIFYING_KEYS_JSON:?gate response key required}
+      L9_VERIFYING_KEY_ALGORITHMS_JSON: '{"gate-e2e": "ed25519"}'
+      L9_REQUIRE_SIGNATURE: "true"
       L9E2E_ODOO_DB_PASSWORD: ${L9E2E_ODOO_PG_PASSWORD:?}
       # The odoo image entrypoint's wait-for-psql reads these (default host "db").
       HOST: odoo-db

@@ -37,14 +37,13 @@ GATE_URL = "http://gate:9000"
 TENANT = "plasticos"
 RESULT: dict[str, Any] = {"phase": PHASE, "checks": {}}
 
+# Capability parameters only. Odoo's Gate connection plane is the process
+# environment (GATE_URL + L9_*, read by Gate_SDK's own builder through
+# plasticos_gate.services.gate_config.build_gate_client_config); the former
+# plasticos.gate.url / local_node / signing_* parameters are read by no code.
 ICP_BASELINE = {
-    "plasticos.gate.url": GATE_URL,
     "plasticos.gate.allow_insecure_http": "1",  # in-network plain HTTP, see README
-    "plasticos.gate.local_node": "odoo",
     "plasticos.gate.org_id": TENANT,
-    "plasticos.gate.signing_key_id": "odoo-e2e",
-    "plasticos.gate.signing_algorithm": "hmac-sha256",
-    "plasticos.gate.verify_response_signatures": "1",
     "plasticos.gate.enrichment_enabled": "1",
     "plasticos.gate.matching_enabled": "1",
     "plasticos.gate.timeout_seconds": "30",
@@ -153,6 +152,19 @@ def direct_converge(run: Any) -> dict[str, Any]:
     }
 
 
+def fresh_ed25519_key() -> str:
+    """A new ed25519 private key Gate has never seen (raw 32 bytes, base64)."""
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    raw = Ed25519PrivateKey.generate().private_bytes(
+        serialization.Encoding.Raw, serialization.PrivateFormat.Raw, serialization.NoEncryption()
+    )
+    return base64.b64encode(raw).decode()
+
+
 def gate_error(exc: BaseException) -> dict[str, Any]:
     out: dict[str, Any] = {"type": type(exc).__name__, "message": str(exc)[:400]}
     fc = getattr(exc, "failure_class", None)
@@ -168,6 +180,15 @@ def gate_error(exc: BaseException) -> dict[str, Any]:
     for attr in ("status_code", "status"):
         if getattr(exc, attr, None) is not None:
             out["http_status"] = getattr(exc, attr)
+    # Gate's own refusal: the SDK keeps its code and response body on the HTTP
+    # error, which Odoo's GateIntegrationError carries only as __cause__.
+    for source in (exc, cause):
+        if source is None:
+            continue
+        if getattr(source, "code", None) and "gate_code" not in out:
+            out["gate_code"] = str(source.code)
+        if getattr(source, "response_text", None) and "gate_response" not in out:
+            out["gate_response"] = str(source.response_text)[:600]
     return out
 
 
@@ -177,8 +198,8 @@ def gate_error(exc: BaseException) -> dict[str, Any]:
 def phase_configure() -> None:
     from odoo.addons.plasticos_gate.services.gate_config import (
         GateCapability,
+        build_gate_client_config,
         classify_gate_availability,
-        gate_signing_configured,
     )
 
     apply_icp()
@@ -191,14 +212,46 @@ def phase_configure() -> None:
         missing=sorted(needed - set(mods)),
     )
     avail = classify_gate_availability(env, capability=GateCapability.ENRICHMENT)
+    # Odoo's own builder, as every Gate call uses it: the SDK reads the signing
+    # identity and Gate's verifying key from the process environment.
+    config_error = None
+    signing = {}
+    secret_in_icp = None
+    try:
+        config = build_gate_client_config(env)
+        signing = {
+            "local_node": config.local_node,
+            "signing_key_id": config.signing_key_id,
+            "signing_algorithm": config.signing_algorithm,
+            "signing_key_present": bool(config.signing_key),
+            "verify_response_signatures": config.verify_response_signatures,
+            "verifying_key_ids": sorted(config.verifying_keys or {}),
+            "verifying_key_algorithms": dict(config.verifying_key_algorithms or {}),
+        }
+        values = [v for v in icp().search([]).mapped("value") if isinstance(v, str)]
+        secret_in_icp = bool(config.signing_key) and any(config.signing_key in v for v in values)
+    except Exception as exc:
+        config_error = gate_error(exc)
+    configured = (
+        config_error is None
+        and signing.get("local_node") == "odoo"
+        and signing.get("signing_key_id") == "odoo-e2e"
+        and signing.get("signing_algorithm") == "ed25519"
+        and signing.get("signing_key_present") is True
+        and signing.get("verify_response_signatures") is True
+        and signing.get("verifying_key_ids") == ["gate-e2e"]
+        and secret_in_icp is False
+        and avail.available
+    )
     check(
         "O_CONFIG",
-        "PASS" if gate_signing_configured(env) else "FAIL",
-        signing_configured=gate_signing_configured(env),
+        "PASS" if configured else "FAIL",
+        signing=signing,
+        config_error=config_error,
         availability=avail.status,
         availability_reasons=list(avail.reasons),
         icp=dict(ICP_BASELINE),
-        secrets_in_icp=False,
+        secrets_in_icp=secret_in_icp,
     )
     # Egress proof: Odoo can resolve Gate and nothing behind it.
     dns = {}
@@ -462,7 +515,7 @@ def _sdk_call(
 ) -> dict[str, Any]:
     from constellation_node_sdk import GateClient, GateClientConfig
 
-    verifying = json.loads(os.environ["PLASTICOS_GATE_VERIFYING_KEYS_JSON"])
+    verifying = json.loads(os.environ["L9_VERIFYING_KEYS_JSON"])
     cfg_kwargs: dict[str, Any] = {
         "gate_url": gate_url,
         "local_node": local_node,
@@ -470,9 +523,10 @@ def _sdk_call(
         "allowed_gate_destination": "gate",
         "verify_response_signatures": True,
         "verifying_keys": verifying,
+        "verifying_key_algorithms": dict.fromkeys(verifying, "ed25519"),
     }
     if key:
-        cfg_kwargs.update(signing_key=key, signing_key_id=key_id, signing_algorithm="hmac-sha256")
+        cfg_kwargs.update(signing_key=key, signing_key_id=key_id, signing_algorithm="ed25519")
     client = GateClient(GateClientConfig(**cfg_kwargs))
 
     async def go() -> Any:
@@ -493,34 +547,36 @@ def _sdk_call(
 def phase_adversarial() -> None:
     from odoo.addons.plasticos_gate.services.gate_builders import build_converge_request
 
-    odoo_key = os.environ["PLASTICOS_GATE_SIGNING_KEY"]
+    odoo_key = os.environ["L9_SIGNING_PRIVATE_KEY"]
+    apply_icp()
     run = new_run(new_partner("ADVERSARIAL"))
     converge_payload = build_converge_request(env, run).to_dict()
 
-    # A1 — Odoo with signing removed (the addon's own path, key-id param cleared).
-    apply_icp({"plasticos.gate.signing_key_id": ""})
-    saved = os.environ.pop("PLASTICOS_GATE_SIGNING_KEY")
+    # A1 — Odoo with signing removed (the addon's own path, with the signing
+    # identity taken out of the process environment the SDK reads).
+    signing_names = ("L9_SIGNING_PRIVATE_KEY", "L9_SIGNING_KEY_ID", "L9_SIGNING_ALGORITHM")
+    saved = {name: os.environ.pop(name) for name in signing_names}
     try:
         r = execute_run(new_run(new_partner("UNSIGNED")))
         rejected = r["state"] in {"failed", "degraded", "retryable"} and r["gate_packet_id"] is None
         check("O_N1_UNSIGNED_REJECTED", "PASS" if rejected else "FAIL", **r)
     finally:
-        os.environ["PLASTICOS_GATE_SIGNING_KEY"] = saved
+        os.environ.update(saved)
         apply_icp()
 
     # A2 — a key id Gate has never been given (any SDK install can do this).
     r = _sdk_call(
         local_node="odoo",
-        key=secrets.token_hex(32),
+        key=fresh_ed25519_key(),
         key_id="rogue-consumer",
         action="converge",
         payload=converge_payload,
     )
     check("O_N2_UNKNOWN_CONSUMER_REJECTED", "PASS" if not r["accepted"] else "FAIL", **r)
 
-    # A3 — Odoo's key id with the wrong secret.
+    # A3 — Odoo's key id with a private key Gate does not hold the public half of.
     r = _sdk_call(
-        local_node="odoo", key=secrets.token_hex(32), key_id="odoo-e2e", action="converge", payload=converge_payload
+        local_node="odoo", key=fresh_ed25519_key(), key_id="odoo-e2e", action="converge", payload=converge_payload
     )
     check("O_N3_FORGED_SIGNATURE_REJECTED", "PASS" if not r["accepted"] else "FAIL", **r)
 
@@ -562,7 +618,8 @@ def phase_adversarial() -> None:
         action="sync",
         payload={
             "entity_type": "facilities",
-            "batch": [{"facility_id": "E2E-ODOO-AUTHZ-PROBE", "e2e_marker": "odoo-authz-probe"}],
+            # A Facility id is a graph ref in the pack's namespace (res.partner:<id>).
+            "batch": [{"facility_id": "res.partner:9100099", "e2e_marker": "odoo-authz-probe"}],
         },
     )
     check("O_G1_CONSUMER_ACTION_SCOPE", "GAP" if r["accepted"] else "ENFORCED", **r)
