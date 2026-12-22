@@ -3411,15 +3411,17 @@ async def _sync_legacy_outcomes(
 
 async def _sync_feedback_outcomes(
     graph_driver: GraphDriver,
-    domain_loader: DomainPackLoader,
+    domain_spec: DomainSpec,
     tenant: str,
     entity_type: str,
     batch: list[Any],
 ) -> dict[str, Any] | None:
-    """Outcome-via-sync path, or None when ``outcome`` is an ordinary entity type."""
-    if entity_type != "outcome" or not _feedback_effective(domain_loader.load_domain(tenant)):
+    """Outcome-via-sync path, or None when ``outcome`` is an ordinary entity type.
+
+    ``domain_spec`` is the one spec ``handle_sync`` loaded for this request.
+    """
+    if entity_type != "outcome" or not _feedback_effective(domain_spec):
         return None
-    domain_spec = domain_loader.load_domain(tenant)
     _enforce_capability(tenant, "sync", domain_spec)
     from engine.config.settings import settings as _sync_outcome_settings
 
@@ -3658,11 +3660,12 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
             tenant=tenant,
         )
 
-    outcome_result = await _sync_feedback_outcomes(graph_driver, domain_loader, tenant, entity_type, batch)
+    # One load per request: the outcome path and the ordinary path read the same spec.
+    domain_spec = domain_loader.load_domain(tenant)
+    outcome_result = await _sync_feedback_outcomes(graph_driver, domain_spec, tenant, entity_type, batch)
     if outcome_result is not None:
         return outcome_result
 
-    domain_spec = domain_loader.load_domain(tenant)
     _enforce_capability(tenant, "sync", domain_spec)
     endpoint_spec = _sync_endpoint_for_type(domain_spec, entity_type, tenant)
     _refuse_disabled_relationship_sync(endpoint_spec, tenant)

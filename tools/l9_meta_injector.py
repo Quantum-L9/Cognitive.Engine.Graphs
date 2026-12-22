@@ -1279,6 +1279,13 @@ FILE_REGISTRY: list[FileMeta] = [
         "engine-team",
     ),
     FileMeta(
+        "tests/unit/test_sync_single_domain_load.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "handlers", "sync", "performance"],
+        "engine-team",
+    ),
+    FileMeta(
         "docs/benchmarks/match-intelligence-2026-12-05.md",
         "engine-specific",
         ["docs", "benchmarks"],
