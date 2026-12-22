@@ -8,31 +8,43 @@
 # status: active
 # --- /L9_META ---
 #
-# Node seam acceptance (program NODE-MESH, CEG caller of MESH-GATE).
+# Node seam acceptance (program NODE-MESH): CEG's pre-merge proof of the live
+# EIE <-> Gate <-> CEG seam, with CEG as the node under test.
 #
-# Runs the live EIE <-> Gate <-> CEG seam with CEG as the node under test,
-# through Constellation.Gate's reusable accept-node-seam.yml. Inside the called
-# workflow the github context is this repository's, so:
-#   * CEG is checked out at this run's own commit (github.sha);
-#   * Gate is checked out at `gate_revision`, which the called workflow first
-#     proves reachable from Gate's protected main;
-#   * EIE is checked out at its main head, resolved to an exact commit.
-# The run's evidence bundle (source_revisions.json, pytest.log) records all
-# three commits.
+# Checkout and run (owner decision 2026-12-22). This job checks out three
+# repositories and runs Constellation.Gate's own seam harness from its Gate
+# checkout:
+#   * Constellation.Gate at its main head, into the workspace root (private:
+#     read with secrets.L9_GITHUB_READ_TOKEN);
+#   * Enrichment.Inference.Engine at its main head;
+#   * CEG at this run's own commit (github.sha).
+# It replaces a call of Gate's reusable accept-node-seam.yml. A public
+# repository cannot call a reusable workflow that lives in a private one: every
+# run of that call failed at startup with no job, so the proof never ran.
 #
-# Pin. `uses:` takes a literal ref only, and `gate_revision` must name the same
-# commit: inside a called workflow Gate's revision is the input, never
-# github.sha. Core's binding engine owns both values together as the
-# workflow-ref binding `gate-seam-acceptance` in .l9/bindings.yaml (Founder
-# ruling 2026-12-16: no hand pinning); tests/unit/test_node_seam_acceptance.py
-# holds them equal.
+# Gate owns the harness; this file copies none of it. Every seam step below is
+# one step of Gate's rail, constellation-gate/tests/e2e/seam/run_live_seam.sh,
+# run from the Gate checkout. The Neo4j and Postgres images and their digests,
+# the per-run credentials, the three virtualenv builds, the pytest command, the
+# verdict and its floors and the secret scan are read from that Gate commit.
+# What is restated here is what only a workflow can hold: the checkouts, Python
+# and uv, the harness's input paths, the two configuration names, and the order
+# and `if:` of the steps (as in Gate's live-seam-nightly.yml).
 #
-# Triggers. pull_request, never pull_request_target: the checkouts read only
-# github.sha and the proven Gate commit (CodeQL actions/untrusted-checkout). A
-# fork pull request gets no secrets, so it is skipped here rather than refused
-# inside the called workflow. push to main and workflow_dispatch run it on
-# main's exact head. It informs and does not block until the owner makes it a
-# required check.
+# Gate floats. There is no pin and no binding: `ref: main` is resolved to an
+# exact commit by the checkout, and the rail's first step records the three
+# commits in the evidence bundle (source_revisions.json) and the job summary.
+# The accepted cost: a CEG pull request can go red because Gate's or EIE's main
+# moved. Core's binding engine cannot manage a checkout pin against a private
+# producer (its workflow-env class reads the producer with the consumer's
+# token), so engine-managed pinning waits on l9-ci-core.
+#
+# Triggers. pull_request, never pull_request_target. A fork pull request gets
+# no secrets, so it is skipped. Any other run without the token fails at the
+# first step, naming the secret: the proof never skips silently. push to main
+# and workflow_dispatch run it on main's exact head. It informs and does not
+# block until the owner makes it a required check.
+# tests/unit/test_node_seam_acceptance.py holds this contract.
 name: Node seam acceptance
 
 on:
@@ -46,6 +58,10 @@ on:
       - "chassis/**"
       - "pyproject.toml"
       - "uv.lock"
+      # The pack the seam serves (an unedited copy per run). Pack 1.7.0 changed
+      # only this directory and tests, matched no path above and reached main
+      # without this proof.
+      - "tests/fixtures/design_packs/plasticos/**"
   push:
     branches: [main]
   workflow_dispatch:
@@ -57,14 +73,147 @@ concurrency:
   group: node-seam-acceptance-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  # Recorded by the rail's revisions step beside the commits they resolved to.
+  MODE: run
+  GATE_REF: main
+  EIE_REF: main
+  CEG_REF: ${{ github.sha }}
+
 jobs:
   gate-seam-acceptance:
+    name: node seam (${{ matrix.configuration }})
     if: >-
       github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository
-    uses: Quantum-L9/Constellation.Gate/.github/workflows/accept-node-seam.yml@ca5764669445d68cc32c452f1eb374f81e643e3c
-    with:
-      # The same commit as the `uses:` ref (see the header).
-      gate_revision: ca5764669445d68cc32c452f1eb374f81e643e3c
-    secrets:
-      L9_GITHUB_READ_TOKEN: ${{ secrets.L9_GITHUB_READ_TOKEN }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        # The harness's two CEG configurations; each one's floor is the rail's.
+        configuration: [default, two-writer]
+    env:
+      # The harness's inputs (Gate constellation-gate/tests/e2e/seam/README.md).
+      L9_SEAM_CONFIGURATION: ${{ matrix.configuration }}
+      L9_SEAM_EIE_ROOT: ${{ github.workspace }}/_siblings/Enrichment.Inference.Engine
+      L9_SEAM_CEG_ROOT: ${{ github.workspace }}/_siblings/Cognitive.Engine.Graphs
+      EVIDENCE: ${{ github.workspace }}/_seam-evidence
+      L9_SEAM_RECEIPT_DIR: ${{ github.workspace }}/_seam-evidence/seam
+      # The harness's per-run secrets (0600), outside the uploaded bundle, so
+      # the scan can check the bundle for every one of them.
+      L9_SEAM_SECRETS_FILE: ${{ github.workspace }}/_seam-secrets/harness.json
+      # The rail publishes Neo4j on this URI's port.
+      L9_SEAM_NEO4J_URI: bolt://127.0.0.1:7687
+      L9_SEAM_NEO4J_USER: neo4j
+    steps:
+      # Only whether the token is set reaches this step, never its value.
+      - name: Require the Gate read token
+        id: read-token
+        env:
+          READ_TOKEN_SET: ${{ secrets.L9_GITHUB_READ_TOKEN != '' }}
+        run: |
+          if [ "$READ_TOKEN_SET" != "true" ]; then
+            echo "::error::secrets.L9_GITHUB_READ_TOKEN is not available to this run ($GITHUB_EVENT_NAME by $GITHUB_ACTOR): the private Constellation.Gate cannot be checked out, so the node seam did not run"
+            exit 1
+          fi
+          echo "L9_GITHUB_READ_TOKEN is available"
+
+      # Gate floats at its main head. The token reaches this step only and is
+      # not kept in the checkout.
+      - name: Checkout Constellation.Gate (main head)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          repository: Quantum-L9/Constellation.Gate
+          ref: main
+          token: ${{ secrets.L9_GITHUB_READ_TOKEN }}
+          persist-credentials: false
+
+      - name: Checkout Enrichment.Inference.Engine (main head)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          repository: Quantum-L9/Enrichment.Inference.Engine
+          ref: main
+          path: _siblings/Enrichment.Inference.Engine
+          persist-credentials: false
+
+      # The node under test: this run's own commit, never a pull request head ref.
+      - name: Checkout Cognitive.Engine.Graphs (this run's commit)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: _siblings/Cognitive.Engine.Graphs
+          persist-credentials: false
+
+      # From here to the secret scan every step is one step of Gate's rail.
+
+      # The three resolved commits: source_revisions.json and the job summary.
+      - name: Record source revisions
+        id: revisions
+        run: bash constellation-gate/tests/e2e/seam/run_live_seam.sh revisions
+
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.12"
+
+      # The same commit Gate's seam workflows pin.
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+
+      - name: Gate venv (requirements locks)
+        run: bash constellation-gate/tests/e2e/seam/run_live_seam.sh gate-venv
+
+      - name: Sibling venvs (uv.lock)
+        env:
+          UV_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: bash constellation-gate/tests/e2e/seam/run_live_seam.sh sibling-venvs
+
+      - name: Generate per-run credentials
+        id: credentials
+        run: bash constellation-gate/tests/e2e/seam/run_live_seam.sh credentials
+
+      - name: Start Neo4j Enterprise and Postgres
+        id: services
+        run: bash constellation-gate/tests/e2e/seam/run_live_seam.sh services
+
+      - name: Wait for services and create database plasticos
+        run: bash constellation-gate/tests/e2e/seam/run_live_seam.sh wait
+
+      - name: Live seam
+        id: seam
+        run: bash constellation-gate/tests/e2e/seam/run_live_seam.sh seam
+
+      # A skipped live test is red. The verdict runs even when the seam step
+      # failed, so every problem it finds is listed; the job is red either way.
+      - name: Verdict (every live seam test passed)
+        if: ${{ !cancelled() && steps.seam.outcome != 'skipped' }}
+        id: verdict
+        run: bash constellation-gate/tests/e2e/seam/run_live_seam.sh verdict
+
+      # To the job log only, never into the uploaded bundle.
+      - name: Service container logs (on failure)
+        if: ${{ failure() && steps.services.outcome != 'skipped' }}
+        id: service-logs
+        run: bash constellation-gate/tests/e2e/seam/run_live_seam.sh service-logs
+
+      # The scan asks only for the secrets a step of this run produced, and
+      # refuses if one it should hold is missing.
+      - name: Secret-scan the evidence bundle
+        if: ${{ !cancelled() && steps.revisions.outcome == 'success' }}
+        id: scan
+        env:
+          CREDENTIALS_OUTCOME: ${{ steps.credentials.outcome }}
+          SEAM_OUTCOME: ${{ steps.seam.outcome }}
+        run: bash constellation-gate/tests/e2e/seam/run_live_seam.sh scan
+
+      - name: Upload evidence
+        if: ${{ !cancelled() && steps.scan.outcome == 'success' }}
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: node-seam-${{ matrix.configuration }}-${{ github.run_id }}
+          path: ${{ env.EVIDENCE }}
+          if-no-files-found: error
+          retention-days: 30
