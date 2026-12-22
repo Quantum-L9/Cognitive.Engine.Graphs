@@ -2610,6 +2610,16 @@ child node), whose taxonomy field is not a scalar or `list<scalar>`, or whose
 | `sync_row_type_validation_enabled` | `handle_sync` builds a `SyncRowContract` (`engine/sync/row_contract.py`) for a node endpoint and refuses the whole batch on any defect, before compliance logging and before any Cypher, with `SyncRowRejectedError` (a `ValidationError`) listing every defect: `row 0 processed_polymers: expected list<map>, got string`, `row 1 processed_polymers[0]: expected map, got string`, `row 2 rate_per_ton: expected float, got string`, `row 3 processed_polymers[0].code: expected string (required), got missing`. No coercion; values are never echoed (only JSON types). `required` is enforced on the endpoint's `idproperty` and on map members; `nullable: false` refuses null | No ingress check; a mistyped row fails the whole statement inside Neo4j (`ExecutionError`) |
 | `sync_undeclared_property_refusal_enabled` | Undeclared keys (top level or inside a map) are row defects: `row 0 color: expected no such declared property, got string` | Undeclared keys are dropped by the projection (never written), counted in the response as `undeclared_properties: {<key path>: <rows>}` and logged by name |
 
+**Frozen class name.** `SyncRowRejectedError` (a `ValidationError`, in
+`engine/handlers.py`) is part of the wire contract: the SDK failure packet carries the
+class name as `payload["error"]` (the defect list reaches the message only with
+`expose_internal_errors`), and a consumer tells this refusal from any other failure by
+comparing that name for equality. The refusal is deterministic: the same rows are
+refused again until the rows, the tenant's spec or CEG's sync flags change. The class
+defines no `problem` attribute, which would replace the class name in the packet. A
+rename, alias or subclass is a contract change. Pinned by
+`tests/unit/test_typed_sync_contract.py`.
+
 Rollback of the write and ingress behaviour is `SYNC_DECLARED_PROJECTION_ENABLED=false`
 and `SYNC_ROW_TYPE_VALIDATION_ENABLED=false`; a pack whose declarations admission
 refuses is served only with `UNVALIDATED_DOMAIN_PACKS_ENABLED=true`. Domain-spec

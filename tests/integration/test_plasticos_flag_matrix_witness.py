@@ -344,20 +344,25 @@ async def facility_count(graph_driver: Any) -> int:
 async def test_flags_off_row_without_facility_id_is_refused_and_writes_nothing_today(
     design_pack_deps: None, graph_driver: Any
 ) -> None:
-    """(p2) batch [{}] with the flags off: refused before the row contract, nothing written.
+    """(p2) batch [{}] with the flags off: refused by the row contract, nothing written.
 
-    The pack's Facility endpoint declares ``refnamespace: res.partner`` (1.7.0), and the D-13
-    namespace check runs ahead of the row contract, so it is the check that names the missing id.
+    The typed-row check (``sync_row_type_validation_enabled``, default on) names the missing id
+    and raises ``SyncRowRejectedError``. The pack's Facility endpoint declares
+    ``refnamespace: res.partner`` (1.7.0); while the typed-row check runs, the D-13 namespace
+    check leaves a missing node id to it (#846).
     """
-    from engine.handlers import ValidationError
+    from engine.handlers import SyncRowRejectedError
 
     _defaults_hold()
+    assert settings.sync_row_type_validation_enabled is True
     before = await facility_count(graph_driver)
 
-    with pytest.raises(ValidationError) as refused:
+    with pytest.raises(SyncRowRejectedError) as refused:
         await sync({}, ODOO_NODE)
-    assert "Sync refused, nothing written: row 0: facility_id None is not a graph ref res.partner:<id>" in str(
-        refused.value
+    assert type(refused.value) is SyncRowRejectedError
+    assert refused.value.defects == ["row 0 facility_id: expected string (required id), got missing"]
+    assert str(refused.value) == (
+        "Sync refused, nothing written: 1 defect(s): row 0 facility_id: expected string (required id), got missing"
     )
 
     assert await facility_count(graph_driver) == before
