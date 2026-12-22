@@ -1279,6 +1279,13 @@ FILE_REGISTRY: list[FileMeta] = [
         "engine-team",
     ),
     FileMeta(
+        "tests/unit/test_domain_pack_revision_parse_reuse.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "native-domain", "loader", "performance"],
+        "engine-team",
+    ),
+    FileMeta(
         "tests/unit/test_sync_single_domain_load.py",
         "engine-specific",
         ["test"],

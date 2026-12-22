@@ -179,6 +179,18 @@ class Settings(BaseSettings):
     # Receipt mode reads tenant/current.json and verifies the immutable revision
     # on every load (no cached fallback). In prod it requires an absolute root.
     domain_pack_receipts_enabled: bool = False
+    # CIC01-C2 (performance only; C-21: not hardening, so it ships off). In
+    # receipt mode every load parsed the revision's YAML again, which is ~95% of
+    # a load (PlasticOS pack: ~37 ms of ~40 ms). On: the loader keeps, per
+    # tenant, the parsed YAML document of the last revision that passed every
+    # check, with the sha256 of the bytes it came from, and reuses it while the
+    # verified bytes are unchanged. Only that pure parse is reused. Pointer,
+    # revision bytes and receipt are still read and verified on every load, and
+    # DomainSpec validation and complete admission still run on every load, on a
+    # private copy, so no verdict is cached and a refused load keeps nothing.
+    # Off: every load parses, byte-identical to before. No effect outside
+    # receipt mode. See docs/FEATURE_GATES.md "Receipt-mode revision parse reuse".
+    domain_pack_revision_parse_reuse_enabled: bool = False
     # Unsuffixed example versions remain usable unless the operator opts in.
     # The offline publisher always requires reviewed/production, independent of this.
     domain_production_stage_required: bool = False
