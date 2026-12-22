@@ -16,6 +16,7 @@ Discovers, validates, caches, and hot-reloads domain spec YAML files.
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import logging
@@ -24,6 +25,8 @@ import re
 import stat
 import threading
 import time
+from collections import OrderedDict
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
@@ -244,19 +247,32 @@ def _bounded_yaml(text: str) -> Any:
         loader.dispose()
 
 
+# Stands in for ``_bounded_yaml(text)`` in ``_parse_native_bytes``: given native
+# bytes and their decoded text, the bounded YAML document of exactly that text.
+# ``_bounded_yaml`` is a pure function of its text (it reads no setting, clock,
+# registry or file), which is why its result, and nothing else in admission,
+# may be kept for identical bytes (``DomainPackLoader._revision_document``).
+NativeDocument = Callable[[bytes, str], Any]
+
+
 def _parse_native_bytes(
     data: bytes,
     tenant_id: str | None = None,
     *,
     complete: bool = False,
     require_reviewed: bool = False,
+    document: NativeDocument | None = None,
 ) -> DomainSpec:
-    """Shared bounded parsing, schema, identity and stage checks; not admission."""
+    """Shared bounded parsing, schema, identity and stage checks; not admission.
+
+    ``document`` supplies the YAML document in place of ``_bounded_yaml``; the
+    size and encoding checks before it and every check after it run regardless.
+    """
     if len(data) > MAX_SPEC_BYTES:
         raise DomainSpecError(f"Domain spec exceeds maximum size: {len(data)} bytes > {MAX_SPEC_BYTES} bytes")
     try:
         text = data.decode("utf-8")
-        raw = _bounded_yaml(text)
+        raw = _bounded_yaml(text) if document is None else document(data, text)
     except (UnicodeError, yaml.YAMLError, RecursionError) as exc:
         raise DomainSpecError(f"Invalid YAML: {exc}") from exc
     if not isinstance(raw, dict):
@@ -301,14 +317,17 @@ def validate_native_bytes(
     *,
     complete: bool = False,
     require_reviewed: bool = False,
+    document: NativeDocument | None = None,
 ) -> DomainSpec:
     """Sole runtime/publisher admission surface; behavioral defaults unchanged.
 
     Complete operator admission checks traversal/scoring regardless of runtime
     withholding overrides, without rewriting settings or reviewed bytes.
     Authoring compatibility is a separate policy over the same native parser.
+    ``document`` is passed to ``_parse_native_bytes``; schema validation and the
+    admission verdict are computed here on every call either way.
     """
-    spec = _parse_native_bytes(data, tenant_id, complete=complete, require_reviewed=require_reviewed)
+    spec = _parse_native_bytes(data, tenant_id, complete=complete, require_reviewed=require_reviewed, document=document)
     reason = withholding_reason(spec, complete=complete)
     if reason is not None:
         raise DomainNotFoundError(reason)
@@ -546,8 +565,15 @@ def validate_native_approval(data: bytes, spec: DomainSpec, receipt: DomainAppro
         raise DomainSpecError("Native receipt cannot refer to itself as the previous revision")
 
 
-def load_native_revision(root: Path, tenant_id: str, sha256: str) -> tuple[DomainSpec, DomainApproval]:
-    """Admit one immutable revision and bind its exact bytes to review evidence."""
+def load_native_revision(
+    root: Path, tenant_id: str, sha256: str, *, document: NativeDocument | None = None
+) -> tuple[DomainSpec, DomainApproval]:
+    """Admit one immutable revision and bind its exact bytes to review evidence.
+
+    ``document`` only replaces the YAML parse of the bytes read here
+    (``validate_native_bytes``); the reads, the digest and receipt checks,
+    validation and complete admission are the same with or without it.
+    """
     defect = tenant_id_defect(tenant_id)
     if defect is not None or re.fullmatch(r"[a-f0-9]{64}", sha256) is None:
         raise DomainSpecError("Invalid native revision tenant or sha256")
@@ -557,7 +583,7 @@ def load_native_revision(root: Path, tenant_id: str, sha256: str) -> tuple[Domai
     receipt = read_native_record(revision / "receipt.json", DomainApproval)
     if digest != sha256:
         raise DomainSpecError("Native receipt tenant/hash mismatch or spec tamper")
-    spec = validate_native_bytes(data, tenant_id, complete=True, require_reviewed=True)
+    spec = validate_native_bytes(data, tenant_id, complete=True, require_reviewed=True, document=document)
     validate_native_approval(data, spec, receipt)
     return spec, receipt
 
@@ -1239,6 +1265,12 @@ class DomainPackLoader:
         # Issue #400 F4: the revision each cached spec was admitted from. Kept
         # in step with ``_cache`` under ``_lock`` (same keys, same bound).
         self._revisions: dict[str, ServedRevision] = {}
+        # CIC01-C2 (domain_pack_revision_parse_reuse_enabled, receipt mode): per
+        # tenant, the sha256 and parsed YAML document of the last revision that
+        # passed every check. Held privately: each load validates and admits
+        # its own deep copy. One entry per tenant, at most ``_max_size`` tenants,
+        # least recently used first out (C-24); guarded by ``_lock``.
+        self._documents: OrderedDict[str, tuple[str, Any]] = OrderedDict()
         self._lock = threading.Lock()
         # C-24 bounded cache, sized by Settings (contract variables
         # DOMAIN_CACHE_MAXSIZE / DOMAIN_CACHE_TTL_SECONDS, CEG-COR-078).
@@ -1304,9 +1336,11 @@ class DomainPackLoader:
             if domain_id:
                 self._cache.pop(domain_id, None)
                 self._revisions.pop(domain_id, None)
+                self._documents.pop(domain_id, None)
             else:
                 self._cache.clear()
                 self._revisions.clear()
+                self._documents.clear()
 
     async def load_domain_async(self, domain_id: str) -> DomainSpec:
         """Async domain loading with per-domain stampede prevention."""
@@ -1359,14 +1393,70 @@ class DomainPackLoader:
 
         No legacy fallback and no cache hit after a changed pointer or tamper.
         A concurrent atomic switch yields either complete old or new revision.
+
+        CIC01-C2, ``domain_pack_revision_parse_reuse_enabled``: the YAML parse of
+        the revision bytes, and only that, is reused while this load's verified
+        bytes have the sha256 the tenant's kept document was parsed from. The
+        pointer, the bytes and the receipt are read and verified, and the
+        document is validated and completely admitted, on this load as on any
+        other. A load that is refused drops the tenant's document; a document is
+        kept only once the whole load has succeeded.
         """
         defect = tenant_id_defect(domain_id)
         if defect is not None:
             raise DomainNotFoundError(f"Invalid domain ID: {defect}")
+        if not settings.domain_pack_revision_parse_reuse_enabled:
+            return self._load_pointed_revision(domain_id, None)
+        parsed: list[tuple[str, Any]] = []
+        admitted = False
+        try:
+            loaded = self._load_pointed_revision(
+                domain_id, lambda data, text: self._revision_document(domain_id, data, text, parsed)
+            )
+            admitted = True
+        finally:
+            self._settle_document(domain_id, parsed, admitted=admitted)
+        return loaded
+
+    def _revision_document(self, domain_id: str, data: bytes, text: str, parsed: list[tuple[str, Any]]) -> Any:
+        """A private copy of the YAML document of ``text``: the tenant's kept one, or a fresh parse.
+
+        The kept document is used only when it was parsed from bytes with the
+        sha256 of ``data``, the bytes being admitted on this load (not the
+        pointer's claim about them). A fresh parse of a mapping is noted in
+        ``parsed`` for ``_settle_document``; nothing is kept here.
+        """
+        digest = hashlib.sha256(data).hexdigest()
+        with self._lock:
+            held = self._documents.get(domain_id)
+        if held is not None and held[0] == digest:
+            return copy.deepcopy(held[1])
+        raw = _bounded_yaml(text)
+        if isinstance(raw, dict):  # anything else is refused by the caller as "not a mapping"
+            parsed.append((digest, raw))
+        return copy.deepcopy(raw)
+
+    def _settle_document(self, domain_id: str, parsed: list[tuple[str, Any]], *, admitted: bool) -> None:
+        """After a receipt-mode load: keep the tenant's document only when the whole load succeeded."""
+        with self._lock:
+            if not admitted:
+                self._documents.pop(domain_id, None)
+                return
+            if parsed:
+                self._documents[domain_id] = parsed[-1]
+            if domain_id in self._documents:
+                self._documents.move_to_end(domain_id)
+            while self._documents and len(self._documents) > self._max_size:
+                self._documents.popitem(last=False)
+
+    def _load_pointed_revision(
+        self, domain_id: str, document: NativeDocument | None
+    ) -> tuple[DomainSpec, ServedRevision]:
+        """The pointer's revision, verified and admitted; ``document`` as in ``load_native_revision``."""
         pointer = read_native_record(self._native_root / domain_id / CURRENT_POINTER_FILENAME, DomainCurrent)
         if pointer.root["tenant_id"] != domain_id:
             raise DomainSpecError("Native current pointer tenant mismatch")
-        spec, receipt = load_native_revision(self._native_root, domain_id, pointer.root["sha256"])
+        spec, receipt = load_native_revision(self._native_root, domain_id, pointer.root["sha256"], document=document)
         if pointer.root["version"] != spec.domain.version:
             raise DomainSpecError("Native current pointer version mismatch")
         # load_native_revision proved receipt sha256 == sha256 of the admitted bytes.

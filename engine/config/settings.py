@@ -179,6 +179,18 @@ class Settings(BaseSettings):
     # Receipt mode reads tenant/current.json and verifies the immutable revision
     # on every load (no cached fallback). In prod it requires an absolute root.
     domain_pack_receipts_enabled: bool = False
+    # CIC01-C2 (performance only; C-21: not hardening, so it ships off). In
+    # receipt mode every load parsed the revision's YAML again, which is ~95% of
+    # a load (PlasticOS pack: ~37 ms of ~40 ms). On: the loader keeps, per
+    # tenant, the parsed YAML document of the last revision that passed every
+    # check, with the sha256 of the bytes it came from, and reuses it while the
+    # verified bytes are unchanged. Only that pure parse is reused. Pointer,
+    # revision bytes and receipt are still read and verified on every load, and
+    # DomainSpec validation and complete admission still run on every load, on a
+    # private copy, so no verdict is cached and a refused load keeps nothing.
+    # Off: every load parses, byte-identical to before. No effect outside
+    # receipt mode. See docs/FEATURE_GATES.md "Receipt-mode revision parse reuse".
+    domain_pack_revision_parse_reuse_enabled: bool = False
     # Unsuffixed example versions remain usable unless the operator opts in.
     # The offline publisher always requires reviewed/production, independent of this.
     domain_production_stage_required: bool = False
@@ -981,6 +993,15 @@ class Settings(BaseSettings):
     # database runs no schema statement per request. Off: the per-write auto-commit statement.
     # FEATURE_GATES "Outcome id constraint ensure".
     outcome_id_constraint_ensure_enabled: bool = False
+    # CIC01-C3 (convergence, measured): relationship sync and a keyed outcome write each ran one
+    # schema statement per request (`CREATE CONSTRAINT ... IF NOT EXISTS`, or `SHOW CONSTRAINTS`
+    # under outcome_id_constraint_ensure_enabled) for a constraint a database needs once: 1 of the
+    # 2 driver round trips of such a request. On: a constraint this process confirmed is not
+    # ensured again for 30 s, per (driver, database, constraint statement), in a bounded memo on
+    # EngineState; the first request, a request after expiry, a failed ensure and a failed guarded
+    # write all ensure before writing, as today. Off: one ensure per request, statements and order
+    # unchanged. FEATURE_GATES "Constraint ensure memo".
+    constraint_ensure_memo_enabled: bool = False
     # L8 item 3: an outcome whose payload names `query_entity_id` is also linked
     # the way `preference_attention` reads it — (query entity)-[outcome_relation]
     # ->(outcome), the outcome under the dimension's success property, the
