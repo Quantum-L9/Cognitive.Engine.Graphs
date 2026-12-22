@@ -6860,30 +6860,71 @@ def _load_outcomes_spec(domain_loader: DomainPackLoader, tenant: str, binding: d
     return domain_spec
 
 
+def _constraint_confirmed(graph_driver: GraphDriver, database: str, statement: str) -> bool:
+    """``constraint_ensure_memo_enabled``: this process confirmed the constraint recently; skip the ensure.
+
+    Off: always False, so every request ensures. The memo is EngineState's:
+    bounded, expiring, per (driver, database, constraint statement).
+    """
+    from engine.config.settings import settings as _memo_settings
+
+    return bool(_memo_settings.constraint_ensure_memo_enabled) and get_state().constraint_confirmed(
+        graph_driver, database, statement
+    )
+
+
+def _confirm_constraint(graph_driver: GraphDriver, database: str, statement: str, asked_at: float) -> None:
+    """Remember a constraint whose ensure just returned (``constraint_ensure_memo_enabled`` only).
+
+    Never called for an ensure that raised or has not returned, so a failed or
+    in-flight ensure covers no request.
+    """
+    from engine.config.settings import settings as _memo_settings
+
+    if _memo_settings.constraint_ensure_memo_enabled:
+        get_state().confirm_constraint(graph_driver, database, statement, asked_at)
+
+
 async def _ensure_keyed_outcome_constraint(
     graph_driver: GraphDriver, domain_spec: DomainSpec, tenant: str, *, keyed: bool
 ) -> None:
-    """Create the outcome_id uniqueness constraint before a keyed write."""
+    """Create the outcome_id uniqueness constraint before a keyed write.
+
+    Under ``constraint_ensure_memo_enabled`` the ensure is skipped while this
+    process holds a confirmation of the constraint in this database younger than
+    the memo's TTL; either ensure below, once it returned, is that confirmation.
+    """
     if not keyed:
         return
     from engine.config.settings import settings as _constraint_settings
 
+    confirmation: tuple[str, str] | None = None
+    if _constraint_settings.constraint_ensure_memo_enabled:
+        confirmation = (
+            domain_spec.domain.id,
+            _outcome_id_constraint_query(_outcome_label(domain_spec, tenant, "outcomes", _OUTCOME_WRITE)),
+        )
+        if _constraint_confirmed(graph_driver, *confirmation):
+            return
+    asked_at = time.monotonic()
     if _constraint_settings.outcome_id_constraint_ensure_enabled:
         await _ensure_outcome_id_constraint_present(graph_driver, domain_spec, tenant)
-        return
-    try:
-        await graph_driver.execute_query(
-            cypher=_outcome_id_constraint_query(_outcome_label(domain_spec, tenant, "outcomes", _OUTCOME_WRITE)),
-            database=domain_spec.domain.id,
-        )
-    # broad-except retained (#642): any outcome write failure becomes ExecutionError (failure contract)
-    except Exception as exc:
-        raise ExecutionError(
-            "Outcome write could not enforce outcome_id uniqueness; nothing written",
-            action="outcomes",
-            tenant=tenant,
-            detail=str(exc),
-        ) from exc
+    else:
+        try:
+            await graph_driver.execute_query(
+                cypher=_outcome_id_constraint_query(_outcome_label(domain_spec, tenant, "outcomes", _OUTCOME_WRITE)),
+                database=domain_spec.domain.id,
+            )
+        # broad-except retained (#642): any outcome write failure becomes ExecutionError (failure contract)
+        except Exception as exc:
+            raise ExecutionError(
+                "Outcome write could not enforce outcome_id uniqueness; nothing written",
+                action="outcomes",
+                tenant=tenant,
+                detail=str(exc),
+            ) from exc
+    if confirmation is not None:
+        _confirm_constraint(graph_driver, *confirmation, asked_at)
 
 
 async def _ensure_outcome_id_constraint_present(
@@ -6959,6 +7000,8 @@ async def _execute_outcome_write(
         raise refused.error from None
     # broad-except retained (#642): any preference-update failure becomes ExecutionError (failure contract)
     except Exception as exc:
+        # constraint_ensure_memo_enabled: a failed write is no evidence the constraint still stands.
+        get_state().forget_constraints(domain_spec.domain.id)
         raise ExecutionError(
             "Outcome write failed",
             action="outcomes",
@@ -8153,11 +8196,17 @@ RelationshipWrite = Callable[[Any], Awaitable[tuple[list[str], Any]]]
 async def _run_relationship_write(
     graph_driver: GraphDriver, write: RelationshipWrite, database: str, tenant: str
 ) -> tuple[list[str], Any]:
-    """One managed write transaction; a constraint failure propagates for the caller to classify."""
+    """One managed write transaction; a constraint failure propagates for the caller to classify.
+
+    A constraint failure or any other database failure also drops this database's
+    confirmed constraints (``constraint_ensure_memo_enabled``), so the next
+    relationship sync ensures the identity constraint again before it writes.
+    """
     try:
         # The callable form returns whatever the transaction function returns.
         result = cast("tuple[list[str], Any]", await graph_driver.execute_write(write, database=database))
     except ConstraintError:
+        get_state().forget_constraints(database)
         raise
     except _RelationshipNotRecordedError as exc:
         raise ExecutionError(
@@ -8168,6 +8217,7 @@ async def _run_relationship_write(
         ) from exc
     # broad-except retained (#642): any relationship write failure becomes ExecutionError (failure contract)
     except Exception as exc:
+        get_state().forget_constraints(database)
         raise ExecutionError("Relationship sync failed", action="sync", tenant=tenant, detail=str(exc)) from exc
     return result
 
@@ -8273,12 +8323,19 @@ async def _sync_relationships(
 async def _ensure_relationship_identity(
     graph_driver: GraphDriver, declaration: Any, database: str, tenant: str
 ) -> None:
-    """Create the per-type ``(_tenant, evidence_ref)`` uniqueness constraint, or refuse the sync."""
+    """Create the per-type ``(_tenant, evidence_ref)`` uniqueness constraint, or refuse the sync.
+
+    Under ``constraint_ensure_memo_enabled`` the statement is skipped while this
+    process holds a confirmation of it in ``database`` younger than the memo's
+    TTL; a statement that raised is never such a confirmation.
+    """
     try:
+        statement = relationship_uniqueness_constraint_query(declaration)
+        if _constraint_confirmed(graph_driver, database, statement):
+            return
+        asked_at = time.monotonic()
         # Schema statements cannot share a transaction with data writes.
-        await graph_driver.execute_query(
-            cypher=relationship_uniqueness_constraint_query(declaration), database=database
-        )
+        await graph_driver.execute_query(cypher=statement, database=database)
     # broad-except retained (#642): any relationship-identity failure becomes ExecutionError (failure contract)
     except Exception as exc:
         raise ExecutionError(
@@ -8288,6 +8345,7 @@ async def _ensure_relationship_identity(
             tenant=tenant,
             detail=str(exc),
         ) from exc
+    _confirm_constraint(graph_driver, database, statement, asked_at)
 
 
 def _versioned_ack_row(
