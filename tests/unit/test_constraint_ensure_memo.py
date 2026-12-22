@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -33,7 +34,6 @@ import pytest
 import yaml
 from neo4j.exceptions import ConstraintError
 
-import engine.state as state_module
 from engine import handlers
 from engine.config.schema import DomainSpec
 from engine.config.settings import Settings, settings
@@ -491,8 +491,13 @@ class TestMemo:
         assert not state.constraint_confirmed(driver, "db", "S")
         assert state._confirmed_constraints == {}  # an expired entry is dropped, not kept
 
-    def test_the_ttl_is_short_enough_to_state_as_a_bound(self) -> None:
-        assert 0 < CONSTRAINT_MEMO_TTL_SECONDS <= 60
+    def test_the_documented_bounds_are_the_ones_in_force(self) -> None:
+        # FEATURE_GATES "Constraint ensure memo" states both; a change here is a change there.
+        assert (CONSTRAINT_MEMO_TTL_SECONDS, CONSTRAINT_MEMO_MAX_ENTRIES) == (30.0, 1024)
+        gates = (Path(__file__).resolve().parents[2] / "docs" / "FEATURE_GATES.md").read_text(encoding="utf-8")
+        section = gates.split("### Constraint ensure memo", 1)[1].split("\n### ", 1)[0]
+        assert "not ensured again for 30 s" in section
+        assert "at most 1024" in section
 
     def test_the_key_is_database_and_statement(self) -> None:
         state, driver = EngineState(), object()
@@ -542,6 +547,3 @@ class TestMemo:
         state.confirm_constraint(driver, "db", "S", time.monotonic())
         await state.shutdown()
         assert not state.constraint_confirmed(driver, "db", "S")
-
-    def test_the_bounds_are_module_constants_not_request_inputs(self) -> None:
-        assert state_module.CONSTRAINT_MEMO_MAX_ENTRIES == CONSTRAINT_MEMO_MAX_ENTRIES >= 64
