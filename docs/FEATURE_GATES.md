@@ -3079,20 +3079,21 @@ receipt mode (`DOMAIN_PACK_RECEIPTS_ENABLED`).
 Before: in receipt mode every `load_domain`, `load_domain_revision`, `load_domain_async` and domain
 listing parsed the revision's `spec.yaml` again. The parse is the bounded pure-Python YAML loader and
 is about 95 % of a load. Measured on the PlasticOS design pack (27 KB), published into a temporary
-store the way the receipt-mode tests publish it, on a shared host (300 loads per run, medians of
-five runs each):
+store the way the receipt-mode tests publish it, on a shared host whose load varied between runs
+(300 loads per run; each range is the medians of 8 to 10 runs, and On was 15 to 20 times faster than
+Off in every round):
 
 | Per load (median) | Off | On |
 |---|---|---|
-| Whole load | 40 to 65 ms (best 36 ms) | 2.6 to 3.6 ms (best 2.4 ms) |
-| Read and verify pointer, bytes, sha256, receipt, approval binding | 0.6 to 0.8 ms | 0.4 to 0.5 ms |
-| YAML parse | 38 to 58 ms | not run; 0.4 ms to copy the kept document |
-| `DomainSpec` validation, identity and stage | 1.2 to 1.7 ms | 1.4 to 1.8 ms (includes the copy) |
-| Complete admission | 1.1 to 1.5 ms | 0.9 to 1.1 ms |
+| Whole load | 40 to 82 ms (best 35 ms) | 2.6 to 3.8 ms (best 2.3 ms) |
+| Read and verify pointer, bytes, sha256, receipt, approval binding | 0.6 to 0.9 ms | 0.4 to 0.6 ms |
+| YAML parse | 38 to 84 ms | not run; 0.4 ms to copy the kept document |
+| `DomainSpec` validation, identity and stage | 1.2 to 1.9 ms | 1.4 to 2.2 ms (includes the copy) |
+| Complete admission | 1.1 to 1.7 ms | 0.9 to 1.3 ms |
 
 One request loads the domain once (`match`, `sync`, `outcomes`, `health`), or twice for a
 contract-form `match` (`contract_version`). With a stubbed graph driver the whole handler went from
-44 to 89 ms to 3.4 ms (`match`) and from 90 to 163 ms to 6 to 7 ms (contract-form `match`).
+44 to 112 ms to 3.4 to 6.9 ms (`match`) and from 90 to 179 ms to 6 to 13 ms (contract-form `match`).
 
 On, the loader keeps, per tenant, the parsed YAML document of the last revision that passed every
 check, together with the sha256 of the bytes it was parsed from.
