@@ -132,6 +132,14 @@ class SyncRowRejectedError(ValidationError):
     <actual>``; ``defects`` carries the same list. Its own class so a producer
     can tell "my rows disagree with CEG's copy of the spec" from other
     validation failures by name.
+
+    FROZEN NAME: the SDK failure packet carries this class name as
+    ``payload["error"]``, and a consumer tells this refusal from any other
+    failure by comparing that name for equality (the same rows are refused
+    again until the rows, the spec or the sync flags change). Renaming it,
+    aliasing it, subclassing it, or giving it a ``problem`` attribute (which
+    would replace the class name in the failure packet) is a wire-contract
+    change.
     """
 
     def __init__(self, defects: list[str], *, action: str, tenant: str) -> None:

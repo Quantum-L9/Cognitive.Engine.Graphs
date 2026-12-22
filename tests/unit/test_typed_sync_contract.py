@@ -314,3 +314,63 @@ async def test_an_endpoint_the_spec_does_not_declare_is_refused_at_ingress(drive
     with pytest.raises(ValidationError, match="the endpoint's fields are not declared by the spec"):
         await handle_sync("orbital-logistics", {"entity_type": "orbital-depots", "batch": [{"depot_id": "d1"}]})
     driver.execute_query.assert_not_awaited()
+
+
+# ── The frozen class name: the failure packet's ``error`` ─────────────────────
+
+
+def _request_packet() -> Any:
+    from constellation_node_sdk.transport.packet import create_transport_packet
+    from constellation_node_sdk.transport.provenance import RoutingProvenance
+
+    return create_transport_packet(
+        action="sync",
+        payload={"entity_type": "orbital-depots", "batch": []},
+        tenant="orbital-logistics",
+        source_node="gate",
+        destination_node="graph-engine",
+        reply_to="gate",
+        provenance=RoutingProvenance(origin_kind="gate", requested_action="sync", resolved_by_gate=True),
+    )
+
+
+async def _refused() -> SyncRowRejectedError:
+    with pytest.raises(SyncRowRejectedError) as refused:
+        await handle_sync(
+            "orbital-logistics", {"entity_type": "orbital-depots", "batch": [{"depot_id": "d1", "reliability": "high"}]}
+        )
+    return refused.value
+
+
+def test_the_class_name_is_frozen_and_it_is_a_validation_error() -> None:
+    """A consumer compares the failure packet's ``error`` with this name for equality."""
+    assert SyncRowRejectedError.__name__ == "SyncRowRejectedError"
+    assert issubclass(SyncRowRejectedError, ValidationError)
+    assert "frozen name" in (SyncRowRejectedError.__doc__ or "").lower()
+
+
+async def test_the_sdk_failure_packet_names_the_frozen_class(driver: MagicMock) -> None:
+    from constellation_node_sdk.runtime.execution import create_error_transport_packet
+
+    exc = await _refused()
+    failure = create_error_transport_packet(_request_packet(), exc, node_name="graph-engine")
+    assert failure.header.packet_type == "failure"
+    assert failure.payload["error"] == "SyncRowRejectedError"
+    assert failure.payload["message"] == "SyncRowRejectedError"  # the defects stay out of the packet
+    exposed = create_error_transport_packet(
+        _request_packet(), exc, node_name="graph-engine", expose_internal_errors=True
+    )
+    assert exposed.payload["error"] == "SyncRowRejectedError"
+    assert exposed.payload["message"] == str(exc)
+
+
+async def test_the_exception_carries_no_problem_through_its_mro(driver: MagicMock) -> None:
+    """A ``problem`` attribute would replace the class name in the failure packet."""
+    from constellation_node_sdk.runtime.execution import _structured_problem
+
+    exc = await _refused()
+    assert type(exc) is SyncRowRejectedError
+    assert not hasattr(exc, "problem")
+    for cls in type(exc).__mro__:
+        assert "problem" not in vars(cls)
+    assert _structured_problem(exc) is None
