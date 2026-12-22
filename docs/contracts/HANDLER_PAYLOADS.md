@@ -86,21 +86,150 @@ class MatchResponse(BaseModel):
 
 ## sync
 
-```python
-class SyncPayload(BaseModel):
-    entity_type: str  # Must match a sync endpoint path
-    batch: list[dict[str, Any]]  # 1-10000 entities per batch
+`handle_sync` takes and returns plain dicts: the engine defines no `SyncPayload` or
+`SyncResponse` class. On the SDK path the returned dict is the payload of a `response`
+packet, unchanged (`chassis/handler_registration.py`), whatever its `status`. A refusal
+of the batch is an exception, which the SDK turns into a `failure` packet whose
+`payload["error"]` is the exception's class name.
+Everything in this section is read from `engine/handlers.py::handle_sync` and the
+functions it calls.
 
+### Request
 
-class SyncResponse(BaseModel):
-    status: Literal["success"]
-    entity_type: str
-    synced_count: int  # UNWINDMATCHSET: rows that matched an existing node (RU-060)
-    unmatched_count: int | None = None  # UNWINDMATCHSET only: len(batch) - synced_count
-    undeclared_properties: dict[str, int] | None = None  # present only when keys were dropped
-```
+| Key | Required | Use |
+|---|---|---|
+| `entity_type` | yes | Last path segment of one of the tenant's sync endpoints (`/v1/sync/facilities` is `facilities`). No such endpoint: `ValidationError`. |
+| `batch` | yes | A non-empty JSON array of row objects. Not an array, or empty: `ValidationError` (`Sync batch must be a non-empty list`). |
+| `edge_type` | no | Read only on a node endpoint whose tenant pack sets `causal.enabled`. Each row is then validated as a causal edge of this type and a rejected row is removed before the write (`rejected_count`). |
 
-**Typed rows (CEG validates the batch against the tenant's spec).** For a node
+No other top-level key is read.
+
+**Batch size.** The handler sets no upper bound on a node batch. A relationship
+endpoint (`targetedge`) takes 1 to 500 rows (`MAX_RELATIONSHIP_BATCH`,
+`engine/sync/generator.py`); outside that the batch is refused with
+`relationship batch must hold 1..500 rows, got <n>`. The SDK refuses an ingress packet
+whose JSON is larger than `max_packet_bytes` (SDK default 262,144 bytes, env
+`L9_MAX_PACKET_BYTES`) before the handler runs.
+
+### Response: node endpoint (`targetnode`)
+
+A member in the conditional tables is absent when its condition does not hold. It is
+never sent as `null`.
+
+Always present:
+
+| Member | Shape | Value |
+|---|---|---|
+| `status` | `"success"` or `"all_rejected"` | `"all_rejected"` only when causal validation removed every row (see below). A row refused by the two-writer admission does not change it: a batch whose every row was refused still answers `"success"`. |
+| `entity_type` | string | The request's `entity_type`. |
+| `synced_count` | int | The rows the write applied (next paragraph). |
+
+`synced_count` is the number of rows that reached the write, after the two-writer
+admission and causal validation each removed their rows; minus `stale_count` when that
+member is present. On an `UNWINDMATCHSET` endpoint with `SYNC_COUNT_FROM_WRITE_RESULT`
+(default on, RU-060) it is instead the write's own count: the rows that matched an
+existing node and were not stale.
+
+Conditional:
+
+| Member | Shape | Condition and value |
+|---|---|---|
+| `stale_count` | int, 0 or more | Present when the two-writer contract applies to the endpoint (always, `0` included), or when `SYNC_PROVENANCE_PRECEDENCE_ENABLED` is on and the target node declares an int `sync_version`. The rows whose `sync_version` is below the stored version; they are not written. |
+| `unmatched_count` | int | `UNWINDMATCHSET` with `SYNC_COUNT_FROM_WRITE_RESULT` only: the rows that reached the write, minus `synced_count`, minus `stale_count`. An `UNWINDMERGE` endpoint creates missing nodes and never sends it. |
+| `rejected_count` | int, 1 or more | The rows causal validation removed (`edge_type` on a pack with `causal.enabled`). Omitted when none was removed. |
+| `undeclared_properties` | `{"<key path>": int}` | `SYNC_DECLARED_PROJECTION_ENABLED` (default on) and at least one undeclared key was dropped. The key path is `<key>` on the row, `<field>[].<key>` in a list item, `<field>.<key>` in a map; the value counts how often it was dropped. Sorted by key path. A key that enriched extension capture stored (`extensions`) is not counted. |
+| `taxonomy_unlinked` | `{"<EDGE_TYPE>": int}`, each 1 or more | `SYNC_TAXONOMY_UNLINKED_REPORT_ENABLED` (default on) and at least one taxonomy edge was not written because its target node does not exist. With `SYNC_TAXONOMY_MISSING_TARGET_REFUSED_ENABLED` on, that batch is refused instead. |
+| `taxonomy_unlinked_unavailable` | `true` | The taxonomy target check failed while `SYNC_TAXONOMY_MISSING_TARGET_REFUSED_ENABLED` is off: the batch was written and the report is unknown, not zero. Never `false`. |
+
+**Two-writer ack.** The two-writer contract applies when
+`SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED` is on and the endpoint's target node declares
+`line_provenance` (`docs/FEATURE_GATES.md` §39, "Two writers on buyer lines"). The
+response then always carries these five members together:
+
+| Member | Shape |
+|---|---|
+| `stale_count` | int, 0 or more |
+| `ack_schema` | `"l9.ceg.sync-ack/v1"` |
+| `rows` | array of at most 100 row objects (next table) |
+| `rows_truncated` | bool: `true` when more than 100 row objects existed |
+| `lines` | `{"upserted": int, "removed_stale": int, "retained_foreign": int, "retained_legacy": int, "unkeyed_skipped": int}`, summed over the rows written; a stale row adds nothing |
+
+`rows` names only what was not applied as sent. A row written in full has no entry.
+Refused rows come first, in batch order; the entries of the rows that reached the write
+follow, in the order the write returns them (it applies rows in batch position).
+
+| `outcome` | Object | When |
+|---|---|---|
+| `refused` | `{"id": string, "outcome": "refused", "reason": string, "stored_version": null, "incoming_version": int or null}` | The admission refused the row. Nothing of it is written; the other rows proceed. |
+| `stale` | `{"id": string, "outcome": "stale", "reason": "stale_sync_version", "stored_version": int or null, "incoming_version": int or null}` | The row's `sync_version` is below its writer's stored version. Nothing of it is written. |
+| `no_op` | `{"id": string, "outcome": "no_op", "reason": "withdrawal_not_newer", "field": string, "stored_version": int or null, "incoming_version": int or null}` | `SYNC_ENRICHED_WITHDRAWAL_ENABLED`: the row lists `field` in `withdrawn_fields`, the stored provenance of `field` is enriched, and the row's `sync_version` is not above the stored enriched version. Nothing is removed. |
+| `not_applicable` | `{"id": string, "outcome": "not_applicable", "reason": "withdrawal_not_applicable_observed", "field": string, "stored_version": int or null, "incoming_version": int or null}` | `SYNC_ENRICHED_WITHDRAWAL_ENABLED`: the row lists `field` in `withdrawn_fields` and the stored provenance of `field` is observed. The value is left as stored. |
+
+`id` is the row's id property as a string, `""` when the row carries none.
+`incoming_version` is the row's `sync_version`, and `stored_version` the writer's stored
+one; each is `null` when absent or not an integer.
+
+The `reason` of a `refused` row is one of:
+
+| Applies | Reasons |
+|---|---|
+| always | `line_provenance_absent`, `line_provenance_invalid`, `line_provenance_not_permitted_for_node`, `writer_node_unmapped`, `node_provenance_not_observed`, `line_provenance_mismatch`, `item_provenance_absent`, `line_id_absent` |
+| `SYNC_ENRICHED_EXTENSION_CAPTURE_ENABLED` | `extension_property_rejected`, `confidence_invalid` |
+| `SYNC_ENRICHED_WITHDRAWAL_ENABLED` | `withdrawal_requires_enriched_row`, `withdrawal_field_not_governed` |
+| `SYNC_CONFLICT_MARKER_ENABLED` | `conflict_marker_pii_field`, `conflict_marker_field_not_governed`, `conflict_marker_invalid` |
+
+Two more members ride on the two-writer ack, each under its own flag (both default off):
+
+| Member | Shape | Condition and value |
+|---|---|---|
+| `withdrawals` | `{"withdrawn": [{"id": string, "field": string}], "not_applicable_observed": [{"id": string, "field": string}]}` | `SYNC_ENRICHED_WITHDRAWAL_ENABLED` and at least one row reached the write. `withdrawn` names each stored enriched value the write removed; `not_applicable_observed` each listed field left as stored because it is observed. Both arrays are always present, empty when nothing applies. |
+| `ack_extensions`, `extensions` | `"l9.ceg.sync-ack/v1.1"` and `{"captured": {"<key path>": int}, "rejected_rows": int}` | `SYNC_ENRICHED_EXTENSION_CAPTURE_ENABLED`. `captured` counts each captured key (`<key>` on the row, `<field>[].<key>` on a line item) over the rows that reached the write and were not stale, sorted by key path. `rejected_rows` counts the rows refused `extension_property_rejected` or `confidence_invalid`. `ack_schema` stays `l9.ceg.sync-ack/v1`. |
+
+**Every row refused by the admission.** Nothing is checked further and nothing is
+written. The response is `status: "success"`, `entity_type`, `synced_count: 0`,
+`stale_count: 0`, `ack_schema`, `rows`, `rows_truncated` and `lines` (every count `0`),
+plus `ack_extensions` and `extensions` under their flag. It carries no other member.
+
+**Every row removed by causal validation.** Nothing is written. The response is exactly
+`{"status": "all_rejected", "entity_type": string, "synced_count": 0, "rejected_count": int}`.
+
+### Response: relationship endpoint (`targetedge`)
+
+`RELATIONSHIP_SYNC_ENABLED` (default on); off, the endpoint is refused with
+`FeatureNotEnabled`. A defective row refuses the whole batch and nothing is written,
+except the one per-row refusal named below. The row contract is
+`engine/sync/generator.py::normalize_relationship_rows`.
+
+| Member | Shape | Value |
+|---|---|---|
+| `status` | `"success"` | |
+| `entity_type` | string | The request's `entity_type`. |
+| `synced_count` | int | The number of input rows (`len(batch)`). Identical repeats count, and so does a row refused alone under the withdrawal flag. |
+| `created_count` | int | Evidence edges the write created. |
+| `replayed_count` | int | Evidence edges already stored with identical content. |
+
+With `RELATIONSHIP_WITHDRAWAL_ENABLED` (default off) the response adds
+`relationship_ack_schema: "ceg.relationship_withdrawal_ack.v1"` and `relationship_rows`,
+one object per input row, sorted by `index`:
+`{"index": int, "evidence_ref": string or null, "op": string or null, "outcome": string, "stored_version": int or null, "incoming_version": int or null}`.
+A `withdrawal_row_invalid` object also carries `"detail": string`; that row is refused
+alone. The outcomes are listed in `docs/FEATURE_GATES.md` "Relationship-evidence
+withdrawal".
+
+### Response: `entity_type` `outcome`
+
+While the tenant's feedback loop is effective (`FEEDBACK_ENABLED` and the pack's
+`feedbackloop.enabled`), `entity_type: "outcome"` is not an endpoint lookup: each item
+is written as an outcome. The response is
+`{"status": "success", "entity_type": "outcome", "synced_count": int}`, where
+`synced_count` counts the outcomes written; an item that is skipped or whose write
+fails is not counted. With `OUTCOME_SCHEMA_UNIFIED` (default on) it adds
+`rejected_count` (int, 1 or more) when causal validation refused the `RESULTED_IN` edge
+of an outcome that was still written.
+
+### Typed rows
+
+CEG validates the batch against the tenant's spec. For a node
 endpoint (`targetnode`), every row is checked against the properties its
 `targetnode` declares before compliance logging and before any Cypher
 (`SYNC_ROW_TYPE_VALIDATION_ENABLED`, default on). Types are JSON types, never
@@ -126,7 +255,17 @@ row 4 facility_id: expected string (required id), got missing
 row 5 colour: expected no such declared property, got string   # only with SYNC_UNDECLARED_PROPERTY_REFUSAL_ENABLED
 ```
 
-Values are never echoed (only their JSON type). Undeclared keys, with
+**Frozen class name.** `SyncRowRejectedError` is part of the wire contract. The SDK
+failure packet carries the class name as `payload["error"]`; the defect list reaches
+`payload["message"]` only with `expose_internal_errors`, otherwise the message is the
+class name again. A consumer tells this refusal from any other failure by comparing
+`error` with `"SyncRowRejectedError"` for equality. The refusal is deterministic: the
+same rows are refused again until the rows, the tenant's spec or CEG's sync flags
+change. The class defines no `problem` attribute, which would replace the class name in
+the packet. A rename, alias or subclass is a contract change (`docs/FEATURE_GATES.md`
+§31).
+
+A typed-row defect never echoes a value, only its JSON type. Undeclared keys, with
 `SYNC_UNDECLARED_PROPERTY_REFUSAL_ENABLED` off (default), are dropped — never
 written — and counted by key path in `undeclared_properties`
 (`{"colour": 2, "processed_polymers[].lot": 1}`). Only declared, storable
@@ -135,11 +274,14 @@ item map and its node both declare (a `managedby: static` child only when it
 is created). Relationship endpoints (`targetedge`) keep their own row
 contract (`engine/sync/generator.py::normalize_relationship_rows`).
 
-RU-060 (`SYNC_COUNT_FROM_WRITE_RESULT`, default on): an `UNWINDMATCHSET`
-endpoint updates only rows whose node already exists, so its statement ends
-`RETURN count(n) AS synced_count` and the response reports that count plus
-`unmatched_count`. `UNWINDMERGE` creates missing nodes; its `synced_count`
-stays `len(batch)` and it carries no `unmatched_count`.
+**Ref namespace (D-13).** A node endpoint that declares `refnamespace` refuses the
+whole batch when an id is not `<namespace>:<id>`. This is a plain `ValidationError`,
+not `SyncRowRejectedError`: the namespace check runs before the typed-row check. Its
+message is
+`Sync refused, nothing written: row <i>: <idproperty> <id as sent> is not a graph ref <namespace>:<id> (max 256 chars, no whitespace)`
+(the first 10 defects, joined by `; `), and it does echo the id. A missing id (absent
+or null) is left to the typed-row check, as in `row 4` above (#846); with
+`SYNC_ROW_TYPE_VALIDATION_ENABLED` off the namespace check refuses it too.
 
 
 ## outcomes
