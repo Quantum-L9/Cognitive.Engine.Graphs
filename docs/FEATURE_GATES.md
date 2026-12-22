@@ -4096,6 +4096,23 @@ stores two `DimensionWeight` nodes, the request is refused with an
 identity constraint exists it also serializes first writes of an approved
 automatic recalculation in that database.
 
+**Make the first admission on a database singly.** Concurrent first creations
+of one constraint can fail inside the server. Seen on Neo4j 5.18.1 Enterprise
+(once, at about the 41st first-use round of four concurrent admissions on a
+loaded host; not in 150 such rounds on an idle one; 5.15 and 5.26 were not
+run): the creating transaction is
+the deadlock victim, the server's own cleanup deadlocks too
+(`Error while removing index created for failed constraint creation`), and an
+index named `ceg_weight_admission_key` is left with no owning constraint. The
+server then answers every later creation with `IndexWithNameAlreadyExists`,
+and the state survives a restart. An "already exists" answer is therefore
+settled from the schema: the expected constraint read back is success (a
+concurrent caller created it); an index of that name still without its
+constraint after about three seconds is refused with an `ExecutionError` that
+names the database and the repair, `DROP INDEX ceg_weight_admission_key`, run
+once no other admission is in flight. Nothing is dropped by the engine. After
+the repair the same request is admitted.
+
 **Revert.** Restores the weight, confidence and interval the admission
 replaced, as a new record naming the admission (`reverts_change_id`). It is
 accepted only while the admission is the newest change applied to the

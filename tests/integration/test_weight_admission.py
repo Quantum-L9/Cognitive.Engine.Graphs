@@ -622,6 +622,40 @@ async def test_duplicate_weight_nodes_stop_an_admission_before_any_write(spec, g
     assert await _constraints(graph_driver) == set(ADMISSION_CONSTRAINTS)
 
 
+async def test_an_index_left_without_its_constraint_stops_an_admission_and_names_the_repair(
+    spec, graph_driver, candidate
+):
+    """A failed concurrent first creation can leave the key constraint's index behind (seen on Neo4j 5.18.1).
+
+    The state is built directly, not raced for: an index of the constraint's name that no
+    constraint owns. The server then refuses every CREATE of that constraint, so nothing is
+    admitted, the refusal names the repair, and after that repair the same request is admitted.
+    """
+    from engine.handlers import ExecutionError
+
+    await _drop_constraints(graph_driver)
+    await graph_driver.execute_query(
+        "CREATE INDEX ceg_weight_admission_key IF NOT EXISTS FOR (c:DimensionWeightChange) ON (c.admission_key)",
+        parameters={},
+        database=ORBITAL,
+    )
+    try:
+        with pytest.raises(ExecutionError, match="run DROP INDEX ceg_weight_admission_key in that database"):
+            await _admit(candidate)
+        assert graph_driver._circuit_breaker.state.name == "CLOSED"
+
+        assert await _records(graph_driver, "admission") == []
+        assert "ceg_weight_admission_key" not in await _constraints(graph_driver)
+    finally:
+        # The repair the refusal names. It also keeps the leftover out of the tests that follow.
+        await graph_driver.execute_query(
+            "DROP INDEX ceg_weight_admission_key IF EXISTS", parameters={}, database=ORBITAL
+        )
+
+    assert (await _admit(candidate))["status"] == "weights_admitted"
+    assert await _constraints(graph_driver) == set(ADMISSION_CONSTRAINTS)
+
+
 async def test_a_revert_does_not_discard_a_later_change_that_left_the_same_value(
     spec, graph_driver, candidate, monkeypatch
 ):
