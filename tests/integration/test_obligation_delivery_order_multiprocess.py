@@ -49,7 +49,8 @@ from tests.integration.test_obligation_key_content import (
 
 pytestmark = pytest.mark.integration
 
-FACILITY = "mp-1"
+# A graph ref: the pack's Facility endpoint declares refnamespace res.partner (1.7.0) and refuses any other id.
+FACILITY = "res.partner:8"
 HOLD_SECONDS = 5.0
 START_TIMEOUT_SECONDS = 60.0
 JOIN_TIMEOUT_SECONDS = 180.0
