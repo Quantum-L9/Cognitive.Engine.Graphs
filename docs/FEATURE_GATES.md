@@ -3806,8 +3806,7 @@ create it again must also call `get_state().forget_constraints(<database>)`.
 does not, and fails from its second round with this flag on; the same scenario with the
 confirmation dropped is `test_flag_on_concurrent_first_keyed_outcomes_on_an_unseen_database_all_record`.
 
-Tests: `tests/unit/test_constraint_ensure_memo.py`,
-`tests/integration/test_constraint_ensure_memo.py`.
+Tests: `tests/unit/test_constraint_ensure_memo.py`.
 
 ### Partial feedback results (`feedback_partial_results_enabled`, default `True`) — FEEDBACK-PARTIAL-01
 
