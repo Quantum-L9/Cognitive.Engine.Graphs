@@ -1891,9 +1891,9 @@ def _edge_predicate_defect(
     if param is not None and param not in query_types:
         return "parameter " + param + " is not a declared query field"
     if predicate.contains_param is not None:
-        for name in (predicate.property_min, predicate.property_max):
-            if name is not None and declared[name].type not in _NUMBER_TYPES:
-                return "bound " + name + " requires a number property of edge " + edge_type
+        for bound in predicate.edge_properties():
+            if declared[bound].type not in _NUMBER_TYPES:
+                return "bound " + bound + " requires a number property of edge " + edge_type
         if query_types[predicate.contains_param] not in _NUMBER_TYPES:
             return "parameter " + predicate.contains_param + " requires a number query field"
     return None
