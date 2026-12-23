@@ -5087,7 +5087,21 @@ The origin is the pair of query fields the group names. When they give no positi
 A candidate without coordinates is kept (`nullbehavior: pass`), scores 0 on distance and is counted
 in `adjustments`. A pack that wants it excluded sets `nullbehavior: fail` on the gate.
 
-Tests: `tests/unit/test_viability_parameter_groups.py`.
+PlasticOS 1.9.0 declares the group `viability` for `supply_opportunity_to_buyer_facility`, enforced by
+`load_distance_limit` and scored by `geo_proximity`:
+
+| Load weight | Limit | Full distance score up to |
+|---|---|---|
+| 12,000 lb or less | 200 miles | 200 miles |
+| 20,000 lb | 300 miles | 300 miles |
+| 40,000 lb or more | 500 miles | 300 miles |
+
+The weight is the request's `quantity_per_load_lbs`. The origin is `lat` and `lon`, or else the same
+two names inside `location`; a `location` that holds only a postal code gives no origin. A request may
+send at most 8 tiers, from 1,000 to 80,000 lb and from 0 to 1,500 miles.
+
+Tests: `tests/unit/test_viability_parameter_groups.py`, `tests/unit/test_viability_plasticos_pack.py`,
+`tests/integration/test_viability.py`.
 
 ## Health compiler field alignment (WP2.1, `HEALTH_COMPILER_FIELD_ALIGNMENT_ENABLED`, default off)
 
