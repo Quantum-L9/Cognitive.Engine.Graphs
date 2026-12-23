@@ -6385,10 +6385,10 @@ _OUTCOME_ID_CONSTRAINT_ATTEMPTS = 3
 # creation holds until it ends, so what the answer names is a leftover and not a creation in progress.
 # SHOW INDEXES cannot tell the two apart: both are POPULATING and have no owner.
 _LEFTOVER_INDEX_CODE = "Neo.ClientError.Schema.IndexWithNameAlreadyExists"
-_LEFTOVER_OUTCOME_INDEX_CYPHER = (
+_LEFTOVER_INDEX_CYPHER = (
     "SHOW INDEXES YIELD name, type, entityType, labelsOrTypes, properties, owningConstraint "
-    "WHERE name = $name AND owningConstraint IS NULL AND type = 'RANGE' AND entityType = 'NODE' "
-    "AND labelsOrTypes = [$label] AND properties = ['outcome_id'] RETURN name"
+    "WHERE name = $name AND owningConstraint IS NULL AND type = 'RANGE' AND entityType = $entity_type "
+    "AND labelsOrTypes = [$label] AND properties = $properties RETURN name"
 )
 
 
@@ -6984,8 +6984,8 @@ def _names_a_leftover_index(failure: Exception | None) -> bool:
     return getattr(failure, "code", None) == _LEFTOVER_INDEX_CODE
 
 
-async def _drop_leftover_outcome_index(graph_driver: GraphDriver, database: str, outcome_label: str) -> None:
-    """Drop the index a failed creation of the outcome_id constraint left behind.
+async def _drop_leftover_index(graph_driver: GraphDriver, database: str, index: dict[str, Any]) -> None:
+    """Drop the index a failed creation of a uniqueness constraint left behind.
 
     Called only after the server answered ``_LEFTOVER_INDEX_CODE``. Another caller may
     have cleared the leftover since and be creating the constraint again; the server
@@ -6994,13 +6994,8 @@ async def _drop_leftover_outcome_index(graph_driver: GraphDriver, database: str,
     lock on the label first, and with it the DROP could deadlock a running creation. A
     refused DROP is an expected answer, not an outage; the caller reads the schema again.
     """
-    name = _outcome_id_constraint_name(outcome_label)
-    leftover = await graph_driver.execute_query(
-        cypher=_LEFTOVER_OUTCOME_INDEX_CYPHER,
-        parameters={"name": name, "label": sanitize_label(outcome_label)},
-        database=database,
-    )
-    if not leftover:
+    name = index["name"]  # built from a sanitised label or type only, so a plain identifier
+    if not await graph_driver.execute_query(cypher=_LEFTOVER_INDEX_CYPHER, parameters=index, database=database):
         return
 
     async def _drop(tx: Any) -> None:
@@ -7015,6 +7010,12 @@ async def _drop_leftover_outcome_index(graph_driver: GraphDriver, database: str,
         logger.info("Index %s in database %s was not dropped: %s", name, database, refused)
         return
     logger.warning("Dropped index %s in database %s: a failed creation left it without its constraint", name, database)
+
+
+def _outcome_id_index(outcome_label: str) -> dict[str, Any]:
+    """The ``outcome_id`` constraint's index, as ``_LEFTOVER_INDEX_CYPHER`` asks for it."""
+    name, label = _outcome_id_constraint_name(outcome_label), sanitize_label(outcome_label)
+    return {"name": name, "entity_type": "NODE", "label": label, "properties": ["outcome_id"]}
 
 
 async def _ensure_outcome_id_constraint_present(
@@ -7036,7 +7037,7 @@ async def _ensure_outcome_id_constraint_present(
     for _ in range(_OUTCOME_ID_CONSTRAINT_ATTEMPTS):
         try:
             if _names_a_leftover_index(failure):
-                await _drop_leftover_outcome_index(graph_driver, database, outcome_label)
+                await _drop_leftover_index(graph_driver, database, _outcome_id_index(outcome_label))
             present = await graph_driver.execute_query(
                 cypher=_OUTCOME_ID_CONSTRAINT_PRESENT_CYPHER, parameters={"name": name}, database=database
             )

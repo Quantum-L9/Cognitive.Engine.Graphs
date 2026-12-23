@@ -50,6 +50,7 @@ FLAG = "outcome_id_constraint_ensure_enabled"
 LABEL = "DockingResult"
 NAME = f"ceg_outcome_id_{LABEL}"
 CREATE = handlers._outcome_id_constraint_query(LABEL)
+INDEX = handlers._outcome_id_index(LABEL)
 CALLERS = 8
 FRESH_DATABASES = 5
 # Enough stored outcomes for the index to take long enough to fill to be caught at it.
@@ -177,7 +178,7 @@ async def test_a_creation_in_progress_elsewhere_is_never_dropped(stored: Any) ->
     creation = await _start_creation(stored)
     assert await _index_owners(stored) == [None]  # to SHOW INDEXES it looks like a leftover
 
-    await asyncio.gather(*(handlers._drop_leftover_outcome_index(stored, TENANT, LABEL) for _ in range(3)))
+    await asyncio.gather(*(handlers._drop_leftover_index(stored, TENANT, INDEX) for _ in range(3)))
     await creation  # not aborted
 
     assert await _index_owners(stored) == [NAME]

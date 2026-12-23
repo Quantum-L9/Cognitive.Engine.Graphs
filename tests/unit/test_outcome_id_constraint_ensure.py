@@ -168,7 +168,7 @@ class _Schema:
         if cypher.startswith("SHOW CONSTRAINTS"):
             return [{"name": NAME}] if self.constraint else []
         if cypher.startswith("SHOW INDEXES"):
-            assert parameters == {"name": NAME, "label": LABEL}
+            assert parameters == handlers._outcome_id_index(LABEL)
             return [{"name": NAME}] if self.leftover and self.listed else []
         self._create()
         return []
@@ -229,6 +229,7 @@ class TestLeftoverIndex:
 
 
 def test_only_an_unowned_index_on_the_outcome_id_counts_as_the_leftover() -> None:
-    cypher = handlers._LEFTOVER_OUTCOME_INDEX_CYPHER
-    for condition in ("owningConstraint IS NULL", "labelsOrTypes = [$label]", "properties = ['outcome_id']"):
-        assert condition in cypher
+    for condition in ("owningConstraint IS NULL", "labelsOrTypes = [$label]", "properties = $properties"):
+        assert condition in handlers._LEFTOVER_INDEX_CYPHER
+    index = {"name": NAME, "entity_type": "NODE", "label": LABEL, "properties": ["outcome_id"]}
+    assert handlers._outcome_id_index(LABEL) == index
