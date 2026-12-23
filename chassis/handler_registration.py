@@ -181,6 +181,43 @@ def _with_packet_audit(
     return reconstructed
 
 
+def _with_packet_log(
+    action: str,
+    fn: Callable[..., Awaitable[dict[str, Any]]],
+) -> Callable[..., Awaitable[dict[str, Any]]]:
+    """Log one line per packet the SDK hands a handler: its ids and the outcome.
+
+    The ids are the ingress packet's own, whichever request the audit records, so
+    one correlation id can be followed through this node. The payload, the tenant
+    and any error text stay out of the line. The three explicit parameters are the
+    SDK's packet-aware form (see ``_with_packet_audit``).
+    """
+
+    async def logged(tenant: str, payload: dict[str, Any], packet: TransportPacket) -> dict[str, Any]:
+        outcome = "failed"
+        try:
+            result = await fn(tenant, payload, packet)
+            outcome = "success"
+            return result
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        finally:
+            logger.info(
+                "inbound_packet_handled",
+                extra={
+                    "action": action,
+                    "packet_id": str(packet.header.packet_id),
+                    "correlation_id": packet.header.correlation_id,
+                    "trace_id": packet.header.trace_id,
+                    "outcome": outcome,
+                },
+            )
+
+    logged.__name__ = f"{action}_with_packet_log"
+    return logged
+
+
 async def _persist(request: Any, response: Any) -> None:
     """Persist a packet pair; store failures are warnings, never fatal."""
     try:
@@ -193,7 +230,7 @@ async def _persist(request: Any, response: Any) -> None:
 def register_engine_handlers() -> None:
     """Register every action in ACTION_HANDLERS with the SDK registry."""
     for action, handler in ACTION_HANDLERS.items():
-        register_handler(action, _with_packet_audit(action, handler))
+        register_handler(action, _with_packet_log(action, _with_packet_audit(action, handler)))
     logger.info(
         "SDK handler registry populated with %d actions: %s",
         len(ACTION_HANDLERS),

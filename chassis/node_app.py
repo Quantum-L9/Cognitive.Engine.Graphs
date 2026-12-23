@@ -23,23 +23,30 @@ import asyncio
 import json
 import logging
 import os
-from typing import TYPE_CHECKING, Any
+import time
+from typing import TYPE_CHECKING, Any, cast
 
 from constellation_node_sdk import LifecycleHook as SdkLifecycleHook
 from constellation_node_sdk import create_node_app
 from fastapi.responses import JSONResponse
 
 from chassis.handler_registration import register_engine_handlers
+from chassis.health import HealthAggregator
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from fastapi import FastAPI, Request
-    from starlette.responses import Response
+    from starlette.responses import Response, StreamingResponse
 
 logger = logging.getLogger(__name__)
 
 _EXECUTE_PATH = "/v1/execute"
+_READY_PATH = "/v1/ready"
+# One Neo4j probe may take this long, and its answer is reused for this long:
+# a readiness poll never waits longer and never costs more than one round trip.
+_NEO4J_PROBE_TIMEOUT_SECONDS = 2.0
+_NEO4J_PROBE_TTL_SECONDS = 5.0
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -159,6 +166,54 @@ def _install_gate_only_ingress(
         return await call_next(request)
 
 
+async def _ping_neo4j() -> bool:
+    """One Bolt round trip on the engine's own driver; raises when Neo4j does not answer.
+
+    Not ``GraphDriver.execute_query``: a poll must neither count toward the circuit
+    breaker every tenant shares nor use up its half-open slots. The driver exists
+    even when Neo4j was down at startup, so readiness recovers without a restart.
+    """
+    from engine.state import get_state
+
+    await get_state().graph_driver.get_driver().verify_connectivity()
+    return True
+
+
+def _install_neo4j_readiness(app: FastAPI, *, ping: Callable[[], Awaitable[bool]] = _ping_neo4j) -> None:
+    """Turn the SDK's ready answer into 503 while Neo4j does not answer.
+
+    The SDK knows only its lifecycle and Gate participation. Any answer other than
+    its 200 passes through, and ``/v1/health`` is untouched: it is the container's
+    liveness probe, and a restart does not bring Neo4j back.
+    """
+    health = HealthAggregator(timeout_seconds=_NEO4J_PROBE_TIMEOUT_SECONDS)
+    health.register("neo4j", ping)
+    lock = asyncio.Lock()
+    reachable = False
+    expires_at = float("-inf")
+
+    async def neo4j_reachable() -> bool:
+        nonlocal reachable, expires_at
+        async with lock:  # concurrent polls share one probe
+            if time.monotonic() >= expires_at:
+                reachable = (await health.check_one("neo4j")).healthy
+                expires_at = time.monotonic() + _NEO4J_PROBE_TTL_SECONDS
+            return reachable
+
+    @app.middleware("http")
+    async def neo4j_readiness(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        response = await call_next(request)
+        if request.url.path != _READY_PATH or response.status_code != 200 or await neo4j_reachable():
+            return response
+        # call_next always returns a streaming response; read the SDK's body and add to it.
+        chunks = [cast("bytes", chunk) async for chunk in cast("StreamingResponse", response).body_iterator]
+        body = json.loads(b"".join(chunks))
+        return JSONResponse(status_code=503, content={**body, "ready": False, "neo4j": "unreachable"})
+
+
 def _trust_required_environment() -> bool:
     """True for SDK staging/prod/production (``L9_ENVIRONMENT``) or engine prod (``L9_ENV``)."""
     from engine.config.settings import settings
@@ -225,6 +280,8 @@ def create_app() -> FastAPI:
     GATE_NODE_SPEC_PATH, re-registers every GATE_REREGISTRATION_INTERVAL_SECONDS
     so the node recovers after a Gate restart, and answers GET /v1/ready 503
     until Gate has accepted the node. Off leaves registration to CEG's loop.
+    GET /v1/ready is also 503 while Neo4j does not answer;
+    L9_READINESS_REQUIRES_NEO4J=false restores the SDK's answer alone.
     """
     from engine.config.settings import settings
 
@@ -234,6 +291,9 @@ def create_app() -> FastAPI:
         lifecycle_hook=SdkLifecycleAdapter(),
         auto_register_with_gate=settings.sdk_participation_enabled,
     )
+
+    if _env_bool("L9_READINESS_REQUIRES_NEO4J", default=True):
+        _install_neo4j_readiness(app)
 
     if _env_bool("L9_ENFORCE_GATE_ONLY_INGRESS", default=True):
         gate_node = os.environ.get("L9_GATE_NODE_NAME", "gate").strip().lower()
