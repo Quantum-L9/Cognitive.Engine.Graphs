@@ -348,6 +348,28 @@
       "existing_proof": []
     },
     {
+      "id": "ADM-MODEL-EDGE-PREDICATE-FORM",
+      "stage": "model",
+      "statement": "An edge predicate sets exactly one of equals, present, equals_param or contains_param; contains_param takes property_min and property_max and no property, the others take property and neither bound.",
+      "enforced_by": ["engine/config/schema.py::EdgePredicateSpec.exactly_one_test"],
+      "enforced_when": "always",
+      "validator": {
+        "check": "native-admission",
+        "status": "FAIL",
+        "exit_code": 1,
+        "error_class": "DomainSpecError",
+        "message_pattern": "validation failed:(.|\\n)*edge predicate .*(must set exactly one of|takes property_min and property_max|take property, and no property_min)"
+      },
+      "runtime": {
+        "default_loader": "refused",
+        "receipt_loader": "refused",
+        "operator_override": null
+      },
+      "existing_proof": [
+        "tests/unit/test_edge_predicate_params.py::test_a_predicate_that_is_not_exactly_one_form_is_refused"
+      ]
+    },
+    {
       "id": "ADM-MODEL-PROPERTY-SHAPE",
       "stage": "model",
       "statement": "A property declares items iff its type is list and properties iff its type is map; a list of lists is not declarable; map property names are unique.",
@@ -556,6 +578,28 @@
         "operator_override": null
       },
       "existing_proof": []
+    },
+    {
+      "id": "ADM-XREF-EDGE-PREDICATE-DECLARED",
+      "stage": "cross-reference",
+      "statement": "A gate's edge predicates name exactly one declared ontology edge and properties declared on it (a string for present, a number for property_min and property_max); equals_param and contains_param name a queryschema field, a number for contains_param. A derived parameter is not accepted.",
+      "enforced_by": ["engine/config/schema.py::missing_edge_property_reason"],
+      "enforced_when": "always",
+      "validator": {
+        "check": "native-admission",
+        "status": "FAIL",
+        "exit_code": 1,
+        "error_class": "DomainSpecError",
+        "message_pattern": "validation failed:(.|\\n)*Gate .* edge predicate .*(is not declared on edge|is not a declared query field|requires a (string|number) (property|query field)|references unknown edge type|matches more than one)"
+      },
+      "runtime": {
+        "default_loader": "refused",
+        "receipt_loader": "refused",
+        "operator_override": null
+      },
+      "existing_proof": [
+        "tests/unit/test_edge_predicate_params.py::test_undeclared_or_mistyped_names_are_refused_at_load_and_at_compile"
+      ]
     },
     {
       "id": "ADM-XREF-WEIGHT-CEILING",
@@ -1121,7 +1165,7 @@
     {
       "id": "ADM-COMPLETE-PROHIBITED-FACTORS",
       "stage": "withholding",
-      "statement": "No gate and no scoring dimension references a field listed in compliance.prohibitedfactors.blockedfields.",
+      "statement": "No gate (its edge predicates included) and no scoring dimension references a field listed in compliance.prohibitedfactors.blockedfields.",
       "enforced_by": [
         "engine/config/loader.py::admission_defects",
         "engine/config/loader.py::_complete_native_defects",
