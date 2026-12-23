@@ -890,6 +890,26 @@ def test_ready_keeps_the_sdk_refusal_without_asking_neo4j() -> None:
     assert calls == []
 
 
+def test_ready_is_503_until_the_schema_step_has_run() -> None:
+    """Neo4j answers, but the constraints boot skipped are not there yet."""
+    from chassis.node_app import _install_neo4j_readiness
+
+    async def up() -> bool:
+        await asyncio.sleep(0)
+        return True
+
+    schema = {"ready": False}
+    app = _app()
+    _install_neo4j_readiness(app, ping=up, schema_ready=lambda: schema["ready"])
+    with TestClient(app) as client:
+        waiting = client.get("/v1/ready")
+        assert waiting.status_code == 503
+        assert waiting.json()["schema"] == "not_initialised"
+        assert "neo4j" not in waiting.json()
+        schema["ready"] = True
+        assert client.get("/v1/ready").status_code == 200
+
+
 def test_ready_probe_is_cached_and_recovers(monkeypatch: pytest.MonkeyPatch) -> None:
     from chassis import node_app
 
