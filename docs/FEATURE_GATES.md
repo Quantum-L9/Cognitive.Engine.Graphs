@@ -3804,11 +3804,31 @@ On:
 Off: the per-write auto-commit statement, unchanged. Requires
 `outcome_idempotency_enabled` (only keyed writes need the constraint).
 
+**A leftover index (both states).** Neo4j builds the constraint's index in a transaction
+of its own, gives up the exclusive lock on the label while the index fills, and takes it
+again to add the constraint. A creation that is made the deadlock victim at that point
+cannot take the lock to clean up either, so the index `ceg_outcome_id_<label>` stays
+without a constraint, and the server refuses every later `CREATE` with
+`Neo.ClientError.Schema.IndexWithNameAlreadyExists`. Every keyed outcome of that tenant
+was then refused until somebody dropped the index. Now that answer makes the handler drop
+the index, create the constraint and write the outcome; a warning names the index.
+
+- `SHOW INDEXES` cannot tell a leftover from a creation in progress: both are `POPULATING`
+  and have no owner. The answer can: the server gives it while holding the exclusive lock
+  on the name, which a running creation holds from before its index exists until it ends.
+- Should another caller start a creation between the answer and the `DROP INDEX`, the
+  server makes the `DROP` wait for it and then refuses it, because the index belongs to
+  the constraint.
+- Only an unowned range index on (outcome label, `outcome_id`) is dropped. Any other
+  index under that name is left alone and the write is refused, as is a write whose
+  constraint cannot be created (two stored outcomes share an `outcome_id`).
+
 Activation: turn on before any client sends `outcome_id` concurrently against a new
 domain database. See `docs/runbooks/closed-loop-activation.md`.
 
 Tests: `tests/unit/test_outcome_id_constraint_ensure.py`,
-`tests/integration/test_outcome_id_constraint_concurrency.py`.
+`tests/integration/test_outcome_id_constraint_concurrency.py`,
+`tests/integration/test_outcome_leftover_index.py`.
 
 ### Constraint ensure memo (`constraint_ensure_memo_enabled`, default `False`) — CIC01-C3
 

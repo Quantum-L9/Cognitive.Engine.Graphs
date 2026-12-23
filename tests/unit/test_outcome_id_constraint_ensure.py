@@ -15,6 +15,9 @@ first and creates the outcome_id constraint only when absent, in a managed
 transaction, re-reading after a failure within a bounded number of attempts.
 Flag off: the per-write auto-commit statement, unchanged.
 
+A leftover index (the constraint's name, no constraint) is dropped when, and only
+when, the server's answer to the CREATE names it, in both flag states.
+
 The concurrent proof on a real Neo4j is
 tests/integration/test_outcome_id_constraint_concurrency.py.
 """
@@ -25,6 +28,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from neo4j.exceptions import ClientError, DatabaseError, Neo4jError
 
 from engine import handlers
 from engine.config.settings import settings
@@ -132,3 +136,99 @@ class TestFlagOff:
 
 def test_the_constraint_name_is_the_one_the_statement_creates() -> None:
     assert f"CREATE CONSTRAINT {NAME} IF NOT EXISTS" in CREATE
+
+
+LEFTOVER = "Neo.ClientError.Schema.IndexWithNameAlreadyExists"
+
+
+def _error(kind: type[Neo4jError], code: str) -> Neo4jError:
+    error = kind("schema")
+    error._neo4j_code = code
+    assert error.code == code
+    return error
+
+
+class _Schema:
+    """A database holding a leftover index: the CREATE is refused with the server's code until it is dropped."""
+
+    def __init__(self, *, leftover: bool = True, listed: bool = True, drop_error: Exception | None = None) -> None:
+        self.leftover = leftover
+        self.listed = listed  # SHOW INDEXES names it as an unowned index on (label, outcome_id)
+        self.drop_error = drop_error
+        self.constraint = False
+        self.statements: list[str] = []
+
+    def _create(self) -> None:
+        if self.leftover:
+            raise _error(ClientError, LEFTOVER)
+        self.constraint = True
+
+    async def execute_query(self, cypher: str = "", parameters: dict[str, Any] | None = None, **_: Any) -> Any:
+        self.statements.append(cypher)
+        if cypher.startswith("SHOW CONSTRAINTS"):
+            return [{"name": NAME}] if self.constraint else []
+        if cypher.startswith("SHOW INDEXES"):
+            assert parameters == {"name": NAME, "label": LABEL}
+            return [{"name": NAME}] if self.leftover and self.listed else []
+        self._create()
+        return []
+
+    async def execute_write(self, function: Any = None, *, cypher: str = "", **_: Any) -> Any:
+        if function is not None:
+            return await function(self)
+        self.statements.append(cypher)
+        return self._create()
+
+    async def run(self, cypher: str) -> Any:
+        self.statements.append(cypher)
+        if self.drop_error is not None:
+            # What the server answers when a peer's creation got there first: nothing left to drop.
+            self.leftover, self.constraint = False, True
+            raise self.drop_error
+        self.leftover = False
+
+        async def consume() -> None: ...
+
+        return SimpleNamespace(consume=consume)
+
+    def dropped(self) -> list[str]:
+        return [s for s in self.statements if s.startswith("DROP")]
+
+
+@pytest.mark.parametrize("read_first", [False, True], ids=["flag-off", "flag-on"])
+class TestLeftoverIndex:
+    @pytest.fixture(autouse=True)
+    def _flag(self, monkeypatch: pytest.MonkeyPatch, read_first: bool) -> None:
+        monkeypatch.setattr(settings, FLAG, read_first)
+
+    async def test_it_is_dropped_and_the_constraint_created(self, read_first: bool) -> None:
+        schema = _Schema()
+        await _ensure(schema)  # type: ignore[arg-type]
+        assert schema.constraint
+        # No IF EXISTS: that form locks the label first and can deadlock a running creation.
+        assert schema.dropped() == [f"DROP INDEX {NAME}"]
+
+    async def test_a_drop_the_server_refuses_ends_in_a_new_read_not_in_an_error(self, read_first: bool) -> None:
+        schema = _Schema(drop_error=_error(DatabaseError, "Neo.DatabaseError.Schema.IndexDropFailed"))
+        await _ensure(schema)  # type: ignore[arg-type]
+        assert schema.constraint
+        assert schema.statements[-1].startswith("SHOW CONSTRAINTS")
+
+    async def test_an_index_that_is_not_the_leftover_is_never_dropped_and_the_write_is_refused(
+        self, read_first: bool
+    ) -> None:
+        schema = _Schema(listed=False)
+        with pytest.raises(handlers.ExecutionError, match="could not enforce outcome_id uniqueness"):
+            await _ensure(schema)  # type: ignore[arg-type]
+        assert schema.dropped() == []
+
+    async def test_without_the_servers_answer_nothing_is_dropped(self, read_first: bool) -> None:
+        schema = _Schema(leftover=False)
+        await _ensure(schema)  # type: ignore[arg-type]
+        assert not [s for s in schema.statements if s.startswith(("DROP", "SHOW INDEXES"))]
+
+
+def test_only_an_unowned_index_on_the_outcome_id_counts_as_the_leftover() -> None:
+    cypher = handlers._LEFTOVER_OUTCOME_INDEX_CYPHER
+    for condition in ("owningConstraint IS NULL", "labelsOrTypes = [$label]", "properties = ['outcome_id']"):
+        assert condition in cypher
