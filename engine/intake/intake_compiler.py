@@ -35,6 +35,7 @@ from engine.config.schema import (
     GateType,
     PropertySpec,
     PropertyType,
+    gates_in_force,
 )
 from engine.intake.crm_field_scanner import _gate_critical_fields, _scoring_weight_map, scan_crm_fields
 from engine.intake.intake_schema import (
@@ -147,7 +148,7 @@ def compile_intake(
     # same spec-derived sets the scanner applies to customer fields
     # (CEG-COR-103); otherwise an already-gated or already-scored field is
     # re-proposed because its mapping origin is not customer_provided.
-    gate_critical = _gate_critical_fields(spec.gates)
+    gate_critical = _gate_critical_fields(gates_in_force(spec))
     scoring_weights = _scoring_weight_map(spec)
 
     # Phase 2: Vertical discovery (vertical_standard) — keyword table is the caller's

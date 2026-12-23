@@ -130,11 +130,12 @@ class TestEnums:
         assert PropertyType.DATETIME == "datetime"
 
     def test_gate_type_values(self) -> None:
-        """GateType has all 10 gate types."""
-        assert len(GateType) == 10
+        """GateType has all 11 gate types."""
+        assert len(GateType) == 11
         assert GateType.RANGE == "range"
         assert GateType.THRESHOLD == "threshold"
         assert GateType.TRAVERSAL == "traversal"
+        assert GateType.GEORADIUS == "georadius"
 
     def test_null_behavior_has_pass_and_fail(self) -> None:
         """NullBehavior enum has PASS and FAIL."""

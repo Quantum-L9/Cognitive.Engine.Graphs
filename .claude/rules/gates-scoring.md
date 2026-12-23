@@ -7,7 +7,7 @@ paths:
 # Gates, Scoring & Traversal Rules
 
 ## Gate Compilation (Contract 13, 14, 15)
-- 10 gate types: range, threshold, boolean, composite, enummap, exclusion, selfrange, freshness, temporalrange, traversal
+- 11 gate types: range, threshold, boolean, composite, enummap, exclusion, selfrange, freshness, temporalrange, traversal, georadius
 - Compilation order: Traversal → Gates → Scoring (gate WHERE depends on traversal MATCH)
 - Every gate declares `nullbehavior: pass | fail` (default `pass`) — compiler handles it, callers don't. The key is `nullbehavior`; an unknown gate key such as `null_behavior` fails validation (`gate_spec_forbid_unknown_keys`, RU-053)
 - Gates with `invertible: true` swap candidate ↔ query for bidirectional matching

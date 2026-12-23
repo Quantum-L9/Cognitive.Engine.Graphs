@@ -94,6 +94,7 @@ class GateType(StrEnum):
     FRESHNESS = "freshness"
     TEMPORALRANGE = "temporalrange"
     TRAVERSAL = "traversal"
+    GEORADIUS = "georadius"
 
 
 class NullBehavior(StrEnum):
@@ -727,6 +728,10 @@ class GateSpec(BaseModel):
     # target-node comparison inside the same EXISTS. Empty keeps the target-only
     # form. Honoured when buyer_line_identity_enabled is on.
     edgepredicates: list[EdgePredicateSpec] | None = None
+    # Georadius only (ADR-115): the candidate's longitude property (candidateprop is the latitude)
+    # and the parameter group whose resolved limit the distance is compared with.
+    candidateprop_lon: str | None = None
+    parametergroup: str | None = None
 
 
 # ND-DEAD (CEG scoring audit L2): declared options no engine code reads. A value
@@ -940,6 +945,9 @@ class ScoringDimensionSpec(BaseModel):
     # For geodecay: longitude operands (RU-037); default candidate.lon / $lon.
     candidateprop_lon: str | None = None
     queryprop_lon: str | None = None
+    # For geodecay (ADR-115): score 1 up to the group's plateau, then linear to 0 at its limit.
+    # Without a resolved limit the decay above applies.
+    parametergroup: str | None = None
     bias: float | None = None  # For communitymatch: multiplicative boost
     weightkey: str
     defaultweight: float
@@ -1803,6 +1811,87 @@ class OutcomeSignalSpec(BaseModel):
     calibration_label: bool = True
 
 
+class ParameterBoundSpec(BaseModel):
+    """The lowest and highest value a request may set for one member of a tier."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    min: int | float
+    max: int | float
+
+    @model_validator(mode="after")
+    def ordered(self) -> ParameterBoundSpec:
+        if not (math.isfinite(self.min) and math.isfinite(self.max) and 0 <= self.min <= self.max):
+            msg = f"parameter bound needs finite 0 <= min <= max, got {self.min!r} and {self.max!r}"
+            raise ValueError(msg)
+        return self
+
+
+class ParameterGroupSpec(BaseModel):
+    """A tier table that limits the distance by a value of the request (ADR-115).
+
+    A request may replace the tiers under the query key ``name``, as ``{schema, tiers}``. The match
+    response reports what was applied under ``parameter_groups.<name>``. Resolved only when
+    ``match_parameter_groups_enabled`` is on.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    description: str | None = None
+    schemaid: str = Field(min_length=1)
+    matchdirections: list[str] = Field(min_length=1)
+    # Query key the tiers are looked up by. Not a queryschema field: a declared field is bound on
+    # every match, whether or not the flag is on.
+    keyparam: str
+    keymember: str
+    limitmember: str
+    plateaumember: str
+    limitunit: Literal["meter", "kilometer", "mile"]
+    # Declared query fields of the point the distance is measured from, and an optional query key
+    # holding an object with the same two names, read when those fields are empty.
+    originlat: str
+    originlon: str
+    originfallback: str | None = None
+    maxtiers: int = Field(ge=1)
+    bounds: dict[str, ParameterBoundSpec]
+    tiers: list[dict[str, int | float]]
+
+    def members(self) -> tuple[str, str, str]:
+        """The names of a tier's key, limit and plateau."""
+        return self.keymember, self.limitmember, self.plateaumember
+
+    def limit_param(self) -> str:
+        """The Cypher parameter holding the resolved limit in metres; null when no limit applies."""
+        return f"pg_{self.name}_limit"
+
+    def plateau_param(self) -> str:
+        """The Cypher parameter holding the resolved plateau in metres; null when no limit applies."""
+        return f"pg_{self.name}_plateau"
+
+    @model_validator(mode="after")
+    def valid_table(self) -> ParameterGroupSpec:
+        """The pack's own table passes the checks a request's table passes, with nothing to clamp."""
+        from engine.config.tier_table import check_tiers
+
+        names = (self.name, self.keyparam, self.originlat, self.originlon, self.originfallback or "_", *self.members())
+        if any(_IDENTIFIER_RE.fullmatch(name) is None for name in names):
+            msg = f"Parameter group {self.name!r}: names must be identifiers, got {sorted(names)}"
+            raise ValueError(msg)
+        if len(set(self.members())) != 3 or set(self.bounds) != set(self.members()):
+            msg = f"Parameter group {self.name!r}: bounds must name exactly the three members {sorted(self.members())}"
+            raise ValueError(msg)
+        try:
+            _tiers, adjustments = check_tiers(self, self.tiers)
+        except ValueError as exc:
+            msg = f"Parameter group {self.name!r}: default tiers refused, {exc}"
+            raise ValueError(msg) from exc
+        if adjustments:
+            msg = f"Parameter group {self.name!r}: default tiers lie outside bounds: {adjustments}"
+            raise ValueError(msg)
+        return self
+
+
 class DomainActivation(StrEnum):
     """Serving posture a domain pack declares for itself.
 
@@ -2164,6 +2253,80 @@ def _validate_gate_references(
         _validate_gate_queryparam(gate, all_param_names)
 
 
+def parameter_group(spec: DomainSpec, name: str | None) -> ParameterGroupSpec | None:
+    """The declared parameter group called ``name``, or None."""
+    return next((group for group in spec.parametergroups if group.name == name), None)
+
+
+def gates_in_force(spec: DomainSpec) -> list[GateSpec]:
+    """The gates matching applies.
+
+    A georadius gate is checked and compiled when the pack loads, but nothing resolves its parameter
+    group for a match yet, so none is in force.
+    """
+    return [gate for gate in spec.gates or [] if gate.type != GateType.GEORADIUS]
+
+
+def _georadius_defect(spec: DomainSpec, gate: GateSpec) -> str | None:
+    """Why ``gate`` uses a parameter group in a way the compiler cannot honour, or None."""
+    if gate.type != GateType.GEORADIUS:
+        if gate.parametergroup is None and gate.candidateprop_lon is None:
+            return None
+        return f"Gate '{gate.name}': parametergroup and candidateprop_lon belong to a georadius gate"
+    group = parameter_group(spec, gate.parametergroup)
+    if group is None:
+        return f"Gate '{gate.name}' names undeclared parameter group {gate.parametergroup!r}"
+    if gate.queryparam is not None:
+        return f"Gate '{gate.name}': a georadius gate takes its limit from the parameter group, not queryparam"
+    for candidate in spec.matchentities.candidate:
+        if gate.matchdirections and candidate.matchdirection not in gate.matchdirections:
+            continue
+        node = next((n for n in spec.ontology.nodes if n.label == candidate.label), None)
+        numbers = {p.name for p in (node.properties if node else []) if p.type in _NUMBER_TYPES}
+        missing = [prop for prop in (gate.candidateprop, gate.candidateprop_lon) if prop not in numbers]
+        if missing:
+            return f"Gate '{gate.name}': {missing} are not number properties of candidate '{candidate.label}'"
+    return None
+
+
+def _validate_parameter_groups(spec: DomainSpec) -> None:
+    """ADR-115: every group is enforced where it applies, and nothing names a group it cannot use."""
+    names = [group.name for group in spec.parametergroups]
+    if len(names) != len(set(names)):
+        msg = f"Duplicate parameter group name(s) in {names}"
+        raise ValueError(msg)
+    gates = [gate for gate in spec.gates if gate.type == GateType.GEORADIUS]
+    subgates = {name for gate in spec.gates for name in gate.subgates or []}
+    for gate in spec.gates:
+        defect = _georadius_defect(spec, gate)
+        if defect is not None:
+            raise ValueError(defect)
+        if gate in gates and gate.name in subgates:
+            msg = f"Gate '{gate.name}': a georadius gate cannot be a subgate"
+            raise ValueError(msg)
+    for dim in spec.scoring.dimensions if spec.scoring else []:
+        if dim.parametergroup is None:
+            continue
+        if dim.computation is not ComputationType.GEODECAY or dim.parametergroup not in names:
+            msg = f"Scoring dimension {dim.name!r}: parametergroup {dim.parametergroup!r} needs geodecay and a declared group"
+            raise ValueError(msg)
+    fields = {field.name: field.type for field in spec.queryschema.fields}
+    for group in spec.parametergroups:
+        if any(fields.get(name) not in _NUMBER_TYPES for name in (group.originlat, group.originlon)):
+            msg = f"Parameter group {group.name!r}: originlat and originlon must be number query fields"
+            raise ValueError(msg)
+        for direction in group.matchdirections:
+            if direction not in spec.queryschema.matchdirections:
+                msg = f"Parameter group {group.name!r} names undeclared match direction {direction!r}"
+                raise ValueError(msg)
+            if not any(
+                gate.parametergroup == group.name and (not gate.matchdirections or direction in gate.matchdirections)
+                for gate in gates
+            ):
+                msg = f"Parameter group {group.name!r}: no georadius gate enforces it for direction {direction!r}"
+                raise ValueError(msg)
+
+
 def _validate_scoring_weight_ceiling(spec: DomainSpec) -> None:
     from engine.config.settings import settings
 
@@ -2231,6 +2394,7 @@ class DomainSpec(BaseModel):
     gates: list[GateSpec]
     scoring: ScoringSpec
     derivedparameters: list[DerivedParameterSpec] = Field(default_factory=list)
+    parametergroups: list[ParameterGroupSpec] = Field(default_factory=list)
     softsignals: list[SoftSignalSpec] = Field(default_factory=list)
     sync: SyncSpec | None = None
     gdsjobs: list[GDSJobSpec] = Field(default_factory=list)
@@ -2281,6 +2445,7 @@ class DomainSpec(BaseModel):
         if settings.gate_name_uniqueness:
             _validate_unique_gate_names(self)
         _validate_gate_references(self, node_props, edge_types, all_param_names)
+        _validate_parameter_groups(self)
         if settings.domain_strict_validation and self.scoring and self.scoring.dimensions:
             _validate_scoring_weight_ceiling(self)
         _validate_gds_job_references(self, node_labels, edge_types)

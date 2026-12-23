@@ -24,7 +24,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from engine.config.schema import DomainSpec, GateSpec
+from engine.config.schema import DomainSpec, GateSpec, parameter_group
 
 if TYPE_CHECKING:
     from engine.config.schema import ScoringDimensionSpec
@@ -40,6 +40,7 @@ _GATE_PROPERTY_FIELDS: tuple[str, ...] = (
     "candidateprop_max",
     "candidateprop_start",
     "candidateprop_end",
+    "candidateprop_lon",
     "queryparam",
     "queryparam_min",
     "queryparam_max",
@@ -55,6 +56,9 @@ _EDGE_PREDICATE_FIELDS: tuple[str, ...] = (
     "equals_param",
     "contains_param",
 )
+
+# Every ParameterGroupSpec field that names a query field.
+_GROUP_FIELDS: tuple[str, ...] = ("keyparam", "originlat", "originlon", "originfallback")
 
 _DIMENSION_PROPERTY_FIELDS: tuple[str, ...] = ("candidateprop", "queryprop")
 
@@ -132,6 +136,10 @@ class ProhibitedFactorValidator:
                 for predicate in predicates
                 for attr in _EDGE_PREDICATE_FIELDS
             ]
+        named = getattr(gate_spec, "parametergroup", None)
+        group = parameter_group(self.domain_spec, named) if full and isinstance(named, str) else None
+        if group is not None:
+            references += [(f"parametergroup.{attr}", getattr(group, attr)) for attr in _GROUP_FIELDS]
         for attr, value in references:
             if self.is_blocked(value):
                 via = f" (via {attr})" if full else ""

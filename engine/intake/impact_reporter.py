@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import structlog
 
-from engine.config.schema import DomainSpec, GateSpec
+from engine.config.schema import DomainSpec, GateSpec, gates_in_force
 from engine.intake.intake_schema import CriticalGap, FieldMapping, FieldOrigin, ImpactAnalysis
 
 logger: structlog.stdlib.BoundLogger = structlog.get_logger(__name__)
@@ -193,7 +193,8 @@ def analyse_impact(
     # counted a name shared by two nodes twice and full coverage read < 100%.
     all_spec_field_names = {p.name for n in spec.ontology.nodes for p in n.properties}
     total_spec_fields = len(all_spec_field_names)
-    total_gates = len(spec.gates)
+    gates = gates_in_force(spec)
+    total_gates = len(gates)
     total_edge_types = len(spec.ontology.edges)
 
     # Current fields (customer_provided only)
@@ -220,8 +221,8 @@ def analyse_impact(
     cov_discover = (len(discovered_fields) / total_spec_fields * 100.0) if total_spec_fields > 0 else 0.0
 
     # Gate counts
-    gates_before = _count_passable_gates(spec.gates, customer_fields)
-    gates_after = _count_passable_gates(spec.gates, enriched_fields)
+    gates_before = _count_passable_gates(gates, customer_fields)
+    gates_after = _count_passable_gates(gates, enriched_fields)
 
     # Edge counts
     edges_before = _count_unlocked_edges(spec, customer_fields)
@@ -233,7 +234,7 @@ def analyse_impact(
     ai_discover = _ai_readiness(cov_discover, total_gates, total_gates, total_edge_types, total_edge_types)
 
     # Gaps
-    gaps = _identify_gaps(spec.gates, customer_fields, spec)
+    gaps = _identify_gaps(gates, customer_fields, spec)
 
     # Tier recommendation based on enriched coverage
     tier = _recommend_tier(cov_enrich)

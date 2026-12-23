@@ -11,7 +11,7 @@ status: active
 
 engine/gates/compiler.py
 Compile gate definitions from domain spec YAML into executable Cypher WHERE clauses.
-Handles all 10 gate types, null semantics, role exemptions, and direction filtering.
+Handles all 11 gate types, null semantics, role exemptions, and direction filtering.
 
 Exports: GateCompiler, bind_param_key
 """
@@ -30,6 +30,8 @@ from engine.config.schema import (
     GateSpec,
     GateType,
     NullBehavior,
+    gates_in_force,
+    parameter_group,
 )
 from engine.gates.null_semantics import NullHandler
 from engine.utils.security import sanitize_label
@@ -240,7 +242,7 @@ class GateCompiler:
 
     def __init__(self, domain_spec: DomainSpec):
         self.domain_spec = domain_spec
-        self._gates: list[GateSpec] = domain_spec.gates if domain_spec.gates else []
+        self._gates: list[GateSpec] = gates_in_force(domain_spec)
         self._compliance = getattr(domain_spec, "compliance", None)
         # C-009: literal operands bound during compilation, keyed by generated name,
         # and which (gate, suffix) owns each key so two gates can never share one.
@@ -559,6 +561,7 @@ class GateCompiler:
             GateType.FRESHNESS: self._compile_freshness,
             GateType.TEMPORALRANGE: self._compile_temporal_range,
             GateType.TRAVERSAL: self._compile_traversal,
+            GateType.GEORADIUS: self._compile_georadius,
         }
         handler = handlers.get(gate_type)
         if not handler:
@@ -952,6 +955,27 @@ class GateCompiler:
                 ],
             )
         return f"candidate.{prop} >= ${start_param} AND candidate.{prop} <= ${end_param}"
+
+    def _compile_georadius(self, gate: GateSpec) -> str:
+        """Distance from the request's origin, at most the parameter group's resolved limit (ADR-115).
+
+        ``point.distance`` on two latitude / longitude points is in metres, and so is the limit
+        parameter. It is null when the group resolved no limit; the gate then excludes nobody. A
+        candidate without coordinates follows ``nullbehavior``.
+        """
+        group = parameter_group(self.domain_spec, gate.parametergroup)
+        if group is None or not gate.candidateprop or not gate.candidateprop_lon:
+            msg = f"Gate '{gate.name}': a georadius gate needs parametergroup, candidateprop and candidateprop_lon"
+            raise ValueError(msg)
+        lat = f"candidate.{sanitize_label(gate.candidateprop)}"
+        lon = f"candidate.{sanitize_label(gate.candidateprop_lon)}"
+        limit = f"${sanitize_label(group.limit_param())}"
+        origin = f"latitude: ${sanitize_label(group.originlat)}, longitude: ${sanitize_label(group.originlon)}"
+        return _Predicate(
+            f"{limit} IS NULL OR {lon} IS NULL OR point.distance("
+            f"point({{latitude: {lat}, longitude: {lon}}}), point({{{origin}}})) <= {limit}",
+            [_Operand(lat), _Operand(lon, guarded=True)],
+        )
 
     def _compile_traversal(self, gate: GateSpec) -> str:
         """

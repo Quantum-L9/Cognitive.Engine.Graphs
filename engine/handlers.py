@@ -1117,10 +1117,10 @@ def _excluded_gate_list(domain_spec: DomainSpec, match_direction: str) -> list[A
     Mirrors ``GateCompiler.compile_all_gates`` for a match (no role exemption):
     the direction filter, and a subgate counts only through its composite (RU-043).
     """
-    from engine.config.schema import GateType
+    from engine.config.schema import GateType, gates_in_force
     from engine.config.settings import settings as _gate_settings
 
-    gates = list(domain_spec.gates or [])
+    gates = gates_in_force(domain_spec)
     applicable = [g for g in gates if not g.matchdirections or match_direction in g.matchdirections]
     composed: set[str] = set()
     if _gate_settings.composite_subgate_scoping:

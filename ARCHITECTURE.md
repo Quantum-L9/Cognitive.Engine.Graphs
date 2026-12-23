@@ -29,7 +29,7 @@ engine/
   handlers.py          9 action handlers: match, sync, admin, outcomes, resolve, health, healthcheck, health-assess, enrich
   boot.py              Startup/shutdown lifecycle, weight-sum assertion
   config/              DomainSpec YAML schema, Settings singleton, loader
-  gates/               Gate → WHERE clause compiler (10 gate types)
+  gates/               Gate → WHERE clause compiler (11 gate types)
   scoring/             Scoring → WITH clause (13 computation types), calibration, confidence
   traversal/           MATCH clause generator, parameter resolver
   sync/                UNWIND MERGE/MATCH SET Cypher generator
