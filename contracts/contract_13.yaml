@@ -11,7 +11,7 @@ preconditions:
 postconditions:
 - Gates compile to Cypher WHERE
 - Scoring compiles to WITH/ORDER BY
-- 10 gate types, 13 scoring computations
+- 11 gate types, 13 scoring computations
 docs:
 - docs/contracts/METHOD_SIGNATURES.md
 - docs/contracts/FIELD_NAMES.md

@@ -37,6 +37,7 @@ class NullHandler:
         GateType.FRESHNESS: NullBehavior.FAIL,  # Missing timestamp = stale
         GateType.TEMPORALRANGE: NullBehavior.PASS,
         GateType.TRAVERSAL: NullBehavior.FAIL,  # Missing required traversal = fail
+        GateType.GEORADIUS: NullBehavior.PASS,  # Unknown location = not measured
     }
 
     @classmethod

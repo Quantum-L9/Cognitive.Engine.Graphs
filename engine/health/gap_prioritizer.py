@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from engine.config.schema import DomainSpec
+from engine.config.schema import DomainSpec, gates_in_force
 from engine.health.domain_field_mapper import scoring_field_resolver
 from engine.health.field_health import EnrichmentTarget, FieldHealth
 
@@ -121,7 +121,7 @@ def get_field_importance(field_name: str, domain_spec: DomainSpec) -> float:
     importance = 0.0
 
     # Check if field is gate-critical
-    for gate in domain_spec.gates:
+    for gate in gates_in_force(domain_spec):
         if gate.candidateprop == field_name:
             importance += 1.0
 

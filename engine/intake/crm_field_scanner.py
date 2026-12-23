@@ -21,7 +21,7 @@ import re
 
 import structlog
 
-from engine.config.schema import DomainSpec, GateSpec, NodeSpec, PropertySpec
+from engine.config.schema import DomainSpec, GateSpec, NodeSpec, PropertySpec, gates_in_force
 from engine.intake.intake_schema import FieldMapping, FieldOrigin, ScanResult
 
 logger: structlog.stdlib.BoundLogger = structlog.get_logger(__name__)
@@ -121,6 +121,8 @@ def _gate_critical_fields(gates: list[GateSpec]) -> set[str]:
     for gate in gates:
         if gate.candidateprop:
             critical.add(gate.candidateprop)
+        if gate.candidateprop_lon:
+            critical.add(gate.candidateprop_lon)
         if gate.candidateprop_min:
             critical.add(gate.candidateprop_min)
         if gate.candidateprop_max:
@@ -178,7 +180,7 @@ def scan_crm_fields(
             prop_index[prop.name] = (node, prop)
             norm_index[_normalise(prop.name)] = prop.name
 
-    gate_critical = _gate_critical_fields(spec.gates)
+    gate_critical = _gate_critical_fields(gates_in_force(spec))
     scoring_weights = _scoring_weight_map(spec)
 
     matched: list[FieldMapping] = []

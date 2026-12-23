@@ -24,6 +24,7 @@ from engine.gates.types.all_gates import (
     EnumMapGate,
     ExclusionGate,
     FreshnessGate,
+    GeoRadiusGate,
     RangeGate,
     SelfRangeGate,
     TemporalRangeGate,
@@ -46,6 +47,7 @@ class GateRegistry:
         GateType.FRESHNESS: FreshnessGate,
         GateType.TEMPORALRANGE: TemporalRangeGate,
         GateType.TRAVERSAL: TraversalGate,
+        GateType.GEORADIUS: GeoRadiusGate,
     }
 
     @classmethod

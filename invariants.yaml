@@ -197,13 +197,13 @@ invariants:
     class: engine
     statement: "Gates compile to Cypher WHERE"
     verification_class: static_inspection
-    source: {path: contracts/contract_13.yaml, pointer: "postconditions[0]", line: 12, digest: "sha256:a189f6e172cb559e831708d11250e6fa516e17597cb11644881f474df115f227"}
+    source: {path: contracts/contract_13.yaml, pointer: "postconditions[0]", line: 12, digest: "sha256:0203ffaad8d50263a78e403e889c6524d3c46e6bc808fbb1d03bfe5ba8023e7f"}
     verified_by: tests/contracts/test_contracts.py::TestContract13GateThenScore
   - id: CEG-C13-2
     class: engine
     statement: "Scoring compiles to WITH/ORDER BY"
     verification_class: static_inspection
-    source: {path: contracts/contract_13.yaml, pointer: "postconditions[1]", line: 13, digest: "sha256:a189f6e172cb559e831708d11250e6fa516e17597cb11644881f474df115f227"}
+    source: {path: contracts/contract_13.yaml, pointer: "postconditions[1]", line: 13, digest: "sha256:0203ffaad8d50263a78e403e889c6524d3c46e6bc808fbb1d03bfe5ba8023e7f"}
     verified_by: tests/contracts/test_contracts.py::TestContract13GateThenScore
   - id: CEG-C14-1
     class: engine
@@ -375,6 +375,6 @@ invariants:
     verified_by: tests/unit/test_packet_store_ddl.py::TestPacketStoreDdlFreshSchemaUnchanged::test_audit_log_stays_append_only
 excluded:
   - id: CEG-C13-3
-    statement: "10 gate types, 13 scoring computations"
-    source: {path: contracts/contract_13.yaml, pointer: "postconditions[2]", line: 14, digest: "sha256:a189f6e172cb559e831708d11250e6fa516e17597cb11644881f474df115f227"}
+    statement: "11 gate types, 13 scoring computations"
+    source: {path: contracts/contract_13.yaml, pointer: "postconditions[2]", line: 14, digest: "sha256:0203ffaad8d50263a78e403e889c6524d3c46e6bc808fbb1d03bfe5ba8023e7f"}
     reason: "Contradicted by engine/config/schema.py ComputationType (15 members) and AGENTS.md's 2026-11-26 correction (15 computation types, not 13). Not asserted until contracts/contract_13.yaml is corrected."
