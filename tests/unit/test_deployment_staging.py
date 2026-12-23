@@ -1,0 +1,257 @@
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [test]
+tags: [test, unit, l9-deploy, staging]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+One deployment contract serves staging and production on one host, and neither reaches the other's.
+
+The probes and backup commands run here are the contract's own text, rendered the way l9-deploy
+renders it: ``{container}`` is replaced in a probe, ``str.format_map`` runs on a backup command.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[2]
+PROFILE: dict[str, Any] = yaml.safe_load((ROOT / ".l9" / "deployment.yaml").read_text(encoding="utf-8"))
+WORKFLOW: dict[Any, Any] = yaml.safe_load(
+    (ROOT / ".github" / "workflows" / "l9-release.yml").read_text(encoding="utf-8")
+)
+
+ENVIRONMENTS = ("production", "staging")
+CONTAINER = {
+    "production": "cognitive-engine-graphs-app-1",
+    "staging": "cognitive-engine-graphs-staging-app-1",
+}
+DATABASE = {"production": "ceg-neo4j", "staging": "ceg-neo4j-staging"}
+GATE = {"production": "constellation-gate-app-1", "staging": "constellation-gate-staging-app-1"}
+ADDRESSES = {
+    env: {"NEO4J_URI": f"bolt://{DATABASE[env]}:7687", "GATE_URL": f"http://{GATE[env]}:9000"} for env in ENVIRONMENTS
+}
+
+LIVENESS = "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/health', timeout=5)"
+# What a production container was given when the contract itself held the two addresses.
+PRODUCTION_SETTINGS = {
+    "L9_CHASSIS": "sdk",
+    "L9_NODE_NAME": "graph",
+    "L9_GATE_NODE_NAME": "gate",
+    "GATE_URL": "http://constellation-gate-app-1:9000",
+    "GATE_REGISTRATION_ENABLED": "false",
+    "L9_REQUIRE_SIGNATURE": "true",
+    "L9_ENFORCE_GATE_ONLY_INGRESS": "true",
+    "HOST": "0.0.0.0",
+    "API_PORT": "8000",
+    "NEO4J_URI": "bolt://ceg-neo4j:7687",
+    "NEO4J_USERNAME": "neo4j",
+    "NEO4J_DATABASE": "neo4j",
+    "L9_WAIT_FOR_NEO4J": "true",
+    "DOMAINS_ROOT": "/app/domains",
+}
+
+
+def _probe(probe: dict[str, Any], env: str) -> list[str]:
+    return [part.replace("{container}", CONTAINER[env]) for part in probe["command"]]
+
+
+def _backup(name: str, env: str) -> list[str]:
+    values = {"project": PROFILE["project"]["id"], "environment": env, "request_id": "req-1"}
+    return [part.format_map(values) for part in PROFILE["backup"][name]]
+
+
+# --- targets and settings -------------------------------------------------------------------------
+
+
+def test_staging_is_production_with_its_own_secret_environment() -> None:
+    targets = PROFILE["targets"]
+    assert set(targets) == set(ENVIRONMENTS)
+    assert targets["staging"] == {**targets["production"], "secrets_environment": "staging"}
+    assert targets["production"]["secrets_environment"] == "prod"
+    assert targets["production"]["allowed_source_refs"] == ["refs/tags/v*"]
+    assert targets["production"]["ingress"] == {"mode": "none", "hostnames": []}
+
+
+def test_production_container_gets_the_settings_it_had() -> None:
+    """The contract's values outrank the secret store, so the two addresses must be absent here."""
+    pinned = PROFILE["runtime"]["environment"]
+    assert not set(pinned) & set(ADDRESSES["production"])
+    assert {**ADDRESSES["production"], **pinned} == PRODUCTION_SETTINGS
+
+
+def test_staging_text_names_no_production_container_or_folder() -> None:
+    rendered = json.dumps(
+        [
+            PROFILE["runtime"],
+            *(_probe(probe, "staging") for probe in (PROFILE["health"]["startup"], PROFILE["health"]["post_deploy"])),
+            _probe(PROFILE["services"]["neo4j"]["probe"], "staging"),
+            *(_backup(name, "staging") for name in ("command", "verify_command", "restore_test_command")),
+        ]
+    )
+    for name in ("ceg-neo4j", "constellation-gate"):
+        assert name not in rendered.replace(f"{name}-staging", "")
+    assert CONTAINER["production"] not in rendered
+    assert "/production" not in rendered
+
+
+# --- probes ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+@pytest.mark.parametrize("name", ["startup", "post_deploy"])
+def test_liveness_probe_asks_the_container_being_deployed(name: str, env: str) -> None:
+    assert _probe(PROFILE["health"][name], env) == ["docker", "exec", CONTAINER[env], "python", "-c", LIVENESS]
+
+
+def _run_database_probe(env: str, settings: dict[str, str], *, listening: bool = True) -> tuple[int, str, str]:
+    """Run the probe's own text in a Python that records the connection instead of making it."""
+    docker, verb, container, python, flag, text = _probe(PROFILE["services"]["neo4j"]["probe"], env)
+    assert (docker, verb, container, python, flag) == ("docker", "exec", CONTAINER[env], "python", "-c")
+    connect = "print('connect', *address)" if listening else "raise ConnectionRefusedError"
+    network = (
+        "import socket\n"
+        "def _connect(address, timeout):\n"
+        f"    {connect}\n"
+        "    return socket.socket()\n"
+        "socket.create_connection = _connect\n"
+    )
+    clean = {key: value for key, value in os.environ.items() if key not in ADDRESSES["production"]}
+    result = subprocess.run(  # noqa: S603 -- the contract's own probe under this interpreter
+        [sys.executable, "-c", network + text],
+        env={**clean, **settings},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode, result.stdout.strip(), result.stderr.strip()
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+def test_database_probe_passes_with_this_environments_addresses(env: str) -> None:
+    assert _run_database_probe(env, ADDRESSES[env]) == (0, f"connect {DATABASE[env]} 7687", "")
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+def test_database_probe_fails_when_the_database_does_not_answer(env: str) -> None:
+    code, _, error = _run_database_probe(env, ADDRESSES[env], listening=False)
+    assert code != 0
+    assert "ConnectionRefusedError" in error
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+@pytest.mark.parametrize("name", ["NEO4J_URI", "GATE_URL"])
+@pytest.mark.parametrize("fault", ["missing", "empty", "other environment"])
+def test_database_probe_refuses_an_address_that_is_not_this_environments(name: str, env: str, fault: str) -> None:
+    other = next(candidate for candidate in ENVIRONMENTS if candidate != env)
+    settings = dict(ADDRESSES[env])
+    if fault == "missing":
+        del settings[name]
+    else:
+        settings[name] = "" if fault == "empty" else ADDRESSES[other][name]
+    hosts = DATABASE if name == "NEO4J_URI" else GATE
+    found = hosts[other] if fault == "other environment" else "None"
+    assert _run_database_probe(env, settings) == (1, "", f"{name} must name the host {hosts[env]}, found {found}")
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["bolt://neo4j:hunter2@elsewhere:7687", "bolt://neo4j:hunter2@[broken", "bolt://elsewhere:hunter2"],
+)
+def test_database_probe_never_prints_an_address(address: str) -> None:
+    code, output, error = _run_database_probe("staging", {**ADDRESSES["staging"], "NEO4J_URI": address})
+    assert (code, output) == (1, "")
+    assert error.startswith("NEO4J_URI must name the host ceg-neo4j-staging, found ")
+    assert "hunter2" not in error
+
+
+# --- backup ---------------------------------------------------------------------------------------
+
+_FAKE_DOCKER = """#!/bin/sh
+printf '%s\\n' "$*" >> "$DOCKER_LOG"
+[ "$1" != cp ] || tar -c -C "$ARTIFACTS" l9-backup
+"""
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+def test_backup_addresses_only_this_environments_database(tmp_path: Path, env: str) -> None:
+    """Run the contract's backup and verify scripts with a docker that records what it is asked."""
+    tools, artifacts, log = tmp_path / "bin", tmp_path / "artifacts", tmp_path / "docker.log"
+    (artifacts / "l9-backup").mkdir(parents=True)
+    for database in ("neo4j", "plasticos"):
+        (artifacts / "l9-backup" / f"{database}-2026-01-02T03-04-05.backup").write_text("x", encoding="utf-8")
+    tools.mkdir()
+    (tools / "docker").write_text(_FAKE_DOCKER, encoding="utf-8")
+    (tools / "l9-backup-verify").write_text('#!/bin/sh\nsha256sum -c "$1.sha256"\n', encoding="utf-8")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+
+    def run(name: str) -> str:
+        command = [
+            part.replace("/srv/l9/", f"{tmp_path}/").replace("/usr/local/sbin/", f"{tools}/")
+            for part in _backup(name, env)
+        ]
+        return subprocess.run(  # noqa: S603 -- the contract's own script against a recording docker
+            command,
+            env={"PATH": f"{tools}:{os.environ['PATH']}", "DOCKER_LOG": str(log), "ARTIFACTS": str(artifacts)},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+
+    archive = tmp_path / "backups" / "cognitive-engine-graphs" / env / "req-1.tar.gz"
+    assert run("command") == f"{archive}\n"
+    server = DATABASE[env]
+    assert log.read_text(encoding="utf-8").splitlines() == [
+        f"exec {server} rm -rf /tmp/l9-backup",
+        f"exec {server} mkdir -p /tmp/l9-backup",
+        f"exec {server} neo4j-admin database backup --to-path=/tmp/l9-backup neo4j plasticos",
+        f"cp {server}:/tmp/l9-backup -",
+        f"exec {server} rm -rf /tmp/l9-backup",
+    ]
+    assert run("verify_command") == f"{archive}: OK\n"
+
+
+# --- release workflow -----------------------------------------------------------------------------
+
+
+def test_release_workflow_offers_every_target() -> None:
+    dispatch = WORKFLOW[True]["workflow_dispatch"]  # YAML 1.1 reads the key `on` as true
+    assert dispatch["inputs"]["environment"]["options"] == list(PROFILE["targets"])
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+@pytest.mark.parametrize(
+    ("ref", "accepted"),
+    [
+        ("refs/tags/v1.2.3", True),
+        ("refs/heads/main", False),
+        ("refs/heads/v1.2.3", False),
+        ("refs/tags/v1.2.3-rc.1", False),
+    ],
+)
+def test_release_needs_a_version_tag_for_every_target(env: str, ref: str, accepted: bool) -> None:
+    (step,) = WORKFLOW["jobs"]["source"]["steps"]
+    result = subprocess.run(  # noqa: S603
+        ["bash", "-c", step["run"]],  # noqa: S607
+        env={"PATH": os.environ["PATH"], "TARGET": env, "GITHUB_REF": ref},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (result.returncode == 0) is accepted
+    assert accepted or f"a {env} release" in result.stderr
