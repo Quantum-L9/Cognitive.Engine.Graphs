@@ -163,14 +163,16 @@ Always present:
 admission and causal validation each removed their rows; minus `stale_count` when that
 member is present. On an `UNWINDMATCHSET` endpoint with `SYNC_COUNT_FROM_WRITE_RESULT`
 (default on, RU-060) it is instead the write's own count: the rows that matched an
-existing node and were not stale.
+existing node and were not stale. On an `UNWINDMERGE` endpoint it includes the rows
+counted in `unmatched_count`: they needed no write.
 
 Conditional:
 
 | Member | Shape | Condition and value |
 |---|---|---|
 | `stale_count` | int, 0 or more | Present when the two-writer contract applies to the endpoint (always, `0` included), or when `SYNC_PROVENANCE_PRECEDENCE_ENABLED` is on and the target node declares an int `sync_version`. The rows whose `sync_version` is below the stored version; they are not written. |
-| `unmatched_count` | int | `UNWINDMATCHSET` with `SYNC_COUNT_FROM_WRITE_RESULT` only: the rows that reached the write, minus `synced_count`, minus `stale_count`. An `UNWINDMERGE` endpoint creates missing nodes and never sends it. |
+| `unmatched_count` | int | `UNWINDMATCHSET` with `SYNC_COUNT_FROM_WRITE_RESULT` only: the rows that reached the write, minus `synced_count`, minus `stale_count`. |
+| `unmatched_count` | int, 1 or more | `UNWINDMERGE` with `SYNC_INCOMPLETE_ROW_UPDATE_ONLY_ENABLED` (default on): the rows that omit a property the target node requires and name no existing node. Such a row can only update, so nothing of it is written and no node is created. Omitted when there was none. An enriched row is excepted: it fails the batch (`ExecutionError`). |
 | `rejected_count` | int, 1 or more | The rows causal validation removed (`edge_type` on a pack with `causal.enabled`). Omitted when none was removed. |
 | `undeclared_properties` | `{"<key path>": int}` | `SYNC_DECLARED_PROJECTION_ENABLED` (default on) and at least one undeclared key was dropped. The key path is `<key>` on the row, `<field>[].<key>` in a list item, `<field>.<key>` in a map; the value counts how often it was dropped. Sorted by key path. A key that enriched extension capture stored (`extensions`) is not counted. |
 | `taxonomy_unlinked` | `{"<EDGE_TYPE>": int}`, each 1 or more | `SYNC_TAXONOMY_UNLINKED_REPORT_ENABLED` (default on) and at least one taxonomy edge was not written because its target node does not exist. With `SYNC_TAXONOMY_MISSING_TARGET_REFUSED_ENABLED` on, that batch is refused instead. |
