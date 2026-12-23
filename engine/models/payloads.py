@@ -26,7 +26,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any, Literal, Self
+from typing import TYPE_CHECKING, Any, Literal, Self, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -541,6 +541,34 @@ class ParetoMeta(BaseModel):
     arbitration: ParetoArbitration | None = None
 
 
+class TierAdjustment(BaseModel):
+    """ADR-115: one tier value a request set outside the pack's bounds, and the bound used instead."""
+
+    model_config = ConfigDict(extra="forbid")
+    tier: int = Field(ge=0)
+    field: str
+    requested: int | float
+    applied: int | float
+    bound: Literal["min", "max"]
+
+
+class ParameterGroupReport(TypedDict):
+    """ADR-115: what one parameter group applied to a match.
+
+    ``applied_tiers`` and ``evaluated`` are keyed by the member names the pack declares. A string in
+    ``adjustments`` is a sentence for the reader.
+    """
+
+    __pydantic_config__ = ConfigDict(extra="forbid")  # type: ignore[misc]
+    schema: str
+    outcome: Literal["applied", "defaulted", "clamped", "refused"]
+    applied_tiers: list[dict[str, int | float]]
+    evaluated: dict[str, int | float | None]
+    load_weight_absent: bool
+    adjustments: list[TierAdjustment | str]
+    reason: str | None
+
+
 class MatchResponse(PayloadBase):
     contract_version: Literal["1.0.0-draft"]
     query_id: str = Field(min_length=1)
@@ -563,6 +591,8 @@ class MatchResponse(PayloadBase):
     # WP2.1: present only under match_evidence_gap_fields_enabled. The declared request fields a gate
     # null-checks that resolved to null, once per match; rows carry the candidate side.
     query_evidence_gaps: list[EvidenceGap] | None = None
+    # ADR-115: present only under match_parameter_groups_enabled, one report per group of the direction.
+    parameter_groups: dict[str, ParameterGroupReport] | None = None
 
     @field_validator("query_evidence_gaps")
     @classmethod

@@ -5041,6 +5041,54 @@ Witness: `tests/unit/test_match_evidence_gap_fields.py` (flag off is byte-identi
 request weight, a learned multiplier and a learned penalty) and
 `tests/unit/test_evidence_gap_field_mapping.py`.
 
+## Parameter groups (ADR-115, `MATCH_PARAMETER_GROUPS_ENABLED`, default off)
+
+| Feature | Flag | Default | Local `.env` | State |
+|---|---|---|---|---|
+| Match Parameter Groups (ADR-115) | `MATCH_PARAMETER_GROUPS_ENABLED` (`match_parameter_groups_enabled`) | `False` | unset | inactive; on, a pack's `parametergroups` limit the distance to a candidate by a value of the request, and the response reports what was applied in `parameter_groups`. Off: Cypher, parameters and response are byte-identical |
+
+A pack declares a table of tiers under `parametergroups`, a gate `type: georadius` that enforces its
+limit, and optionally `parametergroup` on a `geodecay` dimension
+([ADR-115](adr/ADR-115-parameter-groups-limit-the-distance.md)).
+
+The limit at the request's key value is interpolated between tiers, and the first and last tier hold
+beyond the table. `point.distance` measures in metres over the sphere, and the pack's `limitunit` is
+converted to metres. A candidate exactly at the limit is kept.
+
+A request may send its own table under the group's name:
+
+```json
+{"schema": "<schemaid>", "tiers": [{"<key>": 100, "<limit>": 200, "<plateau>": 150}]}
+```
+
+The response carries one report per group of the direction, under `parameter_groups.<name>`:
+
+| Key | Value |
+|---|---|
+| `schema` | The group's `schemaid` |
+| `outcome` | `applied`: the request's tiers. `clamped`: the request's tiers after clamping. `defaulted`: the pack's tiers, because the request sent none. `refused`: see `reason` |
+| `applied_tiers` | The table the limit was read from. Empty when no limit was applied |
+| `evaluated` | The key value, the limit and the plateau, by the pack's member names. A null limit means none was applied |
+| `load_weight_absent` | The request carries no usable key value: missing, not a number, zero or negative |
+| `adjustments` | One object `{tier, field, requested, applied, bound}` per clamped value. A sentence when no limit was applied, or when returned candidates have no coordinates |
+| `reason` | Null unless `refused` |
+
+| Reason | What was applied |
+|---|---|
+| `schema_mismatch`, `tier_count`, `member_missing`, `member_invalid_type`, `load_not_increasing`, `full_score_exceeds_max`, `max_miles_decreasing` | The pack's tiers |
+| `load_weight_absent`, `origin_absent` | No limit |
+
+Values are clamped after the type check and before the three order checks, so two keys clamped to one
+bound are refused as `load_not_increasing`.
+
+The origin is the pair of query fields the group names. When they give no position, the object under
+`originfallback` is read, with the same two names, and its position is used for the score too.
+
+A candidate without coordinates is kept (`nullbehavior: pass`), scores 0 on distance and is counted
+in `adjustments`. A pack that wants it excluded sets `nullbehavior: fail` on the gate.
+
+Tests: `tests/unit/test_viability_parameter_groups.py`.
+
 ## Health compiler field alignment (WP2.1, `HEALTH_COMPILER_FIELD_ALIGNMENT_ENABLED`, default off)
 
 | Feature | Flag | Default | Local `.env` | State |

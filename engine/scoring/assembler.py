@@ -28,6 +28,7 @@ from engine.config.schema import (
     NullStrategy,
     ScoringDimensionSpec,
     dimension_metadata,
+    parameter_group,
 )
 from engine.graph.driver import GraphDriver
 from engine.utils.security import cypher_number, sanitize_label
@@ -710,11 +711,23 @@ class ScoringAssembler:
             )
             query_lon_default = lon_prop if required() else "lon"
             query_lon_param = sanitize_label(getattr(dim, "queryprop_lon", None) or query_lon_default)
-        return (
-            f"1.0 / (1.0 + point.distance("
+        distance = (
+            f"point.distance("
             f"point({{latitude: candidate.{lat_prop}, longitude: candidate.{lon_prop}}}),"
             f" point({{latitude: ${query_lat_param}, longitude: ${query_lon_param}}})"
-            f") / {k})"
+            f")"
+        )
+        decay = f"1.0 / (1.0 + {distance} / {k})"
+        named = getattr(dim, "parametergroup", None)
+        group = parameter_group(self.domain_spec, named) if named and settings.match_parameter_groups_enabled else None
+        if group is None:
+            return decay
+        # ADR-115: 1 up to the plateau, then linear to 0 at the limit. An unknown distance stays null.
+        limit = f"${sanitize_label(group.limit_param())}"
+        plateau = f"${sanitize_label(group.plateau_param())}"
+        return (
+            f"CASE WHEN {limit} IS NULL THEN {decay} WHEN {distance} <= {plateau} THEN 1.0 "
+            f"WHEN {distance} >= {limit} THEN 0.0 ELSE ({limit} - {distance}) / ({limit} - {plateau}) END"
         )
 
     @staticmethod

@@ -54,6 +54,25 @@ class MatchResponse(BaseModel):
 > in the same response. Off: no `match_id` key; the response is byte-identical. See
 > `docs/FEATURE_GATES.md` "Outcome evaluation binding".
 
+> ADR-115 (`MATCH_PARAMETER_GROUPS_ENABLED`, default off): with the flag on, a pack that declares
+> `parametergroups` limits the distance to a candidate. A request may send its own tiers as
+> `query.<group name>` = `{schema, tiers}`. The response adds `parameter_groups.<group name>` =
+> `{schema, outcome, applied_tiers, evaluated, load_weight_absent, adjustments, reason}`. `outcome` is
+> `applied`, `defaulted`, `clamped` or `refused`; an unknown outcome or reason reads as `refused`. The
+> request is never refused over the group. Off, or without a group: no such key. See
+> `docs/FEATURE_GATES.md` "Parameter groups".
+>
+> `reason` is null unless `outcome` is `refused`. The vocabulary is frozen, nine codes:
+>
+> | `reason` | Limit applied | `load_weight_absent` |
+> |---|---|---|
+> | `schema_mismatch`, `tier_count`, `member_missing`, `member_invalid_type`, `load_not_increasing`, `full_score_exceeds_max`, `max_miles_decreasing` | the pack's own tiers | `false` |
+> | `load_weight_absent`: the request carries no usable key value | none | `true` |
+> | `origin_absent`: the request carries no usable coordinates | none | `false` |
+>
+> With either of the last two, `applied_tiers` is empty, the limit in `evaluated` is null and
+> `adjustments` says in a sentence that no limit applied.
+
 > SCR-13 / L10 (`CONFIDENCE_FLAG_LIST_ENABLED`, default on): with `confidence_check_enabled`
 > on, every candidate carries `confidence_flag: list[str]` — `[]` when no check fired,
 > otherwise the flags in check order (`monoculture`, then `low_dimensional_agreement`).

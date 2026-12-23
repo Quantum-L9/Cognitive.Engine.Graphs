@@ -523,5 +523,87 @@ properties:
           description: False when the field is not a plain stored property of the query entity
             (undeclared on that node, or computed).
           type: boolean
+  parameter_groups:
+    description: >-
+      ADR-115 (match_parameter_groups_enabled) - what each parameter group of the direction applied,
+      by group name. Present only when the flag is on and the pack declares a group for the direction.
+      A consumer treats an unknown outcome or reason as refused.
+    type: object
+    additionalProperties:
+      type: object
+      additionalProperties: false
+      required:
+      - schema
+      - outcome
+      - applied_tiers
+      - evaluated
+      - load_weight_absent
+      - adjustments
+      - reason
+      properties:
+        schema:
+          description: The pack's schema id for the group.
+          type: string
+        outcome:
+          description: >-
+            applied - the request's tiers; clamped - the request's tiers after clamping; defaulted -
+            the pack's tiers, the request sent none; refused - see reason. A match without a distance
+            limit is always refused.
+          type: string
+          enum:
+          - applied
+          - defaulted
+          - clamped
+          - refused
+        applied_tiers:
+          description: The table the limit was read from; empty when no limit was applied.
+          type: array
+          items:
+            type: object
+            additionalProperties:
+              type: number
+        evaluated:
+          description: The request's key value, the limit and the plateau; a limit of null means none was applied.
+          type: object
+          additionalProperties:
+            type: [number, 'null']
+        load_weight_absent:
+          description: The request carries no usable key value.
+          type: boolean
+        adjustments:
+          description: Each clamped value, and sentences about what the limit did not cover.
+          type: array
+          items:
+            oneOf:
+            - type: string
+            - type: object
+              additionalProperties: false
+              required:
+              - tier
+              - field
+              - requested
+              - applied
+              - bound
+              properties:
+                tier:
+                  type: integer
+                  minimum: 0
+                field:
+                  type: string
+                requested:
+                  type: number
+                applied:
+                  type: number
+                bound:
+                  type: string
+                  enum:
+                  - min
+                  - max
+        reason:
+          description: >-
+            Null unless refused. schema_mismatch, tier_count, member_missing, member_invalid_type,
+            load_not_increasing, full_score_exceeds_max or max_miles_decreasing - the request's table
+            was invalid and the pack's was used. load_weight_absent or origin_absent - no limit applied.
+          type: [string, 'null']
 x-ceg-cross-field-rules:
 - eligible=false candidates must not receive an eligible rank

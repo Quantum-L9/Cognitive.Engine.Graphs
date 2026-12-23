@@ -91,6 +91,7 @@ from engine.sync.generator import (
     stored_evidence,
 )
 from engine.traversal.assembler import TraversalAssembler
+from engine.traversal.parameter_groups import note_unmeasured_candidates, resolve_parameter_groups
 from engine.traversal.resolver import ParameterResolutionError, ParameterResolver
 from engine.utils.security import sanitize_label, tenant_id_defect
 from engine.utils.withdrawn_edges import WITHDRAWN_REL, live_edge, live_path, withdrawn_edges_excluded
@@ -2369,6 +2370,8 @@ async def _match_prepare_compilers(
     scoring_assembler: ScoringAssembler,
 ) -> dict[str, Any]:
     """Compliance, query resolution, gate/traversal/scoring compilation."""
+    from engine.config.settings import settings
+
     domain_spec = admitted["domain_spec"]
     query = admitted["query"]
     match_direction = admitted["match_direction"]
@@ -2382,6 +2385,9 @@ async def _match_prepare_compilers(
             match_direction=match_direction,
         )
     resolved_query = _match_backfill_query(domain_spec, query, tenant)
+    parameter_groups: dict[str, dict[str, Any]] = {}
+    if settings.match_parameter_groups_enabled:
+        resolved_query, parameter_groups = resolve_parameter_groups(domain_spec, resolved_query, match_direction)
     _match_validate_null_gates(gate_compiler, resolved_query, match_direction, tenant)
     where_clause = gate_compiler.compile_all_gates(match_direction)
     traversal_clauses = traversal_assembler.assemble_traversal(match_direction)
@@ -2399,6 +2405,7 @@ async def _match_prepare_compilers(
         **admitted,
         "compliance": compliance,
         "resolved_query": resolved_query,
+        "parameter_groups": parameter_groups,
         "gate_compiler": gate_compiler,
         "where_clause": where_clause,
         "traversal_clauses": traversal_clauses,
@@ -3119,6 +3126,8 @@ def _match_success_response(
     if evidence_gap_plan is not None:
         # WP2.1: the request fields that resolved to null, once for the match (rows carry the candidate side).
         response["query_evidence_gaps"] = query_evidence_gaps(evidence_gap_plan)
+    if ctx["parameter_groups"]:
+        response["parameter_groups"] = ctx["parameter_groups"]
     if settings.outcome_evaluation_binding_enabled:
         response["match_id"] = response["query_id"]
     if ctx["served_revision"] is not None:
@@ -3233,6 +3242,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         )
         _attach_evidence_gaps(candidates_out, evidence_gap_plan)
 
+    note_unmeasured_candidates(domain_spec, ctx["parameter_groups"], candidates_out, ctx["match_direction"])
     ranked_count = _match_ranked_count(candidates_out, knownness_on=bool(ctx["knownness_on"]))
     candidates_out = await _match_exclusion_diagnostics(
         graph_driver,

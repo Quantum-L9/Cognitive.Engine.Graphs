@@ -2259,12 +2259,13 @@ def parameter_group(spec: DomainSpec, name: str | None) -> ParameterGroupSpec | 
 
 
 def gates_in_force(spec: DomainSpec) -> list[GateSpec]:
-    """The gates matching applies.
+    """The gates matching applies: georadius gates only when ``match_parameter_groups_enabled`` is on."""
+    from engine.config.settings import settings
 
-    A georadius gate is checked and compiled when the pack loads, but nothing resolves its parameter
-    group for a match yet, so none is in force.
-    """
-    return [gate for gate in spec.gates or [] if gate.type != GateType.GEORADIUS]
+    gates = list(spec.gates or [])
+    if settings.match_parameter_groups_enabled:
+        return gates
+    return [gate for gate in gates if gate.type != GateType.GEORADIUS]
 
 
 def _georadius_defect(spec: DomainSpec, gate: GateSpec) -> str | None:

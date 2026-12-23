@@ -936,14 +936,19 @@ def _bindable_parameters(spec: DomainSpec) -> set[str]:
 
     Every queryschema field (backfilled with its default), every derived
     parameter (``ParameterResolver``), every scoring ``queryprop`` (backfilled
-    with null for the scoring expressions) and ``top_n``. Values the compilers
-    bind themselves come from their ``last_query_params`` and are added by the
-    caller.
+    with null for the scoring expressions) and ``top_n``. While
+    ``match_parameter_groups_enabled`` is on, also every parameter group's limit
+    and plateau (``resolve_parameter_groups``); off, no match binds them and
+    nothing in force references them. Values the compilers bind themselves come
+    from their ``last_query_params`` and are added by the caller.
     """
     names = {field.name for field in spec.queryschema.fields}
     names.update(param.name for param in spec.derivedparameters)
     names.update(dim.queryprop for dim in spec.scoring.dimensions if dim.queryprop)
     names.add("top_n")
+    if settings.match_parameter_groups_enabled:
+        for group in spec.parametergroups:
+            names.update((group.limit_param(), group.plateau_param()))
     return names
 
 

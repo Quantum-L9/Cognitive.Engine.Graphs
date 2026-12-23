@@ -9,12 +9,12 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-Tier tables of a parameter group (ADR-115): validation.
+Tier tables of a parameter group (ADR-115): validation and interpolation.
 
 A tier maps a key (for example a weight) to a limit and to a plateau, the part of the limit that
 still scores full. Member names, bounds and default tiers are the pack's; this module holds no
-product value. ``engine.config.schema`` checks a pack's own table with it at load. Nothing applies a
-table to a match yet.
+product value. ``engine.config.schema`` checks a pack's own table with the functions a request's
+table goes through.
 """
 
 from __future__ import annotations
@@ -39,6 +39,13 @@ def is_number(value: object) -> TypeGuard[int | float]:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     return isinstance(value, int) or math.isfinite(value)
+
+
+def check_request(group: ParameterGroupSpec, request: object) -> tuple[list[Tier], list[dict[str, Any]]]:
+    """The tiers of a request's ``{schema, tiers}``, clamped to the pack's bounds, and each change made."""
+    if not isinstance(request, Mapping) or set(request) != {"schema", "tiers"} or request["schema"] != group.schemaid:
+        raise TierTableError("schema_mismatch")
+    return check_tiers(group, request["tiers"])
 
 
 def check_tiers(group: ParameterGroupSpec, tiers: object) -> tuple[list[Tier], list[dict[str, Any]]]:
@@ -80,3 +87,20 @@ def _clamp(
     applied = bound.min if side == "min" else bound.max
     adjustments.append({"tier": index, "field": name, "requested": value, "applied": applied, "bound": side})
     return applied
+
+
+def interpolate(group: ParameterGroupSpec, tiers: list[Tier], key_value: int | float) -> tuple[float, float]:
+    """The limit and the plateau at ``key_value``: linear between two tiers, the end tier beyond either end."""
+    key, limit, plateau = group.members()
+    if key_value <= tiers[0][key]:
+        return tiers[0][limit], tiers[0][plateau]
+    for lower, upper in pairwise(tiers):
+        if key_value < upper[key]:
+            share = (key_value - lower[key]) / (upper[key] - lower[key])
+            return (
+                lower[limit] + share * (upper[limit] - lower[limit]),
+                lower[plateau] + share * (upper[plateau] - lower[plateau]),
+            )
+        if key_value == upper[key]:
+            return upper[limit], upper[plateau]
+    return tiers[-1][limit], tiers[-1][plateau]
