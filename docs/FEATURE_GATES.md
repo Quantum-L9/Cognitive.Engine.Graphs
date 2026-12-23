@@ -4834,18 +4834,23 @@ Witness: `tests/integration/test_sync_taxonomy_target_missing.py` (l9-org pack, 
 is refused by the database (`init_schema`, Enterprise). One retired entity the graph does not hold
 therefore failed every row sent with it, on every retry.
 
-**On.** A row that omits a required property of its target node updates the node when the graph holds
-it, or when an earlier row of the batch creates it. Otherwise it is left out of the write: no node is
-created and the other rows are written. `unmatched_count` counts these rows, and they are part of
-`synced_count`, because the sender has nothing left to do. The rule reads only the pack's `required`
-properties, on every write path and on Community Edition too.
+**On.** A row that omits a property its pack requires and the tenant database enforces (an existence
+constraint or a node key) updates the node when the graph holds it, or when an earlier row of the
+batch creates it. Otherwise it is left out of the write: no node is created and the other rows are
+written. `unmatched_count` counts these rows, and they are part of `synced_count`, because the sender
+has nothing left to do. The rule holds on every write path.
+
+**Without the constraint.** On Community Edition, or with `init_schema` never run, the database accepts
+a node without the property. Nothing changes there: the row creates a bare node, with no line, which
+can't match, and `unmatched_count` is absent.
 
 Still failing the batch as before: a row that states a required property as null, a row without an
 id, and an enriched row (`line_provenance`, an `X_provenance` or an item `provenance` of `enriched`).
 The enrichment writer must not read values the graph never stored as delivered.
 
-**Cost.** One short statement before the write (`SyncGenerator.absent_ids_query`), only when the
-batch holds such a row. The write statement is unchanged.
+**Cost.** Two short statements before the write, only when the batch holds such a row: the label's
+constraints, then `SyncGenerator.absent_ids_query`. The write statement is unchanged. When the
+constraints cannot be read, every row goes to the write, as with the flag off.
 
 **Concurrency.** Over a unique id (`init_schema` at boot) the check waits for a creation another
 transaction has not committed, then updates that node. A creation that starts after the check is

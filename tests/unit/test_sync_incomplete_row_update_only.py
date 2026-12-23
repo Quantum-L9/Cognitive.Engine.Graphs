@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from neo4j.exceptions import ClientError
 
 from engine.config.loader import DomainPackLoader
 from engine.config.schema import SyncStrategy
@@ -36,7 +37,9 @@ WHOLE = {"action_kind": "call", "account_id": "acc", "context_id": "ctx"}  # wha
 
 
 class Graph:
-    """Answers the check with the asked ids that are not in ``held``; every other statement with nothing."""
+    """A database that enforces ``enforced`` and holds ``held``; every other statement answers nothing."""
+
+    enforced: Any = (["action_id"], ["account_id"])
 
     def __init__(self, *held: str) -> None:
         self.held = held
@@ -45,6 +48,11 @@ class Graph:
 
     async def execute_query(self, cypher: str, parameters: dict[str, Any], database: str) -> list[dict[str, Any]]:
         assert database == TENANT
+        if "label" in parameters:
+            assert parameters["label"] == "Action"
+            if isinstance(self.enforced, Exception):
+                raise self.enforced
+            return [{"properties": names} for names in self.enforced]
         if "ids" in parameters:
             self.asked.append(parameters["ids"])
             return [{"id": name} for name in parameters["ids"] if name not in self.held]
@@ -111,6 +119,18 @@ async def test_nothing_is_asked_for_a_write_that_creates_no_node_or_with_the_fla
     assert await kept(graph, {"action_id": "a"}) == ["a"]
     assert graph.asked == []
     assert Settings.model_fields["sync_incomplete_row_update_only_enabled"].default is True
+
+
+@pytest.mark.parametrize(
+    "enforced",
+    [[], [["action_id"]], ClientError("not readable")],
+    ids=["no constraint", "only the id", "unreadable"],
+)
+async def test_a_row_the_database_would_not_refuse_goes_to_the_write_unasked(enforced: Any) -> None:
+    graph = Graph()
+    graph.enforced = enforced
+    assert await kept(graph, {"action_id": "a"}) == ["a"]
+    assert graph.asked == []
 
 
 async def test_the_answer_settles_every_row_and_counts_those_left_out(monkeypatch: pytest.MonkeyPatch) -> None:

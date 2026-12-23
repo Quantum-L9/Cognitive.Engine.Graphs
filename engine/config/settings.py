@@ -570,11 +570,11 @@ class Settings(BaseSettings):
     # whatever the report flag says. Off: the write is unchanged.
     sync_taxonomy_unlinked_report_enabled: bool = True
     sync_taxonomy_missing_target_refused_enabled: bool = False
-    # An UNWINDMERGE row that omits a property its target node requires (a
-    # retired entity: its id and no values) can only update a node that exists.
-    # On: such a row whose node does not exist is left out of the write and
-    # counted in `unmatched_count`. Off: its MERGE creates a node the database
-    # refuses, and the whole batch fails with it.
+    # An UNWINDMERGE row that omits a property its target node requires and the
+    # database enforces (a retired entity: its id and no values) can only update
+    # a node that exists. On: such a row whose node does not exist is left out
+    # of the write and counted in `unmatched_count`. Off: its MERGE creates a
+    # node the database refuses, and the whole batch fails with it.
     sync_incomplete_row_update_only_enabled: bool = True
     # Value provenance precedence (#351 revision, operator-approved 2026-11-24).
     # EIE syncs consumer-observed and enriched values; a pack declares each

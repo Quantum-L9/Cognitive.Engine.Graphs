@@ -3641,6 +3641,30 @@ async def _taxonomy_guard_sync_write(
     return taxonomy_unlinked, taxonomy_check_failed
 
 
+async def _enforced_required_properties(
+    graph_driver: GraphDriver, domain_spec: DomainSpec, label: str, required: set[str]
+) -> set[str]:
+    """The ``required`` properties of ``label`` the tenant database refuses a node without.
+
+    The pack's list alone is not enough: a database without the existence
+    constraints (Community Edition, or schema creation at boot switched off)
+    accepts a node that lacks one, and a sync creates it there. Only an enforced
+    property fails a batch. An unreadable constraint list enforces nothing here,
+    so the write runs as sent and the database decides.
+    """
+    try:
+        rows = await graph_driver.execute_query(
+            cypher="SHOW CONSTRAINTS YIELD type, labelsOrTypes, properties "
+            "WHERE type IN ['NODE_PROPERTY_EXISTENCE', 'NODE_KEY'] AND $label IN labelsOrTypes RETURN properties",
+            parameters={"label": label},
+            database=domain_spec.domain.id,
+        )
+    except GraphDriver.query_failures() as exc:
+        logger.warning("sync %s: constraints not readable, every row goes to the write: %s", label, exc)
+        return set()
+    return required & {name for row in rows for name in row["properties"]}
+
+
 async def _rows_with_a_node(
     graph_driver: GraphDriver,
     generator: SyncGenerator,
@@ -3653,7 +3677,8 @@ async def _rows_with_a_node(
     """``batch`` and ``write_batch`` without the rows that can only update a node that does not exist.
 
     A row that omits a property its target node requires cannot create the
-    node: the database refuses it, and the whole batch with it. Such a row
+    node where the database enforces that property: the database refuses it,
+    and the whole batch with it. Such a row
     updates the node when the graph holds it, or when an earlier row of the
     batch creates it; otherwise there is nothing to do and it is left out. The
     graph is asked only when the batch holds such a row.
@@ -3677,11 +3702,15 @@ async def _rows_with_a_node(
         (projected["node"] if declared else projected).get(id_property) if isinstance(row, dict) else None
         for row, projected in zip(batch, write_batch, strict=True)
     ]
-    update_only = {
-        index
+    incomplete = {
+        index: required - row.keys()
         for index, row in enumerate(batch)
         if isinstance(ids[index], str | int) and not required <= row.keys() and _enriched_marker(row) is None
     }
+    if not incomplete:
+        return batch, write_batch
+    enforced = await _enforced_required_properties(graph_driver, domain_spec, str(endpoint_spec.targetnode), required)
+    update_only = {index for index, missing in incomplete.items() if missing & enforced}
     if not update_only:
         return batch, write_batch
     asked = sorted({ids[index] for index in update_only}, key=str)

@@ -9,7 +9,7 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-A sync row without a required property updates a node that exists and creates none.
+A sync row without a property the database enforces updates a node that exists and creates none.
 
 The system of record retires an entity by sending its id, a version and an empty line list. The
 target's required properties are database existence constraints (``_init_schema``), so when the graph
@@ -289,9 +289,21 @@ async def test_the_check_holds_nothing_a_creation_waits_for(graph: Graph, mode: 
     assert [row["id"] for row in rows] == ["a", "b"]
 
 
+async def test_a_database_without_the_constraint_still_creates_the_bare_node(graph: Graph, mode: str) -> None:
+    for row in await graph.read("SHOW CONSTRAINTS YIELD name, type WHERE type = 'NODE_PROPERTY_EXISTENCE'"):
+        await graph.read(f"DROP CONSTRAINT `{row['name']}`")
+
+    ack = await sync(station("a"), retired("gone"))
+
+    assert {name: title for name, (title, _) in (await graph.stations()).items()} == {"a": "Station a", "gone": None}
+    assert ack["synced_count"] == 2
+    assert "unmatched_count" not in ack
+    assert not any("$probe" in cypher for cypher in graph.sent)
+
+
 async def test_a_batch_of_complete_rows_sends_no_check(graph: Graph, mode: str) -> None:
     ack = await sync(station("a"), station("b"))
-    assert not any("$probe" in cypher for cypher in graph.sent)
+    assert not any("$probe" in cypher or "CONSTRAINTS" in cypher for cypher in graph.sent)
     assert "unmatched_count" not in ack
 
 
