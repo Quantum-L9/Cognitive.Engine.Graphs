@@ -13,10 +13,10 @@ Prohibited factor enforcement.
 Blocks protected attributes at compile-time (ECOA, HIPAA, etc.).
 
 RU-061 / CEG-COR-008: with ``settings.prohibited_factor_full_coverage`` on,
-every property reference a gate, scoring dimension or sync row can carry into
-Cypher is compared against the blocked list under casefold comparison. Off
-restores the legacy check of ``GateSpec.candidateprop`` / ``queryparam`` only,
-exact-case.
+every property reference a gate (its edge predicates included, ADR-114),
+scoring dimension or sync row can carry into Cypher is compared against the
+blocked list under casefold comparison. Off restores the legacy check of
+``GateSpec.candidateprop`` / ``queryparam`` only, exact-case.
 """
 
 from __future__ import annotations
@@ -45,6 +45,15 @@ _GATE_PROPERTY_FIELDS: tuple[str, ...] = (
     "queryparam_max",
     "queryparam_start",
     "queryparam_end",
+)
+
+# Every EdgePredicateSpec field that names a relationship property or a query field.
+_EDGE_PREDICATE_FIELDS: tuple[str, ...] = (
+    "property",
+    "property_min",
+    "property_max",
+    "equals_param",
+    "contains_param",
 )
 
 _DIMENSION_PROPERTY_FIELDS: tuple[str, ...] = ("candidateprop", "queryprop")
@@ -115,8 +124,15 @@ class ProhibitedFactorValidator:
 
         full = _full_coverage()
         fields = _GATE_PROPERTY_FIELDS if full else ("candidateprop", "queryparam")
-        for attr in fields:
-            value = getattr(gate_spec, attr, None)
+        references = [(attr, getattr(gate_spec, attr, None)) for attr in fields]
+        predicates = getattr(gate_spec, "edgepredicates", None)
+        if full and isinstance(predicates, list):
+            references += [
+                (f"edgepredicates.{attr}", getattr(predicate, attr, None))
+                for predicate in predicates
+                for attr in _EDGE_PREDICATE_FIELDS
+            ]
+        for attr, value in references:
             if self.is_blocked(value):
                 via = f" (via {attr})" if full else ""
                 msg = (
