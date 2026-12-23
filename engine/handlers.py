@@ -8421,7 +8421,8 @@ async def _ensure_relationship_identity(
 
     Under ``constraint_ensure_memo_enabled`` the statement is skipped while this
     process holds a confirmation of it in ``database`` younger than the memo's
-    TTL; a statement that raised is never such a confirmation.
+    TTL; a statement that raised is never such a confirmation. A leftover index
+    of the constraint (``_LEFTOVER_INDEX_CODE``) is dropped and the statement sent once more.
     """
     try:
         statement = relationship_uniqueness_constraint_query(declaration)
@@ -8429,7 +8430,16 @@ async def _ensure_relationship_identity(
             return
         asked_at = time.monotonic()
         # Schema statements cannot share a transaction with data writes.
-        await graph_driver.execute_query(cypher=statement, database=database)
+        try:
+            await graph_driver.execute_query(cypher=statement, database=database)
+        except ClientError as exc:
+            if not _names_a_leftover_index(exc):
+                raise
+            edge_type = sanitize_label(declaration.edge_type)
+            index: dict[str, Any] = {"name": f"ceg_relationship_evidence_{edge_type}", "entity_type": "RELATIONSHIP"}
+            index |= {"label": edge_type, "properties": ["_tenant", "evidence_ref"]}
+            await _drop_leftover_index(graph_driver, database, index)
+            await graph_driver.execute_query(cypher=statement, database=database)
     # broad-except retained (#642): any relationship-identity failure becomes ExecutionError (failure contract)
     except Exception as exc:
         raise ExecutionError(

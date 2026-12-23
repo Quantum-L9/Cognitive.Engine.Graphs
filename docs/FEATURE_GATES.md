@@ -3822,13 +3822,17 @@ the index, create the constraint and write the outcome; a warning names the inde
 - Only an unowned range index on (outcome label, `outcome_id`) is dropped. Any other
   index under that name is left alone and the write is refused, as is a write whose
   constraint cannot be created (two stored outcomes share an `outcome_id`).
+- Relationship sync removes a leftover of `ceg_relationship_evidence_<TYPE>` the same way,
+  then sends its `CREATE` once more. Weight admission does not: it refuses and names the
+  `DROP INDEX` to run.
 
 Activation: turn on before any client sends `outcome_id` concurrently against a new
 domain database. See `docs/runbooks/closed-loop-activation.md`.
 
 Tests: `tests/unit/test_outcome_id_constraint_ensure.py`,
 `tests/integration/test_outcome_id_constraint_concurrency.py`,
-`tests/integration/test_outcome_leftover_index.py`.
+`tests/integration/test_outcome_leftover_index.py`,
+`tests/integration/test_relationship_leftover_index.py`.
 
 ### Constraint ensure memo (`constraint_ensure_memo_enabled`, default `False`) — CIC01-C3
 

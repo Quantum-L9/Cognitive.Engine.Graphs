@@ -57,22 +57,21 @@ FRESH_DATABASES = 5
 STORED = 60_000
 
 
-async def _query(driver: Any, cypher: str, **parameters: Any) -> list[Any]:
-    rows: list[Any] = await driver.execute_query(cypher, parameters=parameters, database=TENANT)
+async def _query(driver: Any, cypher: str, database: str = TENANT, **parameters: Any) -> list[Any]:
+    rows: list[Any] = await driver.execute_query(cypher, parameters=parameters, database=database)
     return rows
 
 
-async def _index_owners(driver: Any) -> list[str | None]:
+async def _index_owners(driver: Any, name: str = NAME, database: str = TENANT) -> list[str | None]:
     """The owner of each index under the constraint's name: [] none, [None] an index no constraint owns."""
-    rows = await _query(
-        driver, "SHOW INDEXES YIELD name, owningConstraint AS owner WHERE name = $name RETURN owner", name=NAME
-    )
+    show = "SHOW INDEXES YIELD name, owningConstraint AS owner WHERE name = $name RETURN owner"
+    rows = await _query(driver, show, database, name=name)
     return [row["owner"] for row in rows]
 
 
-async def _clear_schema(driver: Any) -> None:
-    await _query(driver, f"DROP CONSTRAINT {NAME} IF EXISTS")
-    await _query(driver, f"DROP INDEX {NAME} IF EXISTS")
+async def _clear_schema(driver: Any, name: str, database: str) -> None:
+    await _query(driver, f"DROP CONSTRAINT {name} IF EXISTS", database)
+    await _query(driver, f"DROP INDEX {name} IF EXISTS", database)
 
 
 async def _fresh_database(driver: Any) -> None:
@@ -84,35 +83,37 @@ async def _fresh_database(driver: Any) -> None:
     )
 
 
-async def _start_creation(driver: Any) -> asyncio.Task[None]:
+async def _start_creation(
+    driver: Any, name: str = NAME, statement: str = CREATE, database: str = TENANT
+) -> asyncio.Task[None]:
     """The constraint's creation on a connection of its own, returned while its index is filling."""
 
     async def create() -> None:
-        async with driver.get_driver().session(database=TENANT) as session, await session.begin_transaction() as tx:
-            await (await tx.run(CREATE)).consume()
+        async with driver.get_driver().session(database=database) as session, await session.begin_transaction() as tx:
+            await (await tx.run(statement)).consume()
             await tx.commit()
 
     creation = asyncio.create_task(create())
-    while not creation.done() and not await _index_owners(driver):
+    while not creation.done() and not await _index_owners(driver, name, database):
         pass
     return creation
 
 
-async def _leave_index_behind(driver: Any) -> None:
+async def _leave_index_behind(driver: Any, name: str = NAME, statement: str = CREATE, database: str = TENANT) -> None:
     for _ in range(5):
-        await _clear_schema(driver)
-        async with driver.get_driver().session(database=TENANT) as session:
+        await _clear_schema(driver, name, database)
+        async with driver.get_driver().session(database=database) as session:
             peer = await session.begin_transaction()
             for i in range(4):  # locks: the server aborts the transaction that holds fewer
                 await (await peer.run(f"CREATE INDEX leftover_peer_{i} FOR (n:LeftoverPeer{i}) ON (n.p)")).consume()
-            creation = await _start_creation(driver)
+            creation = await _start_creation(driver, name, statement, database)
             try:
-                await (await peer.run(CREATE)).consume()
+                await (await peer.run(statement)).consume()
             except Neo4jError:
                 pass  # the creation won, or its index is now in the way
             await asyncio.gather(creation, return_exceptions=True)
             await peer.close()
-        if await _index_owners(driver) == [None]:
+        if await _index_owners(driver, name, database) == [None]:
             return
     pytest.fail("the deadlock left no index behind in 5 attempts")
 
