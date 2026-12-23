@@ -174,6 +174,10 @@ backup:
   # network-less Neo4j of the same pinned image, never into the live database,
   # and every database must pass a consistency check. Each restore names its own
   # artifact file, because the folder holds more than one database.
+  # The image runs commands as uid 7474, so the artifact folder is made readable
+  # and mounted on its own; its parent stays private to this user on the host.
+  # neo4j-admin unpacks beside the artifact, so each one is first copied to /tmp
+  # inside the container and nothing unpacked reaches the host.
   restore_test_command:
     - sh
     - -c
@@ -184,10 +188,12 @@ backup:
       t="$(mktemp -d)";
       trap 'rm -rf "$t"' EXIT;
       gzip -dc "$f" | tar -x -C "$t";
-      docker run --rm --network none -e NEO4J_ACCEPT_LICENSE_AGREEMENT=yes -v "$t":/backups:ro
+      chmod -R a+rX "$t/l9-backup";
+      docker run --rm --network none -e NEO4J_ACCEPT_LICENSE_AGREEMENT=yes -v "$t/l9-backup":/backups:ro
       neo4j:5.15-enterprise@sha256:b8491b6dcf998f216079d4793dde4b7d81759d8c05792fa48787c810e9e21e52
       sh -euc 'for db in neo4j plasticos; do
-      neo4j-admin database restore --from-path="$(ls /backups/l9-backup/$db-*.backup)" "$db";
+      cp /backups/$db-*.backup /tmp/;
+      neo4j-admin database restore --from-path="$(ls /tmp/$db-*.backup)" "$db";
       neo4j-admin database check "$db"; done'
   timeout_seconds: 1800
 secrets:

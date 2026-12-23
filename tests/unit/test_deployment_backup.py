@@ -50,8 +50,22 @@ def test_backup_names_every_database_to_neo4j_admin() -> None:
 
 def test_restore_names_one_artifact_file_per_database() -> None:
     script = _script("restore_test_command")
-    assert '--from-path="$(ls /backups/l9-backup/$db-*.backup)" "$db"' in script
+    assert '--from-path="$(ls /tmp/$db-*.backup)" "$db"' in script
     assert 'neo4j-admin database check "$db"' in script
+
+
+def test_restore_can_read_the_artifacts_and_unpack_beside_them() -> None:
+    """The image runs as uid 7474 and neo4j-admin unpacks into the artifact's own folder."""
+    script = _script("restore_test_command")
+    steps = [
+        'chmod -R a+rX "$t/l9-backup"',  # the artifact folder only: "$t" itself stays private
+        '-v "$t/l9-backup":/backups:ro',
+        "cp /backups/$db-*.backup /tmp/",
+        "neo4j-admin database restore",
+    ]
+    positions = [script.find(step) for step in steps]
+    assert -1 not in positions, dict(zip(steps, positions, strict=True))
+    assert positions == sorted(positions)
 
 
 @pytest.mark.parametrize(
