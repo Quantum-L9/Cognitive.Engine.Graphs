@@ -471,6 +471,34 @@ class SyncGenerator:
             probes.append((edge_type, "\n".join(cypher)))
         return probes
 
+    def absent_ids_query(self, spec: SyncEndpointSpec) -> str:
+        """The ``$ids`` no node of the endpoint's target carries, as ``id`` rows.
+
+        A ``MERGE`` rather than a ``MATCH``: over a unique id it waits for a
+        creation another transaction has not committed yet, where a ``MATCH``
+        would read that node as absent. What it creates itself (known by
+        ``$probe``, a value no stored node has) is deleted in the same
+        transaction, so nothing of it is ever committed. One transaction per id:
+        the check never waits for one id while it holds another, so it cannot
+        deadlock with a creation, whatever order that takes them in.
+        """
+        target = sanitize_label(spec.targetnode or "")
+        id_property = sanitize_label(spec.idproperty or "")
+        return "\n".join(
+            [
+                "UNWIND $ids AS id",
+                _CALL_BLOCK,
+                "  WITH id",
+                f"  MERGE (n:{target} {{{id_property}: id}})",
+                "  ON CREATE SET n._tenant = $probe",
+                "  WITH n, id WHERE n._tenant = $probe",
+                "  DELETE n",
+                "  RETURN id AS absent",
+                "} IN TRANSACTIONS OF 1 ROW",
+                "RETURN absent AS id",
+            ]
+        )
+
     def query_parameters(self) -> dict[str, Any]:
         """Parameters the sync Cypher reads besides ``$batch`` and ``$tenant``."""
         from engine.config.settings import settings

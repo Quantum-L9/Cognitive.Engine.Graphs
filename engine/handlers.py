@@ -3641,6 +3641,105 @@ async def _taxonomy_guard_sync_write(
     return taxonomy_unlinked, taxonomy_check_failed
 
 
+async def _enforced_required_properties(
+    graph_driver: GraphDriver, domain_spec: DomainSpec, label: str, required: set[str]
+) -> set[str]:
+    """The ``required`` properties of ``label`` the tenant database refuses a node without.
+
+    The pack's list alone is not enough: a database without the existence
+    constraints (Community Edition, or schema creation at boot switched off)
+    accepts a node that lacks one, and a sync creates it there. Only an enforced
+    property fails a batch. An unreadable constraint list enforces nothing here,
+    so the write runs as sent and the database decides.
+    """
+    try:
+        rows = await graph_driver.execute_query(
+            cypher="SHOW CONSTRAINTS YIELD type, labelsOrTypes, properties "
+            "WHERE type IN ['NODE_PROPERTY_EXISTENCE', 'NODE_KEY'] AND $label IN labelsOrTypes RETURN properties",
+            parameters={"label": label},
+            database=domain_spec.domain.id,
+        )
+    except GraphDriver.query_failures() as exc:
+        logger.warning("sync %s: constraints not readable, every row goes to the write: %s", label, exc)
+        return set()
+    return required & {name for row in rows for name in row["properties"]}
+
+
+async def _rows_with_a_node(
+    graph_driver: GraphDriver,
+    generator: SyncGenerator,
+    endpoint_spec: SyncEndpointSpec,
+    batch: list[Any],
+    write_batch: list[Any],
+    *,
+    tenant: str,
+) -> tuple[list[Any], list[Any]]:
+    """``batch`` and ``write_batch`` without the rows that can only update a node that does not exist.
+
+    A row that omits a property its target node requires cannot create the
+    node where the database enforces that property: the database refuses it,
+    and the whole batch with it. Such a row
+    updates the node when the graph holds it, or when an earlier row of the
+    batch creates it; otherwise there is nothing to do and it is left out. The
+    graph is asked only when the batch holds such a row.
+
+    Every other row stays and fails or succeeds as before: one that states a
+    required property as null, one without a usable id, and an enriched one,
+    whose sender must not read values the graph never stored as delivered.
+    """
+    from engine.config.schema import SyncStrategy
+    from engine.config.settings import settings as _row_settings
+
+    domain_spec = generator.domain_spec
+    id_property = endpoint_spec.idproperty
+    if not _row_settings.sync_incomplete_row_update_only_enabled or endpoint_spec.batchstrategy != (
+        SyncStrategy.UNWINDMERGE
+    ):
+        return batch, write_batch
+    required = {name for label, name in _schema_required_properties(domain_spec) if label == endpoint_spec.targetnode}
+    declared = _row_settings.sync_declared_projection_enabled
+    ids = [
+        (projected["node"] if declared else projected).get(id_property) if isinstance(row, dict) else None
+        for row, projected in zip(batch, write_batch, strict=True)
+    ]
+    incomplete = {
+        index: required - row.keys()
+        for index, row in enumerate(batch)
+        if isinstance(ids[index], str | int) and not required <= row.keys() and _enriched_marker(row) is None
+    }
+    if not incomplete:
+        return batch, write_batch
+    enforced = await _enforced_required_properties(graph_driver, domain_spec, str(endpoint_spec.targetnode), required)
+    update_only = {index for index, missing in incomplete.items() if missing & enforced}
+    if not update_only:
+        return batch, write_batch
+    asked = sorted({ids[index] for index in update_only}, key=str)
+    probe = "absent-" + uuid.uuid4().hex
+    try:
+        absent_rows = await graph_driver.execute_query(
+            cypher=generator.absent_ids_query(endpoint_spec),
+            parameters={"ids": asked, "probe": probe},
+            database=domain_spec.domain.id,
+        )
+    except GraphDriver.query_failures() as exc:
+        raise ExecutionError("Sync existing-node check failed", action="sync", tenant=tenant, detail=str(exc)) from exc
+    absent = {record["id"] for record in absent_rows}
+    kept: list[int] = []
+    for index, row_id in enumerate(ids):
+        if index in update_only and row_id in absent:
+            continue
+        kept.append(index)
+        if isinstance(row_id, str | int):
+            absent.discard(row_id)  # this row creates it, so a later row finds it
+    if len(kept) < len(batch):
+        logger.info(
+            "sync %s: %d row(s) without a required property name no existing node; nothing to update",
+            endpoint_spec.targetnode,
+            len(batch) - len(kept),
+        )
+    return [batch[index] for index in kept], [write_batch[index] for index in kept]
+
+
 def _sync_write_result(write: dict[str, Any]) -> dict[str, Any]:
     """Assemble the node-sync success payload from the write result."""
     from engine.sync.row_contract import extensions_ack, sync_ack
@@ -3752,6 +3851,10 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     generator = SyncGenerator(domain_spec)
     cypher = generator.generate_sync_query(endpoint_spec, batch)
     write_batch, undeclared = _project_sync_batch(generator, endpoint_spec, batch, entity_type)
+    received = len(batch)
+    batch, write_batch = await _rows_with_a_node(
+        graph_driver, generator, endpoint_spec, batch, write_batch, tenant=tenant
+    )
     taxonomy_unlinked, taxonomy_check_failed = await _taxonomy_guard_sync_write(
         graph_driver, generator, endpoint_spec, write_batch, domain_spec, tenant=tenant, entity_type=entity_type
     )
@@ -3789,6 +3892,10 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         }
     )
     _count_graph_application(tenant, result)
+    if len(batch) < received:
+        # Settled with nothing to write: counted as synced, or a sender comparing counts would resend them.
+        result["synced_count"] += received - len(batch)
+        result["unmatched_count"] = received - len(batch)
     await _schedule_graph_inference(graph_driver, domain_spec, endpoint_spec, batch, tenant=tenant)
     return result
 

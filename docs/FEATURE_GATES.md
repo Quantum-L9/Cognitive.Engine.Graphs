@@ -4848,6 +4848,46 @@ only the report on, the write and its Cypher are unchanged and only the `taxonom
 report is added. The refusal flag runs the checks whatever the report flag says.
 Witness: `tests/integration/test_sync_taxonomy_target_missing.py` (l9-org pack, real Neo4j).
 
+## 39e. A row that can only update
+
+`sync_incomplete_row_update_only_enabled` (env `SYNC_INCOMPLETE_ROW_UPDATE_ONLY_ENABLED`, default
+**`True`**).
+
+**Why.** The system of record retires an entity by sending its id and an empty line list. An
+`UNWINDMERGE` sync creates a missing node, and a node without a property its pack marks `required`
+is refused by the database (`init_schema`, Enterprise). One retired entity the graph does not hold
+therefore failed every row sent with it, on every retry.
+
+**On.** A row that omits a property its pack requires and the tenant database enforces (an existence
+constraint or a node key) updates the node when the graph holds it, or when an earlier row of the
+batch creates it. Otherwise it is left out of the write: no node is created and the other rows are
+written. `unmatched_count` counts these rows, and they are part of `synced_count`, because the sender
+has nothing left to do. The rule holds on every write path.
+
+**Without the constraint.** On Community Edition, or with `init_schema` never run, the database accepts
+a node without the property. Nothing changes there: the row creates a bare node, with no line, which
+can't match, and `unmatched_count` is absent.
+
+Still failing the batch as before: a row that states a required property as null, a row without an
+id, and an enriched row (`line_provenance`, an `X_provenance` or an item `provenance` of `enriched`).
+The enrichment writer must not read values the graph never stored as delivered.
+
+**Cost.** Two short statements before the write, only when the batch holds such a row: the label's
+constraints, then `SyncGenerator.absent_ids_query`. The write statement is unchanged. When the
+constraints cannot be read, every row goes to the write, as with the flag off.
+
+**Concurrency.** Over a unique id (`init_schema` at boot) the check waits for a creation another
+transaction has not committed, then updates that node. A creation that starts after the check is
+ordered after the retirement: the retirement left no version behind, so even an older row creates the
+entity then, and its sender's next row for the entity settles it. A node deleted between the check
+and the write fails the batch as before; the retry settles it.
+
+The check asks for one id per transaction, so it holds no id while it waits for another and cannot
+deadlock with a creation.
+
+**Off.** No check runs, and such a row fails its batch.
+Witness: `tests/integration/test_sync_incomplete_row_update_only.py` (synthneutral pack, real Neo4j).
+
 ## Resolution on the declared identity (CEG-NATIVE-CLOSURE-001, A1 / L-RES)
 
 | Flag (env var) | Default | Origin | Behaviour when on | Behaviour when off |
