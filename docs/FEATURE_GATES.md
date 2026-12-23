@@ -4448,8 +4448,18 @@ Off: the relationship is unkeyed, `fromrow` keys are undeclared, and
 `PROCESSES` for `supply_opportunity_to_buyer_facility`: direction `in` and a
 non-empty form, on the same relationship as the polymer.
 
+PlasticOS 1.8.0 also stores `mfi_min`, `mfi_max`, `density_min` and
+`density_max` on that relationship and adds `line_specification_gate` after the
+unchanged `polymer_capability_gate`. The new gate repeats polymer, direction and
+form-present, then compares the load's optional `form`, `mfi` and `density` with
+that same line, so a candidate never matches by mixing two lines. A candidate
+that passes the first gate and fails the second accepts the polymer but not this
+load.
+
 Tests: `tests/unit/test_buyer_line_identity.py`,
-`tests/unit/test_edge_predicate_params.py`.
+`tests/unit/test_edge_predicate_params.py`,
+`tests/unit/test_plasticos_pack_line_specification.py`,
+`tests/integration/test_line_specification_match.py`.
 
 ## 38a. Second-audit scoring fixes (L8, 2026-11-26)
 

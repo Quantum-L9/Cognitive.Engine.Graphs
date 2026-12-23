@@ -171,21 +171,26 @@ async def test_synced_facility_matches_on_its_processed_polymer(design_pack_deps
     ids = [c["candidate"]["facility_id"] for c in result.get("candidates", [])]
     assert ids == ["res.partner:sync-pet"]
 
-    hdpe = await handle_match(
-        "plasticos",
-        {
-            "query": {
-                "polymer_type": "HDPE",
-                "contamination_pct": 0.04,
-                "volume_tons": 18.0,
-                "color": "NATURAL",
-                "material_grade": "A",
-                "form": "REGRIND",
+    async def hdpe_load(form: str) -> dict:
+        return await handle_match(
+            "plasticos",
+            {
+                "query": {
+                    "polymer_type": "HDPE",
+                    "contamination_pct": 0.04,
+                    "volume_tons": 18.0,
+                    "color": "NATURAL",
+                    "material_grade": "A",
+                    "form": form,
+                },
+                "match_direction": "supply_opportunity_to_buyer_facility",
+                "top_n": 10,
             },
-            "match_direction": "supply_opportunity_to_buyer_facility",
-            "top_n": 10,
-        },
-    )
+        )
+
+    # Every line above takes pellets: since pack 1.8.0 a regrind load fits none of them.
+    assert (await hdpe_load("REGRIND")).get("candidates") == []
+    hdpe = await hdpe_load("PELLET")
     by_id = {row["candidate"]["facility_id"]: row for row in hdpe.get("candidates", [])}
     assert set(by_id) == {"res.partner:site-in", "res.partner:site-short"}
     assert by_id["res.partner:site-in"]["entity_ref"] == "res.partner:102"

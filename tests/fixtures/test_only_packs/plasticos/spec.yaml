@@ -11,8 +11,8 @@
 # label:    TEST_ONLY — never a deployment pack; no operator-published CEG
 #           runtime pack was reachable (CTO decision, campaign A0).
 # composed: Cognitive.Engine.Graphs tests/fixtures/design_packs/plasticos/spec.yaml
-#           @ r12 (1.7.0: closed-load relationship mapping declared; same commit as this file)
-#           sha256 82e571a72f170684ba515620e7309dc44432fccc5b815935bb76103e0a85cf31
+#           @ r13 (1.8.0: line specification declared; same commit as this file)
+#           sha256 72bdb8a3b15699bede97710edd19134894bb93468f3d4e96330baecdc328efd7
 #           (bytes below this header verbatim, except its L9_META block, which C-18
 #           requires at the top of the file and which is retagged test-only) + appended blocks.
 #           EIE cartridge counterpart: Enrichment.Inference.Engine
@@ -25,7 +25,8 @@
 #           pack can witness (infer_geography_from_postal_code). `plugins` is an
 #           existing DomainSpec key (engine/config/schema.py PluginsSpec); no new
 #           key is introduced. See TEST_ONLY.json for this file's sha256.
-#           (2) capabilities: tenant-scoped grants (see the appended block).
+#           (2) one more entry in the design pack's own capabilities list:
+#           admin:write for this tenant (see the first appended line).
 # --- end TEST_ONLY header ---
 #
 # PlasticOS Domain Specification — Plastics Recycling Marketplace
@@ -40,7 +41,7 @@
 domain:
   id: plasticos
   name: PlasticOS Recycling Marketplace
-  version: 1.7.0
+  version: 1.8.0
   description: 'Domain specification for matching material intake requests (RFQs)
     from buyers to recycling facilities (suppliers) based on polymer compatibility,
     geographic proximity, capacity, certifications, and historical transaction success.
@@ -130,6 +131,10 @@ ontology:
       type: datetime
       description: Date of most recent transaction
     - {name: last_transaction_date_provenance, type: enum, values: [observed, enriched]}
+    - name: approved_research_fields
+      type: string
+      description: Names of this facility's properties whose value is approved research, sorted, comma separated
+    - {name: approved_research_fields_provenance, type: enum, values: [observed, enriched]}
     # Wire-only (list<map>): consumed by the facilities endpoint's childsync,
     # never stored on Facility. Each element names one PolymerFamily by code
     # and, when line_id is present, one PROCESSES relationship. direction and
@@ -154,6 +159,11 @@ ontology:
         - name: form
           type: string
           description: Physical form this line accepts or ships. Blank is not a form.
+        # What this line accepts. Both ends are included; an absent bound is open.
+        - {name: mfi_min, type: float, description: Lowest melt flow index this line accepts}
+        - {name: mfi_max, type: float, description: Highest melt flow index this line accepts}
+        - {name: density_min, type: float, description: Lowest density this line accepts (g/cm³)}
+        - {name: density_max, type: float, description: Highest density this line accepts (g/cm³)}
         - {name: provenance, type: enum, values: [observed, enriched]}  # #351 revision, EIE #419
   - label: MaterialIntake
     managedby: api
@@ -285,6 +295,10 @@ ontology:
     - name: form
       type: string
       description: Physical form of this line. Blank is not eligible.
+    - {name: mfi_min, type: float, description: Lowest melt flow index this line accepts}
+    - {name: mfi_max, type: float, description: Highest melt flow index this line accepts}
+    - {name: density_min, type: float, description: Lowest density this line accepts (g/cm³)}
+    - {name: density_max, type: float, description: Highest density this line accepts (g/cm³)}
     - {name: provenance, type: enum, values: [observed, enriched]}  # #351 revision, EIE #419
   - type: ACCEPTS_FORM
     from: Facility
@@ -355,6 +369,9 @@ queryschema:
   - name: polymer_type
     type: string
     required: true
+  - name: form
+    type: string
+    description: Physical form of the load, in the vocabulary of the line's form
   - name: density
     type: float
   - name: mfi
@@ -491,6 +508,33 @@ gates:
     equals: in
   - property: form
     present: true
+- name: line_specification_gate
+  # One gate binds one relationship, so polymer, direction and form-present are
+  # repeated here: the line that accepts the polymer is the line whose form,
+  # melt flow and density are compared. A value the load omits, and a bound the
+  # line omits, excludes nobody.
+  type: traversal
+  edgetype: PROCESSES
+  tonode: PolymerFamily
+  candidateprop: code
+  queryparam: polymer_type
+  nullbehavior: fail
+  matchdirections:
+  - supply_opportunity_to_buyer_facility
+  description: One PROCESSES line that accepts the requested polymer must also accept the load's form, melt flow and density
+  edgepredicates:
+  - property: direction
+    equals: in
+  - property: form
+    present: true
+  - property: form
+    equals_param: form
+  - property_min: mfi_min
+    property_max: mfi_max
+    contains_param: mfi
+  - property_min: density_min
+    property_max: density_max
+    contains_param: density
 - name: fulfills_polymer_gate
   type: traversal
   edgetype: FULFILLS_POLYMER
@@ -608,10 +652,11 @@ sync:
   # require PROCESSES / FULFILLS_POLYMER, so engine-synced nodes without them
   # could never match.
   # facilities: `processed_polymers` is declared on Facility as
-  # list<map{code required, line_id, direction, form}>. childsync MERGEs one
+  # list<map{code required, line_id, direction, form, mfi_min, mfi_max,
+  # density_min, density_max}>. childsync MERGEs one
   # PolymerFamily per element by code (static taxonomy: written only when the
   # MERGE creates it). A line_id MERGEs a distinct PROCESSES relationship and
-  # stores direction, form and line_id on that relationship. direction and
+  # stores every edgeproperties entry on that relationship. direction and
   # form on the facility row fill a line that omits them. A missing line_id
   # keeps the unkeyed polymer link and is not a buyer line.
   # refnamespace (LANE-D; EIE gate G3, UP-9): a Facility id is the graph ref
@@ -633,6 +678,10 @@ sync:
       - line_id
       - direction
       - form
+      - mfi_min
+      - mfi_max
+      - density_min
+      - density_max
       - provenance
       fromrow:
       - direction
@@ -835,15 +884,14 @@ outcome_signals:
   calibration_label: true
 - signal: repeat_business
   calibration_label: true
-# --- TEST_ONLY overlay (see header) ---
-plugins:
-  inference_rules:
-  - infer_geography_from_postal_code
-# --- TEST_ONLY overlay: capability grants for a staging-mode CEG ---
-# CEG refuses writes in staging without an explicit grant (engine/handlers.py
-# _enforce_capability). Grants are scoped to this tenant only; score:read is
-# deliberately NOT granted (P36 stays conditional).
+# A deployed environment refuses a write no grant names. For this tenant only:
+# match, and sync:write (sync and outcomes). Admin is not granted.
 capabilities:
 - {name: tenant_match_read, actions: ["match:read"], allowed_subjects: [plasticos]}
 - {name: tenant_sync_write, actions: ["sync:write"], allowed_subjects: [plasticos]}
+# --- TEST_ONLY overlay (see header): admin for a staging-mode CEG ---
+# Continues the list above. score:read is deliberately NOT granted (P36 stays conditional).
 - {name: tenant_admin_write, actions: ["admin:write"], allowed_subjects: [plasticos]}
+plugins:
+  inference_rules:
+  - infer_geography_from_postal_code

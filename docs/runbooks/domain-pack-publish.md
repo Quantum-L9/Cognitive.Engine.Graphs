@@ -56,6 +56,8 @@ rollback_pack(root: Path, *, tenant_id: str, sha256: str) -> dict
 
 `reviewed_at` must be timezone-aware and not in the future. If omitted, it records when the operator supplied the review assertion; it does not independently authenticate the actual historical review time. No reviewer/ref/digest argument has an approval-generating default. Only native versions explicitly ending `-reviewed` or `-production` can be published, irrespective of runtime stage flags. Unsuffixed repository examples are valid native specimens but are not publication-ready. Changed bytes require a changed version; forward publication refuses a numeric-version decrease or production-to-reviewed stage downgrade. Explicit rollback is the only path selecting an older admitted revision.
 
+A pack that declares sync endpoints must also grant `sync:write` to its own tenant in `capabilities`; the publisher refuses it otherwise. A deployed engine refuses every write no grant names, while `match` is a public read by default, so such a pack would serve matches over a graph nothing can fill.
+
 ## Exact immutable layout and schemas
 
 SHA-256 values are **bare lowercase hex**, without `sha256:`. The only artifact path comes from the fixed tenant/revision layout, never a receipt-supplied path:
