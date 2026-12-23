@@ -181,7 +181,7 @@ class Settings(BaseSettings):
     domain_pack_receipts_enabled: bool = False
     # CIC01-C2 (performance only; C-21: not hardening, so it ships off). In
     # receipt mode every load parsed the revision's YAML again, which is ~95% of
-    # a load (PlasticOS pack: ~37 ms of ~40 ms). On: the loader keeps, per
+    # a load (a large pack: ~37 ms of ~40 ms). On: the loader keeps, per
     # tenant, the parsed YAML document of the last revision that passed every
     # check, with the sha256 of the bytes it came from, and reuses it while the
     # verified bytes are unchanged. Only that pure parse is reused. Pointer,
