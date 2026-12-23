@@ -161,7 +161,9 @@ def test_plasticos_line_values_follow_the_item_provenance(precedence_on: None, m
     cypher = SyncGenerator(unmarked).generate_sync_query(_endpoint(unmarked, "/v1/sync/facilities"), [])
     demoted = DEMOTED.format(stored="rel")
     assert (
-        f"rel.provenance = CASE WHEN (child_row.direction IS NULL AND child_row.form IS NULL) OR {demoted} "
+        "rel.provenance = CASE WHEN (child_row.direction IS NULL AND child_row.form IS NULL"
+        " AND child_row.mfi_min IS NULL AND child_row.mfi_max IS NULL"
+        f" AND child_row.density_min IS NULL AND child_row.density_max IS NULL) OR {demoted} "
         "THEN rel.provenance ELSE coalesce(child_row.provenance, $provenance_enriched) END, rel._tenant = $tenant"
     ) in cypher
     assert "rel.line_id = child_row.line_id" in cypher

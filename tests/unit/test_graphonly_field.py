@@ -30,7 +30,8 @@ pytestmark = pytest.mark.unit
 
 # sha256 of the gate and scoring Cypher every loadable design pack compiles to on
 # main (0fcbad8e), for each declared match direction, with default settings.
-MAIN_GATE_SCORING_SHA256 = "f7ed9e0878706b5d41b322a8e1537c617ed32d15d32ea52a3a71ee891cf99084"
+# Retaken for plasticos 1.8.0 (ADR-114): it adds line_specification_gate; no other pack moved.
+MAIN_GATE_SCORING_SHA256 = "5a7e230b86342deaea399a45e9580993b76f989723ecb12267461245e60a8819"
 # The served design packs the digest above was taken over. A pack added later (l9-org, CEG-DOMAIN-NEUTRAL-DOGFOOD
 # S1) is covered by test_setting_graphonly_changes_no_gate_or_scoring_cypher, not by this main-identity pin.
 MAIN_DIGEST_PACKS = ("freight-matching", "mortgage-brokerage", "plasticos")

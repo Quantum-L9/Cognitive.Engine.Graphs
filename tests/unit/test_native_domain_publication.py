@@ -20,6 +20,7 @@ import json
 from pathlib import Path
 
 import pytest
+import yaml
 
 from engine.config import loader as owner
 from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
@@ -60,6 +61,37 @@ def test_publisher_refuses_unreviewed_stage(tmp_path: Path, version: str) -> Non
             reviewed_input_sha256=_s5778_arg5,
         )
     assert not (tmp_path / "store" / "acme" / "current.json").exists()
+
+
+def _with_sync(subject: str | None) -> bytes:
+    raw = yaml.safe_load(draft())
+    raw["sync"] = {
+        "endpoints": [
+            {
+                "path": "/v1/sync/things",
+                "targetnode": raw["ontology"]["nodes"][0]["label"],
+                "idproperty": raw["ontology"]["nodes"][0]["properties"][0]["name"],
+                "batchstrategy": "UNWINDMERGE",
+            }
+        ]
+    }
+    if subject is not None:
+        raw["capabilities"] = [{"name": "write", "actions": ["sync:write"], "allowed_subjects": [subject]}]
+    return yaml.safe_dump(raw, sort_keys=False).encode()
+
+
+@pytest.mark.parametrize("subject", [None, "beta"], ids=["no grant", "another tenant's grant"])
+def test_publisher_refuses_a_pack_whose_sync_nobody_may_call(tmp_path: Path, subject: str | None) -> None:
+    data = _with_sync(subject)
+    with pytest.raises(owner.DomainSpecError, match="sync:write"):
+        publish(tmp_path, data)
+    assert not (tmp_path / "store").exists()
+
+
+@pytest.mark.parametrize("subject", ["acme", "*"])
+def test_publisher_admits_a_pack_that_grants_its_own_sync(tmp_path: Path, subject: str) -> None:
+    publish(tmp_path, _with_sync(subject))
+    assert (tmp_path / "store" / "acme" / "current.json").exists()
 
 
 def publish(tmp_path: Path, data: bytes | None = None, **overrides: str) -> dict:

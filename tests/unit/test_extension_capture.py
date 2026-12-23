@@ -50,7 +50,8 @@ ENRICHED_NODE = "enrichment-engine"
 # sha256 of the Cypher main (a39b1b6) generates: the twowriter endpoint under the
 # two-writer contract, and every design pack's node sync endpoint with default flags.
 MAIN_WRITER_SCOPED_SHA256 = "fdf2280249fa8037fb470e893870e209b3c676141938c65c3e185670bb1ae634"
-MAIN_DESIGN_PACKS_SHA256 = "c68af3a5b785ca58524e483966d9d32f7f8ee3b38ac45855c9c5eb5caa5b5cf4"
+# Retaken for plasticos 1.8.0 (ADR-114): its line writes four more edge properties; no other pack moved.
+MAIN_DESIGN_PACKS_SHA256 = "e9fef378fed32f3fe2cdd58b4b2dbe58cc0070013df9953a5e69042a8e15fa7a"
 # The served design packs MAIN_DESIGN_PACKS_SHA256 was taken over, and each pack admitted since,
 # pinned on its own so the main digest keeps meaning "identical to main".
 MAIN_DIGEST_PACKS = ("freight-matching", "mortgage-brokerage", "plasticos")
