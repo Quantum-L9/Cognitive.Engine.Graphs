@@ -122,9 +122,9 @@ def _run_database_probe(env: str, settings: dict[str, str], *, listening: bool =
     """Run the probe's own text in a Python that records the connection instead of making it."""
     docker, verb, container, python, flag, text = _probe(PROFILE["services"]["neo4j"]["probe"], env)
     assert (docker, verb, container, python, flag) == ("docker", "exec", CONTAINER[env], "python", "-c")
-    connect = "print('connect', *address)" if listening else "raise ConnectionRefusedError"
+    connect = "sys.stdout.write(f'connect {address[0]} {address[1]}')" if listening else "raise ConnectionRefusedError"
     network = (
-        "import socket\n"
+        "import socket, sys\n"
         "def _connect(address, timeout):\n"
         f"    {connect}\n"
         "    return socket.socket()\n"
@@ -190,7 +190,7 @@ printf '%s\\n' "$*" >> "$DOCKER_LOG"
 @pytest.mark.parametrize("env", ENVIRONMENTS)
 def test_backup_addresses_only_this_environments_database(tmp_path: Path, env: str) -> None:
     """Run the contract's backup and verify scripts with a docker that records what it is asked."""
-    tools, artifacts, log = tmp_path / "bin", tmp_path / "artifacts", tmp_path / "docker.log"
+    tools, artifacts, calls = tmp_path / "bin", tmp_path / "artifacts", tmp_path / "docker.log"
     (artifacts / "l9-backup").mkdir(parents=True)
     for database in ("neo4j", "plasticos"):
         (artifacts / "l9-backup" / f"{database}-2026-01-02T03-04-05.backup").write_text("x", encoding="utf-8")
@@ -207,7 +207,7 @@ def test_backup_addresses_only_this_environments_database(tmp_path: Path, env: s
         ]
         return subprocess.run(  # noqa: S603 -- the contract's own script against a recording docker
             command,
-            env={"PATH": f"{tools}:{os.environ['PATH']}", "DOCKER_LOG": str(log), "ARTIFACTS": str(artifacts)},
+            env={"PATH": f"{tools}:{os.environ['PATH']}", "DOCKER_LOG": str(calls), "ARTIFACTS": str(artifacts)},
             capture_output=True,
             text=True,
             check=True,
@@ -216,7 +216,7 @@ def test_backup_addresses_only_this_environments_database(tmp_path: Path, env: s
     archive = tmp_path / "backups" / "cognitive-engine-graphs" / env / "req-1.tar.gz"
     assert run("command") == f"{archive}\n"
     server = DATABASE[env]
-    assert log.read_text(encoding="utf-8").splitlines() == [
+    assert calls.read_text(encoding="utf-8").splitlines() == [
         f"exec {server} rm -rf /tmp/l9-backup",
         f"exec {server} mkdir -p /tmp/l9-backup",
         f"exec {server} neo4j-admin database backup --to-path=/tmp/l9-backup neo4j plasticos",
