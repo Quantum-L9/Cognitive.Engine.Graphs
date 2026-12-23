@@ -1970,9 +1970,12 @@ handler dependencies are wired and before Gate registration.
   and skips such failures, and the Community existence skip applies to both. When Neo4j is
   unreachable at connect, the existing boot contract stands: the container
   comes up and health reports `neo4j=error`. The skip is logged at ERROR with
-  the affected domains. Recovery is a restart once Neo4j is reachable, which
-  runs the same strict path. `admin init_schema` is best-effort and keeps the
-  name heuristic for uniqueness, so it is not equivalent to boot.
+  the affected domains, and `GET /v1/ready` stays 503 until the step has run.
+  Recovery needs no restart: the engine checks every 10 s, and once Neo4j
+  answers it runs the same strict path. If that fails, the failed domains are
+  logged at ERROR, the node stays not ready, and the step is retried.
+  `admin init_schema` is best-effort and keeps the name heuristic for
+  uniqueness, so it is not equivalent to boot and does not make the node ready.
 
 ### Validation
 

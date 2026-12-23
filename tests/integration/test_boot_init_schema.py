@@ -221,3 +221,62 @@ async def test_boot_fails_when_a_domain_database_is_missing_with_the_trigger_off
             await lifecycle.startup()
     finally:
         await lifecycle.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_neo4j_down_at_boot_then_up_is_ready_only_with_constraints(boot_env, neo4j_container, monkeypatch):
+    """The whole app: 503 while Neo4j is down, constraints created on recovery, then 200; no restart."""
+    import socket
+    from urllib.parse import urlsplit
+
+    import httpx
+    from constellation_node_sdk.runtime.config import get_runtime_config
+
+    from chassis.node_app import create_app
+    from engine import boot
+    from engine.config.settings import settings
+
+    upstream = urlsplit(neo4j_container["uri"])
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+
+    async def _forward(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        up_reader, up_writer = await asyncio.open_connection(upstream.hostname, upstream.port)
+
+        async def _pump(source: asyncio.StreamReader, sink: asyncio.StreamWriter) -> None:
+            while data := await source.read(65536):
+                sink.write(data)
+                await sink.drain()
+            sink.close()
+
+        await asyncio.gather(_pump(reader, up_writer), _pump(up_reader, writer), return_exceptions=True)
+
+    monkeypatch.setattr(settings, "neo4j_uri", f"bolt://127.0.0.1:{port}")
+    monkeypatch.setattr(boot, "_SCHEMA_RETRY_INTERVAL_SECONDS", 1.0)
+    monkeypatch.delenv("GATE_URL", raising=False)
+    monkeypatch.setenv("L9_ENVIRONMENT", "test")
+    monkeypatch.setenv("L9_ENFORCE_GATE_ONLY_INGRESS", "false")
+    get_runtime_config.cache_clear()
+    app = create_app()
+    server = None
+    try:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://ceg") as client,
+        ):
+            assert (await client.get("/v1/ready")).status_code == 503
+            assert await _constraints(boot_env) == []
+            server = await asyncio.start_server(_forward, "127.0.0.1", port)
+            for _ in range(60):
+                ready = await client.get("/v1/ready")
+                if ready.status_code == 200:
+                    break
+                await asyncio.sleep(0.5)
+            assert ready.status_code == 200, ready.text
+            unique = [row["properties"] for row in await _constraints(boot_env) if row["type"] == "UNIQUENESS"]
+            assert ["station_id"] in unique
+    finally:
+        get_runtime_config.cache_clear()
+        if server is not None:
+            server.close()

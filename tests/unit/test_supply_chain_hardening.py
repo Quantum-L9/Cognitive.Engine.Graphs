@@ -83,9 +83,20 @@ def test_application_docker_bases_are_digest_pinned(dockerfile: str) -> None:
     assert not unpinned, "application base images must use immutable digests: " + "; ".join(unpinned)
 
 
-@pytest.mark.parametrize("dockerfile", ["Dockerfile", "Dockerfile.prod", "chassis/Dockerfile.chassis"])
-def test_application_docker_runtime_user_is_non_root(dockerfile: str) -> None:
-    assert re.search(r"^USER l9$", (ROOT / dockerfile).read_text(), flags=re.MULTILINE)
+@pytest.mark.parametrize(
+    ("dockerfile", "user"),
+    [("Dockerfile", "999:999"), ("Dockerfile.prod", "l9"), ("chassis/Dockerfile.chassis", "l9")],
+)
+def test_application_docker_runtime_user_is_non_root(dockerfile: str, user: str) -> None:
+    assert re.findall(r"^USER (.+)$", (ROOT / dockerfile).read_text(), flags=re.MULTILINE) == [user]
+
+
+def test_released_image_user_is_the_numeric_id_the_image_creates() -> None:
+    """The deployer accepts only a numeric non-root USER; it must own /app."""
+    text = (ROOT / "Dockerfile").read_text()
+    assert "groupadd -r -g 999 l9" in text
+    assert "useradd -r -u 999 -g l9" in text
+    assert "chown -R l9:l9 /app" in text
 
 
 def test_ci_service_images_are_digest_pinned() -> None:

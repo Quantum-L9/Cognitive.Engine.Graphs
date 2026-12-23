@@ -54,9 +54,10 @@ COPY scripts/entrypoint.sh /app/entrypoint.sh
 
 # Make the entrypoint executable and create the non-root user in a single layer
 RUN chmod +x /app/entrypoint.sh \
-    && groupadd -r l9 && useradd -r -g l9 -d /app -s /sbin/nologin l9 \
+    && groupadd -r -g 999 l9 && useradd -r -u 999 -g l9 -d /app -s /sbin/nologin l9 \
     && chown -R l9:l9 /app
-USER l9
+# Numeric, so a deployer can tell from the image alone that it is not root.
+USER 999:999
 
 EXPOSE 8000
 

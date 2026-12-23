@@ -140,6 +140,9 @@ backup:
   # workflow. Neo4j 5 Enterprise serves online backup on 127.0.0.1:6362 inside
   # its own container by default, so neo4j-admin runs there and the artifact is
   # copied out; no credential is on any command line.
+  # Databases: `neo4j` (the default) and `plasticos` (the tenant's graph; a tenant
+  # database is named after its domain id). A database that is missing fails the
+  # backup. Serving another tenant means adding its database to all three commands.
   command:
     - sh
     - -c
@@ -152,9 +155,9 @@ backup:
       trap 'rm -f "$out.tmp"; docker exec ceg-neo4j rm -rf /tmp/l9-backup >/dev/null 2>&1 || true' EXIT
       docker exec ceg-neo4j rm -rf /tmp/l9-backup
       docker exec ceg-neo4j mkdir -p /tmp/l9-backup
-      docker exec ceg-neo4j neo4j-admin database backup --to-path=/tmp/l9-backup neo4j
+      docker exec ceg-neo4j neo4j-admin database backup --to-path=/tmp/l9-backup neo4j plasticos
       docker cp ceg-neo4j:/tmp/l9-backup - | gzip > "$out.tmp"
-      gzip -dc "$out.tmp" | tar -t | grep -q '\.backup$'
+      for db in neo4j plasticos; do gzip -dc "$out.tmp" | tar -t | grep -q "/$db-.*[.]backup$"; done
       mv "$out.tmp" "$out"
       sha256sum "$out" > "$out.sha256"
       printf '%s\n' "$out"
@@ -162,12 +165,19 @@ backup:
     - sh
     - -c
     - >-
-      f="$(ls -1t /srv/l9/backups/{project}/{environment}/*.tar.gz | head -n 1)"
-      && test -n "$f"
-      && exec /usr/local/sbin/l9-backup-verify "$f"
+      set -eu;
+      f="$(ls -1t /srv/l9/backups/{project}/{environment}/*.tar.gz | head -n 1)";
+      test -n "$f";
+      /usr/local/sbin/l9-backup-verify "$f";
+      for db in neo4j plasticos; do gzip -dc "$f" | tar -t | grep -q "/$db-.*[.]backup$"; done
   # Isolated restore: the newest verified backup is restored into a throwaway,
   # network-less Neo4j of the same pinned image, never into the live database,
-  # and must pass a consistency check.
+  # and every database must pass a consistency check. Each restore names its own
+  # artifact file, because the folder holds more than one database.
+  # The image runs commands as uid 7474, so the artifact folder is made readable
+  # and mounted on its own; its parent stays private to this user on the host.
+  # neo4j-admin unpacks beside the artifact, so each one is first copied to /tmp
+  # inside the container and nothing unpacked reaches the host.
   restore_test_command:
     - sh
     - -c
@@ -178,9 +188,13 @@ backup:
       t="$(mktemp -d)";
       trap 'rm -rf "$t"' EXIT;
       gzip -dc "$f" | tar -x -C "$t";
-      docker run --rm --network none -e NEO4J_ACCEPT_LICENSE_AGREEMENT=yes -v "$t":/backups:ro
+      chmod -R a+rX "$t/l9-backup";
+      docker run --rm --network none -e NEO4J_ACCEPT_LICENSE_AGREEMENT=yes -v "$t/l9-backup":/backups:ro
       neo4j:5.15-enterprise@sha256:b8491b6dcf998f216079d4793dde4b7d81759d8c05792fa48787c810e9e21e52
-      sh -c 'neo4j-admin database restore --from-path=/backups/l9-backup neo4j && neo4j-admin database check neo4j'
+      sh -euc 'for db in neo4j plasticos; do
+      cp /backups/$db-*.backup /tmp/;
+      neo4j-admin database restore --from-path="$(ls /tmp/$db-*.backup)" "$db";
+      neo4j-admin database check "$db"; done'
   timeout_seconds: 1800
 secrets:
   authority: infisical

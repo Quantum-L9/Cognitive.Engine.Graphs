@@ -24,7 +24,9 @@ node:
   owner: ceg
   type: engine
   internal_url: "http://graph:8000"
-  health_endpoint: /v1/health
+  # What Gate probes before routing: 503 while Neo4j does not answer or the
+  # boot schema step has not run. /v1/health is the container's liveness probe.
+  health_endpoint: /v1/ready
   priority_class: P1
   max_concurrent: 100
   timeout_ms: 30000
