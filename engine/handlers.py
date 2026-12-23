@@ -3684,19 +3684,17 @@ async def _rows_with_a_node(
     }
     if not update_only:
         return batch, write_batch
-    # Sorted, so two checks naming the same entities take their locks in one order.
     asked = sorted({ids[index] for index in update_only}, key=str)
     probe = "absent-" + uuid.uuid4().hex
     try:
-        # A managed transaction: one that deadlocks with a creation is run again.
-        answer = await graph_driver.execute_write(
+        absent_rows = await graph_driver.execute_query(
             cypher=generator.absent_ids_query(endpoint_spec),
             parameters={"ids": asked, "probe": probe},
             database=domain_spec.domain.id,
         )
     except GraphDriver.query_failures() as exc:
         raise ExecutionError("Sync existing-node check failed", action="sync", tenant=tenant, detail=str(exc)) from exc
-    absent = {record["id"] for record in answer["records"]}
+    absent = {record["id"] for record in absent_rows}
     kept: list[int] = []
     for index, row_id in enumerate(ids):
         if index in update_only and row_id in absent:
