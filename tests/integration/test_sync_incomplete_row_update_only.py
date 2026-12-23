@@ -95,6 +95,10 @@ class Graph:
         self.sent.append(cypher)
         return await self.driver.execute_query(cypher=cypher, parameters=parameters, database=database)
 
+    async def execute_write(self, *, cypher: str, parameters: Any, database: str) -> Any:
+        self.sent.append(cypher)
+        return await self.driver.execute_write(cypher=cypher, parameters=parameters, database=database)
+
     def __getattr__(self, name: str) -> Any:
         return getattr(self.driver, name)
 
@@ -255,24 +259,36 @@ async def test_the_check_waits_for_a_creation_that_is_not_committed_yet(graph: G
 
 
 async def test_simultaneous_syncs_naming_the_same_entities_all_settle(graph: Graph, mode: str) -> None:
-    """Two retirements of the same absent entities at once, and a creation of them in the opposite order."""
+    """Two retirements of the same absent entities at once, and a creation of them in the opposite order.
+
+    No retirement fails. The creation is one write statement, run once: a deadlock can fail it whole, as
+    it can any two overlapping syncs, and its sender's retry writes it.
+    """
+
+    async def created(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        try:
+            return await sync(*rows)
+        except ExecutionError as failure:
+            assert isinstance(failure.__cause__, TransientError), failure.__cause__
+            return await sync(*rows)
+
     names = [f"s{number:02d}" for number in range(40)]
     for _ in range(4):
         await graph.read("MATCH (s:Station) DETACH DELETE s")
         first, second, _ = await asyncio.gather(
             sync(*[retired(name, 2) for name in names]),
             sync(*[retired(name, 2) for name in names]),
-            sync(*[station(name) for name in reversed(names)]),
+            created([station(name) for name in reversed(names)]),
         )
         assert (first["synced_count"], second["synced_count"]) == (40, 40)
         assert {name: title for name, (title, _) in (await graph.stations()).items()} == {
             name: f"Station {name}" for name in names
         }
-        assert await graph.read("MATCH (n) WHERE n._tenant STARTS WITH 'absent:' RETURN n") == []
+        assert await graph.read("MATCH (n) WHERE n._tenant STARTS WITH 'absent-' RETURN n") == []
 
 
 @pytest.mark.parametrize("mode", LINE_MODES, indirect=True)
-async def test_a_deadlock_with_a_creation_is_settled_by_the_retry(graph: Graph, mode: str) -> None:
+async def test_a_deadlock_with_a_creation_does_not_fail_the_retirement(graph: Graph, mode: str) -> None:
     """The check holds ``a`` and waits for ``b``; the creation holds ``b`` and asks for ``a``."""
     create = "MERGE (s:Station {station_id: $id}) SET s.title = 'Station ' + $id, s.sync_version = 1"
     async with graph.driver.get_driver().session(database=TENANT) as session:
@@ -284,14 +300,9 @@ async def test_a_deadlock_with_a_creation_is_settled_by_the_retry(graph: Graph, 
             await (await creation.run(create, id="a")).consume()
             await creation.commit()
             created = {"a", "b"}
-        except TransientError:  # the server chose the creation: its sender sees the error and repeats it
+        except TransientError:  # the server failed the creation; when it fails the check, the check runs again
             created = set()
-    # Or it chose the check: its sender sees a failed sync that wrote nothing, and repeats it.
-    [answer] = await asyncio.gather(retirement, return_exceptions=True)
-    if isinstance(answer, BaseException):
-        assert isinstance(answer, ExecutionError)
-        assert isinstance(answer.__cause__, TransientError)
-        answer = await sync(retired("a", 2), retired("b", 2))
+    answer = await retirement
     assert answer["synced_count"] == 2
     assert set(await graph.stations()) == created
 

@@ -4853,8 +4853,10 @@ ordered after the retirement: the retirement left no version behind, so even an 
 entity then, and its sender's next row for the entity settles it. A node deleted between the check
 and the write fails the batch as before; the retry settles it.
 
-A creation that takes the same ids in another order can deadlock with the check. The database fails
-one of the two, which wrote nothing; its sender sees an `ExecutionError` and the retry settles it.
+A creation that takes the same ids in another order can deadlock with the check. When the database
+fails the check, the check runs again within the same request. When it fails the creation, that sync
+wrote nothing and its sender sees an `ExecutionError`, as for any two overlapping writes; the retry
+settles it.
 
 **Off.** No check runs, and such a row fails its batch.
 Witness: `tests/integration/test_sync_incomplete_row_update_only.py` (synthneutral pack, real Neo4j).

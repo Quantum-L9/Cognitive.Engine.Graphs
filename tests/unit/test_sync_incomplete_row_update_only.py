@@ -43,11 +43,13 @@ class Graph:
         self.asked: list[list[str]] = []
         self.written: list[list[str]] = []
 
+    async def execute_write(self, *, cypher: str, parameters: dict[str, Any], database: str) -> dict[str, Any]:
+        assert database == TENANT
+        self.asked.append(parameters["ids"])
+        return {"records": [{"id": name} for name in parameters["ids"] if name not in self.held]}
+
     async def execute_query(self, cypher: str, parameters: dict[str, Any], database: str) -> list[dict[str, Any]]:
         assert database == TENANT
-        if "ids" in parameters:
-            self.asked.append(parameters["ids"])
-            return [{"id": name} for name in parameters["ids"] if name not in self.held]
         if "tenant" in parameters:
             self.written.append([row["node"]["action_id"] for row in parameters["batch"]])
         return []

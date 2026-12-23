@@ -3686,15 +3686,17 @@ async def _rows_with_a_node(
         return batch, write_batch
     # Sorted, so two checks naming the same entities take their locks in one order.
     asked = sorted({ids[index] for index in update_only}, key=str)
+    probe = "absent-" + uuid.uuid4().hex
     try:
-        absent_rows = await graph_driver.execute_query(
+        # A managed transaction: one that deadlocks with a creation is run again.
+        answer = await graph_driver.execute_write(
             cypher=generator.absent_ids_query(endpoint_spec),
-            parameters={"ids": asked, "probe": f"absent:{uuid.uuid4()}"},
+            parameters={"ids": asked, "probe": probe},
             database=domain_spec.domain.id,
         )
     except GraphDriver.query_failures() as exc:
         raise ExecutionError("Sync existing-node check failed", action="sync", tenant=tenant, detail=str(exc)) from exc
-    absent = {record["id"] for record in absent_rows}
+    absent = {record["id"] for record in answer["records"]}
     kept: list[int] = []
     for index, row_id in enumerate(ids):
         if index in update_only and row_id in absent:
