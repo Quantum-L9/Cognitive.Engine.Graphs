@@ -3641,22 +3641,6 @@ async def _taxonomy_guard_sync_write(
     return taxonomy_unlinked, taxonomy_check_failed
 
 
-async def _run_sync_statement(
-    graph_driver: GraphDriver, cypher: str, parameters: dict[str, Any], *, database: str, tenant: str
-) -> list[Any]:
-    """Run one statement of a node sync; any failure is the sync's ``ExecutionError``."""
-    try:
-        return await graph_driver.execute_query(cypher=cypher, parameters=parameters, database=database)
-    # broad-except retained (#642): any sync write failure becomes ExecutionError (failure contract)
-    except Exception as exc:
-        raise ExecutionError(
-            "Sync query execution failed",
-            action="sync",
-            tenant=tenant,
-            detail=str(exc),
-        ) from exc
-
-
 async def _rows_with_a_node(
     graph_driver: GraphDriver,
     generator: SyncGenerator,
@@ -3700,14 +3684,16 @@ async def _rows_with_a_node(
     }
     if not update_only:
         return batch, write_batch
-    absent_rows = await _run_sync_statement(
-        graph_driver,
-        generator.absent_ids_query(endpoint_spec),
-        # Sorted, so two batches naming the same entities take their locks in one order.
-        {"ids": sorted({ids[index] for index in update_only}, key=str), "probe": f"absent:{uuid.uuid4()}"},
-        database=domain_spec.domain.id,
-        tenant=tenant,
-    )
+    # Sorted, so two checks naming the same entities take their locks in one order.
+    asked = sorted({ids[index] for index in update_only}, key=str)
+    try:
+        absent_rows = await graph_driver.execute_query(
+            cypher=generator.absent_ids_query(endpoint_spec),
+            parameters={"ids": asked, "probe": f"absent:{uuid.uuid4()}"},
+            database=domain_spec.domain.id,
+        )
+    except GraphDriver.query_failures() as exc:
+        raise ExecutionError("Sync existing-node check failed", action="sync", tenant=tenant, detail=str(exc)) from exc
     absent = {record["id"] for record in absent_rows}
     kept: list[int] = []
     for index, row_id in enumerate(ids):
@@ -3844,13 +3830,20 @@ async def handle_sync(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         graph_driver, generator, endpoint_spec, write_batch, domain_spec, tenant=tenant, entity_type=entity_type
     )
 
-    write_rows = await _run_sync_statement(
-        graph_driver,
-        cypher,
-        {"batch": write_batch, "tenant": tenant, **generator.query_parameters()},
-        database=domain_spec.domain.id,
-        tenant=tenant,
-    )
+    try:
+        write_rows = await graph_driver.execute_query(
+            cypher=cypher,
+            parameters={"batch": write_batch, "tenant": tenant, **generator.query_parameters()},
+            database=domain_spec.domain.id,
+        )
+    # broad-except retained (#642): any sync write failure becomes ExecutionError (failure contract)
+    except Exception as exc:
+        raise ExecutionError(
+            "Sync query execution failed",
+            action="sync",
+            tenant=tenant,
+            detail=str(exc),
+        ) from exc
 
     await compliance.flush_audit_for_request()
     from engine.config.settings import settings as _projection_settings

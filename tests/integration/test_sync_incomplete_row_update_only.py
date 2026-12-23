@@ -28,9 +28,12 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from neo4j.exceptions import TransientError
 
 from engine.config.settings import settings
+from engine.feedback import graph_inference_trigger as trigger
 from engine.handlers import ExecutionError
+from tests.integration.test_obligation_key_content import RecordingGate
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -39,6 +42,10 @@ SPEC = Path(__file__).resolve().parents[1] / "fixtures" / "test_only_packs" / TE
 OBSERVED, ENRICHED = "observed", "enriched"
 RECORD_NODE, ENRICHMENT_NODE = "odoo-plasticos-sync", "enrichment-engine"
 FLAG = "sync_incomplete_row_update_only_enabled"
+TAXONOMY = (
+    "batchstrategy: UNWINDMERGE\n    taxonomyedges:\n"
+    "    - {field: band, edgetype: HANDLES, targetlabel: Kind, targetid: code}"
+)
 # Write path -> (declared projection, provenance precedence and stored version, two-writer contract).
 MODES = {
     "legacy": (False, False, False),
@@ -64,6 +71,17 @@ def mode(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str
         {RECORD_NODE: OBSERVED, ENRICHMENT_NODE: ENRICHED} if two_writer else {},
     )
     return str(request.param)
+
+
+@pytest.fixture
+def inference(monkeypatch: pytest.MonkeyPatch) -> RecordingGate:
+    """Graph inference after a sync, on, delivering to a recording double. Requested before ``graph``."""
+    gate = RecordingGate()
+    monkeypatch.setattr(settings, "graph_inference_feedback_enabled", True)
+    monkeypatch.setattr(settings, "graph_inference_trigger_enabled", True)
+    monkeypatch.setenv("GATE_URL", "http://gate.test")
+    monkeypatch.setattr("engine.gate_egress.get_gate_client", lambda: gate)
+    return gate
 
 
 class Graph:
@@ -105,10 +123,12 @@ async def graph(graph_driver: Any, tmp_path: Path, mode: str) -> AsyncGenerator[
     await served.read("MATCH (n) DETACH DELETE n")
     before = {row["name"] for row in await served.read("SHOW CONSTRAINTS YIELD name")}
     (tmp_path / TENANT).mkdir()
-    spec = SPEC.read_text(encoding="utf-8").splitlines(keepends=True)
+    # A taxonomy edge, so a sync also runs the check for its target nodes.
+    text = SPEC.read_text(encoding="utf-8").replace("    batchstrategy: UNWINDMERGE\n", f"    {TAXONOMY}\n", 1)
+    spec = text.splitlines(keepends=True)
     if mode != "two-writer":
         # One writer: a pack that declares the row writer needs the two-writer contract on.
-        spec = [text for text in spec if "{name: line_provenance," not in text]
+        spec = [part for part in spec if "{name: line_provenance," not in part]
     (tmp_path / TENANT / "spec.yaml").write_text("".join(spec), encoding="utf-8")
     loader = DomainPackLoader(config_path=str(tmp_path))
     get_state().reset()
@@ -158,11 +178,26 @@ async def test_a_retired_entity_the_graph_lacks_does_not_block_its_batch(graph: 
         assert (ack["stale_count"], ack["rows_truncated"], ack["lines"]["upserted"]) == (0, False, 2)
 
 
-async def test_a_batch_of_only_unknown_retired_entities_writes_nothing(graph: Graph, mode: str) -> None:
+async def test_a_batch_of_only_unknown_retired_entities_writes_nothing(
+    inference: RecordingGate, graph: Graph, mode: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Nothing is left to write: the target check, the write, the ack and the inference step take an empty batch."""
     ack = await sync(retired("gone"), retired("lost"))
+    await trigger.drain_inflight()
 
-    assert (ack["status"], ack["synced_count"], ack["unmatched_count"]) == ("success", 2, 2)
+    expected: dict[str, Any] = {"status": "success", "entity_type": "stations", "synced_count": 2, "unmatched_count": 2}
+    if mode in {"versioned", "two-writer"}:
+        expected["stale_count"] = 0
+    if mode == "two-writer":
+        lines = dict.fromkeys(
+            ("upserted", "removed_stale", "retained_foreign", "retained_legacy", "unkeyed_skipped"), 0
+        )
+        expected |= {"ack_schema": "l9.ceg.sync-ack/v1", "rows": [], "rows_truncated": False, "lines": lines}
+    assert ack == expected
     assert await graph.read("MATCH (n) RETURN n") == []
+    assert any("AS missing" in cypher for cypher in graph.sent)  # the taxonomy target check ran
+    assert inference.sent == []
+    assert "not evaluated" not in caplog.text
 
 
 @pytest.mark.parametrize("mode", LINE_MODES, indirect=True)
@@ -219,9 +254,51 @@ async def test_the_check_waits_for_a_creation_that_is_not_committed_yet(graph: G
     assert await graph.stations() == {"a": ("Station a", [])}
 
 
+async def test_simultaneous_syncs_naming_the_same_entities_all_settle(graph: Graph, mode: str) -> None:
+    """Two retirements of the same absent entities at once, and a creation of them in the opposite order."""
+    names = [f"s{number:02d}" for number in range(40)]
+    for _ in range(4):
+        await graph.read("MATCH (s:Station) DETACH DELETE s")
+        first, second, _ = await asyncio.gather(
+            sync(*[retired(name, 2) for name in names]),
+            sync(*[retired(name, 2) for name in names]),
+            sync(*[station(name) for name in reversed(names)]),
+        )
+        assert (first["synced_count"], second["synced_count"]) == (40, 40)
+        assert {name: title for name, (title, _) in (await graph.stations()).items()} == {
+            name: f"Station {name}" for name in names
+        }
+        assert await graph.read("MATCH (n) WHERE n._tenant STARTS WITH 'absent:' RETURN n") == []
+
+
+@pytest.mark.parametrize("mode", LINE_MODES, indirect=True)
+async def test_a_deadlock_with_a_creation_is_settled_by_the_retry(graph: Graph, mode: str) -> None:
+    """The check holds ``a`` and waits for ``b``; the creation holds ``b`` and asks for ``a``."""
+    create = "MERGE (s:Station {station_id: $id}) SET s.title = 'Station ' + $id, s.sync_version = 1"
+    async with graph.driver.get_driver().session(database=TENANT) as session:
+        creation = await session.begin_transaction()
+        await (await creation.run(create, id="b")).consume()
+        retirement = asyncio.create_task(sync(retired("a", 2), retired("b", 2)))
+        assert not (await asyncio.wait({retirement}, timeout=1.5))[0]
+        try:
+            await (await creation.run(create, id="a")).consume()
+            await creation.commit()
+            created = {"a", "b"}
+        except TransientError:  # the server chose the creation: its sender sees the error and repeats it
+            created = set()
+    # Or it chose the check: its sender sees a failed sync that wrote nothing, and repeats it.
+    [answer] = await asyncio.gather(retirement, return_exceptions=True)
+    if isinstance(answer, BaseException):
+        assert isinstance(answer, ExecutionError)
+        assert isinstance(answer.__cause__, TransientError)
+        answer = await sync(retired("a", 2), retired("b", 2))
+    assert answer["synced_count"] == 2
+    assert set(await graph.stations()) == created
+
+
 async def test_a_batch_of_complete_rows_sends_no_check(graph: Graph, mode: str) -> None:
     ack = await sync(station("a"), station("b"))
-    assert len(graph.sent) == 1
+    assert not any("$probe" in cypher for cypher in graph.sent)
     assert "unmatched_count" not in ack
 
 
