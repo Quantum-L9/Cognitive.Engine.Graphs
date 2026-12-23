@@ -4421,12 +4421,32 @@ no line properties. A traversal gate's `edgepredicates` (`equals` literal or
 so polymer, direction and form are one line. Labels pass `sanitize_label()`;
 literal operands are compiler parameters.
 
+An edge predicate can also compare that same relationship with the request
+([ADR-114](adr/ADR-114-edge-predicates-compare-with-the-request.md), DomainSpec
+schema 2.1.0):
+
+| Form | YAML | Passes when |
+|---|---|---|
+| Equal to a query field | `{property: form, equals_param: form}` | the field is null, or the property equals it |
+| Query field within two bounds | `{property_min: mfi_min, property_max: mfi_max, contains_param: mfi}` | the field is null, or it is at or above the lower bound and at or below the upper bound; a null bound is open |
+
+A null query field never excludes a candidate, whatever the gate's
+`nullbehavior`: it is guarded inside its own clause and is not a gate operand.
+It is reported in `query_evidence_gaps` like any other null request field. A
+relationship whose `equals_param` property is null matches no given value. The
+parameter must be a declared `queryschema` field and the properties must be
+declared on the edge; the two bounds and their query field must be `int` or
+`float`. Prohibited factors are checked against every property and field an edge
+predicate names. No separate flag: a pack that declares neither form compiles to
+the same Cypher as before, so declaring one in a pack is the switch.
+
 Off: the relationship is unkeyed, `fromrow` keys are undeclared, and
 `edgepredicates` are not compiled. PlasticOS 1.6.0 declares this on
 `PROCESSES` for `supply_opportunity_to_buyer_facility`: direction `in` and a
 non-empty form, on the same relationship as the polymer.
 
-Tests: `tests/unit/test_buyer_line_identity.py`.
+Tests: `tests/unit/test_buyer_line_identity.py`,
+`tests/unit/test_edge_predicate_params.py`.
 
 ## 38a. Second-audit scoring fixes (L8, 2026-11-26)
 

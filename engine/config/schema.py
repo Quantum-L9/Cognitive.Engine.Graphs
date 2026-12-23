@@ -578,24 +578,59 @@ class TraversalSpec(BaseModel):
 class EdgePredicateSpec(BaseModel):
     """One predicate on the relationship a traversal gate matches.
 
-    ``equals`` is a literal operand (bound by the compiler, never a parameter
-    name). ``present`` requires the property to be a non-empty string. Exactly
-    one of the two is set. Unknown keys are refused.
+    Exactly one form is set; unknown keys are refused.
+
+    * ``equals``: ``property`` equals a literal operand (bound by the compiler,
+      never a parameter name).
+    * ``present``: ``property`` is a non-empty string.
+    * ``equals_param`` (ADR-114): ``property`` equals the named query field.
+    * ``contains_param`` (ADR-114): the named query field lies between
+      ``property_min`` and ``property_max``, both ends included.
+
+    A null query field never excludes, and neither does a null
+    ``property_min`` / ``property_max``. A null ``property`` equals no value, so
+    it excludes whenever the query field of ``equals_param`` is given.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    property: str
+    property: str | None = None
     equals: str | int | float | bool | None = None
     present: bool = False
+    equals_param: str | None = None
+    property_min: str | None = None
+    property_max: str | None = None
+    contains_param: str | None = None
 
     @model_validator(mode="after")
     def exactly_one_test(self) -> EdgePredicateSpec:
-        has_equals = self.equals is not None
-        if has_equals == self.present:
-            msg = f"edge predicate {self.property!r} must set exactly one of equals or present"
+        operands = (self.equals, self.present or None, self.equals_param, self.contains_param)
+        if sum(operand is not None for operand in operands) != 1:
+            msg = (
+                f"edge predicate {self.property!r} must set exactly one of "
+                "equals, present, equals_param or contains_param"
+            )
+            raise ValueError(msg)
+        bounds = (self.property_min, self.property_max)
+        if self.contains_param is not None:
+            if self.property is not None or None in bounds:
+                msg = (
+                    f"edge predicate contains_param {self.contains_param!r} takes "
+                    "property_min and property_max, and no property"
+                )
+                raise ValueError(msg)
+        elif self.property is None or bounds != (None, None):
+            msg = "edge predicate equals, present and equals_param take property, and no property_min or property_max"
             raise ValueError(msg)
         return self
+
+    def edge_properties(self) -> list[str]:
+        """The relationship properties this predicate reads."""
+        return [name for name in (self.property, self.property_min, self.property_max) if name is not None]
+
+    def query_param(self) -> str | None:
+        """The query field this predicate compares with, or None for a literal form."""
+        return self.equals_param if self.equals_param is not None else self.contains_param
 
 
 class GateSpec(BaseModel):
@@ -1837,13 +1872,39 @@ class DomainMetadata(BaseModel):
 
 
 _GATE_PREFIX = "Gate "
+_NUMBER_TYPES = frozenset({PropertyType.INT, PropertyType.FLOAT})
+
+
+def _edge_predicate_defect(
+    predicate: EdgePredicateSpec,
+    edge_type: str,
+    declared: dict[str, PropertySpec],
+    query_types: dict[str, PropertyType],
+) -> str | None:
+    """Why one edge predicate cannot be compiled against the declared edge and query schema."""
+    for name in predicate.edge_properties():
+        if name not in declared:
+            return "property " + name + " is not declared on edge " + edge_type
+    if predicate.present and predicate.property and declared[predicate.property].type is not PropertyType.STRING:
+        return "present on " + predicate.property + " requires a string property of edge " + edge_type
+    param = predicate.query_param()
+    if param is not None and param not in query_types:
+        return "parameter " + param + " is not a declared query field"
+    if predicate.contains_param is not None:
+        for name in (predicate.property_min, predicate.property_max):
+            if name is not None and declared[name].type not in _NUMBER_TYPES:
+                return "bound " + name + " requires a number property of edge " + edge_type
+        if query_types[predicate.contains_param] not in _NUMBER_TYPES:
+            return "parameter " + predicate.contains_param + " requires a number query field"
+    return None
 
 
 def missing_edge_property_reason(spec: DomainSpec, gate: GateSpec) -> str | None:
-    """Reject a traversal predicate property the declared edge does not define.
+    """Reject a traversal predicate the declared edge and query schema cannot serve.
 
     Sanitizing the name and compiling the comparison admits the pack, then Neo4j
     evaluates the missing relationship property as null and drops every candidate.
+    A query field the pack does not declare is never bound (ADR-114).
     """
     predicates = gate.edgepredicates or []
     if not predicates:
@@ -1861,26 +1922,11 @@ def missing_edge_property_reason(spec: DomainSpec, gate: GateSpec) -> str | None
     if len(matched) > 1:
         return _GATE_PREFIX + gate.name + " edge predicate matches more than one " + edge_type + " edge"
     declared = {prop.name: prop for prop in matched[0].properties}
+    query_types = {field.name: field.type for field in spec.queryschema.fields}
     for predicate in predicates:
-        prop = declared.get(predicate.property)
-        if prop is None:
-            return (
-                _GATE_PREFIX
-                + gate.name
-                + " edge predicate property "
-                + predicate.property
-                + " is not declared on edge "
-                + edge_type
-            )
-        if predicate.present and prop.type is not PropertyType.STRING:
-            return (
-                _GATE_PREFIX
-                + gate.name
-                + " edge predicate present on "
-                + predicate.property
-                + " requires a string property of edge "
-                + edge_type
-            )
+        defect = _edge_predicate_defect(predicate, edge_type, declared, query_types)
+        if defect is not None:
+            return _GATE_PREFIX + gate.name + " edge predicate " + defect
     return None
 
 

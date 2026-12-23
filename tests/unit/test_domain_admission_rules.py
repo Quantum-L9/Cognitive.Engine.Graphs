@@ -356,6 +356,35 @@ def _relationship_edge_not_sync_managed(raw: Raw) -> None:
     _add_relationship(raw)
 
 
+def _edge_predicate(raw: Raw, predicate: Raw) -> None:
+    _edge(raw, "STOCKS")["properties"] = [{"name": "phase", "type": "string"}, {"name": "temp_min", "type": "float"}]
+    raw["queryschema"]["fields"].append({"name": "phase", "type": "string"})
+    raw["gates"].append(
+        {"name": "grade_line", "type": "traversal", "edgetype": "STOCKS", "edgepredicates": [predicate]}
+    )
+
+
+def _edge_predicate_two_forms(raw: Raw) -> None:
+    _edge_predicate(raw, {"property": "phase", "equals": "liquid", "equals_param": "phase"})
+
+
+def _edge_predicate_one_bound(raw: Raw) -> None:
+    _edge_predicate(raw, {"property_min": "temp_min", "contains_param": "min_ports"})
+
+
+def _edge_predicate_undeclared_parameter(raw: Raw) -> None:
+    _edge_predicate(raw, {"property": "phase", "equals_param": "colour"})
+
+
+def _edge_predicate_text_bound(raw: Raw) -> None:
+    _edge_predicate(raw, {"property_min": "temp_min", "property_max": "phase", "contains_param": "min_ports"})
+
+
+def _blocked_edge_predicate_field(raw: Raw) -> None:
+    _edge_predicate(raw, {"property": "phase", "equals_param": "phase"})
+    raw["compliance"] = {"prohibitedfactors": {"enabled": True, "blockedfields": ["phase"]}}
+
+
 def _duplicate_top_level_key(data: bytes) -> bytes:
     return data + b"gates: []\n"
 
@@ -388,6 +417,8 @@ CASES: list[Case] = [
         "list-queryparam",
         lambda raw: _gate(raw, "enough_ports").update(queryparam=["min_ports"]),
     ),
+    Case("ADM-MODEL-EDGE-PREDICATE-FORM", "two-forms", _edge_predicate_two_forms),
+    Case("ADM-MODEL-EDGE-PREDICATE-FORM", "one-bound", _edge_predicate_one_bound),
     Case("ADM-MODEL-PROPERTY-SHAPE", "list-without-items", _list_without_items),
     Case("ADM-MODEL-PROPERTY-SHAPE", "list-of-lists", _list_of_lists),
     Case("ADM-MODEL-QUERY-PARAMETER-SCALAR", "list-query-field", _list_query_field),
@@ -419,6 +450,8 @@ CASES: list[Case] = [
         "undeclared-parameter",
         lambda raw: _gate(raw, "enough_ports").update(queryparam="min_berths"),
     ),
+    Case("ADM-XREF-EDGE-PREDICATE-DECLARED", "undeclared-parameter", _edge_predicate_undeclared_parameter),
+    Case("ADM-XREF-EDGE-PREDICATE-DECLARED", "text-bound", _edge_predicate_text_bound),
     Case(
         "ADM-XREF-WEIGHT-CEILING",
         "sum-above-one",
@@ -485,6 +518,7 @@ CASES: list[Case] = [
     Case("ADM-COMPLETE-TRAVERSAL-WARNINGS", "undeclared-label", _traversal_undeclared_label),
     Case("ADM-COMPLETE-PROHIBITED-FACTORS", "blocked-gate-field", _blocked_gate_field),
     Case("ADM-COMPLETE-PROHIBITED-FACTORS", "blocked-scoring-field", _blocked_scoring_field),
+    Case("ADM-COMPLETE-PROHIBITED-FACTORS", "blocked-edge-predicate-field", _blocked_edge_predicate_field),
     Case("ADM-COMPLETE-SYNC-OWNER", "relationship-edge-not-sync-managed", _relationship_edge_not_sync_managed),
     # receipt
     Case("ADM-RECEIPT-BINDS-BYTES", "other-reviewed-bytes", receipt_patch={"reviewed_input_sha256": "b" * 64}),

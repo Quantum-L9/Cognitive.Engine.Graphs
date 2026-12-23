@@ -365,7 +365,8 @@ class GateCompiler:
         parameters its null handling tests (gate order; a composite lists those of its subgates).
 
         A literal operand is never NULL and is never listed. A null parameter lets a PASS gate
-        impose no constraint on that side and makes a FAIL gate reject.
+        impose no constraint on that side and makes a FAIL gate reject. A query field an edge
+        predicate names is listed too; null, it imposes no constraint whatever the behaviour.
         """
         return dict(self._null_checked_params)
 
@@ -981,7 +982,9 @@ class GateCompiler:
         # prop are sanitize_label()-validated and values only ever flow through
         # $ parameters (C-009; tools/contract_scanner.py SEC-001).
         # candidateprop is the target node's property: only the parameter is null-checked.
-        # Edge-predicate literals are bound by _bind and are not null operands.
+        # Edge-predicate literals are bound by _bind and are not null operands. An
+        # edge predicate's query field (ADR-114) is guarded inside its own clause and
+        # is not one either: `nullbehavior: fail` must not reject a request without it.
         return _Predicate(
             "EXISTS { MATCH (candidate)" + hop + "(t" + label_clause + ")" + target_filter + " }",
             self._param_operands(gate) if gate.candidateprop and gate.queryparam is not None else [],
@@ -1023,7 +1026,7 @@ class GateCompiler:
         return target_filter, rel
 
     def _edge_predicate_filter(self, gate: GateSpec) -> str:
-        """AND of the relationship predicates, values bound as parameters."""
+        """AND of the relationship predicates on the one ``rel``, values bound as parameters."""
         from engine.config.schema import missing_edge_property_reason
 
         message = missing_edge_property_reason(self.domain_spec, gate)
@@ -1031,17 +1034,36 @@ class GateCompiler:
             raise ValueError(message)
         clauses: list[str] = []
         for index, predicate in enumerate(gate.edgepredicates or []):
-            prop = sanitize_label(predicate.property)
-            if predicate.present:
+            if predicate.contains_param is not None:
+                param = self._edge_query_param(predicate.contains_param)
+                low = sanitize_label(predicate.property_min or "")
+                high = sanitize_label(predicate.property_max or "")
+                clauses.append(
+                    f"({param} IS NULL OR ((rel.{low} IS NULL OR rel.{low} <= {param})"
+                    f" AND (rel.{high} IS NULL OR {param} <= rel.{high})))"
+                )
+                continue
+            prop = sanitize_label(predicate.property or "")
+            if predicate.equals_param is not None:
+                param = self._edge_query_param(predicate.equals_param)
+                clauses.append(f"({param} IS NULL OR rel.{prop} = {param})")
+            elif predicate.present:
                 blank = self._bind(gate, f"edge{index}blank", "")
                 clauses.append(f"rel.{prop} IS NOT NULL AND rel.{prop} <> {blank}")
             elif predicate.equals is not None:
                 param = self._bind(gate, f"edge{index}", predicate.equals)
                 clauses.append(f"rel.{prop} = {param}")
             else:
-                msg = f"Gate '{gate.name}': edge predicate {predicate.property!r} needs equals or present"
+                msg = f"Gate '{gate.name}': edge predicate {predicate.property!r} sets no operand"
                 raise ValueError(msg)
         return " AND ".join(clauses)
+
+    def _edge_query_param(self, name: str) -> str:
+        """``$`` reference of an edge predicate's query field, recorded as null-checked (ADR-114)."""
+        ref = f"${sanitize_label(name)}"
+        if self._recording_gate is not None:
+            self._merge_recorded(self._null_checked_params, self._recording_gate, _PARAMETER_REF, [ref])
+        return ref
 
     # ── Null Semantics ─────────────────────────────────────
 
