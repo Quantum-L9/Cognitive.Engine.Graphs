@@ -19,9 +19,8 @@ system.
 **Evidence classes used below.** *Running service*: real processes of two or more repositories
 exchanging signed packets. *Contract*: one repository's tests run against another repository's
 files or schema. *Fixture*: one repository's tests with stand-ins. A pass in one class is never
-reported as a pass in another. *Held*: an IB-Odoo_19 pull request that is green and waits for the
-founder's merge. On 2026-12-22 the founder had the held pull requests audited, had the findings
-fixed, and then authorized the merge of the eleven that were audited; one is still held.
+reported as a pass in another. IB-Odoo_19 pull requests were held for the founder: eleven were
+audited, fixed and merged on 2026-12-22, and the last one, #852, on 2026-12-23. None is held now.
 
 ## 1. The qualified integration set
 
@@ -31,21 +30,19 @@ fixed, and then authorized the merge of the eleven that were audited; one is sti
 | Cognitive.Engine.Graphs | main `7d8a01fad665bce884bdda4edcd2d8807efe62b7` | 2.5.2, PlasticOS pack 1.7.0 |
 | Enrichment.Inference.Engine | main `15afb3cbe41ec435e7b003aac732fe6a53375986` | 3.1.0, cartridge 0.6.5 |
 | Gate_SDK | locked at `5c1cfc2049b7d8d762d6a08289b465929d6f732e` in all four consumers | 1.3.4 |
-| IB-Odoo_19 | Staging `6b6542c091f33519bb11722d5d82486f0952e128`, tree `63984ed4b53ec4c06a3cb4482e6b19fec98f2371` | gate 19.0.1.16.3, matching 19.0.3.9.5, enrichment 19.0.2.13.3, relationship publisher 19.0.1.0.4 |
+| IB-Odoo_19 | Staging `9cc958f9b420f3cab89e4e89cd30682f5f26f6b6`, tree `45c76910c4095a25223be3316355a79c37d44e98` | gate 19.0.1.16.3, matching 19.0.3.9.5, enrichment 19.0.2.13.4, relationship publisher 19.0.1.0.4 |
 | odoo-enterprise | `3225e0e80692b77e49e0bfe021aab0ee6f757b96` | the revision Odoo's nightly pins |
 
 Gate_SDK's own main (`8cbbf01`, 1.4.0 prepared and untagged) is **not** part of the set. The pull
 request that repaired the consumer rail (#861, main `4c50afd1`) and the one that carries this report
 change documents and test harness only.
 
-**What the Odoo results below ran on.** The Enterprise run is on exactly the tree in the table. The
-consumer rail ran on tree `b4d11680dcaf4efaba4a9248840b1c712b28287a`, which differs from it in five
-files: one addon file, `plasticos_relationship_publisher/models/association_outbox.py`, which the
-rail does not reach, and documents and tests.
+**What the Odoo results below ran on.** The Enterprise run and the consumer rail are both on exactly
+the Staging commit in the table.
 
-**Merged into Staging on 2026-12-22 after the audit:** #839, #842, #843, #844, #845, #846, #847,
-#848, #849, #850 and #851. **Still held:** #852, the recovery of a sweep whose start was accepted but
-never confirmed. It was opened after the audit began and was not audited.
+**Merged into Staging on the founder's word:** #839 and #842 to #851 after the audit, then #852, the
+recovery of a sweep whose start was accepted but never confirmed. #852 was opened after the audit
+began and was not part of it.
 
 Only this combination was qualified together. Tests that pass in one repository say nothing about
 its compatibility with another revision of a peer.
@@ -122,10 +119,11 @@ evidence), **Blocked** (named owner).
 | F-17b | The graph-sync drain has the same shape | Blocked: ADR-017 states it as design (its owner) | — |
 | F-17c | The shadow outcome drain rebuilt the same 50 rows for ever | Fixed | Odoo #847 |
 | F-17d | Two retries of one failed match could both reach CEG | Fixed | Odoo #850 |
-| F-17e | A sweep whose start timed out was stranded: a second sweep was paid for and the first one's results expired unread | Fixed, held | Odoo #852 |
+| F-17e | A sweep whose start timed out was stranded: a second sweep was paid for and the first one's results expired unread | Fixed | Odoo #852 |
 | F-17f | A row that raises an unexpected error on every run blocks the rows behind it | Blocked: needs a new state rule (Odoo module owner) | — |
 | F-26 | An enrichment run's failure record was not fully server-owned | Fixed | Odoo #845 |
 | F-32 | An enrichment run's state, proposal and provenance were not fully server-owned | Fixed | Odoo #848 |
+| F-34 | When two executions of one enrichment run overlapped, a late failure could replace the other one's finished result. Older than this campaign; found by the review of #842 | Fixed | Odoo #852 |
 | F-33 | Concurrent first weight admissions on Neo4j 5.18.1 can leave an orphaned index that blocks every later admission (a server fault) | Fixed as detection: the refusal names the repair. Prevention needs a design change | CEG #860 |
 
 **Efficiency and documents**
@@ -162,7 +160,7 @@ evidence), **Blocked** (named owner).
 
 | Rail | What ran | Result |
 |---|---|---|
-| CEG's Odoo consumer rail (`tests/e2e/constellation_odoo`) | A real Odoo 19 server, Gate enforcing its caller policy, EIE, CEG, Neo4j Enterprise, Postgres, Redis | **PASS**, all 20 mandatory checks, both match checks and the write-back proposal, first run at these commits. Odoo tree: see section 1 |
+| CEG's Odoo consumer rail (`tests/e2e/constellation_odoo`) | A real Odoo 19 server, Gate enforcing its caller policy, EIE, CEG, Neo4j Enterprise, Postgres, Redis | **PASS**, all 20 mandatory checks, both match checks and the write-back proposal, on the Staging commit of section 1. One earlier attempt was refused on provenance alone: its Odoo image still carried the previous commit, so it was rebuilt and the run repeated |
 | EIE's gate-loop rail (ed25519) | EIE, Gate, CEG with pack 1.7.0 | **33 PASS, 0 FAIL**, 1 mitigated, 1 witnessed, 7 not run, first run. Not run: P09 (inconclusive race), P12 and owner-collision (not exercisable with static registration and one SDK), and four cases the rail runs only at one older CEG commit |
 | Gate's live seam, in CEG's Actions (run 51175884075) | Gate `2a6b9e5d`, EIE `15afb3cb`, CEG `4c50afd1`, which is `7d8a01fa` plus the rail repair of #861 (test harness only) | **PASS** in both configurations: default 136 tests, two-writer 134 |
 | Gate's Docker rail, default and two-writer | Gate `8fc4e218`, EIE `72a394a7`, CEG `7f157a88` | **PASS** in both. Not repeated on the last commits: they add one Gate sentence, EIE tests, and a CEG path only `admin` reaches |
@@ -172,7 +170,7 @@ evidence), **Blocked** (named owner).
 | Run on the combined tree | Result |
 |---|---|
 | Install of the full module roster on the Enterprise fixture (`make install-smoke`) | PASS |
-| `make runtime-test` for the five changed addons | **1,172 tests, 0 failed, 0 errors**: logistics 553, matching 237, web leads 170, enrichment 165, relationship publisher 47 |
+| `make runtime-test` for the five changed addons | **1,176 tests, 0 failed, 0 errors**: logistics 553, matching 237, web leads 170, enrichment 169, relationship publisher 47 |
 | Changed Odoo-free test modules, on the set's tree | 969 passed, 82 skipped for want of the SDK or the peer checkouts; the two runs under Contract cover those |
 
 **Contract**
@@ -234,13 +232,12 @@ discarding the others. The cost at production volume is not known.
 
 Phase 2 is a release and deployment operation. It needs, in order:
 
-1. **Decide Odoo #852**, the one pull request still held.
-2. **Releases.** Tag Gate_SDK 1.4.0 and re-lock its consumers, or stay on 1.3.4 (none of the 145 SDK imports in the three nodes breaks on 1.4.0). Release Gate, CEG and EIE from the commits in section 1.
-3. **Gate.** Caller policy and ed25519 key ids for Odoo, EIE and CEG, with no `principals` for Odoo. One replica: the idempotency cache is process-local.
-4. **CEG.** Neo4j Enterprise 5.7 or later (the profile says 5.15; every run here used 5.18). PostgreSQL for the packet store. Publish pack 1.7.0. Check the live graph for Facility ids outside `res.partner:<id>`: CEG refuses them.
-5. **Odoo.** The settings of `docs/GATE_ODOO_WIRING.md` section 2c, once the Odoo.sh carrier probe (gate-integration ADR-017) passes. Pin `plasticos.gate.converge_cartridge_version` to 0.6.5.
-6. **Activation, one switch at a time, staging first.** Every new or existing switch is still at its default: match and converge, then outcomes, associations and sweeps; the two CEG performance flags; the closed-loop steps. Make the first weight admission on a database singly.
-7. **Live-data qualification** on C2. Nothing here ran on production data, and no result here is a statement about it.
+1. **Releases.** Tag Gate_SDK 1.4.0 and re-lock its consumers, or stay on 1.3.4 (none of the 145 SDK imports in the three nodes breaks on 1.4.0). Release Gate, CEG and EIE from the commits in section 1.
+2. **Gate.** Caller policy and ed25519 key ids for Odoo, EIE and CEG, with no `principals` for Odoo. One replica: the idempotency cache is process-local.
+3. **CEG.** Neo4j Enterprise 5.7 or later (the profile says 5.15; every run here used 5.18). PostgreSQL for the packet store. Publish pack 1.7.0. Check the live graph for Facility ids outside `res.partner:<id>`: CEG refuses them.
+4. **Odoo.** The settings of `docs/GATE_ODOO_WIRING.md` section 2c, once the Odoo.sh carrier probe (gate-integration ADR-017) passes. Pin `plasticos.gate.converge_cartridge_version` to 0.6.5.
+5. **Activation, one switch at a time, staging first.** Every new or existing switch is still at its default: match and converge, then outcomes, associations and sweeps; the two CEG performance flags; the closed-loop steps. Make the first weight admission on a database singly.
+6. **Live-data qualification** on C2. Nothing here ran on production data, and no result here is a statement about it.
 
 ## 9. What the audit changed
 
@@ -253,8 +250,8 @@ The audit of the held Odoo pull requests found nothing that blocked a merge. Wha
 
 ## 10. Housekeeping
 
-- **Merged by this campaign in the Quantum-L9 repositories (16, and this update).** Gate #165, #166, #167, #168. EIE #621, #622, #623, #624. CEG #855, #856, #857, #858, #859, #860, #861, #862.
-- **Audited, fixed and merged on the founder's word.** Odoo #839 (which predates the campaign) and #842 to #851: 18 audit findings and the review comments that followed are fixed, decided or answered on their threads. **Held:** #852.
+- **Merged by this campaign in the Quantum-L9 repositories (17, and this update).** Gate #165, #166, #167, #168. EIE #621, #622, #623, #624. CEG #855, #856, #857, #858, #859, #860, #861, #862, #863.
+- **Audited, fixed and merged on the founder's word.** Odoo #839 (which predates the campaign) and #842 to #851: 18 audit findings and the review comments that followed are fixed, decided or answered on their threads. #852 was merged on the founder's word on 2026-12-23.
 - **Merged by the founder during the final run.** Odoo #823 (not this campaign's), #840, #841.
 - **Closed unmerged, on the founder's word.** CEG #839, #849, #851, #853: bot pin advances of the reference #858 removed.
 - **Published past the overlap gate once.** CEG #858, over those four pull requests; the reason is stated in it.
