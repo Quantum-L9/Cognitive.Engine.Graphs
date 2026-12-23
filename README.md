@@ -90,7 +90,7 @@ All intelligence features are disabled by default and activated per-domain via Y
 
 ### Core Concepts
 
-- **Gate** — Hard pass/fail filter compiled to Cypher WHERE clauses. 10 types: threshold, range, boolean, enum_map, exclusion, self_range, freshness, temporal_range, traversal, composite.
+- **Gate** — Hard pass/fail filter compiled to Cypher WHERE clauses. 11 types: threshold, range, boolean, enum_map, exclusion, self_range, freshness, temporal_range, traversal, composite, georadius.
 - **Scoring Dimension** — Soft ranking factor (geodecay, inverse linear, etc.) compiled to Cypher WITH expressions. Weighted, direction-scoped.
 - **Sync** — UNWIND-based bulk upsert from any source into Neo4j. Handles taxonomy edges, child entities, derived properties.
 - **Domain Spec** — Single YAML file defining an entire matching domain: ontology, gates, scoring, sync, compliance.
@@ -108,7 +108,7 @@ l9-engine/
 │   │   └── middleware.py          # Tenant resolution, error handling
 │   ├── gates/                     # Gate compiler
 │   │   ├── compiler.py            # YAML → Cypher WHERE
-│   │   └── types/                 # 10 gate type implementations
+│   │   └── types/                 # 11 gate type implementations
 │   ├── scoring/                   # Scoring assembler
 │   │   ├── assembler.py           # Dimensions → Cypher WITH
 │   │   └── computations/          # geodecay, inverselinear, etc.
