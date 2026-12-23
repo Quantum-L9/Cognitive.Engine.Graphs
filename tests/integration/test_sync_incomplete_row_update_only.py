@@ -269,7 +269,8 @@ async def test_simultaneous_syncs_naming_the_same_entities_all_settle(graph: Gra
         try:
             return await sync(*rows)
         except ExecutionError as failure:
-            assert isinstance(failure.__cause__, TransientError), failure.__cause__
+            if not isinstance(failure.__cause__, TransientError):
+                raise
             return await sync(*rows)
 
     names = [f"s{number:02d}" for number in range(40)]
