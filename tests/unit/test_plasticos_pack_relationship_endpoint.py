@@ -86,7 +86,7 @@ def _row(**overrides: Any) -> dict[str, Any]:
 @pytest.mark.parametrize("pack", sorted(PACKS))
 def test_the_pack_declares_one_facility_pair_relationship_endpoint(pack: str) -> None:
     spec = _spec(pack)
-    assert spec.domain.version == "1.8.0"
+    assert spec.domain.version == "1.9.0"
     assert spec.sync is not None
     assert [endpoint.path for endpoint in spec.sync.endpoints if endpoint.targetedge] == [LINK_PATH]
     link = _endpoint(spec, LINK_PATH)
