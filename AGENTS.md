@@ -53,7 +53,7 @@ engine/                  # Core matching logic — NEVER imports FastAPI
   handlers.py            # 8 action handlers: match, sync, admin, outcomes, resolve, health, healthcheck, enrich
   boot.py                # Lifecycle: startup/shutdown, weight-sum assertion
   config/                # DomainSpec schema, YAML loader, Settings singleton
-  gates/                 # Gate → WHERE clause compiler (10 gate types)
+  gates/                 # Gate → WHERE clause compiler (11 gate types)
   scoring/               # Scoring → WITH clause (13 computation types), calibration, confidence
   traversal/             # Traversal → MATCH clauses, parameter resolver
   sync/                  # UNWIND MERGE/MATCH SET Cypher generator

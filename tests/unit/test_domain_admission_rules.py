@@ -385,6 +385,30 @@ def _blocked_edge_predicate_field(raw: Raw) -> None:
     raw["compliance"] = {"prohibitedfactors": {"enabled": True, "blockedfields": ["phase"]}}
 
 
+def _parameter_group(raw: Raw, **changes: Any) -> None:
+    raw["queryschema"]["fields"] += [{"name": "lat", "type": "float"}, {"name": "lon", "type": "float"}]
+    group = {
+        "name": "reach",
+        "schemaid": "orbital.reach/v1",
+        "matchdirections": ["window_to_depot"],
+        "keyparam": "payload_mass_kg",
+        "keymember": "mass_kg",
+        "limitmember": "max_km",
+        "plateaumember": "full_km",
+        "limitunit": "kilometer",
+        "originlat": "lat",
+        "originlon": "lon",
+        "maxtiers": 2,
+        "bounds": {name: {"min": 0, "max": 1000} for name in ("mass_kg", "max_km", "full_km")},
+        "tiers": [{"mass_kg": 100, "max_km": 200}],
+    }
+    raw["parametergroups"] = [{**group, **changes}]
+
+
+def _parameter_group_outside_bounds(raw: Raw) -> None:
+    _parameter_group(raw, tiers=[{"mass_kg": 100, "max_km": 2000}])
+
+
 def _duplicate_top_level_key(data: bytes) -> bytes:
     return data + b"gates: []\n"
 
@@ -419,6 +443,7 @@ CASES: list[Case] = [
     ),
     Case("ADM-MODEL-EDGE-PREDICATE-FORM", "two-forms", _edge_predicate_two_forms),
     Case("ADM-MODEL-EDGE-PREDICATE-FORM", "one-bound", _edge_predicate_one_bound),
+    Case("ADM-MODEL-PARAMETER-GROUP-TABLE", "tier-outside-bounds", _parameter_group_outside_bounds),
     Case("ADM-MODEL-PROPERTY-SHAPE", "list-without-items", _list_without_items),
     Case("ADM-MODEL-PROPERTY-SHAPE", "list-of-lists", _list_of_lists),
     Case("ADM-MODEL-QUERY-PARAMETER-SCALAR", "list-query-field", _list_query_field),
@@ -452,6 +477,7 @@ CASES: list[Case] = [
     ),
     Case("ADM-XREF-EDGE-PREDICATE-DECLARED", "undeclared-parameter", _edge_predicate_undeclared_parameter),
     Case("ADM-XREF-EDGE-PREDICATE-DECLARED", "text-bound", _edge_predicate_text_bound),
+    Case("ADM-XREF-PARAMETER-GROUP-ENFORCED", "no-gate", _parameter_group),
     Case(
         "ADM-XREF-WEIGHT-CEILING",
         "sum-above-one",

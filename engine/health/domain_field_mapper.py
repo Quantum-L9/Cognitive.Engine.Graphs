@@ -21,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from engine.config.schema import DomainSpec, NodeSpec, ScoringDimensionSpec
+from engine.config.schema import DomainSpec, NodeSpec, ScoringDimensionSpec, gates_in_force
 from engine.scoring.assembler import ScoringAssembler
 
 logger = logging.getLogger(__name__)
@@ -66,6 +66,7 @@ _GATE_CANDIDATE_KEYS = (
     "candidateprop_max",
     "candidateprop_start",
     "candidateprop_end",
+    "candidateprop_lon",
 )
 
 
@@ -157,7 +158,7 @@ def _gate_critical_fields(domain_spec: DomainSpec, range_bounds_enabled: bool) -
     """Candidate properties gates read; range bounds count when the health flag is on."""
     bound_keys = _GATE_CANDIDATE_KEYS if range_bounds_enabled else ("candidateprop",)
     fields: set[str] = set()
-    for gate in domain_spec.gates:
+    for gate in gates_in_force(domain_spec):
         for key in bound_keys:
             prop = getattr(gate, key, None)
             if isinstance(prop, str) and prop:

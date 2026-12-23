@@ -370,6 +370,28 @@
       ]
     },
     {
+      "id": "ADM-MODEL-PARAMETER-GROUP-TABLE",
+      "stage": "model",
+      "statement": "A parameter group's names are identifiers, its bounds name exactly its three tier members with 0 <= min <= max, and its own tiers lie within the bounds with strictly increasing keys, a plateau no greater than the limit and limits that never decrease.",
+      "enforced_by": ["engine/config/schema.py::ParameterGroupSpec.valid_table"],
+      "enforced_when": "always",
+      "validator": {
+        "check": "native-admission",
+        "status": "FAIL",
+        "exit_code": 1,
+        "error_class": "DomainSpecError",
+        "message_pattern": "validation failed:(.|\\n)*Parameter group .*(names must be identifiers|bounds must name exactly|default tiers (refused|lie outside bounds))"
+      },
+      "runtime": {
+        "default_loader": "refused",
+        "receipt_loader": "refused",
+        "operator_override": null
+      },
+      "existing_proof": [
+        "tests/unit/test_viability_parameter_groups.py::test_a_pack_the_engine_cannot_enforce_is_refused"
+      ]
+    },
+    {
       "id": "ADM-MODEL-PROPERTY-SHAPE",
       "stage": "model",
       "statement": "A property declares items iff its type is list and properties iff its type is map; a list of lists is not declarable; map property names are unique.",
@@ -599,6 +621,28 @@
       },
       "existing_proof": [
         "tests/unit/test_edge_predicate_params.py::test_undeclared_or_mistyped_names_are_refused_at_load_and_at_compile"
+      ]
+    },
+    {
+      "id": "ADM-XREF-PARAMETER-GROUP-ENFORCED",
+      "stage": "cross-reference",
+      "statement": "Parameter group names are unique, a group's origin fields are declared number query fields, its match directions are declared and each has a georadius gate naming the group. A georadius gate names a declared group and number properties of the candidate, takes no queryparam and is no composite's subgate. Only a georadius gate or a geodecay dimension names a group.",
+      "enforced_by": ["engine/config/schema.py::DomainSpec.validate_cross_references"],
+      "enforced_when": "always",
+      "validator": {
+        "check": "native-admission",
+        "status": "FAIL",
+        "exit_code": 1,
+        "error_class": "DomainSpecError",
+        "message_pattern": "validation failed:(.|\\n)*(Duplicate parameter group|Parameter group .*(must be number query fields|undeclared match direction|no georadius gate enforces it)|Gate .*(undeclared parameter group|not queryparam|not number properties|belong to a georadius gate|cannot be a subgate)|parametergroup .* needs geodecay)"
+      },
+      "runtime": {
+        "default_loader": "refused",
+        "receipt_loader": "refused",
+        "operator_override": null
+      },
+      "existing_proof": [
+        "tests/unit/test_viability_parameter_groups.py::test_a_pack_the_engine_cannot_enforce_is_refused"
       ]
     },
     {

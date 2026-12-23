@@ -414,10 +414,10 @@ class TestContract13GateThenScore:
 
     @pytest.mark.contract
     def test_gate_types_count(self):
-        """GateType enum has exactly 10 values."""
+        """GateType enum has exactly 11 values."""
         from engine.config.schema import GateType
 
-        assert len(GateType) == 10, f"Expected 10 gate types, got {len(GateType)}: {list(GateType)}"
+        assert len(GateType) == 11, f"Expected 11 gate types, got {len(GateType)}: {list(GateType)}"
 
     @pytest.mark.contract
     def test_scoring_computation_types(self):

@@ -9,7 +9,7 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-All 10 gate type implementations in one file.
+All 11 gate type implementations in one file.
 Production-grade, enterprise-quality, frontier AI lab standard.
 """
 
@@ -410,3 +410,18 @@ __all__ = [
     "ThresholdGate",
     "TraversalGate",
 ]
+
+
+# ============================================================================
+# 11. GEORADIUS GATE
+# ============================================================================
+
+
+class GeoRadiusGate(BaseGate):
+    """Candidate within a parameter group's resolved distance (ADR-115)."""
+
+    def compile(self) -> str:
+        """The predicate ``GateCompiler`` emits, which owns the parameter names."""
+        from engine.gates.compiler import GateCompiler
+
+        return str(GateCompiler(self.domain_spec)._compile_georadius(self.spec))

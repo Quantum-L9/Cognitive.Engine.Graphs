@@ -101,6 +101,7 @@ class TestGateRegistry:
             GateType.FRESHNESS,
             GateType.TEMPORALRANGE,
             GateType.TRAVERSAL,
+            GateType.GEORADIUS,
         }
         for gate_type in expected:
             cls = GateRegistry.get_gate_class(gate_type)

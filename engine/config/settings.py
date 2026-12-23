@@ -683,6 +683,11 @@ class Settings(BaseSettings):
     # property the gate tests is null. Off: no such key; which candidates pass,
     # their scores and order never depend on it. FEATURE_GATES "Null-pass gate marker".
     match_null_pass_gate_marker_enabled: bool = False
+    # ADR-115: a pack's `parametergroups` (tier tables) are resolved per match and enforced by its
+    # georadius gates; geodecay dimensions that name a group score a plateau, then fall to 0 at the
+    # limit; the response reports what was applied in `parameter_groups`. Off: the groups and the
+    # georadius gates are not in force; Cypher, parameters and response are as without them.
+    match_parameter_groups_enabled: bool = False
     # WP2.1: each match row lists, in `evidence_gaps`, the stored candidate fields whose value is
     # missing behind its `missing_evidence` dimensions and its gates: {field, owner (candidate),
     # node_label, source (dimension | gate), source_ids, gate_critical, priority_score,
