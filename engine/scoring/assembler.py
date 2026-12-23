@@ -718,8 +718,9 @@ class ScoringAssembler:
             f")"
         )
         decay = f"1.0 / (1.0 + {distance} / {k})"
-        group = parameter_group(self.domain_spec, getattr(dim, "parametergroup", None))
-        if group is None or not settings.match_parameter_groups_enabled:
+        named = getattr(dim, "parametergroup", None)
+        group = parameter_group(self.domain_spec, named) if named and settings.match_parameter_groups_enabled else None
+        if group is None:
             return decay
         # ADR-115: 1 up to the plateau, then linear to 0 at the limit. An unknown distance stays null.
         limit = f"${sanitize_label(group.limit_param())}"
