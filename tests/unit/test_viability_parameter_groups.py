@@ -363,6 +363,19 @@ def _assert_published(report: dict[str, Any]) -> None:
     TypeAdapter(ParameterGroupReport).validate_python(report, strict=True)
 
 
+@pytest.mark.parametrize("groups_on", [False, True])
+def test_admission_lists_exactly_the_parameters_a_match_binds(monkeypatch: pytest.MonkeyPatch, groups_on: bool) -> None:
+    """Listed while off, a pack that names one itself would load and then fail every match."""
+    from engine.config.loader import _bindable_parameters
+
+    monkeypatch.setattr(settings, "match_parameter_groups_enabled", groups_on)
+    [(_cypher, parameters)] = _match(monkeypatch, _spec(), QUERY, [])[0]
+    assert {name for name in parameters if name.startswith("pg_")} == ({LIMIT, PLATEAU} if groups_on else set())
+    assert {name for name in _bindable_parameters(_spec()) if name.startswith("pg_")} == (
+        {LIMIT, PLATEAU} if groups_on else set()
+    )
+
+
 # ── Admission ────────────────────────────────────────────────────────────────
 
 
