@@ -136,8 +136,9 @@ class ProhibitedFactorValidator:
                 for predicate in predicates
                 for attr in _EDGE_PREDICATE_FIELDS
             ]
-        group = parameter_group(self.domain_spec, gate_spec.parametergroup) if gate_spec.type == "georadius" else None
-        if full and group is not None:
+        named = getattr(gate_spec, "parametergroup", None)
+        group = parameter_group(self.domain_spec, named) if full and isinstance(named, str) else None
+        if group is not None:
             references += [(f"parametergroup.{attr}", getattr(group, attr)) for attr in _GROUP_FIELDS]
         for attr, value in references:
             if self.is_blocked(value):
