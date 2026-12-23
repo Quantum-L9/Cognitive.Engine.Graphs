@@ -41,9 +41,20 @@ node:
     - "enrichment-engine"               # missing_fields → re-enrichment
     - "graph-engine"                    # graph_affinity scoring dimension
   port: 8003                            # Default port in docker-compose
-  health_endpoint: "/v1/health"         # Standard — always this
+  health_endpoint: "/v1/ready"          # What Gate probes before routing (see below)
   api_endpoint: "/v1/execute"           # Standard — always this
 ```
+
+
+## Liveness and readiness
+
+| Route | Answers | Read by |
+|---|---|---|
+| `/v1/health` | 200 while the process runs | the container's own healthcheck |
+| `/v1/ready` | 200 only when the node can do its work: started, accepted by Gate, and its database answers. Otherwise 503 | Gate, through `health_endpoint` |
+
+A node that needs no database may register `/v1/health`. Serve `/v1/ready` before
+registering it: a 404 marks the node unhealthy.
 
 
 ## Node Naming Convention

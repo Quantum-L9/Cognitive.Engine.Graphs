@@ -56,7 +56,8 @@ def _production_sources() -> list[tuple[str, str]]:
 def test_spec_node_identity_is_graph():
     node = _spec()["node"]
     assert node["id"] == "graph", "Gate's node registry and ownership aliases key CEG under node id 'graph'"
-    assert node["health_endpoint"] == "/v1/health"
+    # Gate probes this path. /v1/health is liveness and stays 200 with Neo4j down.
+    assert node["health_endpoint"] == "/v1/ready"
 
 
 def test_spec_advertises_only_implemented_ceg_owned_actions():

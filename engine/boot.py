@@ -26,6 +26,8 @@ import asyncio
 import logging
 from typing import Any
 
+from neo4j.exceptions import DriverError, Neo4jError
+
 from chassis.chassis_app import LifecycleHook
 from engine.config.loader import DomainPackLoader
 from engine.config.settings import (
@@ -39,6 +41,9 @@ from engine.handlers import init_dependencies
 from engine.state import get_state
 
 logger = logging.getLogger(__name__)
+
+# How often the schema step boot skipped asks whether Neo4j is back (D8).
+_SCHEMA_RETRY_INTERVAL_SECONDS = 10.0
 
 # C-22: the scoring weight ceiling is checked per domain, per match direction,
 # when a spec loads (DomainSpec cross-reference validation). Boot asserts no
@@ -75,6 +80,13 @@ class GraphLifecycle(LifecycleHook):
         self._gate_reregistration_task: asyncio.Task[None] | None = None
         self._db_pool: Any | None = None
         self._neo4j_connected = False
+        self._schema_pending = False
+        self._schema_retry_task: asyncio.Task[None] | None = None
+
+    @property
+    def schema_ready(self) -> bool:
+        """False from the moment boot skips the D8 schema step until it has succeeded."""
+        return not self._schema_pending
 
     # --- lifecycle ----------------------------------------------------------
 
@@ -100,6 +112,8 @@ class GraphLifecycle(LifecycleHook):
         # D8: schema before serving or registering with Gate.
         if settings.init_schema_at_boot_enabled:
             await self._init_domain_schemas()
+            if self._schema_pending:
+                self._schema_retry_task = asyncio.create_task(self._retry_domain_schemas())
 
         await self._register_with_gate_if_needed()
         self._start_gds_schedulers(GDSScheduler)
@@ -241,8 +255,9 @@ class GraphLifecycle(LifecycleHook):
         makes every constraint failure count (admin ``init_schema`` logs and
         skips them), except the Community-edition existence skip. When Neo4j was
         unreachable at connect, the boot contract above stands (the container
-        comes up; health reports neo4j=error): the skip is logged at ERROR and
-        restarting once Neo4j is back runs the same strict path
+        comes up; health reports neo4j=error): the skip is logged at ERROR,
+        ``schema_ready`` is False, and ``_retry_domain_schemas`` runs the same
+        strict path once Neo4j is back
         (``admin init_schema`` is best-effort and keeps the name heuristic).
         """
         from engine.handlers import _init_schema
@@ -251,8 +266,9 @@ class GraphLifecycle(LifecycleHook):
             return
         domain_ids = self._domain_loader.list_domains()
         if not self._neo4j_connected:
+            self._schema_pending = True
             logger.error(
-                "D8: init_schema at boot skipped, Neo4j unavailable; restart once it is reachable for: %s",
+                "D8: init_schema at boot skipped, Neo4j unavailable; not ready until it has run for: %s",
                 ", ".join(domain_ids) or "(no domains)",
             )
             return
@@ -269,6 +285,27 @@ class GraphLifecycle(LifecycleHook):
             logger.info("D8: init_schema at boot for domain=%s (%d constraints ensured)", domain_id, count)
         if failures:
             raise SchemaInitAtBootError(failures)
+        self._schema_pending = False
+
+    async def _retry_domain_schemas(self) -> None:
+        """D8: run the schema step boot skipped, once Neo4j answers; ends when it has succeeded.
+
+        A failure keeps ``schema_ready`` False and is retried: right after a
+        Neo4j start a tenant database can still be coming online, and an operator
+        can repair a missing one without restarting this process.
+        """
+        while self._schema_pending and self._graph_driver is not None:
+            await asyncio.sleep(_SCHEMA_RETRY_INTERVAL_SECONDS)
+            try:
+                await self._graph_driver.get_driver().verify_connectivity()
+                self._neo4j_connected = True
+                await self._init_domain_schemas()
+            except SchemaInitAtBootError as exc:
+                logger.error("D8: Neo4j is back but the schema step failed; not ready, retrying: %s", exc)
+            except (Neo4jError, DriverError, OSError, RuntimeError) as exc:
+                logger.warning("D8: schema step still waiting for Neo4j: %s", exc)
+            else:
+                logger.info("D8: schema step completed after Neo4j came back")
 
     def _start_domain_scheduler(self, domain_id: str, spec: Any, scheduler_cls: Any) -> bool:
         """Start one domain's GDS scheduler and record it; False if already registered.
@@ -401,6 +438,11 @@ class GraphLifecycle(LifecycleHook):
             from engine.feedback.obligation_recovery import stop_recovery
 
             await stop_recovery()
+
+        if self._schema_retry_task is not None:
+            self._schema_retry_task.cancel()
+            await asyncio.gather(self._schema_retry_task, return_exceptions=True)
+            self._schema_retry_task = None
 
         if self._gate_reregistration_task is not None:
             self._gate_reregistration_task.cancel()

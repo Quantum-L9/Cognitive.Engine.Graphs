@@ -818,3 +818,192 @@ def test_prod_allowlist_admits_admin_but_admin_write_still_guards_it(
             assert record.is_active()
     finally:
         reset_capability_validator()
+
+
+# ── Readiness follows Neo4j ─────────────────────────────────────────────────
+
+
+def _readiness_client(ping: Any) -> TestClient:
+    from chassis.node_app import _install_neo4j_readiness
+
+    app = _app()
+    _install_neo4j_readiness(app, ping=ping)
+    return TestClient(app)
+
+
+def test_ready_is_503_while_neo4j_is_unreachable_and_health_stays_live(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The whole app, booted against a closed Bolt port: it starts, stays live, and is not ready."""
+    from pathlib import Path
+
+    from constellation_node_sdk.runtime.config import get_runtime_config
+
+    from chassis.node_app import create_app
+    from engine.config.settings import settings
+    from engine.state import get_state
+
+    monkeypatch.delenv("GATE_URL", raising=False)
+    monkeypatch.setenv("L9_ENVIRONMENT", "test")
+    monkeypatch.setenv("L9_ENFORCE_GATE_ONLY_INGRESS", "false")
+    monkeypatch.setattr(settings, "neo4j_uri", "bolt://127.0.0.1:1")
+    monkeypatch.setattr(settings, "domains_root", Path(__file__).resolve().parents[1] / "fixtures" / "domains")
+    monkeypatch.setattr(settings, "gds_enabled", False)
+    get_runtime_config.cache_clear()
+    try:
+        with TestClient(create_app()) as client:
+            health = client.get("/v1/health")
+            ready = client.get("/v1/ready")
+        assert health.status_code == 200
+        assert ready.status_code == 503
+        body = ready.json()
+        assert body["ready"] is False
+        assert body["neo4j"] == "unreachable"
+        assert {"node_name", "gate_participation"} <= set(body)  # the SDK's own fields survive
+    finally:
+        get_runtime_config.cache_clear()
+        get_state().reset()
+
+
+def test_ready_keeps_the_sdk_answer_when_neo4j_answers() -> None:
+    async def up() -> bool:
+        await asyncio.sleep(0)
+        return True
+
+    with TestClient(_app()) as plain, _readiness_client(up) as probed:
+        expected = plain.get("/v1/ready")
+        actual = probed.get("/v1/ready")
+    assert actual.status_code == expected.status_code == 200
+    assert actual.json() == expected.json()
+
+
+def test_ready_keeps_the_sdk_refusal_without_asking_neo4j() -> None:
+    """Before startup the SDK already says 503; that answer passes through unchanged."""
+    calls: list[int] = []
+
+    async def up() -> bool:
+        await asyncio.sleep(0)
+        calls.append(1)
+        return True
+
+    response = _readiness_client(up).get("/v1/ready")  # no lifespan: not started
+    assert response.status_code == 503
+    assert "neo4j" not in response.json()
+    assert calls == []
+
+
+def test_ready_is_503_until_the_schema_step_has_run() -> None:
+    """Neo4j answers, but the constraints boot skipped are not there yet."""
+    from chassis.node_app import _install_neo4j_readiness
+
+    async def up() -> bool:
+        await asyncio.sleep(0)
+        return True
+
+    schema = {"ready": False}
+    app = _app()
+    _install_neo4j_readiness(app, ping=up, schema_ready=lambda: schema["ready"])
+    with TestClient(app) as client:
+        waiting = client.get("/v1/ready")
+        assert waiting.status_code == 503
+        assert waiting.json()["schema"] == "not_initialised"
+        assert "neo4j" not in waiting.json()
+        schema["ready"] = True
+        assert client.get("/v1/ready").status_code == 200
+
+
+def test_ready_probe_is_cached_and_recovers(monkeypatch: pytest.MonkeyPatch) -> None:
+    from chassis import node_app
+
+    calls: list[int] = []
+    neo4j = {"up": False}
+
+    async def ping() -> bool:
+        await asyncio.sleep(0)
+        calls.append(1)
+        if not neo4j["up"]:
+            raise ConnectionError
+        return True
+
+    with _readiness_client(ping) as client:
+        assert [client.get("/v1/ready").status_code for _ in range(3)] == [503, 503, 503]
+        assert len(calls) == 1
+        neo4j["up"] = True
+        now = node_app.time.monotonic()
+        monkeypatch.setattr(node_app.time, "monotonic", lambda: now + node_app._NEO4J_PROBE_TTL_SECONDS)
+        assert client.get("/v1/ready").status_code == 200
+        assert len(calls) == 2
+
+
+def test_ready_answers_within_the_probe_timeout_when_neo4j_hangs(monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    from chassis import node_app
+
+    assert node_app._NEO4J_PROBE_TIMEOUT_SECONDS == 2.0
+    monkeypatch.setattr(node_app, "_NEO4J_PROBE_TIMEOUT_SECONDS", 0.05)
+
+    async def hangs() -> bool:
+        await asyncio.sleep(30)
+        return True
+
+    with _readiness_client(hangs) as client:
+        started = time.perf_counter()
+        assert client.get("/v1/ready").status_code == 503
+        assert time.perf_counter() - started < 5
+        assert client.get("/v1/health").status_code == 200
+
+
+# ── One trace line per inbound packet ───────────────────────────────────────
+
+
+@pytest.mark.parametrize("outcome", ["success", "failed", "cancelled"])
+def test_each_inbound_packet_logs_its_ids_and_outcome(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, outcome: str
+) -> None:
+    """The line carries the ingress packet's own ids and nothing from the payload or tenant."""
+
+    async def handler(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
+        await asyncio.sleep(0)
+        if outcome == "failed":
+            raise RuntimeError("secret-detail")
+        if outcome == "cancelled":
+            raise asyncio.CancelledError
+        return {"status": "ok"}
+
+    monkeypatch.setattr(handler_registration, "ACTION_HANDLERS", {"match": handler})
+    register_engine_handlers()
+    packet = create_transport_packet(
+        action="match",
+        payload={"query": "secret-detail"},
+        tenant="secret-tenant",
+        source_node=GATE_NODE,
+        destination_node=NODE_NAME,
+        reply_to=GATE_NODE,
+        trace_id="trace-1",
+        correlation_id="corr-1",
+    )
+
+    async def dispatch() -> None:
+        from constellation_node_sdk.runtime.handlers import get_handler
+
+        handle = get_handler("match")
+        assert handle is not None
+        await handle("secret-tenant", {"query": "secret-detail"}, packet)
+
+    with caplog.at_level("INFO", logger=handler_registration.__name__):
+        if outcome == "success":
+            asyncio.run(dispatch())
+        else:
+            with pytest.raises((RuntimeError, asyncio.CancelledError)):
+                asyncio.run(dispatch())
+
+    records = [record for record in caplog.records if record.getMessage() == "inbound_packet_handled"]
+    assert len(records) == 1
+    fields = {key: getattr(records[0], key) for key in ("action", "packet_id", "correlation_id", "trace_id", "outcome")}
+    assert fields == {
+        "action": "match",
+        "packet_id": str(packet.header.packet_id),
+        "correlation_id": "corr-1",
+        "trace_id": "trace-1",
+        "outcome": outcome,
+    }
+    assert "secret" not in str(vars(records[0]))

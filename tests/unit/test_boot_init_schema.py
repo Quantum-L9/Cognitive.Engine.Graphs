@@ -18,12 +18,13 @@ concurrent-DDL deadlocks). Real-Neo4j witnesses: tests/integration/test_boot_ini
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from neo4j.exceptions import ClientError, TransientError
+from neo4j.exceptions import ClientError, ServiceUnavailable, TransientError
 
 from engine.config.settings import Settings, settings
 from engine.handlers import _init_schema
@@ -201,6 +202,125 @@ async def test_neo4j_unreachable_keeps_the_boot_contract_and_logs_error(
         ran = await _startup(monkeypatch, enabled=True, connect_fails=True)
     assert ran == []
     assert any("init_schema at boot skipped" in r.message and "alpha, beta" in r.message for r in caplog.records)
+
+
+class _RecoveringNeo4j:
+    """The driver after a failed boot connect: ``up`` decides whether it answers."""
+
+    def __init__(self) -> None:
+        self.up = False
+        self.probes = 0
+
+    def get_driver(self) -> _RecoveringNeo4j:
+        return self
+
+    async def verify_connectivity(self) -> None:
+        self.probes += 1
+        if not self.up:
+            raise ServiceUnavailable("neo4j down")
+
+
+async def _down_at_boot(monkeypatch: pytest.MonkeyPatch, init_schema: Any) -> tuple[Any, _RecoveringNeo4j, Any]:
+    """A lifecycle that skipped the schema step, its driver, and ``step``: one turn of the retry loop.
+
+    The loop's sleep is the only thing it waits on, so ``step`` releases one
+    sleep and returns when the loop sleeps again or ends.
+    """
+    from engine import boot, handlers
+
+    release, sleeping = asyncio.Event(), asyncio.Event()
+
+    async def _gated_sleep(_: float) -> None:
+        sleeping.set()
+        await release.wait()
+        release.clear()
+
+    monkeypatch.setattr("asyncio.sleep", _gated_sleep)
+    monkeypatch.setattr(handlers, "_init_schema", init_schema)
+    monkeypatch.setattr(settings, "init_schema_at_boot_enabled", True)
+    lifecycle = boot.GraphLifecycle()
+    neo4j = _RecoveringNeo4j()
+    lifecycle._domain_loader = _Loader(["alpha", "beta"])  # type: ignore[assignment]
+    lifecycle._graph_driver = neo4j  # type: ignore[assignment]
+    await lifecycle._init_domain_schemas()
+    assert lifecycle.schema_ready is False
+    task = asyncio.create_task(lifecycle._retry_domain_schemas())
+    await sleeping.wait()
+
+    async def step() -> bool:
+        """True while the loop is still retrying."""
+        sleeping.clear()
+        release.set()
+        waiter = asyncio.create_task(sleeping.wait())
+        await asyncio.wait({task, waiter}, return_when=asyncio.FIRST_COMPLETED, timeout=5)
+        waiter.cancel()
+        if task.done():
+            task.result()
+        return not task.done()
+
+    return lifecycle, neo4j, step
+
+
+@pytest.mark.asyncio
+async def test_schema_runs_without_a_restart_once_neo4j_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[str] = []
+
+    async def _init_schema(_driver: Any, spec: Any, *, strict: bool = False) -> int:
+        assert strict, "recovery must run the same strict step as boot"
+        ran.append(spec.domain.id)
+        return 1
+
+    lifecycle, neo4j, step = await _down_at_boot(monkeypatch, _init_schema)
+    assert await step()  # Neo4j still down
+    assert (neo4j.probes, ran, lifecycle.schema_ready) == (1, [], False)
+    neo4j.up = True
+    assert not await step()  # ran once, and the loop is over
+    assert (ran, lifecycle.schema_ready) == (["alpha", "beta"], True)
+
+
+@pytest.mark.asyncio
+async def test_schema_failure_after_recovery_stays_not_ready_and_names_the_domain(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    refused = {"alpha"}
+
+    async def _init_schema(_driver: Any, spec: Any, *, strict: bool = False) -> int:
+        if spec.domain.id in refused:
+            raise RuntimeError("no privilege")
+        return 1
+
+    lifecycle, neo4j, step = await _down_at_boot(monkeypatch, _init_schema)
+    neo4j.up = True
+    with caplog.at_level(logging.ERROR, logger="engine.boot"):
+        assert await step()
+    assert lifecycle.schema_ready is False
+    assert any("not ready" in r.message and "alpha: RuntimeError: no privilege" in r.message for r in caplog.records)
+    refused.clear()  # the operator fixes it: no restart needed
+    assert not await step()
+    assert lifecycle.schema_ready is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("enabled", "connect_fails", "retrying"), [(True, True, True), (True, False, False), (False, True, False)]
+)
+async def test_only_a_skipped_schema_step_is_retried(
+    monkeypatch: pytest.MonkeyPatch, enabled: bool, connect_fails: bool, retrying: bool
+) -> None:
+    from engine import boot
+
+    seen: list[Any] = []
+    startup = boot.GraphLifecycle.startup
+
+    async def _spy(self: Any) -> None:
+        await startup(self)
+        seen.append((self._schema_retry_task is not None, self.schema_ready))
+        if self._schema_retry_task is not None:
+            self._schema_retry_task.cancel()
+
+    monkeypatch.setattr(boot.GraphLifecycle, "startup", _spy)
+    await _startup(monkeypatch, enabled=enabled, connect_fails=connect_fails)
+    assert seen == [(retrying, not retrying)]
 
 
 @pytest.mark.asyncio
