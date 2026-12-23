@@ -26,7 +26,7 @@ import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, NamedTuple, cast
 
-from neo4j.exceptions import ConstraintError
+from neo4j.exceptions import ClientError, ConstraintError, DatabaseError
 
 # T5-03: handlers.py is the sanctioned chassis bridge. Re-export chassis
 # error types here so other engine modules can use them without importing
@@ -6379,6 +6379,17 @@ def _outcome_id_constraint_name(outcome_label: str) -> str:
 # outcome_id_constraint_ensure_enabled: read the schema, create only when absent.
 _OUTCOME_ID_CONSTRAINT_PRESENT_CYPHER = "SHOW CONSTRAINTS YIELD name WHERE name = $name RETURN name"
 _OUTCOME_ID_CONSTRAINT_ATTEMPTS = 3
+# Neo4j's answer to the CREATE when an index of the constraint's name stands without the constraint: a
+# creation that lost a schema-lock deadlock after its index was built leaves that index behind, and every
+# later CREATE is then refused. The server judges this under the exclusive lock on the name, which a running
+# creation holds until it ends, so what the answer names is a leftover and not a creation in progress.
+# SHOW INDEXES cannot tell the two apart: both are POPULATING and have no owner.
+_LEFTOVER_INDEX_CODE = "Neo.ClientError.Schema.IndexWithNameAlreadyExists"
+_LEFTOVER_INDEX_CYPHER = (
+    "SHOW INDEXES YIELD name, type, entityType, labelsOrTypes, properties, owningConstraint "
+    "WHERE name = $name AND owningConstraint IS NULL AND type = 'RANGE' AND entityType = $entity_type "
+    "AND labelsOrTypes = [$label] AND properties = $properties RETURN name"
+)
 
 
 def _keyed_outcome_write_cypher(
@@ -6957,33 +6968,76 @@ async def _ensure_keyed_outcome_constraint(
             )
         # broad-except retained (#642): any outcome write failure becomes ExecutionError (failure contract)
         except Exception as exc:
-            raise ExecutionError(
-                "Outcome write could not enforce outcome_id uniqueness; nothing written",
-                action="outcomes",
-                tenant=tenant,
-                detail=str(exc),
-            ) from exc
+            if not _names_a_leftover_index(exc):
+                raise ExecutionError(
+                    "Outcome write could not enforce outcome_id uniqueness; nothing written",
+                    action="outcomes",
+                    tenant=tenant,
+                    detail=str(exc),
+                ) from exc
+            await _ensure_outcome_id_constraint_present(graph_driver, domain_spec, tenant, failure=exc)
     if confirmation is not None:
         _confirm_constraint(graph_driver, *confirmation, asked_at)
 
 
+def _names_a_leftover_index(failure: Exception | None) -> bool:
+    return getattr(failure, "code", None) == _LEFTOVER_INDEX_CODE
+
+
+async def _drop_leftover_index(graph_driver: GraphDriver, database: str, index: dict[str, Any]) -> None:
+    """Drop the index a failed creation of a uniqueness constraint left behind.
+
+    Called only after the server answered ``_LEFTOVER_INDEX_CODE``. Another caller may
+    have cleared the leftover since and be creating the constraint again; the server
+    then holds this DROP on the name lock until that creation ends and refuses it,
+    because the index belongs to the constraint. No ``IF EXISTS``: that form takes a
+    lock on the label first, and with it the DROP could deadlock a running creation. A
+    refused DROP is an expected answer, not an outage; the caller reads the schema again.
+    """
+    name = index["name"]  # built from a sanitised label or type only, so a plain identifier
+    if not await graph_driver.execute_query(cypher=_LEFTOVER_INDEX_CYPHER, parameters=index, database=database):
+        return
+
+    async def _drop(tx: Any) -> None:
+        try:
+            await (await tx.run(f"DROP INDEX {name}")).consume()
+        except (ClientError, DatabaseError) as exc:
+            raise ExpectedWriteOutcome(str(exc)) from exc
+
+    try:
+        await graph_driver.execute_write(_drop, database=database)
+    except ExpectedWriteOutcome as refused:
+        logger.info("Index %s in database %s was not dropped: %s", name, database, refused)
+        return
+    logger.warning("Dropped index %s in database %s: a failed creation left it without its constraint", name, database)
+
+
+def _outcome_id_index(outcome_label: str) -> dict[str, Any]:
+    """The ``outcome_id`` constraint's index, as ``_LEFTOVER_INDEX_CYPHER`` asks for it."""
+    name, label = _outcome_id_constraint_name(outcome_label), sanitize_label(outcome_label)
+    return {"name": name, "entity_type": "NODE", "label": label, "properties": ["outcome_id"]}
+
+
 async def _ensure_outcome_id_constraint_present(
-    graph_driver: GraphDriver, domain_spec: DomainSpec, tenant: str
+    graph_driver: GraphDriver, domain_spec: DomainSpec, tenant: str, *, failure: Exception | None = None
 ) -> None:
     """Make sure the outcome_id constraint exists, without a schema statement per write.
 
     Read first, so an established database runs no schema statement. A missing
     constraint is created in a managed transaction, which the driver retries when
     concurrent first callers deadlock on the schema lock; after a failure the
-    schema is read again, since a concurrent caller may have created it. Bounded:
-    after ``_OUTCOME_ID_CONSTRAINT_ATTEMPTS`` the write is refused, nothing written.
+    schema is read again, since a concurrent caller may have created it. A failure
+    (``failure``: the caller's own) that names a leftover index is followed by that
+    index's removal. Bounded: after ``_OUTCOME_ID_CONSTRAINT_ATTEMPTS`` the write is
+    refused, nothing written.
     """
     outcome_label = _outcome_label(domain_spec, tenant, "outcomes", _OUTCOME_WRITE)
     name = _outcome_id_constraint_name(outcome_label)
     database = domain_spec.domain.id
-    failure: Exception | None = None
     for _ in range(_OUTCOME_ID_CONSTRAINT_ATTEMPTS):
         try:
+            if _names_a_leftover_index(failure):
+                await _drop_leftover_index(graph_driver, database, _outcome_id_index(outcome_label))
             present = await graph_driver.execute_query(
                 cypher=_OUTCOME_ID_CONSTRAINT_PRESENT_CYPHER, parameters={"name": name}, database=database
             )
@@ -8367,7 +8421,8 @@ async def _ensure_relationship_identity(
 
     Under ``constraint_ensure_memo_enabled`` the statement is skipped while this
     process holds a confirmation of it in ``database`` younger than the memo's
-    TTL; a statement that raised is never such a confirmation.
+    TTL; a statement that raised is never such a confirmation. A leftover index
+    of the constraint (``_LEFTOVER_INDEX_CODE``) is dropped and the statement sent once more.
     """
     try:
         statement = relationship_uniqueness_constraint_query(declaration)
@@ -8375,7 +8430,16 @@ async def _ensure_relationship_identity(
             return
         asked_at = time.monotonic()
         # Schema statements cannot share a transaction with data writes.
-        await graph_driver.execute_query(cypher=statement, database=database)
+        try:
+            await graph_driver.execute_query(cypher=statement, database=database)
+        except ClientError as exc:
+            if not _names_a_leftover_index(exc):
+                raise
+            edge_type = sanitize_label(declaration.edge_type)
+            index: dict[str, Any] = {"name": f"ceg_relationship_evidence_{edge_type}", "entity_type": "RELATIONSHIP"}
+            index |= {"label": edge_type, "properties": ["_tenant", "evidence_ref"]}
+            await _drop_leftover_index(graph_driver, database, index)
+            await graph_driver.execute_query(cypher=statement, database=database)
     # broad-except retained (#642): any relationship-identity failure becomes ExecutionError (failure contract)
     except Exception as exc:
         raise ExecutionError(

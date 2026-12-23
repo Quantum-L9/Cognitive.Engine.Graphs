@@ -22,7 +22,7 @@ The earlier MVP plan below is preserved as historical planning. Its old handler/
 
 The Graph Cognitive Engine is feature-complete for MVP with:
 - 8 action handlers (match, sync, admin, outcomes, resolve, health, healthcheck, enrich)
-- 10 gate types for filtering
+- 11 gate types for filtering
 - 9+ scoring computation types
 - Full security hardening (Cypher injection, path traversal, expression sanitization)
 - PacketEnvelope protocol for inter-service communication
