@@ -175,6 +175,32 @@ class TwoWriterContractNotLiveError(ValidationError):
         super().__init__(message, action=action, tenant=tenant)
 
 
+class _AccessRefusedError(ValidationError):
+    """A refusal the same request meets again until the operator changes this node or the pack.
+
+    ``problem`` is what the SDK copies into the failure packet: the class name as
+    ``payload["error"]`` and a caller-safe sentence as ``payload["message"]``. The
+    sentence names the action and what is missing, never a tenant or the allowlist;
+    the exception text names the tenant and stays in this node.
+
+    FROZEN NAMES: a consumer compares ``payload["error"]`` with the names of the two
+    subclasses for equality and does not send the request again. Renaming, aliasing
+    or subclassing them is a wire-contract change.
+    """
+
+    def __init__(self, message: str, *, reason: str, action: str, tenant: str) -> None:
+        self.problem = {"code": type(self).__name__, "message": f"Action '{action}' refused: {reason}"}
+        super().__init__(message, action=action, tenant=tenant)
+
+
+class TenantNotAllowedError(_AccessRefusedError):
+    """This node does not serve the requesting tenant (TENANT_ALLOWLIST)."""
+
+
+class CapabilityNotGrantedError(_AccessRefusedError):
+    """The requesting tenant holds no grant for the capability the action needs."""
+
+
 class ExecutionError(EngineError):
     """Neo4j or runtime execution failure."""
 
@@ -284,16 +310,18 @@ def _validate_tenant_access(tenant: str, action: str) -> None:
     allowlist = state.tenant_allowlist
     if allowlist is None:
         if _allowlist_fails_closed():
-            raise ValidationError(
+            raise TenantNotAllowedError(
                 f"Tenant '{tenant}' rejected: TENANT_ALLOWLIST is not configured and L9_ENV=prod "
                 "fails closed (CEG-AUTH-01)",
+                reason="this node has no tenant allowlist configured",
                 action=action,
                 tenant=tenant,
             )
         return
     if tenant not in allowlist:
-        raise ValidationError(
+        raise TenantNotAllowedError(
             f"Tenant '{tenant}' not in authorized allowlist",
+            reason="the requesting tenant is not on this node's tenant allowlist",
             action=action,
             tenant=tenant,
         )
@@ -342,8 +370,9 @@ def _enforce_capability(tenant: str, action: str, domain_spec: DomainSpec) -> No
 
     if not _cap_settings.capability_auth_enabled:
         if _cap_settings.l9_env not in _CAPABILITY_AUTH_BYPASS_ENVS:
-            raise ValidationError(
+            raise CapabilityNotGrantedError(
                 "CAPABILITY_AUTH_ENABLED=False is permitted only in dev, local, or test environments",
+                reason="capability checks are switched off on this node, so nothing is granted",
                 action=action,
                 tenant=tenant,
             )
@@ -356,8 +385,9 @@ def _enforce_capability(tenant: str, action: str, domain_spec: DomainSpec) -> No
     required = ACTION_PERMISSION_MAP.get(action)
     if not check_action_permission(tenant, action, cap_set):
         required = required or action
-        raise ValidationError(
+        raise CapabilityNotGrantedError(
             f"Tenant '{tenant}' lacks capability '{required}' for action '{action}'",
+            reason=f"the tenant's domain pack does not grant it '{required}'",
             action=action,
             tenant=tenant,
         )

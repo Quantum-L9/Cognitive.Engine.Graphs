@@ -91,6 +91,22 @@ class MatchResponse(BaseModel):
 packet, unchanged (`chassis/handler_registration.py`), whatever its `status`. A refusal
 of the batch is an exception, which the SDK turns into a `failure` packet whose
 `payload["error"]` is the exception's class name.
+
+**Access refusals, on every action that makes the check.** Two class names are part of
+the wire contract. A consumer compares `payload["error"]` for equality; the same request
+is refused again until the operator changes this node's configuration or the tenant's
+pack, so sending it again is no use.
+
+| `payload["error"]` | `payload["message"]` |
+|---|---|
+| `TenantNotAllowedError` | `Action '<action>' refused: the requesting tenant is not on this node's tenant allowlist`, or `... this node has no tenant allowlist configured` (production only) |
+| `CapabilityNotGrantedError` | `Action '<action>' refused: the tenant's domain pack does not grant it '<capability>'`, or `... capability checks are switched off on this node, so nothing is granted` (never in dev, local or test) |
+
+Both are `ValidationError`s (HTTP 422 on the legacy chassis). The message never names a
+tenant or lists the allowlist. The `score` action's own grant check still answers
+`AuthorizationError`. Any other failure, an unreachable database included, carries neither
+name.
+
 Everything in this section is read from `engine/handlers.py::handle_sync` and the
 functions it calls.
 

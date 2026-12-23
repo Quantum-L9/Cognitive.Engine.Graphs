@@ -814,7 +814,7 @@ def test_prod_allowlist_admits_admin_but_admin_write_still_guards_it(
             assert record.revoked
         else:
             assert body["header"]["packet_type"] == "failure"
-            assert body["payload"]["error"] == "ValidationError"  # engine admin:write check, past transport
+            assert body["payload"]["error"] == "CapabilityNotGrantedError"  # engine admin:write check, past transport
             assert record.is_active()
     finally:
         reset_capability_validator()
