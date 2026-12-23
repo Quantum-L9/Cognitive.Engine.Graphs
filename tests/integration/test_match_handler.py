@@ -543,7 +543,7 @@ async def test_plasticos_buyer_scores_match_independent_dimensions(
             "facility_id": "facility:offset",
             "stamp_now": True,
             "props": _props(lat=41.0),
-            "lines": [_line("facility:offset", "in", "TOTERS")],
+            "lines": [_line("facility:offset", "in", "PALLETS")],
         },
         {
             "facility_id": "facility:null-capacity",
@@ -555,7 +555,7 @@ async def test_plasticos_buyer_scores_match_independent_dimensions(
             "facility_id": "facility:outlier",
             "stamp_now": False,
             "props": _props(credit_score=-5.0, community_id=3, rate_per_ton=1_000_000.0),
-            "lines": [_line("facility:outlier", "in", "BALES")],
+            "lines": [_line("facility:outlier", "in", "PALLETS")],
         },
         {
             "facility_id": "facility:low-capacity",
@@ -610,6 +610,13 @@ async def test_plasticos_buyer_scores_match_independent_dimensions(
             "stamp_now": True,
             "props": _props(contamination_tolerance=-1.0),
             "lines": [_line("facility:intolerant", "in", "PALLETS")],
+        },
+        # Takes the polymer in another form than the load's (line_specification_gate, pack 1.8.0).
+        {
+            "facility_id": "facility:other-form",
+            "stamp_now": True,
+            "props": _props(),
+            "lines": [_line("facility:other-form", "in", "TOTERS")],
         },
     ]
     batch[2]["props"].pop("capacity_tons_month")

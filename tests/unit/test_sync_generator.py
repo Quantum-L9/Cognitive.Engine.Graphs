@@ -141,14 +141,16 @@ def test_plasticos_facilities_sync_links_processed_polymers(plasticos_spec):
     assert "FOREACH (child_row IN coalesce(row.children.processed_polymers, []) |" in cypher
     assert "MERGE (c:PolymerFamily {code: child_row.code})" in cypher
     assert (
-        "ON CREATE SET c += child_row{.*, line_id: null, direction: null, form: null, provenance: null}, c._tenant = $tenant"
-        in cypher
+        "ON CREATE SET c += child_row{.*, line_id: null, direction: null, form: null, mfi_min: null, mfi_max: null, "
+        "density_min: null, density_max: null, provenance: null}, c._tenant = $tenant" in cypher
     )
     assert "DELETE stale" in cypher
     assert "MERGE (n)-[rel:PROCESSES {line_id: child_row.line_id}]->(c)" in cypher
     assert (
-        "SET rel.line_id = child_row.line_id, rel.direction = child_row.direction, rel.form = child_row.form, rel.provenance = child_row.provenance, rel._tenant = $tenant"
-        in cypher
+        "SET rel.line_id = child_row.line_id, rel.direction = child_row.direction, rel.form = child_row.form, "
+        "rel.mfi_min = child_row.mfi_min, rel.mfi_max = child_row.mfi_max, "
+        "rel.density_min = child_row.density_min, rel.density_max = child_row.density_max, "
+        "rel.provenance = child_row.provenance, rel._tenant = $tenant" in cypher
     )
 
 

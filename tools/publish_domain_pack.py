@@ -35,6 +35,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from engine.auth.capabilities import CapabilitySet, check_action_permission
 from engine.config.loader import (
     DomainApproval,
     DomainCurrent,
@@ -45,6 +46,7 @@ from engine.config.loader import (
     read_native_record,
     validate_native_bytes,
 )
+from engine.config.schema import DomainSpec
 from engine.utils.security import tenant_id_defect
 
 
@@ -138,6 +140,21 @@ def _refuse_downgrade(current: DomainCurrent, version: str) -> None:
         raise DomainSpecError("Changed native bytes require a new version")
 
 
+def _refuse_ungranted_sync(spec: DomainSpec, tenant_id: str) -> None:
+    """A pack that declares sync endpoints must grant ``sync:write`` to its own tenant.
+
+    A deployed engine refuses every write no grant names, so without one the tenant's
+    graph stays empty while match, a public read by default, keeps answering.
+    """
+    if spec.sync is None or not spec.sync.endpoints:
+        return
+    grants = CapabilitySet([{"actions": c.actions, "allowed_subjects": c.allowed_subjects} for c in spec.capabilities])
+    if not check_action_permission(tenant_id, "sync", grants):
+        raise DomainSpecError(
+            f"Pack declares sync endpoints but grants sync:write to no subject covering tenant {tenant_id!r}"
+        )
+
+
 def publish_pack(
     spec_path: Path,
     root: Path,
@@ -160,6 +177,7 @@ def publish_pack(
     if reviewed_input_sha256 != digest:
         raise DomainSpecError("Exact reviewed input SHA-256 does not match supplied spec bytes")
     spec = validate_native_bytes(data, tenant_id, complete=True, require_reviewed=True)
+    _refuse_ungranted_sync(spec, tenant_id)
     receipt = DomainApproval(
         schema="ceg.domain-approval/v1",
         tenant_id=tenant_id,
