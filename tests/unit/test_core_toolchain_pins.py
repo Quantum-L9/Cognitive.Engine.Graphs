@@ -83,9 +83,9 @@ def test_semgrep_comes_only_from_cores_installer() -> None:
     # Semgrep image, action or package by itself floats or copies it.
     text = "\n".join(w.read_text(encoding="utf-8") for w in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")))
     forbidden = re.findall(r"(?:returntocorp|semgrep)/semgrep[\w-]*(?:@|:)\S+|pip\s+install\b[^\n]*\bsemgrep\b", text)
-    assert not forbidden, f"Semgrep must come from install-consumer-ci@v2: {forbidden}"
+    assert not forbidden, f"Semgrep must come from install-consumer-ci: {forbidden}"
     if "semgrep" in text:
-        assert "Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@v2" in text
+        assert re.search(r"Quantum-L9/l9-ci-core/\.github/actions/install-consumer-ci@[0-9a-f]{40}\b", text)
 
 
 def test_dependabot_is_the_org_render() -> None:
