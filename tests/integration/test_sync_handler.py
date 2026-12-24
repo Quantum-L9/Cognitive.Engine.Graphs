@@ -194,7 +194,8 @@ async def test_synced_facility_matches_on_its_processed_polymer(design_pack_deps
     by_id = {row["candidate"]["facility_id"]: row for row in hdpe.get("candidates", [])}
     assert set(by_id) == {"res.partner:site-in", "res.partner:site-short"}
     assert by_id["res.partner:site-in"]["entity_ref"] == "res.partner:102"
-    assert "contamination_tolerance_score" in by_id["res.partner:site-in"]["missing_evidence"]
+    # Pack 1.10.0: a blank tolerance is a decided value (tolerant), not missing evidence.
+    assert "contamination_tolerance_score" not in by_id["res.partner:site-in"]["missing_evidence"]
     assert by_id["res.partner:site-in"]["capacity_evidence"]["capacity_tons_month"] is None
     assert by_id["res.partner:site-in"]["capacity_evidence"]["shortfall_tons"] is None
     assert by_id["res.partner:site-short"]["entity_ref"] == "res.partner:103"

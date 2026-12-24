@@ -39,7 +39,7 @@ QUERY = {"polymer_type": "HDPE", "lat": 35.0, "lon": -80.0, "quantity_per_load_l
 def _publish(tmp_path: Path) -> Path:
     """A store holding the pack's own bytes; only the version gains the stage a publication needs."""
     data = (DESIGN_PACKS_ROOT / "plasticos" / "spec.yaml").read_bytes()
-    reviewed = data.replace(b"\n  version: 1.9.0\n", b"\n  version: 1.9.0-reviewed\n")
+    reviewed = data.replace(b"\n  version: 1.10.0\n", b"\n  version: 1.10.0-reviewed\n")
     assert reviewed != data
     spec = tmp_path / "input" / "plasticos" / "spec.yaml"
     spec.parent.mkdir(parents=True)
@@ -89,7 +89,7 @@ def test_the_published_pack_loads_and_matches(
         monkeypatch.setattr(settings, extra, True)
 
     spec = DomainPackLoader(str(store)).load_domain("plasticos")
-    assert spec.domain.version == "1.9.0-reviewed"
+    assert spec.domain.version == "1.10.0-reviewed"
 
     cypher, parameters, response = _match(store)
     assert ("pg_viability_limit" in cypher) is groups_on
