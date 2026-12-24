@@ -17,6 +17,43 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-24 — Production on the rebuilt C2
+
+Minor release, and the first that can deploy to the rebuilt C2. New matching and
+performance behaviour stays behind its flags; deploying this turns none of them on.
+
+### Added
+
+- Edge predicates can compare the matched relationship with the request: equality with a
+  query field, or a query field between two number properties (#866, DomainSpec schema 2).
+- A pack can declare a parameter group, a tier table that limits and scores the distance to
+  a candidate by one value of the request (#871, #873).
+- PlasticOS design pack 1.8.0 matches a load on the line that takes it (#869). Pack 1.9.0
+  limits distance by load weight (#872).
+- Two flags, both off by default: ensure a request-path constraint once per database (#856),
+  and reuse the YAML parse of unchanged verified pack bytes (#857).
+
+### Changed
+
+- **The deployment brings its own Neo4j.** C2 was rebuilt on 2026-12-24 with an empty disk
+  and a new SSH host key. The contract pins that key and declares Neo4j 5.15 Enterprise with
+  GDS, the `plasticos` database and the pack directory under
+  `targets.production.host.prerequisites`; l9-deploy creates them (l9-deploy ADR 0014, 0022,
+  0024). The container is now `cognitive-engine-graphs-neo4j`, because l9-deploy accepts only
+  names that carry the project id.
+- The pack directory starts empty. CEG then runs and serves no tenant until a reviewed pack
+  is published into it (`docs/runbooks/domain-pack-publish.md`).
+
+### Fixed
+
+- `GET /v1/ready` answers not ready when Neo4j is down, inbound packets log their correlation
+  id, and the image names a numeric user (#865).
+- Tenant and capability refusals name themselves instead of a generic validation error (#870).
+- A leftover index no longer blocks keyed outcomes or relationship sync (#874). A failed
+  concurrent admission constraint names its cause and repair (#860).
+- Retiring an entity the graph does not hold no longer fails its batch (#875).
+
+
 ## [2.5.2] - 2026-12-21 — Gate-routed matches reach the PacketStore
 
 Patch release. Do not activate the closed loop on v2.5.1: with the PacketStore on, it

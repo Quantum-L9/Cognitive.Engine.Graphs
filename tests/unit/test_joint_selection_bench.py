@@ -54,7 +54,9 @@ def test_correlated_knapsack_is_not_solved_at_the_root_node() -> None:
     assert row["default_feasible"] is False  # the first top_n by score breaks both budgets
 
 
-@pytest.mark.parametrize("raw", ["/etc/joint.json", "../../../../joint.json", "out.txt"])
+# Enough "../" to reach the filesystem root from any checkout: a fixed few levels stay
+# inside the temp directory, an allowed root, when the checkout itself is under it.
+@pytest.mark.parametrize("raw", ["/etc/joint.json", "../" * 64 + "joint.json", "out.txt"])
 def test_output_path_refuses_traversal_and_wrong_suffix(raw: str) -> None:
     with pytest.raises(SystemExit):
         bench._output_path(raw, ".json")
