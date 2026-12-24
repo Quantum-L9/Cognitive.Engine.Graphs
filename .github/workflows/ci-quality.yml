@@ -68,7 +68,8 @@ jobs:
 
       # Semgrep is Core-owned: its version is Quantum-L9/l9-ci-core
       # toolchain-lock.json's, installed hash-locked by Core's installer (on by
-      # default). This repository names no Semgrep version, image or action.
+      # default) from the commit its v2 tag named, so moving the tag cannot change
+      # what runs here. This repository names no Semgrep version, image or action.
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
         with:
@@ -76,7 +77,7 @@ jobs:
 
       - name: Install Core toolchain (Semgrep included)
         id: core
-        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@e065ed588d266687cdd5951cadd8cdd6b836df0c  # v2
 
       - name: Run Semgrep
         env:
@@ -85,7 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${SEMGREP}" ]]; then
-            echo "::error::install-consumer-ci@v2 did not install Semgrep (v2 predates Quantum-L9/l9-ci-core#248)"
+            echo "::error::install-consumer-ci did not install Semgrep (the pinned commit predates Quantum-L9/l9-ci-core#248)"
             exit 1
           fi
           "${SEMGREP}" scan --config "${RULES}" --error --metrics=off --disable-version-check

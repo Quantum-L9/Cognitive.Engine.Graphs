@@ -141,19 +141,18 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       # Semgrep is Core-owned: its version is l9-ci-core's toolchain lock,
-      # installed hash-locked by Core's installer. @v2 is the one non-SHA
-      # reference tools/check_action_refs.py admits (Core forbids consumers
-      # choosing a Core revision).
+      # installed hash-locked by Core's installer, pinned to the commit its v2 tag
+      # named: a moving tag would let whoever moves it change what runs here.
       - name: Install Core toolchain (Semgrep included)
         id: core
-        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@e065ed588d266687cdd5951cadd8cdd6b836df0c  # v2
       - name: Run Semgrep
         env:
           SEMGREP: ${{ steps.core.outputs.semgrep-executable }}
         run: |
           set -euo pipefail
           if [[ -z "${SEMGREP}" ]]; then
-            echo "::error::install-consumer-ci@v2 did not install Semgrep"
+            echo "::error::install-consumer-ci did not install Semgrep"
             exit 1
           fi
           "${SEMGREP}" scan --config .semgrep/ --error --metrics=off --disable-version-check

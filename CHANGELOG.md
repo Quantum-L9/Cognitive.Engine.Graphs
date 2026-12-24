@@ -17,6 +17,21 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- The two acceptance workflows other repositories call (`accept-eie-ceg.yml`,
+  `accept-gate-seam.yml`) fetch CEG through Core's `trusted-checkout`, which refuses a commit
+  that is not on `main`. Before, a caller could name a fork's or a pull request's commit and
+  its code would run (code-scanning alerts #1370, #1371).
+- `ci-quality.yml` and `nightly.yml` pin Core's `install-consumer-ci` to a full commit instead
+  of the moving `v2` tag, and the tests no longer admit the tag (alerts #1093, #1197).
+
+### Fixed
+
+- The same two acceptance workflows no longer raise actionlint `expression` errors
+  (alerts #1355, #1356). They still refuse a `ceg_revision` that is not the called workflow's
+  own commit.
+
 ## [2.6.0] - 2026-12-24 — Production on the rebuilt C2
 
 Minor release, and the first that can deploy to the rebuilt C2. New matching and
