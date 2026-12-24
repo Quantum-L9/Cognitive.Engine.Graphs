@@ -33,7 +33,7 @@
     "plasticos": {
       "path": "domains/plasticos/spec.yaml",
       "git_blob_sha1": "91e0ed60be3a426b01785683d39376d305fafb0f",
-      "sha256": "766477f5ef25385009a4052e9cdb1812df9c6de44a4e5630788bd143cf72ebd5",
+      "sha256": "e544decd974652ce4aebda17e78553b406409a9d3326349edf31ae84a63d791f",
       "verdicts": {
         "default": {
           "flags": [],
