@@ -24,6 +24,7 @@ tenant needs.
 
 ### Added
 
+- The PlasticOS pack 1.10.0-reviewed, approved on #880, is in the deployment contract.
 - `tools/declare_domain_pack.py` puts a reviewed, published pack into the deployment contract,
   so the release places its exact bytes on the host (l9-deploy ADR 0017).
 

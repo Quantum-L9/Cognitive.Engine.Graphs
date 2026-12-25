@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -94,6 +95,16 @@ def test_ceg_loads_what_the_contract_places(
     monkeypatch.setattr(settings, "domain_pack_receipts_enabled", True)
     spec = DomainPackLoader(str(tmp_path / "host")).load_domain("plasticos")
     assert spec.domain.version.endswith("-reviewed")
+
+
+def test_the_committed_contract_carries_a_pack_ceg_admits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What the next release places on the host: every receipt check passes and no test receipt slipped in."""
+    _place(_prerequisites(CONTRACT)["files"], tmp_path / "host")
+    monkeypatch.setattr(settings, "domain_pack_receipts_enabled", True)
+    spec = DomainPackLoader(str(tmp_path / "host")).load_domain("plasticos")
+    assert spec.domain.version.endswith(("-reviewed", "-production"))
+    [receipt] = (tmp_path / "host" / "plasticos" / "revisions").glob("*/receipt.json")
+    assert json.loads(receipt.read_text())["approval_ref"].startswith("https://github.com/Quantum-L9/")
 
 
 def test_declaring_changes_only_the_marked_block_and_can_be_repeated(declared: tuple[Path, Path]) -> None:
