@@ -31,6 +31,8 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The same two acceptance workflows no longer raise actionlint `expression` errors
   (alerts #1355, #1356). They still refuse a `ceg_revision` that is not the called workflow's
   own commit.
+- `tools/deps/install_locked.sh` tries the download of Core's tool pins again after a lost
+  connection, a 429 or a 5xx, three times at most. One HTTP 503 used to fail the whole CI job.
 
 ## [2.6.0] - 2026-12-24 — Production on the rebuilt C2
 
