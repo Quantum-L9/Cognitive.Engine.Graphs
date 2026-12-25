@@ -93,15 +93,19 @@ def test_archive_check_refuses_a_missing_database(tmp_path: Path, artifacts: lis
     assert (result.returncode == 0) is accepted
 
 
-def test_the_deployment_brings_the_graph_the_release_and_its_backup_name() -> None:
-    """C2 starts empty and nobody sets it up by hand (l9-deploy ADR 0014, 0022, 0024)."""
+@pytest.mark.parametrize("target", ["production", "staging"])
+def test_the_deployment_brings_the_graph_a_target_needs(target: str) -> None:
+    """C2 starts empty and nobody sets it up by hand (l9-deploy ADR 0014, 0022, 0024).
+
+    test_deployment_staging.py runs the probe and the backup against the container named here.
+    """
     profile = yaml.safe_load((ROOT / ".l9" / "deployment.yaml").read_text(encoding="utf-8"))
-    prerequisites = profile["targets"]["production"]["host"]["prerequisites"]
+    prerequisites = profile["targets"][target]["host"]["prerequisites"]
     (graph,) = prerequisites["containers"]
     environment = profile["runtime"]["environment"]
-    assert environment["NEO4J_URI"] == f"bolt://{graph['name']}:7687"
-    assert f"'{graph['name']}', 7687" in profile["services"]["neo4j"]["probe"]["command"][-1]
-    assert f"docker exec {graph['name']} neo4j-admin" in _script("command")
+    data, password = graph["mounts"]
+    assert [data["source"]] == [volume["name"] for volume in prerequisites["volumes"]]
+    assert [password["source"]] == [secret["path"] for secret in prerequisites["secret_files"]]
     assert graph["image"].split("@")[1] in _script("restore_test_command")
     assert graph["bootstrap"]["password_env"] == "NEO4J_PASSWORD"
     assert [environment["NEO4J_DATABASE"], *graph["bootstrap"]["databases"]] == DATABASES.split()

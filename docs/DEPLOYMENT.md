@@ -158,11 +158,44 @@ pull and rebuild on a server by hand.
 
 1. Core's release engine (`Quantum-L9/l9-ci-core` `tools/l9_release`, run by the l9-repo-template
    Release schedule) cuts the `v<MAJOR.MINOR.PATCH>` tag and GitHub Release.
-2. Dispatch [`L9 Release`](../.github/workflows/l9-release.yml) on that tag. It publishes one
-   immutable image and sends `l9.release.requested.v2` to l9-deploy.
+2. Dispatch [`L9 Release`](../.github/workflows/l9-release.yml) on that tag, for `staging` or
+   `production`. It publishes one immutable image and sends `l9.release.requested.v2` to l9-deploy.
 3. l9-deploy validates the request against [`.l9/deployment.yaml`](../.l9/deployment.yaml),
    requires its protected-environment approval, deploys, runs the profile's health probes and
    rolls back automatically on failure.
+
+### Staging and Production Targets
+
+Both targets of [`.l9/deployment.yaml`](../.l9/deployment.yaml) run on one host. What the contract
+sets under `runtime.environment` is the same for both and outranks the secret store, so every value
+that differs lives only in the secret store, in the environment each target names:
+
+| | Production (`prod`) | Staging (`staging`) |
+|---|---|---|
+| `NEO4J_URI` | `bolt://cognitive-engine-graphs-neo4j:7687` | `bolt://cognitive-engine-graphs-staging-neo4j:7687` |
+| `GATE_URL` | `http://constellation-gate-app-1:9000` | `http://constellation-gate-staging-app-1:9000` |
+| `L9_ENVIRONMENT` | `prod` | `staging` |
+| `L9_ENV` | `prod` | `prod` |
+
+- **Store `NEO4J_URI` and `GATE_URL` before the next release to an environment, production
+  included.** The contract's `neo4j` probe reads both inside the new container. If one is missing or
+  names a host of the other environment, the release fails and rolls back.
+- `L9_ENV` is `prod` in staging too. The engine's production refusals (default passwords, a missing
+  `TENANT_ALLOWLIST`, a missing pack root) apply only under that value, so with any other value
+  staging accepts a configuration that production refuses. `L9_ENVIRONMENT` tells the two apart.
+- **The deployment creates each target's database.** l9-deploy makes the Neo4j container, its volume
+  and the `plasticos` database that the target declares under `host.prerequisites`, and gives it the
+  `NEO4J_PASSWORD` of that target's secret environment. Give staging a password of its own.
+- Staging's Neo4j has production's memory settings: up to 1 GB of heap and 512 MB of page cache.
+  Both run on one host, and l9-deploy ADR 0013 has no memory line for either yet. Check the host's
+  free memory before the first staging release.
+- Backup, verify and restore-test follow the target: `cognitive-engine-graphs-neo4j` and
+  `/srv/l9/backups/cognitive-engine-graphs/production`, or `cognitive-engine-graphs-staging-neo4j`
+  and `/srv/l9/backups/cognitive-engine-graphs/staging`.
+- **The domain pack folder is shared.** Both containers mount
+  `/srv/l9/config/cognitive-engine-graphs/domains` read-only, because a target cannot have a mount of
+  its own. A pack published there reaches staging and production at once, so staging cannot try out a
+  pack before production serves it.
 
 ### View Logs
 

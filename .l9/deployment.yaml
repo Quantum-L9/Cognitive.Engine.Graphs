@@ -24,7 +24,8 @@ schema: l9.deployment-profile/v2
 project:
   # Compose project name on the host; on the l9-runtime network the container
   # answers as cognitive-engine-graphs-app-1, the address Gate's
-  # node_registry.l9-runtime.yaml routes to.
+  # node_registry.l9-runtime.yaml routes to. Staging runs beside it as
+  # cognitive-engine-graphs-staging, container cognitive-engine-graphs-staging-app-1.
   id: cognitive-engine-graphs
   repository: Quantum-L9/Cognitive.Engine.Graphs
   owner_team: platform
@@ -43,17 +44,19 @@ runtime:
   # docker-compose.prod.yml). Compose gives these precedence over the rendered
   # runtime.env. Every secret and every environment-specific value
   # (L9_ENVIRONMENT, L9_ENV, L9_SIGNING_*, L9_GATE_SIGNING_KEY_IDS,
-  # NEO4J_PASSWORD) comes from Infisical.
+  # NEO4J_PASSWORD) comes from Infisical. So do the two addresses, NEO4J_URI and
+  # GATE_URL: a value written here is the same for every target and would send
+  # staging to production's graph and Gate. The neo4j probe below refuses a
+  # release whose two addresses are missing or name another environment's hosts.
   environment:
     L9_CHASSIS: sdk
     L9_NODE_NAME: graph
     L9_GATE_NODE_NAME: gate
-    GATE_URL: http://constellation-gate-app-1:9000
     # CEG registers from engine/spec.yaml, whose internal_url is
-    # http://graph:8000, and the SDK offers no override. l9-deploy reaches a
-    # release only at <project.id>-app-1, so self-registration would point Gate
-    # at an address that does not resolve on l9-runtime. Gate instead seeds CEG
-    # from its node_registry.l9-runtime.yaml (same actions, owner ceg). With
+    # http://graph:8000, and the SDK offers no override. A release answers only
+    # at the container name l9-deploy gives it, so self-registration would point
+    # Gate at an address that does not resolve on l9-runtime. Gate instead seeds
+    # CEG from its own node registry (same actions, owner ceg). With
     # registration off the SDK reports participation `disabled`, which is ready.
     GATE_REGISTRATION_ENABLED: "false"
     L9_REQUIRE_SIGNATURE: "true"
@@ -62,7 +65,6 @@ runtime:
     # must bind all interfaces. ingress none publishes no host port.
     HOST: 0.0.0.0
     API_PORT: "8000"
-    NEO4J_URI: bolt://cognitive-engine-graphs-neo4j:7687
     NEO4J_USERNAME: neo4j
     NEO4J_DATABASE: neo4j
     L9_WAIT_FOR_NEO4J: "true"
@@ -71,6 +73,8 @@ runtime:
   # (docker-compose.prod.yml CEG_DOMAINS_DIR). Read-only. The deployment creates
   # the directory empty; CEG then starts and serves no tenant until a reviewed
   # pack is published into it (docs/runbooks/domain-pack-publish.md).
+  # A target cannot have a mount of its own, so staging and production read this
+  # one folder: a pack published here reaches both copies at once.
   volumes:
     - source: /srv/l9/config/cognitive-engine-graphs/domains
       target: /app/domains
@@ -78,13 +82,14 @@ runtime:
 health:
   # No published ingress: CEG is reached only by Gate. HTTP probes run on the
   # deployment runner and need published ingress, so these run on the host and
-  # call the liveness route from inside the release container.
+  # call the liveness route from inside the release container. l9-deploy replaces
+  # {container} with the name of the container it deploys for the target.
   startup:
     type: command
     command:
       - docker
       - exec
-      - cognitive-engine-graphs-app-1
+      - '{container}'
       - python
       - -c
       - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/health', timeout=5)"
@@ -96,7 +101,7 @@ health:
     command:
       - docker
       - exec
-      - cognitive-engine-graphs-app-1
+      - '{container}'
       - python
       - -c
       - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/health', timeout=5)"
@@ -115,10 +120,16 @@ storage:
   persistent_volumes: []
 services:
   # The Neo4j 5 Enterprise (+ GDS) container on the network l9-runtime with a
-  # named volume and no published host port, created from
-  # targets.production.host.prerequisites when it is absent and kept across
-  # releases. mode external: it is not part of the release's own Compose
-  # project. The probe runs inside the release container, on that network.
+  # named volume and no published host port, created from the target's
+  # host.prerequisites when it is absent and kept across releases:
+  # cognitive-engine-graphs-neo4j in production,
+  # cognitive-engine-graphs-staging-neo4j in staging. mode external: it is not
+  # part of the release's own Compose project. The probe runs inside the
+  # release container, on that network. It reads the addresses the engine
+  # really uses, because without NEO4J_URI the engine falls back to localhost and
+  # still reports itself alive. The expected hosts are written with staging's
+  # suffix, which is replaced by that of the container being deployed (production
+  # has none). A refusal prints host names only, never an address.
   # PostgreSQL (POSTGRES_DSN, audit flush) is optional and off by default.
   neo4j:
     mode: external
@@ -128,17 +139,37 @@ services:
       command:
         - docker
         - exec
-        - cognitive-engine-graphs-app-1
+        - '{container}'
         - python
         - -c
-        - "import socket; socket.create_connection(('cognitive-engine-graphs-neo4j', 7687), 5).close()"
+        - |-
+          import os, socket, sys
+          from urllib.parse import urlsplit
+
+          suffix = '{container}'.removeprefix('cognitive-engine-graphs').removesuffix('-app-1')
+
+          def address(name, staging_host):
+              expected = staging_host.replace('-staging', suffix)
+              try:
+                  url = urlsplit(os.environ.get(name, ''))
+                  host, port = url.hostname, url.port
+              except ValueError:
+                  host = port = None
+              if host != expected:
+                  sys.exit(f'{name} must name the host {expected}, found {host}')
+              return host, port
+
+          address('GATE_URL', 'constellation-gate-staging-app-1')
+          host, port = address('NEO4J_URI', 'cognitive-engine-graphs-staging-neo4j')
+          socket.create_connection((host, port or 7687), 5).close()
       timeout_seconds: 15
       interval_seconds: 5
       attempts: 6
 backup:
   # Argument vectors l9-deploy runs on the host over SSH after str.format_map
-  # with project, environment and request_id (a literal brace would have to be
-  # doubled; these use none). With no migration and no before_deploy volume
+  # with project, environment and request_id, so a literal brace is doubled. The
+  # database container is <project>-<environment>-neo4j, and production's name
+  # leaves the environment out. With no migration and no before_deploy volume
   # there is no pre-deploy backup; these run from l9-deploy's backup-verify
   # workflow. Neo4j 5 Enterprise serves online backup on 127.0.0.1:6362 inside
   # its own container by default, so neo4j-admin runs there and the artifact is
@@ -154,12 +185,14 @@ backup:
       umask 077
       dir=/srv/l9/backups/{project}/{environment}
       out="$dir/{request_id}.tar.gz"
+      server={project}-{environment}
+      server="${{server%-production}}-neo4j"
       mkdir -p "$dir"
-      trap 'rm -f "$out.tmp"; docker exec cognitive-engine-graphs-neo4j rm -rf /tmp/l9-backup >/dev/null 2>&1 || true' EXIT
-      docker exec cognitive-engine-graphs-neo4j rm -rf /tmp/l9-backup
-      docker exec cognitive-engine-graphs-neo4j mkdir -p /tmp/l9-backup
-      docker exec cognitive-engine-graphs-neo4j neo4j-admin database backup --to-path=/tmp/l9-backup neo4j plasticos
-      docker cp cognitive-engine-graphs-neo4j:/tmp/l9-backup - | gzip > "$out.tmp"
+      trap 'rm -f "$out.tmp"; docker exec "$server" rm -rf /tmp/l9-backup >/dev/null 2>&1 || true' EXIT
+      docker exec "$server" rm -rf /tmp/l9-backup
+      docker exec "$server" mkdir -p /tmp/l9-backup
+      docker exec "$server" neo4j-admin database backup --to-path=/tmp/l9-backup neo4j plasticos
+      docker cp "$server:/tmp/l9-backup" - | gzip > "$out.tmp"
       for db in neo4j plasticos; do gzip -dc "$out.tmp" | tar -t | grep -q "/$db-.*[.]backup$"; done
       mv "$out.tmp" "$out"
       sha256sum "$out" > "$out.sha256"
@@ -218,11 +251,12 @@ targets:
   # ingress: none publishes nothing; only Gate (also on C2) reaches CEG, over
   # l9-runtime. backup_tools: postgres installs /usr/local/sbin/l9-backup-verify,
   # which the backup commands call.
-  # staging: not declared (ADR 0013 gives targets.staging to Gate alone).
-  # l9-deploy names the Compose project after project.id alone, so staging and
-  # production of one project cannot share a host.
+  # Both targets are on C2 (ADR 0013, "Staging copies share the host").
+  # l9-deploy gives staging its own Compose project and container; its
+  # prerequisites create its own database, and the secret store holds that
+  # database's address and its Gate's. Both read the one domain pack folder above.
   production:
-    server:
+    server: &c2
       address: 10.90.20.10
       ssh:
         user: l9deploy
@@ -233,9 +267,9 @@ targets:
       backup_tools: postgres
       # The names carry the project id because l9-deploy accepts no other owner.
       prerequisites:
-        networks:
+        networks: &networks
           - name: l9-runtime
-        directories:
+        directories: &pack_root
           # The pack root DOMAINS_ROOT mounts. CEG (uid 999 in its image) only
           # reads it, and refuses to start in production without it.
           - path: /srv/l9/config/cognitive-engine-graphs/domains
@@ -256,9 +290,9 @@ targets:
           # The image the restore test uses, by the same digest. It downloads
           # Graph Data Science for its version at each start.
           - name: cognitive-engine-graphs-neo4j
-            image: neo4j@sha256:b8491b6dcf998f216079d4793dde4b7d81759d8c05792fa48787c810e9e21e52
+            image: &neo4j_image neo4j@sha256:b8491b6dcf998f216079d4793dde4b7d81759d8c05792fa48787c810e9e21e52
             network: l9-runtime
-            command:
+            command: &neo4j_command
               - env
               - NEO4J_ACCEPT_LICENSE_AGREEMENT=yes
               - NEO4J_PLUGINS=["graph-data-science"]
@@ -292,3 +326,46 @@ targets:
     allowed_source_refs:
       - refs/tags/v*
     secrets_environment: prod
+  staging:
+    server: *c2
+    host:
+      docker: managed
+      backup_tools: postgres
+      # The same Neo4j as production's, with a container, a volume and a first
+      # password of its own. NEO4J_PASSWORD comes from staging's own secrets.
+      prerequisites:
+        networks: *networks
+        directories: *pack_root
+        secret_files:
+          - path: /srv/l9/secrets/cognitive-engine-graphs-staging-neo4j/initial-password
+            owner: 7474
+            group: 7474
+            mode: "0400"
+            bytes: 32
+        volumes:
+          - name: cognitive-engine-graphs-staging-neo4j-data
+        containers:
+          - name: cognitive-engine-graphs-staging-neo4j
+            image: *neo4j_image
+            network: l9-runtime
+            command: *neo4j_command
+            mounts:
+              - type: volume
+                source: cognitive-engine-graphs-staging-neo4j-data
+                target: /data
+              - type: bind
+                source: /srv/l9/secrets/cognitive-engine-graphs-staging-neo4j/initial-password
+                target: /run/l9/initial-password
+                read_only: true
+            bootstrap:
+              kind: neo4j-password
+              user: neo4j
+              initial_password_file: /run/l9/initial-password
+              password_env: NEO4J_PASSWORD
+              databases: [plasticos]
+    ingress:
+      mode: none
+      hostnames: []
+    allowed_source_refs:
+      - refs/tags/v*
+    secrets_environment: staging
