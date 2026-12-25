@@ -172,7 +172,7 @@ that differs lives only in the secret store, in the environment each target name
 
 | | Production (`prod`) | Staging (`staging`) |
 |---|---|---|
-| `NEO4J_URI` | `bolt://ceg-neo4j:7687` | `bolt://ceg-neo4j-staging:7687` |
+| `NEO4J_URI` | `bolt://cognitive-engine-graphs-neo4j:7687` | `bolt://cognitive-engine-graphs-staging-neo4j:7687` |
 | `GATE_URL` | `http://constellation-gate-app-1:9000` | `http://constellation-gate-staging-app-1:9000` |
 | `L9_ENVIRONMENT` | `prod` | `staging` |
 | `L9_ENV` | `prod` | `prod` |
@@ -183,10 +183,15 @@ that differs lives only in the secret store, in the environment each target name
 - `L9_ENV` is `prod` in staging too. The engine's production refusals (default passwords, a missing
   `TENANT_ALLOWLIST`, a missing pack root) apply only under that value, so with any other value
   staging accepts a configuration that production refuses. `L9_ENVIRONMENT` tells the two apart.
-- Give staging's database its own password.
-- Backup, verify and restore-test follow the target: `ceg-neo4j` and
-  `/srv/l9/backups/cognitive-engine-graphs/production`, or `ceg-neo4j-staging` and
-  `/srv/l9/backups/cognitive-engine-graphs/staging`.
+- **The deployment creates each target's database.** l9-deploy makes the Neo4j container, its volume
+  and the `plasticos` database that the target declares under `host.prerequisites`, and gives it the
+  `NEO4J_PASSWORD` of that target's secret environment. Give staging a password of its own.
+- Staging's Neo4j has production's memory settings: up to 1 GB of heap and 512 MB of page cache.
+  Both run on one host, and l9-deploy ADR 0013 has no memory line for either yet. Check the host's
+  free memory before the first staging release.
+- Backup, verify and restore-test follow the target: `cognitive-engine-graphs-neo4j` and
+  `/srv/l9/backups/cognitive-engine-graphs/production`, or `cognitive-engine-graphs-staging-neo4j`
+  and `/srv/l9/backups/cognitive-engine-graphs/staging`.
 - **The domain pack folder is shared.** Both containers mount
   `/srv/l9/config/cognitive-engine-graphs/domains` read-only, because a target cannot have a mount of
   its own. A pack published there reaches staging and production at once, so staging cannot try out a

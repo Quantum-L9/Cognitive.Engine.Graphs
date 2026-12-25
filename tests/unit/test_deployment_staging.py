@@ -40,7 +40,12 @@ CONTAINER = {
     "production": "cognitive-engine-graphs-app-1",
     "staging": "cognitive-engine-graphs-staging-app-1",
 }
-DATABASE = {"production": "ceg-neo4j", "staging": "ceg-neo4j-staging"}
+# Each target's database is the one container it declares, so a renamed one must be renamed everywhere.
+DATABASE = {
+    env: container["name"]
+    for env in ENVIRONMENTS
+    for container in PROFILE["targets"][env]["host"]["prerequisites"]["containers"]
+}
 GATE = {"production": "constellation-gate-app-1", "staging": "constellation-gate-staging-app-1"}
 ADDRESSES = {
     env: {"NEO4J_URI": f"bolt://{DATABASE[env]}:7687", "GATE_URL": f"http://{GATE[env]}:9000"} for env in ENVIRONMENTS
@@ -58,7 +63,7 @@ PRODUCTION_SETTINGS = {
     "L9_ENFORCE_GATE_ONLY_INGRESS": "true",
     "HOST": "0.0.0.0",
     "API_PORT": "8000",
-    "NEO4J_URI": "bolt://ceg-neo4j:7687",
+    "NEO4J_URI": "bolt://cognitive-engine-graphs-neo4j:7687",
     "NEO4J_USERNAME": "neo4j",
     "NEO4J_DATABASE": "neo4j",
     "L9_WAIT_FOR_NEO4J": "true",
@@ -78,10 +83,13 @@ def _backup(name: str, env: str) -> list[str]:
 # --- targets and settings -------------------------------------------------------------------------
 
 
-def test_staging_is_production_with_its_own_secret_environment() -> None:
+def test_staging_is_production_with_its_own_secrets_and_database() -> None:
+    """Same server, host key, image and settings; the container, volume and password file are its own."""
     targets = PROFILE["targets"]
     assert set(targets) == set(ENVIRONMENTS)
-    assert targets["staging"] == {**targets["production"], "secrets_environment": "staging"}
+    production = json.dumps({**targets["production"], "secrets_environment": "staging"})
+    assert targets["staging"] == json.loads(production.replace(DATABASE["production"], DATABASE["staging"]))
+    assert DATABASE["staging"] != DATABASE["production"]
     assert targets["production"]["secrets_environment"] == "prod"
     assert targets["production"]["allowed_source_refs"] == ["refs/tags/v*"]
     assert targets["production"]["ingress"] == {"mode": "none", "hostnames": []}
@@ -98,13 +106,14 @@ def test_staging_text_names_no_production_container_or_folder() -> None:
     rendered = json.dumps(
         [
             PROFILE["runtime"],
+            PROFILE["targets"]["staging"],
             *(_probe(probe, "staging") for probe in (PROFILE["health"]["startup"], PROFILE["health"]["post_deploy"])),
             _probe(PROFILE["services"]["neo4j"]["probe"], "staging"),
             *(_backup(name, "staging") for name in ("command", "verify_command", "restore_test_command")),
         ]
     )
-    for name in ("ceg-neo4j", "constellation-gate"):
-        assert name not in rendered.replace(f"{name}-staging", "")
+    assert "constellation-gate" not in rendered.replace("constellation-gate-staging", "")
+    assert DATABASE["production"] not in rendered
     assert CONTAINER["production"] not in rendered
     assert "/production" not in rendered
 
@@ -175,7 +184,7 @@ def test_database_probe_refuses_an_address_that_is_not_this_environments(name: s
 def test_database_probe_never_prints_an_address(address: str) -> None:
     code, output, error = _run_database_probe("staging", {**ADDRESSES["staging"], "NEO4J_URI": address})
     assert (code, output) == (1, "")
-    assert error.startswith("NEO4J_URI must name the host ceg-neo4j-staging, found ")
+    assert error.startswith(f"NEO4J_URI must name the host {DATABASE['staging']}, found ")
     assert "hunter2" not in error
 
 
