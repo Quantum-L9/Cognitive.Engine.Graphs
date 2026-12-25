@@ -69,10 +69,16 @@ runtime:
     NEO4J_DATABASE: neo4j
     L9_WAIT_FOR_NEO4J: "true"
     DOMAINS_ROOT: /app/domains
+    # What serving the pack below needs. With receipts on, CEG loads a pack only when its bytes
+    # match a human review receipt.
+    DOMAIN_PACK_RECEIPTS_ENABLED: "true"
+    TENANT_ALLOWLIST: plasticos
+    # The pack's distance limit by load weight is in force only with this on.
+    MATCH_PARAMETER_GROUPS_ENABLED: "true"
   # Domain packs are not baked into the image; the operator owns the pack root
   # (docker-compose.prod.yml CEG_DOMAINS_DIR). Read-only. The deployment creates
-  # the directory empty; CEG then starts and serves no tenant until a reviewed
-  # pack is published into it (docs/runbooks/domain-pack-publish.md).
+  # the directory and the files declared for it under host.prerequisites; with no
+  # pack declared CEG starts and serves no tenant (docs/runbooks/domain-pack-publish.md).
   # A target cannot have a mount of its own, so staging and production read this
   # one folder: a pack published here reaches both copies at once.
   volumes:
@@ -276,6 +282,11 @@ targets:
             owner: 999
             group: 999
             mode: "0755"
+          # The reviewed pack CEG serves: its bytes, its receipt and the pointer, exactly as
+          # tools/publish_domain_pack.py wrote them (l9-deploy ADR 0017). Never edited by hand.
+          # >>> domain pack (written by tools/declare_domain_pack.py)
+        files: &pack_files []
+          # <<< domain pack
         secret_files:
           # Neo4j's password until the bootstrap below replaces it. Made on the
           # host and never leaving it (the image runs Neo4j as uid 7474).
@@ -336,6 +347,7 @@ targets:
       prerequisites:
         networks: *networks
         directories: *pack_root
+        files: *pack_files
         secret_files:
           - path: /srv/l9/secrets/cognitive-engine-graphs-staging-neo4j/initial-password
             owner: 7474

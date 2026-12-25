@@ -68,6 +68,9 @@ PRODUCTION_SETTINGS = {
     "NEO4J_DATABASE": "neo4j",
     "L9_WAIT_FOR_NEO4J": "true",
     "DOMAINS_ROOT": "/app/domains",
+    "DOMAIN_PACK_RECEIPTS_ENABLED": "true",
+    "TENANT_ALLOWLIST": "plasticos",
+    "MATCH_PARAMETER_GROUPS_ENABLED": "true",
 }
 
 
@@ -95,7 +98,7 @@ def test_staging_is_production_with_its_own_secrets_and_database() -> None:
     assert targets["production"]["ingress"] == {"mode": "none", "hostnames": []}
 
 
-def test_production_container_gets_the_settings_it_had() -> None:
+def test_production_container_gets_exactly_these_settings() -> None:
     """The contract's values outrank the secret store, so the two addresses must be absent here."""
     pinned = PROFILE["runtime"]["environment"]
     assert not set(pinned) & set(ADDRESSES["production"])

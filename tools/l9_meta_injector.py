@@ -1179,6 +1179,20 @@ FILE_REGISTRY: list[FileMeta] = [
         "engine-team",
     ),
     FileMeta(
+        "tools/declare_domain_pack.py",
+        "engine-specific",
+        ["tools"],
+        ["domain-pack", "native-publication", "l9-deploy"],
+        "engine-team",
+    ),
+    FileMeta(
+        "tests/unit/test_declare_domain_pack.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "domain-pack", "l9-deploy"],
+        "engine-team",
+    ),
+    FileMeta(
         "tests/unit/test_native_domain_supply_chain.py",
         "engine-specific",
         ["test"],
