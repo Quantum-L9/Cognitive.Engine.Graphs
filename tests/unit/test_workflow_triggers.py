@@ -14,6 +14,8 @@ Witnesses that a workflow does not run twice for one commit under review.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -231,12 +233,66 @@ def test_acceptance_producers_bind_ceg_revision_to_called_workflow_sha() -> None
         steps = document["jobs"]["accept"]["steps"]
         names = [step.get("name") for step in steps]
         bind = next(step for step in steps if step.get("name") == WORKFLOW_SHA_BIND_STEP)
-        env = bind["env"]
-        assert env["CEG_REVISION"] == "${{ inputs.ceg_revision }}"
-        assert env["JOB_WORKFLOW_SHA"] == "${{ job.workflow_sha }}"
+        # job.workflow_sha, read out of the whole job context: actionlint 1.7.12
+        # does not know the property and reports the direct expression.
+        assert bind["env"] == {
+            "CEG_REVISION": "${{ inputs.ceg_revision }}",
+            "JOB_CONTEXT": "${{ toJSON(job) }}",
+        }
         assert "${{ github.workflow_sha }}" not in text
-        assert '"$CEG_REVISION" == "$JOB_WORKFLOW_SHA"' in bind["run"]
         assert names.index(WORKFLOW_SHA_BIND_STEP) < names.index("Checkout exact CEG revision")
+
+
+@pytest.mark.parametrize("name", ACCEPTANCE_PRODUCERS)
+@pytest.mark.parametrize(
+    ("job_context", "accepted"),
+    [
+        ({"status": "success", "workflow_sha": "a" * 40}, True),
+        ({"status": "success", "workflow_sha": "b" * 40}, False),
+        ({"status": "success", "workflow_sha": None}, False),
+        ({"status": "success"}, False),
+    ],
+)
+def test_the_bind_step_admits_only_the_called_workflow_commit(name: str, job_context: dict, accepted: bool) -> None:
+    """Run the real script: another commit, or a context without the SHA, fails closed."""
+    bash = shutil.which("bash")
+    assert bash, "bash is required to run the workflow step"
+    steps = yaml.safe_load((WORKFLOWS / name).read_text())["jobs"]["accept"]["steps"]
+    bind = next(step for step in steps if step.get("name") == WORKFLOW_SHA_BIND_STEP)
+    result = subprocess.run(  # noqa: S603 -- the repository's own workflow step
+        [bash, "-c", bind["run"]],
+        env={**os.environ, "CEG_REVISION": "a" * 40, "JOB_CONTEXT": json.dumps(job_context)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == (0 if accepted else 2), result.stderr
+
+
+TRUSTED_CHECKOUT = re.compile(r"Quantum-L9/l9-ci-core/\.github/actions/trusted-checkout@[0-9a-f]{40}")
+
+
+@pytest.mark.parametrize("name", ACCEPTANCE_PRODUCERS)
+def test_acceptance_producers_check_out_only_through_trusted_checkout(name: str) -> None:
+    """A caller names the revision, so it may be a fork's: prove it is on main before fetching it.
+
+    CodeQL actions/untrusted-checkout reports any actions/checkout, or git or gh
+    fetch, of a caller-chosen revision. Core's trusted-checkout fetches only a
+    commit it has proven reachable from the default branch.
+    """
+    document = yaml.safe_load((WORKFLOWS / name).read_text())
+    steps = document["jobs"]["accept"]["steps"]
+    assert not [step for step in steps if str(step.get("uses", "")).startswith("actions/checkout@")]
+    commands = " ".join(_run_commands(document))
+    assert not re.search(r"\bgit (?:clone|fetch|pull)\b|\bgh (?:pr|repo)\b", commands)
+    checkouts = [step for step in steps if TRUSTED_CHECKOUT.fullmatch(str(step.get("uses", "")))]
+    assert len(checkouts) == 1
+    assert checkouts[0]["with"] == {
+        "repository": "Quantum-L9/Cognitive.Engine.Graphs",
+        "ref": "${{ inputs.ceg_revision }}",
+        "path": "ceg",
+        "token": "${{ secrets.L9_GITHUB_READ_TOKEN || github.token }}",
+    }
 
 
 def test_each_local_check_has_one_workflow_owner() -> None:

@@ -63,7 +63,7 @@ def _row(facility_id: str, score: float) -> dict[str, Any]:
             "contamination_tolerance": 5.0,
         },
         "score": score,
-        "dimension_scores": {"contamination_tolerance_score": 0.95},
+        "dimension_scores": {"contamination_tolerance_score": 0.5},
         "absent_sources": [],
         "failed_gates": [],
     }

@@ -20,9 +20,11 @@ import asyncio
 import copy
 import hashlib
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from engine.config.loader import DomainPackLoader
 from engine.config.settings import settings
@@ -69,7 +71,20 @@ OPTIONAL_OUTPUT = (
 )
 
 
-def _match(query: dict[str, Any], direction: str = SUPPLY) -> tuple[list[Any], dict[str, Any]]:
+def _with_the_1_8_0_contamination_score(target: Path) -> Path:
+    """The served pack with the one score pack 1.10.0 changed put back as 1.8.0 declared it."""
+    data = yaml.safe_load((DESIGN_PACKS_ROOT / "plasticos" / "spec.yaml").read_text(encoding="utf-8"))
+    [score] = [d for d in data["scoring"]["dimensions"] if d["name"] == "contamination_tolerance_score"]
+    assert score.pop("expression")
+    score.update(computation="inverselinear", candidateprop="contamination_tolerance", minvalue=0.0, maxvalue=100.0)
+    (target / "plasticos").mkdir()
+    (target / "plasticos" / "spec.yaml").write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    return target
+
+
+def _match(
+    query: dict[str, Any], direction: str = SUPPLY, packs: Path = DESIGN_PACKS_ROOT
+) -> tuple[list[Any], dict[str, Any]]:
     from engine.handlers import handle_match, init_dependencies
     from engine.state import get_state
 
@@ -83,7 +98,7 @@ def _match(query: dict[str, Any], direction: str = SUPPLY) -> tuple[list[Any], d
             return [row] if len(calls) == 1 else []
 
     get_state().reset()
-    init_dependencies(Driver(), DomainPackLoader(str(DESIGN_PACKS_ROOT)))
+    init_dependencies(Driver(), DomainPackLoader(str(packs)))
     try:
         payload = {"query": copy.deepcopy(query), "match_direction": direction, "top_n": 5}
         response = asyncio.run(handle_match("plasticos", payload))
@@ -173,14 +188,17 @@ def test_what_each_kind_of_request_gets(
     ],
 )
 def test_off_the_match_is_byte_for_byte_that_of_pack_1_8_0(
-    monkeypatch: pytest.MonkeyPatch, direction: str, optional_output: bool, digest: str
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, direction: str, optional_output: bool, digest: str
 ) -> None:
-    """Every statement, its parameters and the answer; the digests were taken on pack 1.8.0 before ADR-115."""
+    """Every statement, its parameters and the answer; the digests were taken on pack 1.8.0 before ADR-115.
+
+    Pack 1.10.0 changed one score on purpose; with that score put back, everything else is still 1.8.0's bytes.
+    """
     assert settings.match_parameter_groups_enabled is False
     for name in OPTIONAL_OUTPUT:
         monkeypatch.setattr(settings, name, optional_output)
     monkeypatch.setattr(settings, "match_evaluation_coordinates_enabled", False)
-    calls, response = _match(PRODUCER_QUERY, direction)
+    calls, response = _match(PRODUCER_QUERY, direction, _with_the_1_8_0_contamination_score(tmp_path))
     stable = {key: value for key, value in response.items() if key not in {"query_id", "match_id", "execution_time_ms"}}
     recorded = json.dumps([calls, stable], sort_keys=True, default=str)
     assert hashlib.sha256(recorded.encode()).hexdigest() == digest

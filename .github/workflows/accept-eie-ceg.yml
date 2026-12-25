@@ -77,14 +77,17 @@ jobs:
           }
 
       # github.workflow_sha is the caller's revision on workflow_call.
-      # job.workflow_sha is the commit of this reusable workflow file.
+      # job.workflow_sha is the commit of this reusable workflow file; it is read
+      # out of the whole job context because actionlint 1.7.12 does not know the
+      # property. A context without it fails closed.
       - name: Bind ceg_revision to the called workflow SHA
         env:
           CEG_REVISION: ${{ inputs.ceg_revision }}
-          JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          JOB_CONTEXT: ${{ toJSON(job) }}
         shell: bash
         run: |
           set -euo pipefail
+          JOB_WORKFLOW_SHA="$(printf '%s' "$JOB_CONTEXT" | jq -r '.workflow_sha // empty')"
           [[ "$JOB_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]] || {
             echo "called workflow SHA is not an exact commit: '$JOB_WORKFLOW_SHA'" >&2
             exit 2
@@ -94,15 +97,17 @@ jobs:
             exit 2
           }
 
+      # The caller names the revision, and 40 hex digits can still name a fork's
+      # or a pull request's commit. trusted-checkout proves the commit is
+      # reachable from main before git fetches anything, and leaves no credential
+      # behind (CodeQL actions/untrusted-checkout).
       - name: Checkout exact CEG revision
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@e065ed588d266687cdd5951cadd8cdd6b836df0c  # v2
         with:
           repository: Quantum-L9/Cognitive.Engine.Graphs
           ref: ${{ inputs.ceg_revision }}
           token: ${{ secrets.L9_GITHUB_READ_TOKEN || github.token }}
           path: ceg
-          fetch-depth: 1
-          persist-credentials: false
 
       - name: Confirm the checked-out revision
         working-directory: ceg

@@ -34,8 +34,8 @@ pytestmark = pytest.mark.unit
 REPO_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "nightly.yml"
 FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
-# The one non-SHA reference tools/check_action_refs.py admits (Core's installer channel).
-CORE_INSTALLER = "Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@v2"
+# Core's consumer toolchain installer, whatever commit it is pinned to.
+CORE_INSTALLER = "Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci"
 SLOT = "2026-12-03"
 
 
@@ -91,7 +91,7 @@ def test_n2_make_v2_phases_and_semgrep_are_named_jobs(workflow: dict[str, Any]) 
         assert "make setup" in runs_by_job[job_id], job_id
     semgrep = workflow["jobs"]["semgrep"]
     assert semgrep["name"] == "Semgrep Policy Check"
-    assert any(step.get("uses") == CORE_INSTALLER for step in semgrep["steps"])
+    assert any(str(step.get("uses", "")).partition("@")[0] == CORE_INSTALLER for step in semgrep["steps"])
     assert "scan --config .semgrep/ --error" in runs_by_job["semgrep"]
 
 
@@ -135,7 +135,7 @@ def test_n5_top_level_contents_read_and_no_write_anywhere(workflow: dict[str, An
 def test_n5_every_action_is_sha_pinned(workflow: dict[str, Any]) -> None:
     for job_id, step in _steps(workflow):
         uses = step.get("uses")
-        if uses is None or uses == CORE_INSTALLER:
+        if uses is None:
             continue
         _action, _, ref = uses.partition("@")
         assert FULL_SHA.match(ref), f"{job_id}: {uses} is not pinned to a 40-hex SHA"

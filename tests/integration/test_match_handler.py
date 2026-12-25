@@ -466,7 +466,8 @@ def _buyer_dims(
     return {
         "geo_proximity": _clamp(1.0 / (1.0 + distance / 800_000.0)),
         "credit_score": _log_norm(credit, 100.0) if credit > -1.0 else 0.0,
-        "contamination_tolerance_score": _clamp(1.0 - contamination / 100.0),
+        # Pack 1.10.0: more tolerance scores higher, full marks from 10 percent; blank is tolerant.
+        "contamination_tolerance_score": 1.0 if contamination is None else _clamp(contamination / 10.0),
         "community_match": community_score,
         "rate_score": _log_norm(rate, 1000.0) if rate > -1.0 else 0.0,
         "price_alignment": _clamp(price),
@@ -508,7 +509,7 @@ def _props(lat: float = 40.0, **overrides: object) -> dict[str, object]:
         "max_density": 1.0,
         "min_mfi": 2.0,
         "max_mfi": 12.0,
-        "contamination_tolerance": 0.0,
+        "contamination_tolerance": 10.0,
         "food_grade_certified": False,
         "capacity_tons_month": 40.0,
         "community_id": 7,
@@ -647,22 +648,22 @@ async def test_plasticos_buyer_scores_match_independent_dimensions(
 
     expected = {
         "facility:fit": _buyer_dims(
-            lat=40.0, credit=100.0, contamination=0.0, community=7, rate=1000.0, dated=True, declared=declared
+            lat=40.0, credit=100.0, contamination=10.0, community=7, rate=1000.0, dated=True, declared=declared
         ),
         "facility:offset": _buyer_dims(
-            lat=41.0, credit=100.0, contamination=0.0, community=7, rate=1000.0, dated=True, declared=declared
+            lat=41.0, credit=100.0, contamination=10.0, community=7, rate=1000.0, dated=True, declared=declared
         ),
         "facility:null-capacity": _buyer_dims(
-            lat=40.0, credit=100.0, contamination=0.0, community=7, rate=1000.0, dated=True, declared=declared
+            lat=40.0, credit=100.0, contamination=10.0, community=7, rate=1000.0, dated=True, declared=declared
         ),
         "facility:low-capacity": _buyer_dims(
-            lat=40.0, credit=100.0, contamination=0.0, community=7, rate=1000.0, dated=True, declared=declared
+            lat=40.0, credit=100.0, contamination=10.0, community=7, rate=1000.0, dated=True, declared=declared
         ),
         "facility:null-contamination": _buyer_dims(
-            lat=40.0, credit=100.0, contamination=100.0, community=7, rate=1000.0, dated=True, declared=declared
+            lat=40.0, credit=100.0, contamination=None, community=7, rate=1000.0, dated=True, declared=declared
         ),
         "facility:outlier": _buyer_dims(
-            lat=40.0, credit=-5.0, contamination=0.0, community=3, rate=1_000_000.0, dated=False, declared=declared
+            lat=40.0, credit=-5.0, contamination=10.0, community=3, rate=1_000_000.0, dated=False, declared=declared
         ),
     }
     # Recency 1.0 on the declared default, 0.6 on the legacy rollback (weight 0.1).
@@ -704,8 +705,9 @@ async def test_plasticos_buyer_scores_match_independent_dimensions(
     assert unknown_capacity["capacity_tons_month"] is None
     assert unknown_capacity["shortfall_tons"] is None
     missing = got["facility:null-contamination"]
-    assert "contamination_tolerance_score" in missing["missing_evidence"]
-    assert all(item["feature_id"] != "contamination_tolerance_score" for item in missing["feature_contributions"])
+    # A blank tolerance is a decided value (tolerant), not missing evidence: it scores as the fit buyer does.
+    assert "contamination_tolerance_score" not in missing["missing_evidence"]
+    assert missing["score"] == pytest.approx(got["facility:fit"]["score"])
     assert first["scoring_meta"]["normalization_applied"] is False
     assert scored(second)["facility:fit"]["score"] == pytest.approx(got["facility:fit"]["score"])
     assert scored(second)["facility:offset"]["dimension_scores"] == pytest.approx(
@@ -760,10 +762,43 @@ async def test_declared_recency_feature_on_is_pure_decay(design_pack_deps, graph
     )
     row = result["candidates"][0]
     assert row["dimension_scores"]["recency"] == pytest.approx(1.0, abs=1e-6)
-    dims = _buyer_dims(lat=40.0, credit=100.0, contamination=0.0, community=7, rate=1000.0, dated=True)
+    dims = _buyer_dims(lat=40.0, credit=100.0, contamination=10.0, community=7, rate=1000.0, dated=True)
     dims["recency"] = 1.0
     assert row["score"] == pytest.approx(_weighted(dims), abs=1e-6)
     assert row["score"] == pytest.approx(0.992, abs=1e-6)
+
+
+@pytest.mark.asyncio
+async def test_a_tolerant_buyer_ranks_first_and_a_blank_tolerance_counts_as_tolerant(design_pack_deps, graph_driver):
+    """Founder decision 2026-12-24. Buyers differ only in the contamination they accept; the load has 3 percent."""
+    from engine.handlers import handle_match
+
+    tolerances = {"picky": 5.0, "tolerant": 20.0, "blank": None, "strict": 1.0}
+    batch = []
+    for name, tolerance in tolerances.items():
+        facility_id = f"facility:{name}"
+        props = _props(contamination_tolerance=tolerance)
+        if tolerance is None:
+            props.pop("contamination_tolerance")
+        batch.append(
+            {
+                "facility_id": facility_id,
+                "stamp_now": True,
+                "props": props,
+                "lines": [_line(facility_id, "in", "PALLETS")],
+            }
+        )
+    await graph_driver.execute_write(cypher=_FACILITY_SEED, parameters={"batch": batch}, database=PLASTICOS)
+    query = {"polymer_type": "HDPE", "form": "PALLETS", "contamination_pct": 3.0, "lat": 40.0, "lon": -75.0}
+    result = await handle_match(PLASTICOS, {"query": query, "match_direction": _BUYER, "top_n": 10})
+    rows = {row["candidate"]["facility_id"]: row for row in result["candidates"]}
+
+    # Only the buyer known to accept less than the load carries is out.
+    assert set(rows) == {"facility:picky", "facility:tolerant", "facility:blank"}
+    score = {name: row["dimension_scores"]["contamination_tolerance_score"] for name, row in rows.items()}
+    assert score == pytest.approx({"facility:picky": 0.5, "facility:tolerant": 1.0, "facility:blank": 1.0})
+    assert result["candidates"][-1]["candidate"]["facility_id"] == "facility:picky"
+    assert rows["facility:blank"]["score"] == pytest.approx(rows["facility:tolerant"]["score"])
 
 
 _OPPORTUNITY_SEED = """

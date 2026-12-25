@@ -516,6 +516,22 @@ class TestPlasticosMatchScoringProof:
                 },
             )
 
+    def test_a_tolerant_buyer_scores_higher_and_a_blank_tolerance_is_tolerant(self) -> None:
+        """Founder decision 2026-12-24 (pack 1.10.0): the score never lowers a buyer for a blank tolerance."""
+        spec = _plasticos()
+        dim = next(item for item in _active(spec, BUYER) if item.name == "contamination_tolerance_score")
+        assert dim.expression == (
+            "CASE WHEN coalesce(candidate.contamination_tolerance, 10.0) >= 10.0 "
+            "THEN 1.0 ELSE candidate.contamination_tolerance / 10.0 END"
+        )
+        _result, driver = _match({"query": _buyer_query(), "match_direction": BUYER, "top_n": 5})
+        cypher = next(call["cypher"] for call in driver.calls if "LIMIT $top_n" in call["cypher"])
+        assert dim.expression in cypher
+        # A decided value, so a blank is not reported as missing evidence.
+        assert "absent_src_contamination_tolerance_score" not in cypher
+        gate = next(item for item in spec.gates if item.name == "contamination_threshold")
+        assert gate.nullbehavior.value == "pass"
+
     def test_hard_gates_reject_null_evidence_and_do_not_read_undeclared_facts(self) -> None:
         from engine.gates.compiler import GateCompiler
         from engine.sync.generator import SyncGenerator
