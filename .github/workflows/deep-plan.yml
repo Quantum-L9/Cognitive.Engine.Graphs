@@ -270,7 +270,7 @@ jobs:
           [[ "${head}" == "${EXPECTED_SHA}" ]]
 
       - name: Checkout pinned Odoo consumer
-        uses: Quantum-L9/l9-ci-core/.github/actions/checkout-external@e065ed588d266687cdd5951cadd8cdd6b836df0c
+        uses: Quantum-L9/l9-ci-core/.github/actions/checkout-external@5629dc68d608612343fdf66c8fa4d495821c2e3c
         with:
           token: ${{ secrets.L9_EXTERNAL_READ_TOKEN }}
 
