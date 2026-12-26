@@ -17,6 +17,22 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.6.2] - 2026-12-26 — Ready for a second domain pack
+
+Patch release. The engine is unchanged and no second pack is served yet.
+
+### Added
+
+- `tools/declare_domain_pack.py` keeps every other tenant's pack byte for byte when it adds or
+  replaces one (#888).
+
+### Changed
+
+- CEG creates a missing tenant database at start (`AUTO_CREATE_DOMAIN_DATABASE`). Production and
+  staging share one pack folder, and boot stops when a pack there has no database, so this setting
+  must run on both targets before a second pack is released.
+- `l9-ops` joins `TENANT_ALLOWLIST`. No pack is published for it, so its requests are still refused.
+
 ## [2.6.1] - 2026-12-25 — Production can serve the PlasticOS pack
 
 Patch release. The engine is unchanged; the deployment contract now carries what serving a
