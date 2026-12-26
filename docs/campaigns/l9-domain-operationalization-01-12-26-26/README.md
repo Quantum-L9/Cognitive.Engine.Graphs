@@ -223,6 +223,10 @@ Recorded 2026-12-26 from the Phase 0 reconciliation. Item 2 is decided in part; 
    **Decided 2026-12-26 (Founder):** "l9-ops is approved for staging then production". The ruling
    names no pack digest: the exact reviewed pack bytes and each release still need the Founder's
    approval.
+   Found afterwards, 2026-12-26: staging cannot carry this feed. Gate's static registry routes CEG traffic to
+   the production container's address, and staging and production read one pack folder (`.l9/deployment.yaml`),
+   so staging proves only that CEG starts and stays healthy. The contract's backup, verify and restore-test
+   commands name `neo4j` and `plasticos` only: the `l9-ops` database is not backed up yet.
 3. **Node-wide switches.** The match-intelligence flags in CEG and `CONVERGE_GRAPH_SYNC_ENABLED` in
    EIE are per process, so enabling them for L9 also changes PlasticOS.
 4. **Neo4j Enterprise in production.** Relationship rows (`PROVIDES`, `DEPENDS_ON`) need it.
