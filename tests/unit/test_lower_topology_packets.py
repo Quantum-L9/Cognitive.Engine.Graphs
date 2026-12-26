@@ -1,0 +1,523 @@
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [test]
+tags: [test, unit, l9-ops, topology-packet, l9-domain-operationalization-01]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+L9-DOMAIN-OPERATIONALIZATION-01 slice 1: ``tools/lower_topology_packets.py`` lowers accepted
+Topology Packets into ``l9-ops`` sync batches deterministically, keeps the packet's ids, honours the
+relationship-evidence row contract, accounts for everything it does not lower, and never reads
+absence as retirement.
+
+The bundles built here are SYNTHETIC: minimal ``l9.topology`` 1.2.0 bundles for a fictional owner,
+with real digests so the tool's verification runs. The last tests read the committed receipt of the
+real published packets (``docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1``).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from engine.config.loader import validate_native_bytes
+from engine.sync.generator import (
+    _OPTIONAL_ROW_KEYS,
+    _REQUIRED_ROW_KEYS,
+    MAX_EVIDENCE_REF_LENGTH,
+    MAX_RELATIONSHIP_BATCH,
+    MAX_SOURCE_REF_LENGTH,
+    RELATIONSHIP_EVIDENCE_SCHEMA,
+    normalize_relationship_rows,
+)
+from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
+from tools import lower_topology_packets as lowering
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[2]
+PACK = DESIGN_PACKS_ROOT / "l9-ops" / "spec.yaml"
+EVIDENCE = ROOT / "docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1"
+RUN = {"run_id": 7001, "published_at": "2026-12-26T00:58:23Z", "oci_ref": "registry.invalid/packets@sha256:00"}
+ALPHA, BETA, GAMMA = "repo:synthetic-org/alpha", "repo:synthetic-org/beta", "repo:synthetic-org/gamma"
+REV_A, REV_B = "git:" + "a" * 40, "git:" + "b" * 40
+CAP_CMD = "capability:command:" + "1" * 64
+CAP_ROUTE = "capability:http-route:" + "2" * 64
+CAP_TESTED = "capability:command:" + "3" * 64
+CAP_UNRECORDED = "capability:library-export:" + "4" * 64
+HIGH = {"conflict_status": "none", "level": "high"}
+
+
+def _edge(n: int, kind: str, source: str, target: str, evidence: list[str], **extra: Any) -> dict[str, Any]:
+    edge = {"edge_id": f"edge:{n:064x}", "edge_type": kind, "source_id": source, "target_id": target}
+    edge |= {"evidence_refs": evidence, "confidence": HIGH, "direction": "outbound", "properties": {}}
+    return edge | extra
+
+
+def _evidence(name: str, path: str, line: int | None = 3) -> dict[str, Any]:
+    ref = {"source_path": path, "source_revision": REV_A} | ({} if line is None else {"line_number": line})
+    return {"evidence_id": f"evidence:{name}", "source_ref": ref}
+
+
+def alpha_edges() -> list[dict[str, Any]]:
+    """Every case the tool distinguishes, once."""
+    art, orphan = "artifact:" + "a1" * 32, "artifact:" + "ff" * 32
+    return [
+        _edge(1, "EXPOSES", ALPHA, CAP_CMD, ["evidence:manifest"]),
+        _edge(2, "IMPLEMENTS", art, CAP_ROUTE, ["evidence:test", "evidence:route"]),
+        _edge(3, "EXPOSES", art, CAP_TESTED, ["evidence:test"]),
+        _edge(4, "EXPOSES", ALPHA, CAP_UNRECORDED, ["evidence:noline"]),
+        _edge(5, "DEPENDS_ON", art, BETA, ["evidence:workflow"], properties={"basis": "declared"}),
+        _edge(6, "DEPENDS_ON", ALPHA, BETA, ["evidence:manifest"], confidence={**HIGH, "level": "medium"}),
+        _edge(7, "DEPENDS_ON", ALPHA, GAMMA, ["evidence:manifest"]),
+        _edge(8, "DEPENDS_ON", art, ALPHA, ["evidence:manifest"]),
+        _edge(9, "DEPENDS_ON", ALPHA, "package:pypi/requests", ["evidence:manifest"]),
+        _edge(10, "DEPENDS_ON", ALPHA, BETA, ["evidence:manifest"], confidence={**HIGH, "conflict_status": "open"}),
+        _edge(11, "REFERENCES", art, BETA, ["evidence:manifest"], properties={"basis": "inferred"}),
+        _edge(12, "CONTAINS", ALPHA, art, ["evidence:manifest"]),
+        _edge(13, "EXPOSES", orphan, CAP_CMD, ["evidence:manifest"]),
+        _edge(14, "EXPOSES", ALPHA, CAP_CMD, ["evidence:absent"]),
+        _edge(15, "DEPENDS_ON", ALPHA, BETA, ["evidence:manifest"], properties={"basis": "inferred"}),
+        _edge(16, "EXPOSES", ALPHA, CAP_CMD, ["evidence:manifest"], confidence={**HIGH, "level": "certain"}),
+    ]
+
+
+def make_bundle(
+    root: Path,
+    unit: str,
+    repositories: dict[str, str],
+    edges: list[dict[str, Any]],
+    *,
+    capabilities: tuple[str, ...] = (),
+    seed: str = "0",
+    publication: dict[str, Any] | None = None,
+    packet_overrides: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Write a synthetic bundle under ``root`` and return its index entry."""
+    art = "artifact:" + "a1" * 32
+    first = next(iter(repositories))
+    payloads: dict[str, Any] = {
+        "repository_records": [{"repository_id": r, "source_revision": v, "name": r[5:]} for r, v in repositories.items()],
+        "capability_records": [
+            {"capability_id": c, "name": f"name of {c[:24]}", "description": "synthetic", "exposed_by": [first]}
+            for c in capabilities
+        ],
+        "artifact_records": [{"artifact_id": art, "repository_id": first, "source_path": "src/app.py"}],
+        "edge_records": edges,
+        "evidence": [
+            _evidence("manifest", "pyproject.toml", 19),
+            _evidence("route", "src/app.py", 7),
+            _evidence("test", "tests/unit/test_app.py"),
+            _evidence("noline", "README.md", None),
+            _evidence("workflow", ".github/workflows/ci.yml", 12),
+        ],
+        "semantic_claims": [{"claim_id": "claim:1"}, {"claim_id": "claim:2"}],
+        "risks": [],
+    }  # fmt: skip
+    directory = root / unit.replace("/", "--")
+    (directory / "payload").mkdir(parents=True)
+    files, refs, hashes = [], {}, {}
+    for name, records in payloads.items():
+        path = f"payload/{name.replace('_', '-')}.json"
+        data = lowering.canonical(records)
+        (directory / path).write_bytes(data)
+        refs[name], hashes[name] = path, lowering.sha256(data)
+        files.append({"path": path, "content_hash": hashes[name]})
+    semantic = lowering.sha256(f"{unit}{seed}".encode())
+    packet = {
+        "packet_id": "packet:" + semantic.removeprefix("sha256:"),
+        "packet_type": "l9.topology",
+        "packet_version": "1.2.0",
+        "created_at": "1970-01-01T00:00:00Z",
+        "semantic_hash": semantic,
+        "artifact_hash": lowering.sha256(semantic.encode()),
+        "producer": {"name": "synthetic", "version": "0"},
+        "validation": {"status": "passed"},
+        "inputs": {
+            "repository_model_packets": [{"subject_id": r, "source_revision": v} for r, v in repositories.items()]
+        },
+        "payload_refs": refs,
+        "payload_hashes": hashes,
+    } | (packet_overrides or {})
+    packet_bytes = lowering.canonical(packet)
+    (directory / "packet.json").write_bytes(packet_bytes)
+    files.append({"path": "packet.json", "content_hash": lowering.sha256(packet_bytes)})
+    manifest = lowering.canonical({"files": files, "packet_id": packet["packet_id"]})
+    (directory / "manifest.json").write_bytes(manifest)
+    return {
+        "unit": unit,
+        "bundle": directory.name,
+        "manifest_digest": lowering.sha256(manifest),
+        "publication": publication or RUN,
+    }
+
+
+def write_index(root: Path, entries: list[dict[str, Any]], name: str = "index.jsonl") -> Path:
+    path = root / name
+    lines = [json.dumps({"_l9_meta": {}}), *(json.dumps(entry) for entry in entries)]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def entries(tmp_path: Path) -> list[dict[str, Any]]:
+    caps = (CAP_CMD, CAP_ROUTE, CAP_TESTED)
+    return [
+        make_bundle(tmp_path, "synthetic-org/alpha", {ALPHA: REV_A}, alpha_edges(), capabilities=caps),
+        make_bundle(tmp_path, "synthetic-org/beta", {BETA: REV_B}, []),
+    ]
+
+
+def _lower(root: Path, entries: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    return lowering.lower(lowering.read_index(write_index(root, entries), root))
+
+
+def _rows(payloads: list[dict[str, Any]], entity_type: str) -> list[dict[str, Any]]:
+    return [row for payload in payloads if payload["entity_type"] == entity_type for row in payload["batch"]]
+
+
+def _jsonl(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()[1:]]
+
+
+# ── Determinism and replay ─────────────────────────────────────────────────────
+
+
+def test_replay_is_byte_identical_and_independent_of_input_order(tmp_path: Path, entries: list[dict[str, Any]]) -> None:
+    outputs = []
+    for name, ordered in (("a", entries), ("b", entries[::-1]), ("c", entries)):
+        index = write_index(tmp_path, ordered, f"{name}.jsonl")
+        out = tmp_path / f"out-{name}"
+        assert lowering.main(["--index", str(index), "--bundle-root", str(tmp_path), "--out", str(out)]) == 0
+        outputs.append({p.name: p.read_bytes() for p in sorted(out.iterdir())})
+    assert outputs[0] == outputs[1] == outputs[2]
+    assert set(outputs[0]) == {"LOWER-RECEIPT.md", "batches.jsonl", "manifest.jsonl"}
+
+
+def test_rows_are_sorted_and_batches_follow_sync_order(tmp_path: Path, entries: list[dict[str, Any]]) -> None:
+    payloads, _ = _lower(tmp_path, entries)
+    assert [p["entity_type"] for p in payloads] == ["repositories", "capabilities", "provides", "depends-on"]
+    for payload in payloads:
+        key = lowering.NODE_TYPES.get(payload["entity_type"], ("", "evidence_ref"))[1]
+        assert [row[key] for row in payload["batch"]] == sorted(row[key] for row in payload["batch"])
+
+
+# ── Identity ───────────────────────────────────────────────────────────────────
+
+
+def test_ids_are_the_packets_own(tmp_path: Path, entries: list[dict[str, Any]]) -> None:
+    payloads, _ = _lower(tmp_path, entries)
+    assert [r["repository_id"] for r in _rows(payloads, "repositories")] == [ALPHA, BETA]
+    assert {r["capability_id"] for r in _rows(payloads, "capabilities")} == {CAP_CMD, CAP_ROUTE, CAP_UNRECORDED}
+    kinds = {r["capability_id"]: r.get("capability_kind") for r in _rows(payloads, "capabilities")}
+    assert kinds == {CAP_CMD: "command", CAP_ROUTE: "http-route", CAP_UNRECORDED: "library-export"}
+    packet = _rows(payloads, "repositories")[0]["packet_id"]
+    for row in _rows(payloads, "provides") + _rows(payloads, "depends-on"):
+        assert row["evidence_ref"].startswith(f"topology:{packet}/edge:")
+        assert row["from_id"] == ALPHA
+
+
+def test_a_later_revision_keeps_node_ids_and_makes_new_evidence_refs(tmp_path: Path) -> None:
+    """The generator refuses a reused evidence_ref with different evidence, so the ref names the packet."""
+    edges = [_edge(1, "EXPOSES", ALPHA, CAP_CMD, ["evidence:manifest"])]
+    first_root, second_root = tmp_path / "first", tmp_path / "second"
+    first_root.mkdir()
+    second_root.mkdir()
+    old = make_bundle(first_root, "synthetic-org/alpha", {ALPHA: REV_A}, edges, capabilities=(CAP_CMD,))
+    new = make_bundle(second_root, "synthetic-org/alpha", {ALPHA: REV_B}, edges, capabilities=(CAP_CMD,), seed="1")
+    first, _ = _lower(first_root, [old])
+    second, _ = _lower(second_root, [new])
+    assert _rows(first, "repositories")[0]["repository_id"] == _rows(second, "repositories")[0]["repository_id"]
+    assert _rows(first, "capabilities")[0]["capability_id"] == _rows(second, "capabilities")[0]["capability_id"]
+    (before,), (after,) = _rows(first, "provides"), _rows(second, "provides")
+    assert before["evidence_ref"] != after["evidence_ref"]
+    assert (before["source_revision"], after["source_revision"]) == (REV_A, REV_B)
+    assert before["evidence_ref"].rsplit("/", 1)[1] == after["evidence_ref"].rsplit("/", 1)[1] == edges[0]["edge_id"]
+
+
+def test_the_tool_names_no_repository() -> None:
+    source = Path(lowering.__file__).read_text(encoding="utf-8")
+    assert "Quantum-L9" not in source
+    assert "repo:" in source  # only the id prefix
+
+
+# ── Row contract ───────────────────────────────────────────────────────────────
+
+
+def _assert_contract(payloads: list[dict[str, Any]]) -> None:
+    spec = validate_native_bytes(PACK.read_bytes(), "l9-ops", complete=True)
+    assert spec.sync is not None
+    endpoints = {e.path.rsplit("/", 1)[-1]: e for e in spec.sync.endpoints}
+    declared = {n.label: {p.name: p for p in n.properties} for n in spec.ontology.nodes}
+    node_ids: dict[str, set[str]] = {}
+    for payload in payloads:
+        endpoint, rows = endpoints[payload["entity_type"]], payload["batch"]
+        assert 0 < len(rows) <= MAX_RELATIONSHIP_BATCH
+        if endpoint.targetnode:
+            props = declared[endpoint.targetnode]
+            for row in rows:
+                assert set(row) <= set(props), row
+                assert all(row.get(p.name) is not None for p in props.values() if p.required), row
+                assert row["source_class"] == "compiled"
+                assert row["record_ref"].startswith(f"topology:{row['packet_id']}:")
+                assert row["observed_at"] != lowering.EPOCH
+            node_ids.setdefault(endpoint.targetnode, set()).update(r[endpoint.idproperty] for r in rows)
+            continue
+        assert endpoint.fromnode is not None
+        assert endpoint.tonode is not None
+        assert endpoint.targetedge == lowering.EDGE_TYPES[payload["entity_type"]]
+        normalized = normalize_relationship_rows(rows)  # the generator's own admission of these rows
+        assert len(normalized) == len(rows)
+        for row in rows:
+            assert _REQUIRED_ROW_KEYS | {"source_revision"} == set(row)
+            assert set(row) <= _REQUIRED_ROW_KEYS | _OPTIONAL_ROW_KEYS
+            assert row["from_id"] in node_ids[endpoint.fromnode], row
+            assert row["to_id"] in node_ids[endpoint.tonode], row
+            assert row["source_revision"].startswith("git:")
+            assert row["source_ref"].startswith("topology:packet:")
+
+
+def test_every_row_honours_the_pack_and_the_generator_row_contract(
+    tmp_path: Path, entries: list[dict[str, Any]]
+) -> None:
+    payloads, _ = _lower(tmp_path, entries)
+    _assert_contract(payloads)
+    provides = {r["to_id"]: r for r in _rows(payloads, "provides")}
+    packet = _rows(payloads, "repositories")[0]["packet_id"]
+    assert provides[CAP_CMD] | {"evidence_ref": ""} == {
+        "from_id": ALPHA,
+        "to_id": CAP_CMD,
+        "evidence_ref": "",
+        "source_ref": f"topology:{packet}:pyproject.toml:19",
+        "confidence": 0.9,
+        "assertion_status": "observed",
+        "polarity": "positive",
+        "source_revision": REV_A,
+    }
+    # The first evidence that is not a test file is cited; a source with no line cites the path alone.
+    assert provides[CAP_ROUTE]["source_ref"] == f"topology:{packet}:src/app.py:7"
+    assert provides[CAP_UNRECORDED]["source_ref"] == f"topology:{packet}:README.md"
+    depends = _rows(payloads, "depends-on")
+    assert {(r["from_id"], r["to_id"]) for r in depends} == {(ALPHA, BETA)}
+    assert sorted((r["confidence"], r["assertion_status"]) for r in depends) == [
+        (0.6, "observed"),
+        (0.9, "inferred"),
+        (0.9, "observed"),
+    ]
+
+
+def test_tool_limits_and_mapping_equal_the_generator_and_the_frozen_lowering() -> None:
+    assert lowering.MAX_BATCH == MAX_RELATIONSHIP_BATCH
+    assert lowering.MAX_EVIDENCE_REF == MAX_EVIDENCE_REF_LENGTH
+    assert lowering.MAX_SOURCE_REF == MAX_SOURCE_REF_LENGTH
+    assert lowering.EVIDENCE_SCHEMA == RELATIONSHIP_EVIDENCE_SCHEMA
+    spec = importlib.util.spec_from_file_location(
+        "l9_org_s2_lower_reference", DESIGN_PACKS_ROOT / "l9-org" / "s2-snapshot" / "lower.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    frozen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(frozen)
+    assert lowering.COMPILED_EDGE == frozen.COMPILED_EDGE
+    assert lowering.LEVEL_CONFIDENCE == frozen.LEVEL_CONFIDENCE
+    for path in ("tests/unit/test_x.py", "src/test_y.py", "src/app.py", "pkg/test/data.json", "contest/a.py"):
+        assert lowering.is_test_path(path) == frozen.is_test_path(path)
+
+
+# ── What is not lowered ────────────────────────────────────────────────────────
+
+
+def test_everything_not_lowered_is_counted_by_kind_and_the_account_balances(
+    tmp_path: Path, entries: list[dict[str, Any]]
+) -> None:
+    _, account = _lower(tmp_path, entries)
+    assert account["edges_read"] == len(alpha_edges()) == 16
+    assert account["edges_lowered"] == {"provides": 3, "depends-on": 3}
+    assert account["edges_not_lowered"] == {
+        "CONTAINS repo->artifact": 1,
+        "DEPENDS_ON repo->package": 1,
+        "DEPENDS_ON artifact->repo (self dependency)": 1,
+        "DEPENDS_ON repo->repo (conflicting evidence)": 1,
+        "DEPENDS_ON repo->repo (target repository not described by a supplied packet)": 1,
+        "EXPOSES artifact->capability (source repository not described by a supplied packet)": 1,
+        "EXPOSES artifact->capability (test-only evidence)": 1,
+        "EXPOSES repo->capability (no resolvable evidence)": 1,
+        "EXPOSES repo->capability (unmapped confidence level)": 1,
+        "REFERENCES artifact->repo": 1,
+    }
+    assert sum(account["edges_lowered"].values()) + sum(account["edges_not_lowered"].values()) == 16
+    # CAP_TESTED has a record but only test evidence: no Capability row, and it is counted.
+    assert account["capability_records_without_a_lowered_provides"] == 1
+    assert account["payload_records_not_lowered"] == {
+        "artifact_records": 2,
+        "evidence": 10,
+        "risks": 0,
+        "semantic_claims": 4,
+    }
+
+
+def test_the_receipt_states_the_account(tmp_path: Path, entries: list[dict[str, Any]]) -> None:
+    bundles = lowering.read_index(write_index(tmp_path, entries), tmp_path)
+    payloads, account = lowering.lower(bundles)
+    rows = lowering.manifest_rows(bundles, payloads, account)
+    head = rows[0]
+    assert head["counts"] == {"Capability": 3, "DEPENDS_ON": 3, "PROVIDES": 3, "Repository": 2}
+    assert head["not_lowered"] == account
+    assert [i["repositories"] for i in head["inputs"]] == [
+        [{"repository_id": ALPHA, "source_revision": REV_A}],
+        [{"repository_id": BETA, "source_revision": REV_B}],
+    ]
+    assert all(i["publication"]["published_at"] == RUN["published_at"] for i in head["inputs"])
+    assert rows[-1]["content"] == lowering.expected_content(payloads)
+    text = lowering.render_receipt(rows)
+    for kind, count in account["edges_not_lowered"].items():
+        assert f"| {kind} | {count} |" in text
+    assert "Withdrawals emitted: 0." in text
+    assert lowering.NO_RETIREMENT in text
+
+
+# ── Absence is not retirement ──────────────────────────────────────────────────
+
+
+def test_a_packet_that_drops_a_fact_emits_no_withdrawal(tmp_path: Path) -> None:
+    full_root, thin_root = tmp_path / "full", tmp_path / "thin"
+    full_root.mkdir()
+    thin_root.mkdir()
+    edges = alpha_edges()
+    full = [
+        make_bundle(full_root, "synthetic-org/alpha", {ALPHA: REV_A}, edges, capabilities=(CAP_CMD, CAP_ROUTE)),
+        make_bundle(full_root, "synthetic-org/beta", {BETA: REV_B}, []),
+    ]
+    # The later packet carries one edge only, and the beta packet is not supplied at all.
+    thin = [make_bundle(thin_root, "synthetic-org/alpha", {ALPHA: REV_B}, edges[:1], capabilities=(CAP_CMD,), seed="1")]
+    before, _ = _lower(full_root, full)
+    bundles = lowering.read_index(write_index(thin_root, thin), thin_root)
+    after, account = lowering.lower(bundles)
+    assert len(_rows(before, "provides")) == 3
+    assert [p["entity_type"] for p in after] == ["repositories", "capabilities", "provides"]
+    assert [r["to_id"] for r in _rows(after, "provides")] == [CAP_CMD]
+    text = json.dumps(after)
+    for dropped in (CAP_ROUTE, CAP_UNRECORDED, BETA):
+        assert dropped not in text
+    for row in (r for p in after for r in p["batch"]):
+        assert not {"op", "reason", "evidence_version", "_withdrawn", "withdrawn"} & set(row)
+    assert account["edges_not_lowered"] == {}
+    head = lowering.manifest_rows(bundles, after, account)[0]
+    assert head["withdrawals_emitted"] == 0
+    assert head["retirement"] == lowering.NO_RETIREMENT
+
+
+# ── Refusals ───────────────────────────────────────────────────────────────────
+
+
+def _refused(root: Path, entries: list[dict[str, Any]], match: str) -> None:
+    with pytest.raises(lowering.LoweringError, match=match):
+        _lower(root, entries)
+
+
+def test_a_bundle_that_is_not_the_published_accepted_packet_is_refused(tmp_path: Path) -> None:
+    edges = [_edge(1, "EXPOSES", ALPHA, CAP_CMD, ["evidence:manifest"])]
+
+    def build(name: str, **kwargs: Any) -> tuple[Path, dict[str, Any]]:
+        root = tmp_path / name
+        root.mkdir()
+        return root, make_bundle(root, "synthetic-org/alpha", {ALPHA: REV_A}, edges, **kwargs)
+
+    root, entry = build("digest")
+    _refused(root, [entry | {"manifest_digest": "sha256:" + "0" * 64}], "its publication recorded")
+    root, entry = build("tamper")
+    (root / entry["bundle"] / "payload" / "edge-records.json").write_bytes(b"[]")
+    _refused(root, [entry], "not the file its manifest lists")
+    root, entry = build("unaccepted", packet_overrides={"validation": {"status": "failed"}})
+    _refused(root, [entry], "not an accepted packet")
+    root, entry = build("version", packet_overrides={"packet_version": "1.1.0"})
+    _refused(root, [entry], r"not an l9\.topology 1\.2\.0 packet")
+    root, entry = build("escape")
+    _refused(root, [entry | {"bundle": "../digest/synthetic-org--alpha"}], "under --bundle-root")
+
+
+@pytest.mark.parametrize(
+    ("publication", "match"),
+    [
+        ({"run_id": 1}, "published_at is required"),
+        ({"run_id": 1, "published_at": "1970-01-01T00:00:00Z"}, "fixed created_at"),
+        ({"run_id": 1, "published_at": "1970-01-01T00:00:00+00:00"}, "fixed created_at"),
+        ({"run_id": 1, "published_at": "2026-12-26T00:58:23"}, "UTC offset"),
+        ({"run_id": 1, "published_at": "yesterday"}, "not ISO-8601"),
+        ({"published_at": "2026-12-26T00:58:23Z"}, "publication.run_id"),
+    ],
+)
+def test_observation_time_is_the_publication_never_the_packet_created_at(
+    tmp_path: Path, publication: dict[str, Any], match: str
+) -> None:
+    entry = make_bundle(tmp_path, "synthetic-org/alpha", {ALPHA: REV_A}, [], publication=publication)
+    _refused(tmp_path, [entry], match)
+
+
+def test_published_at_reaches_every_node_row(tmp_path: Path, entries: list[dict[str, Any]]) -> None:
+    payloads, _ = _lower(tmp_path, entries)
+    nodes = _rows(payloads, "repositories") + _rows(payloads, "capabilities")
+    assert {(r["observed_at"], r["publication_run_id"]) for r in nodes} == {("2026-12-26T00:58:23Z", "7001")}
+
+
+def test_one_repository_in_two_packets_is_refused(tmp_path: Path) -> None:
+    entries = [
+        make_bundle(tmp_path, "synthetic-org/alpha", {ALPHA: REV_A}, []),
+        make_bundle(tmp_path, "synthetic-org/pair", {BETA: REV_B, ALPHA: REV_B}, []),
+    ]
+    _refused(tmp_path, entries, "more than one supplied packet")
+
+
+def test_a_repository_whose_revision_is_not_its_packet_input_is_refused(tmp_path: Path) -> None:
+    inputs = {"repository_model_packets": [{"subject_id": ALPHA, "source_revision": REV_B}]}
+    entry = make_bundle(tmp_path, "synthetic-org/alpha", {ALPHA: REV_A}, [], packet_overrides={"inputs": inputs})
+    _refused(tmp_path, [entry], "no source revision matching its packet input")
+
+
+# ── The committed receipt of the real published packets ────────────────────────
+
+
+def test_committed_receipt_is_consistent_and_its_batches_honour_the_contract() -> None:
+    payloads = _jsonl(EVIDENCE / "batches.jsonl")
+    manifest = _jsonl(EVIDENCE / "manifest.jsonl")
+    head, tail = manifest[0], manifest[-1]
+    assert head["schema"] == lowering.SCHEMA
+    assert head["tenant"] == "l9-ops"
+    for entry, payload in zip(manifest[1:-1], payloads, strict=True):
+        assert entry["sha256"] == lowering.sha256(lowering.canonical(payload))
+    assert tail["content"] == lowering.expected_content(payloads)
+    assert tail["content_sha256"] == lowering.sha256(lowering.canonical(tail["content"]))
+    assert (EVIDENCE / "LOWER-RECEIPT.md").read_text(encoding="utf-8") == lowering.render_receipt(manifest)
+    _assert_contract(payloads)
+    account = head["not_lowered"]
+    assert sum(account["edges_lowered"].values()) + sum(account["edges_not_lowered"].values()) == account["edges_read"]
+    assert head["withdrawals_emitted"] == 0
+
+
+def test_committed_receipt_binds_every_row_to_a_published_packet_and_revision() -> None:
+    payloads = _jsonl(EVIDENCE / "batches.jsonl")
+    head = _jsonl(EVIDENCE / "manifest.jsonl")[0]
+    index = {e["unit"]: e for e in _jsonl(EVIDENCE / "publication-index.jsonl")}
+    revisions: dict[str, str] = {}
+    packet_of: dict[str, str] = {}
+    for item in head["inputs"]:
+        published = index[item["unit"]]
+        assert item["manifest_digest"] == published["manifest_digest"]
+        assert item["publication"]["run_id"] == str(published["publication"]["run_id"])
+        assert item["publication"]["published_at"] == published["publication"]["published_at"] != lowering.EPOCH
+        assert (item["packet_type"], item["packet_version"]) == ("l9.topology", "1.2.0")
+        for repo in item["repositories"]:
+            revisions[repo["repository_id"]] = repo["source_revision"]
+            packet_of[repo["repository_id"]] = item["packet_id"]
+    assert {r["repository_id"]: r["revision"] for r in _rows(payloads, "repositories")} == revisions
+    for row in _rows(payloads, "provides") + _rows(payloads, "depends-on"):
+        assert row["source_revision"] == revisions[row["from_id"]]
+        assert row["evidence_ref"].startswith(f"topology:{packet_of[row['from_id']]}/edge:")
