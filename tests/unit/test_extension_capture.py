@@ -57,8 +57,9 @@ MAIN_DESIGN_PACKS_SHA256 = "e9fef378fed32f3fe2cdd58b4b2dbe58cc0070013df9953a5e69
 MAIN_DIGEST_PACKS = ("freight-matching", "mortgage-brokerage", "plasticos")
 ADMITTED_SINCE_SHA256 = {
     # L9-DOMAIN-OPERATIONALIZATION-01 slice 1 (tests/fixtures/design_packs/l9-ops): Repository and
-    # Capability node sync only.
-    "l9-ops": "9416a7921349c7b78d7cb58fe063bbad9c3ca6521a338ff557e75933bd0d455d",
+    # Capability node sync, and since 0.4.0 the Strategic Plan projection's StrategicPlanRevision and
+    # StrategicNode (STRATEGIC-PLANNER-ACTIVATION-01); the first two endpoints' Cypher did not move.
+    "l9-ops": "fe897ff29077cf57e79752851a19c4f21f977be6bec06d78f529abdae3abf640",
     # CEG-DOMAIN-NEUTRAL-DOGFOOD S1 (tests/fixtures/design_packs/l9-org).
     "l9-org": "910b8764628b486adcfea4e4caaa36aab9ba2f0679bf1bb6e0bfbe0a5ea3a348",
     # CEG-DOMAIN-NEUTRAL-DOGFOOD S2R / S4R-PREREG R2 + R3 (tests/fixtures/design_packs/l9-org-r): the

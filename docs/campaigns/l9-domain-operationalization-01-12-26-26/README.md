@@ -24,7 +24,7 @@ campaign's result ("no demonstrated leverage", S4 and S4-R) stands. Its packs
 
 | Piece | File |
 |---|---|
-| Design pack `l9-ops`, `0.3.0-proposed` | [`tests/fixtures/design_packs/l9-ops/spec.yaml`](../../../tests/fixtures/design_packs/l9-ops/spec.yaml) |
+| Design pack `l9-ops`, `0.3.0-proposed` in slice 1, now `0.4.0-proposed` | [`tests/fixtures/design_packs/l9-ops/spec.yaml`](../../../tests/fixtures/design_packs/l9-ops/spec.yaml) |
 | Lowering tool | [`tools/lower_topology_packets.py`](../../../tools/lower_topology_packets.py) |
 | Unit tests (synthetic bundles, and the committed receipt) | [`tests/unit/test_lower_topology_packets.py`](../../../tests/unit/test_lower_topology_packets.py) |
 | Integration test (Neo4j Enterprise testcontainer) | [`tests/integration/test_l9_ops_topology_sync.py`](../../../tests/integration/test_l9_ops_topology_sync.py) |
@@ -89,6 +89,28 @@ with validation `passed`. Packet ids, bundle digests and source revisions per re
 - A repository that is named as a dependency target but has no published packet gets no node and
   no edge. It is counted as not lowered.
 
+## Strategic Plan projection (pack `0.4.0-proposed`)
+
+Added for STRATEGIC-PLANNER-ACTIVATION-01. The pack gains a read model of one admitted Strategic Plan
+revision: `StrategicPlanRevision`, `StrategicNode` and the Plan's relations, with `RELIES_ON` as the only
+edge from a Plan node to an observed Repository. `engine/` and `chassis/` are unchanged.
+
+- **L9 Memory is the Plan's only store.** The sender is Cursor-Governance `ops/autonomy/planner_ceg.py`,
+  which sends only a revision it verified as admitted. Nothing here admits or changes a Plan, and the
+  projection can be sent again from Memory at any time.
+- **Revisions never overwrite each other.** A node id is `<revision ref>#<node ref>`.
+- **Intent, hypothesis and observation stay apart.** `epistemic_class` separates intent from
+  hypothesis, and every Plan relation is `reported`. Only Topology rows are `observed`.
+- **An unknown repository is refused, not created.** The published Topology snapshot of slice 1 holds 14
+  repositories, so a `RELIES_ON` row to any other is refused until its packet is published and synced.
+- `match` in direction `strategic_frontier` returns the nodes of the named revision with three counts:
+  how many Plan nodes rest on it, how many capabilities its repositories provide, and how many other
+  nodes share its repositories. The weights are proposed, not a validated ranking.
+
+Proven by [`tests/integration/test_l9_ops_strategic_projection.py`](../../../tests/integration/test_l9_ops_strategic_projection.py)
+on a Neo4j Enterprise testcontainer with a synthetic Plan. Nothing was sent to a deployed CEG. A Plan
+is private, so no real Plan content is committed here.
+
 ## Reproduce
 
 ```bash
@@ -98,6 +120,7 @@ python tools/lower_topology_packets.py --index docs/campaigns/l9-domain-operatio
   --bundle-root ~/.l9/topology/packets --out docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1
 pytest tests/unit/test_lower_topology_packets.py
 pytest tests/integration/test_l9_ops_topology_sync.py   # Neo4j Enterprise testcontainer
+pytest tests/integration/test_l9_ops_strategic_projection.py   # same, synthetic Plan
 ```
 
 The raw bundles are not committed (about 580 MB). `publication-index.jsonl` names each one by its

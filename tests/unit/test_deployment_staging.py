@@ -69,7 +69,8 @@ PRODUCTION_SETTINGS = {
     "L9_WAIT_FOR_NEO4J": "true",
     "DOMAINS_ROOT": "/app/domains",
     "DOMAIN_PACK_RECEIPTS_ENABLED": "true",
-    "TENANT_ALLOWLIST": "plasticos",
+    "TENANT_ALLOWLIST": "plasticos,l9-ops",
+    "AUTO_CREATE_DOMAIN_DATABASE": "true",
     "MATCH_PARAMETER_GROUPS_ENABLED": "true",
 }
 

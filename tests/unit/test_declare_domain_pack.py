@@ -118,4 +118,61 @@ def test_declaring_changes_only_the_marked_block_and_can_be_repeated(declared: t
 
 def test_a_contract_without_the_markers_is_refused() -> None:
     with pytest.raises(ValueError, match="exactly once"):
-        declare("targets: {}\n", "")
+        declare("targets: {}\n", "plasticos", ([], []))
+
+
+def _publish(store: Path, tenant_id: str, spec: Path) -> None:
+    """A second tenant's reviewed test pack in the same store."""
+    data = (DESIGN_PACKS_ROOT / tenant_id / "spec.yaml").read_bytes()
+    version = yaml.safe_load(data)["domain"]["version"]
+    reviewed = data.replace(version.encode(), f"{version.removesuffix('-proposed')}-reviewed".encode())
+    spec.write_bytes(reviewed)
+    publish_pack(
+        spec,
+        store,
+        tenant_id=tenant_id,
+        reviewed_by="Test Reviewer",
+        approval_ref="test-only:approval",
+        reviewed_input_sha256=hashlib.sha256(reviewed).hexdigest(),
+    )
+
+
+def test_a_second_tenant_is_added_beside_the_first_and_ceg_loads_both(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The l9-ops pack joins the committed contract; the pack production serves keeps its bytes."""
+    store, contract = tmp_path / "store", tmp_path / "deployment.yaml"
+    _publish(store, "l9-ops", tmp_path / "l9-ops.yaml")
+    contract.write_text(CONTRACT.read_text())
+    arguments = ["--root", str(store), "--tenant-id", "l9-ops", "--contract", str(contract)]
+    assert main(arguments) == 0
+    before, after = _prerequisites(CONTRACT), _prerequisites(contract)
+    for key in ("directories", "files"):
+        assert [item for item in after[key] if "/l9-ops" not in item["path"]] == before[key]
+        assert len([item for item in after[key] if "/l9-ops" in item["path"]]) == 3
+    assert _prerequisites(contract, "staging")["files"] == after["files"]
+    once = contract.read_text()
+    assert main(arguments) == 0
+    assert contract.read_text() == once
+    _place(after["files"], tmp_path / "host")
+    monkeypatch.setattr(settings, "domain_pack_receipts_enabled", True)
+    assert sorted(DomainPackLoader(str(tmp_path / "host")).list_domains()) == ["l9-ops", "plasticos"]
+
+
+def test_a_tenant_never_claims_the_pack_of_one_whose_name_it_begins(tmp_path: Path) -> None:
+    contract = CONTRACT.read_text()
+    assert declare(contract, "plastic", ([], [])) == contract
+    assert "/plasticos" not in declare(contract, "plasticos", ([], [])).split(BEGIN)[1].split(END)[0]
+
+
+def test_the_deployed_ceg_can_start_with_a_pack_whose_database_does_not_exist_yet() -> None:
+    """Both targets read one pack folder, and boot fails for a served pack with no database.
+
+    So a pack released to staging would stop production at its next restart unless CEG itself
+    creates the database of a tenant it is given.
+    """
+    environment = yaml.safe_load(CONTRACT.read_text())["runtime"]["environment"]
+    assert environment["AUTO_CREATE_DOMAIN_DATABASE"] == "true"
+    allowed = set(environment["TENANT_ALLOWLIST"].split(","))
+    folders = {Path(item["path"]).relative_to(PACK_ROOT).parts[0] for item in _prerequisites(CONTRACT)["files"]}
+    assert folders <= allowed

@@ -280,3 +280,29 @@ async def test_neo4j_down_at_boot_then_up_is_ready_only_with_constraints(boot_en
         get_runtime_config.cache_clear()
         if server is not None:
             server.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("create", [False, True])
+async def test_a_second_pack_without_a_database_stops_boot_unless_ceg_creates_it(boot_env, monkeypatch, create):
+    """A pack published beside a served one, whose database nobody made (docs/runbooks/domain-pack-publish.md)."""
+    from engine.boot import SchemaInitAtBootError
+    from engine.config.settings import settings
+
+    second = "l9-ops"
+    await boot_env.execute_query(cypher=f"DROP DATABASE `{second}` IF EXISTS", parameters={}, database="system")
+    pack = SYNTHNEUTRAL_SPEC.parents[2] / "design_packs" / second / "spec.yaml"
+    (settings.domains_root / second).mkdir()
+    shutil.copy(pack, settings.domains_root / second / "spec.yaml")
+    monkeypatch.setattr(settings, "auto_create_domain_database", create)
+    if not create:
+        with pytest.raises(SchemaInitAtBootError, match=second):
+            await _boot()
+        return
+    lifecycle = await _boot()
+    try:
+        rows = await boot_env.execute_query(cypher="SHOW CONSTRAINTS", parameters={}, database=second)
+        assert rows, "boot created the database and the pack's schema in it"
+        assert await _constraints(boot_env), "the first tenant's schema is there too"
+    finally:
+        await lifecycle.shutdown()
