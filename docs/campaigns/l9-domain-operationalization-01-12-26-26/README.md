@@ -111,6 +111,38 @@ Proven by [`tests/integration/test_l9_ops_strategic_projection.py`](../../../tes
 on a Neo4j Enterprise testcontainer with a synthetic Plan. Nothing was sent to a deployed CEG. A Plan
 is private, so no real Plan content is committed here.
 
+## Value provenance on Repository (pack `0.5.0-proposed`)
+
+The pack declares `revision_provenance` and `packet_id_provenance` on `Repository`, each
+`enum [observed, enriched]`, the shape `engine/sync/row_contract.py` ("value provenance") and the
+PlasticOS pack use. `revision` and `packet_id` are now provenance-governed. Nothing else moved: no new
+value property, endpoint, direction, StrategicPlanRevision or StrategicNode term. `engine/` and
+`chassis/` are unchanged.
+
+- **What it enables.** A peer cartridge may declare the same two companions and stay compatible under
+  `eie-ceg-sync/v2`. Its `revision` and `packet_id` then sync in full mode, where an observed value is
+  eligible to be sent, labelled `observed`, with no enrichment step. Before, a cartridge declaring
+  them was refused ("sent by EIE, not declared by CEG"), so both fields stayed in legacy mode.
+- **What stays the same.** The lowering tool sends no companion. The committed slice-1 batches pass
+  the row contract unchanged, and the generated sync Cypher under default flags is byte-identical
+  (the `l9-ops` digest in `tests/unit/test_extension_capture.py` did not move).
+- **Not expressible.** The cartridge's four aggregates (`provided_capability_count`,
+  `provided_capability_kinds`, `repository_dependency_count`, `repository_dependent_count`) and its
+  two computed booleans are not Repository properties here. This graph holds them as `PROVIDES` and
+  `DEPENDS_ON` edges and scores them as counts, so they get no property and no companion.
+  `publication_run_id`, `observed_at`, `source_class` and `record_ref` describe the row, not a value
+  a peer observes, and get none either.
+- **Not decided here.** Two writers would now reach `revision` and `packet_id`: the lowering tool
+  (unlabelled) and a peer (labelled). With `SYNC_PROVENANCE_PRECEDENCE_ENABLED` on, an unlabelled
+  value counts as enriched and does not replace a stored observed one, so a later lowering run
+  would not refresh a revision a peer wrote as observed. With the flag off (the default) the last
+  write wins. Which writer owns the two fields, and whether the peer sets `syncobserved: false` for
+  them, is the cartridge owner's choice. The Repository endpoint declares no `line_provenance` and
+  no `sync_version`, so the two-writer row contract does not apply to it.
+
+Proven by [`tests/unit/test_l9_ops_value_provenance.py`](../../../tests/unit/test_l9_ops_value_provenance.py).
+Nothing was sent to a deployed CEG, and no cartridge was changed.
+
 ## Reproduce
 
 ```bash
