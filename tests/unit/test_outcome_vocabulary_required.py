@@ -76,6 +76,8 @@ def test_every_served_pack_declares_its_outcome_label() -> None:
     labels = {domain: loader.load_domain(domain).feedbackloop.outcome_node_label for domain in loader.list_domains()}
     assert labels == {
         "freight-matching": "TransactionOutcome",
+        # L9-DOMAIN-OPERATIONALIZATION-01 slice 1: feedback loop off, so it declares no outcome label.
+        "l9-ops": None,
         # CEG-DOMAIN-NEUTRAL-DOGFOOD S1: feedback loop off, so it declares no outcome label.
         "l9-org": None,
         # CEG-DOMAIN-NEUTRAL-DOGFOOD S2R / S4R-PREREG R2: the l9-org revision, same feedback loop (off).

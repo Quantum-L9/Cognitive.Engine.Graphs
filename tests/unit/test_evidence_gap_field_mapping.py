@@ -91,7 +91,7 @@ KNOWN_DIFFERENCES: dict[tuple[str, str], tuple[tuple[str, ...], tuple[str, ...]]
 
 
 def test_every_fixture_pack_is_measured() -> None:
-    assert len(PACKS) == 16, [str(p) for p in PACKS]
+    assert len(PACKS) == 17, [str(p) for p in PACKS]  # 17 since l9-ops (two customcypher dimensions)
     assert {_pack_id(p) for p in PACKS} >= {"plasticos", "orbital-logistics", "cheese-aging", "_template"}
 
 
@@ -124,7 +124,7 @@ def test_health_and_the_compiler_map_a_dimension_to_different_fields_only_where_
     monkeypatch.setattr(settings, ALIGNMENT_FLAG, False)
     measured, differences = _measure()
     assert differences == KNOWN_DIFFERENCES
-    assert (measured, measured - len(differences)) == (60, 49)
+    assert (measured, measured - len(differences)) == (62, 51)
     for path in PACKS:
         spec = _spec(path)
         credited_fields = scoring_field_resolver(spec)
@@ -137,7 +137,7 @@ def test_with_the_alignment_flag_health_and_the_compiler_map_every_dimension_to_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(settings, ALIGNMENT_FLAG, True)
-    assert _measure() == (60, {})
+    assert _measure() == (62, {})
 
 
 def _expected_weights(spec: DomainSpec, node_label: str, *, aligned: bool) -> dict[str, float]:
