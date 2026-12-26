@@ -72,7 +72,13 @@ runtime:
     # What serving the pack below needs. With receipts on, CEG loads a pack only when its bytes
     # match a human review receipt.
     DOMAIN_PACK_RECEIPTS_ENABLED: "true"
-    TENANT_ALLOWLIST: plasticos
+    # plasticos is served. l9-ops is admitted ahead of its pack: with no pack published for it,
+    # every l9-ops request is refused.
+    TENANT_ALLOWLIST: plasticos,l9-ops
+    # Boot creates each served pack's schema and stops when the tenant's database is missing.
+    # Staging and production read one pack folder, so a pack released to staging would stop
+    # production at its next restart. With this on CEG creates that database itself.
+    AUTO_CREATE_DOMAIN_DATABASE: "true"
     # The pack's distance limit by load weight is in force only with this on.
     MATCH_PARAMETER_GROUPS_ENABLED: "true"
   # Domain packs are not baked into the image; the operator owns the pack root
