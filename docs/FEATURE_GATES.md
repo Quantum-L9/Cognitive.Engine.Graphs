@@ -1881,7 +1881,8 @@ lifecycle, two processes for the concurrent sweep) and `tests/unit/test_m2_p06_r
 
 ## 14. Domain Database Provisioning (CEG-008)
 
-**State**: Dormant
+**State**: Dormant by default; on in the deployment contract (`.l9/deployment.yaml`), because staging
+and production read one pack folder and boot stops for a served pack whose database is missing
 **Flag**: `AUTO_CREATE_DOMAIN_DATABASE=False` (default off)
 
 `match` and `sync` route queries to a Neo4j database named after the domain id.
