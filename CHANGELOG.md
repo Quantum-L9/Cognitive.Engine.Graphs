@@ -19,7 +19,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [2.6.2] - 2026-12-26 — Ready for a second domain pack
 
-Patch release. The engine is unchanged and no second pack is served yet.
+Patch release. The engine is unchanged apart from its Gate_SDK, and no second pack is served yet.
 
 ### Added
 
@@ -32,6 +32,8 @@ Patch release. The engine is unchanged and no second pack is served yet.
   staging share one pack folder, and boot stops when a pack there has no database, so this setting
   must run on both targets before a second pack is released.
 - `l9-ops` joins `TENANT_ALLOWLIST`. No pack is published for it, so its requests are still refused.
+- Gate_SDK 1.3.4 to 1.4.0, following its `v1` channel. A refused packet's reason is now logged on
+  the node, with secrets redacted. Tracing exists but stays off: its extra is not installed.
 
 ## [2.6.1] - 2026-12-25 — Production can serve the PlasticOS pack
 
