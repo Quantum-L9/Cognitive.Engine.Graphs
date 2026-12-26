@@ -24,7 +24,7 @@ campaign's result ("no demonstrated leverage", S4 and S4-R) stands. Its packs
 
 | Piece | File |
 |---|---|
-| Design pack `l9-ops`, `0.3.0-proposed` in slice 1, now `0.4.0-proposed` | [`tests/fixtures/design_packs/l9-ops/spec.yaml`](../../../tests/fixtures/design_packs/l9-ops/spec.yaml) |
+| Design pack `l9-ops`, `0.3.0-proposed` in slice 1, now `0.5.0-proposed` | [`tests/fixtures/design_packs/l9-ops/spec.yaml`](../../../tests/fixtures/design_packs/l9-ops/spec.yaml) |
 | Lowering tool | [`tools/lower_topology_packets.py`](../../../tools/lower_topology_packets.py) |
 | Unit tests (synthetic bundles, and the committed receipt) | [`tests/unit/test_lower_topology_packets.py`](../../../tests/unit/test_lower_topology_packets.py) |
 | Integration test (Neo4j Enterprise testcontainer) | [`tests/integration/test_l9_ops_topology_sync.py`](../../../tests/integration/test_l9_ops_topology_sync.py) |
