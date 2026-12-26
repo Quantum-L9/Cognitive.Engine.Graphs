@@ -124,7 +124,7 @@ def test_health_and_the_compiler_map_a_dimension_to_different_fields_only_where_
     monkeypatch.setattr(settings, ALIGNMENT_FLAG, False)
     measured, differences = _measure()
     assert differences == KNOWN_DIFFERENCES
-    assert (measured, measured - len(differences)) == (62, 51)
+    assert (measured, measured - len(differences)) == (65, 54)
     for path in PACKS:
         spec = _spec(path)
         credited_fields = scoring_field_resolver(spec)
@@ -137,7 +137,7 @@ def test_with_the_alignment_flag_health_and_the_compiler_map_every_dimension_to_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(settings, ALIGNMENT_FLAG, True)
-    assert _measure() == (62, {})
+    assert _measure() == (65, {})
 
 
 def _expected_weights(spec: DomainSpec, node_label: str, *, aligned: bool) -> dict[str, float]:
