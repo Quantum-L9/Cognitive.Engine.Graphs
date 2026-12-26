@@ -109,6 +109,8 @@ def test_the_deployment_brings_the_graph_a_target_needs(target: str) -> None:
     assert graph["image"].split("@")[1] in _script("restore_test_command")
     assert graph["bootstrap"]["password_env"] == "NEO4J_PASSWORD"
     assert [environment["NEO4J_DATABASE"], *graph["bootstrap"]["databases"]] == DATABASES.split()
-    (packs,) = prerequisites["directories"]
+    packs, *published = prerequisites["directories"]
     (mounted,) = profile["runtime"]["volumes"]
     assert (mounted["source"], mounted["target"]) == (packs["path"], environment["DOMAINS_ROOT"])
+    # Any other folder belongs to the pack the contract carries, inside the mounted root.
+    assert all(folder["path"].startswith(packs["path"] + "/") for folder in published)

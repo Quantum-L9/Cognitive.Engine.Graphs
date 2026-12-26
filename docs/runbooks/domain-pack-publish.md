@@ -105,6 +105,24 @@ SHA-256 values are **bare lowercase hex**, without `sha256:`. The only artifact 
 
 Writers serialize with a per-tenant `flock`, stage and fsync complete spec/receipt files together, install the revision directory atomically, and only then fsync/atomically replace the current JSON pointer. Readers observe the old or new complete revision. Interrupted publication may leave an unreferenced approved revision; it never activates an incomplete stage. A clean retry can reuse an admitted, identically reviewed revision. Temporary names start `.stage-`/`.current-` and are never selected by the reader. Atomicity is per CEG tenant pointer, not a distributed CEG/EIE transaction.
 
+## Delivery to the deployed CEG
+
+Nobody has a shell on the production host, so a pack reaches it only through a release of
+`.l9/deployment.yaml`. After `publish` has written the offline store:
+
+```bash
+.venv/bin/python tools/declare_domain_pack.py --root /operator/ceg-packs --tenant-id plasticos
+```
+
+It re-admits the store's current revision, then writes the revision's folders and the three files
+(`spec.yaml`, `receipt.json`, `current.json`) between the domain pack markers of the contract.
+Commit that change, raise the version, merge, tag and run `l9-release.yml`; l9-deploy places the
+bytes, checks their digests and starts CEG. Production and staging share one pack folder, so a
+release to either serves the pack to both the next time each loads it.
+
+To go back, run `rollback` on the store, declare again and release. A release declares one
+revision; l9-deploy never deletes the older ones on the host.
+
 ## Runtime feature discipline
 
 All three feature flags default to **False**. No defaults or environment files are changed by the tooling.

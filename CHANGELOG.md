@@ -17,6 +17,25 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.6.1] - 2026-12-25 — Production can serve the PlasticOS pack
+
+Patch release. The engine is unchanged; the deployment contract now carries what serving a
+tenant needs.
+
+### Added
+
+- The PlasticOS pack 1.10.0-reviewed, approved on #880, is in the deployment contract.
+- `tools/declare_domain_pack.py` puts a reviewed, published pack into the deployment contract,
+  so the release places its exact bytes on the host (l9-deploy ADR 0017).
+
+### Changed
+
+- Production and staging load packs only from a review receipt, serve only the tenant
+  `plasticos`, and apply a pack's distance limit by load weight. Before, nothing in the contract
+  said so.
+- `NEO4J_URI` and `GATE_URL` come from the secret store (#876). A release whose store lacks them
+  is refused and rolled back.
+
 ### Security
 
 - The two acceptance workflows other repositories call (`accept-eie-ceg.yml`,
