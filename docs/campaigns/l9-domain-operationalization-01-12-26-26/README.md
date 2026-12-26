@@ -1,0 +1,108 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [campaign, l9-domain-operationalization-01]
+owner: engine-team
+status: active
+/L9_META -->
+
+# L9-DOMAIN-OPERATIONALIZATION-01
+
+## Authority
+
+Operator mission of 2026-12-26: commission L9, the Quantum-L9 engineering organization, as a second
+operational CEG domain beside PlasticOS.
+
+This is a new mission. It does not reopen or rescore CEG-DOMAIN-NEUTRAL-DOGFOOD
+([`../ceg-domain-neutral-dogfood-12-04-26/`](../ceg-domain-neutral-dogfood-12-04-26/)). That
+campaign's result ("no demonstrated leverage", S4 and S4-R) stands. Its packs
+`tests/fixtures/design_packs/l9-org` and `l9-org-r` and its records are unchanged.
+
+## Slice 1: accepted Topology Packets to `l9-ops` sync batches
+
+| Piece | File |
+|---|---|
+| Design pack `l9-ops`, `0.3.0-proposed` | [`tests/fixtures/design_packs/l9-ops/spec.yaml`](../../../tests/fixtures/design_packs/l9-ops/spec.yaml) |
+| Lowering tool | [`tools/lower_topology_packets.py`](../../../tools/lower_topology_packets.py) |
+| Unit tests (synthetic bundles, and the committed receipt) | [`tests/unit/test_lower_topology_packets.py`](../../../tests/unit/test_lower_topology_packets.py) |
+| Integration test (Neo4j Enterprise testcontainer) | [`tests/integration/test_l9_ops_topology_sync.py`](../../../tests/integration/test_l9_ops_topology_sync.py) |
+| Real run: index, batches, manifest, receipt | [`slice-1/`](slice-1/) |
+
+The domain id is `l9-ops`. `l9` is not a legal tenant id: the grammar needs 3 to 63 characters
+(`engine/utils/security.py` `tenant_id_defect`).
+
+The pack holds Repository and Capability nodes, `PROVIDES` and repository-to-repository `DEPENDS_ON`.
+It carries over no Intervention, Objective, Finding, Decision or Contract from `l9-org-r`: no
+published source supplies them. `engine/` and `chassis/` are unchanged.
+
+## Receipt summary
+
+Source: the 13 units published by `Quantum-L9/l9-meta-injector` run 51874236416 at
+2026-12-26T00:58:23Z, fetched with `Cursor-Governance/ops/scripts/topology_query.py` (each bundle
+checked against the manifest digest its publication recorded). Every packet is `l9.topology` 1.2.0
+with validation `passed`. Packet ids, bundle digests and source revisions per repository are in
+[`slice-1/LOWER-RECEIPT.md`](slice-1/LOWER-RECEIPT.md).
+
+| Lowered | Count |
+|---|---|
+| Repository | 14 |
+| Capability | 57 |
+| `PROVIDES` | 57 |
+| `DEPENDS_ON` (repository to repository) | 5 |
+
+- Edges read: 42,511. Lowered: 62. Not lowered: 42,449, counted by kind in the receipt.
+  - 38,068 are `CONTAINS` (repository to its own artifacts).
+  - 14 capability edges have test files as their only evidence, so 14 capability records get no row.
+  - 1 `REFERENCES` edge to a repository is not a dependency and is not lowered.
+- All 5 `DEPENDS_ON` rows are between `l9-constellation-topology` and `l9-meta-injector`. No other
+  published packet carries a dependency edge whose target is a repository.
+- Stored content digest: `sha256:848b96b0c68ac219730b8be3a3c6064276ca2be50a45fe2d34b28332711d13d5`.
+- Withdrawals emitted: 0.
+
+## What slice 1 proves
+
+- The published packets lower to `l9-ops` batches deterministically: the same bundles and
+  publication give byte-identical files.
+- Every edge row passes the generator's own row admission (`normalize_relationship_rows`) and carries
+  `evidence_ref`, `source_ref`, `source_revision`, `confidence`, `assertion_status` and `polarity`.
+- On a Neo4j Enterprise testcontainer the batches materialize through `handle_sync`, read back equal
+  to the manifest by content, and a replay creates nothing.
+- The PlasticOS tenant served beside it holds no node afterwards and refuses every `l9-ops` batch.
+- `match` in direction `capability_providers` returns exactly the repositories that provide a
+  capability of the queried kind.
+
+## What slice 1 does not prove
+
+- Nothing was sent to a deployed CEG. No Gate transport, domain admission, pack publication or
+  deployment was exercised. The pack is a proposed design pack under `tests/fixtures/`.
+- No synchronization runs on a schedule. The tool was run once, by hand, over one publication.
+- No decision used the graph, and the two scoring dimensions are counts with proposed weights, not
+  a validated ranking.
+- Observation time is on nodes only. The relationship row contract has no field for it, so an edge's
+  publication is found through the packet id in its `evidence_ref` and the manifest.
+- Retirement is not handled. `evidence_ref` names the packet, so each new revision of a repository
+  adds new edges and the edges of the earlier revision stay. Removing them needs the
+  relationship-evidence withdrawal contract (`RELATIONSHIP_WITHDRAWAL_ENABLED`, default off), which
+  this slice does not use.
+- A repository that is named as a dependency target but has no published packet gets no node and
+  no edge. It is counted as not lowered.
+
+## Reproduce
+
+```bash
+python3 <Cursor-Governance>/ops/scripts/topology_query.py status        # the published units
+python3 <Cursor-Governance>/ops/scripts/topology_query.py bundle <unit>  # fetch and verify one bundle
+python tools/lower_topology_packets.py --index docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1/publication-index.jsonl \
+  --bundle-root ~/.l9/topology/packets --out docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1
+pytest tests/unit/test_lower_topology_packets.py
+pytest tests/integration/test_l9_ops_topology_sync.py   # Neo4j Enterprise testcontainer
+```
+
+The raw bundles are not committed (about 580 MB). `publication-index.jsonl` names each one by its
+manifest digest, publishing run and OCI reference.
+
+## Open operator decisions
+
+Maintained by the mission lead.
