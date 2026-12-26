@@ -17,7 +17,7 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [2.6.1] - Unreleased — Production can serve the PlasticOS pack
+## [2.6.1] - 2026-12-25 — Production can serve the PlasticOS pack
 
 Patch release. The engine is unchanged; the deployment contract now carries what serving a
 tenant needs.
