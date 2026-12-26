@@ -1,0 +1,131 @@
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [test]
+tags: [test, unit, l9-ops, sync, provenance, l9-domain-operationalization-01]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+L9-DOMAIN-OPERATIONALIZATION-01, ``l9-ops`` 0.5.0: Repository ``revision`` and ``packet_id`` declare
+their ``<name>_provenance`` companion (``engine/sync/row_contract.py`` "value provenance"), so a peer
+writer (an EIE ``l9-ops`` cartridge under ``eie-ceg-sync/v2``) can label the value it sends. Nothing
+else is governed, and the lowering tool's committed Repository rows are admitted unchanged.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from engine.config.loader import validate_native_bytes
+from engine.config.schema import DomainSpec, PropertyType, SyncEndpointSpec
+from engine.config.settings import settings
+from engine.sync.generator import SyncGenerator
+from engine.sync.row_contract import (
+    LINE_PROVENANCE,
+    PROVENANCE_SUFFIX,
+    PROVENANCE_VALUES,
+    SYNC_VERSION,
+    SyncRowContract,
+    endpoint_shape_defects,
+    provenance_defects,
+    provenance_governed,
+)
+from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
+
+pytestmark = pytest.mark.unit
+
+ROOT = Path(__file__).resolve().parents[2]
+PACK = DESIGN_PACKS_ROOT / "l9-ops" / "spec.yaml"
+BATCHES = ROOT / "docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1/batches.jsonl"
+GOVERNED = frozenset({"revision", "packet_id"})
+
+
+def _spec() -> DomainSpec:
+    return validate_native_bytes(PACK.read_bytes(), "l9-ops", complete=True)
+
+
+def _endpoint(spec: DomainSpec, name: str) -> SyncEndpointSpec:
+    assert spec.sync is not None
+    (endpoint,) = [e for e in spec.sync.endpoints if e.path == f"/v1/sync/{name}"]
+    return endpoint
+
+
+def _committed(entity_type: str) -> list[dict[str, Any]]:
+    payloads = [json.loads(line) for line in BATCHES.read_text(encoding="utf-8").splitlines() if line.strip()]
+    rows = [row for p in payloads if p.get("entity_type") == entity_type for row in p["batch"]]
+    assert rows
+    return rows
+
+
+def test_pack_is_the_proposed_0_5_0() -> None:
+    assert _spec().domain.version == "0.5.0-proposed"
+
+
+def test_repository_governs_exactly_revision_and_packet_id() -> None:
+    by_label = {n.label: n for n in _spec().ontology.nodes}
+    repository = by_label["Repository"].properties
+    by_name = {p.name: p for p in repository}
+    assert provenance_governed(repository) == GOVERNED
+    assert provenance_defects("Repository", repository) == []
+    for name in GOVERNED:
+        companion = by_name[f"{name}{PROVENANCE_SUFFIX}"]
+        assert companion.type is PropertyType.ENUM
+        assert set(companion.values or []) == PROVENANCE_VALUES == {"observed", "enriched"}
+        assert not companion.required
+        assert not companion.wire_only
+    # No two-writer row marker and no stale-write guard: the target stays a one-row-shape endpoint.
+    assert LINE_PROVENANCE not in by_name
+    assert SYNC_VERSION not in by_name
+    # The companions are the only provenance declarations in the pack.
+    for label, node in by_label.items():
+        if label != "Repository":
+            assert [p.name for p in node.properties if p.name.endswith(PROVENANCE_SUFFIX)] == [], label
+            assert provenance_governed(node.properties) == frozenset(), label
+
+
+def test_declarations_are_admitted_with_provenance_precedence_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The scope check that runs only with precedence on accepts the companions."""
+    spec = _spec()
+    monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
+    endpoint = _endpoint(spec, "repositories")
+    assert endpoint_shape_defects(spec, endpoint) == []
+    assert SyncRowContract.from_spec(spec, endpoint).governed == GOVERNED
+
+
+@pytest.mark.parametrize("precedence", [False, True], ids=["default-flags", "precedence-on"])
+def test_committed_lowering_rows_are_still_admitted(monkeypatch: pytest.MonkeyPatch, precedence: bool) -> None:
+    """The slice-1 Repository rows carry no companion and pass the row contract unchanged."""
+    spec = _spec()
+    monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", precedence)
+    for name in ("repositories", "capabilities"):
+        rows = _committed(name)
+        assert not any(key.endswith(PROVENANCE_SUFFIX) for row in rows for key in row)
+        contract = SyncRowContract.from_spec(spec, _endpoint(spec, name))
+        assert contract.defects(rows, refuse_undeclared=True) == [], name
+
+
+def test_lowering_rows_project_byte_for_byte() -> None:
+    """With default flags the declared projection keeps every key of a lowered Repository row."""
+    spec = _spec()
+    endpoint = _endpoint(spec, "repositories")
+    rows = _committed("repositories")
+    projected, dropped = SyncGenerator(spec).project_batch(endpoint, rows)
+    assert dropped == {}
+    assert [row["node"] for row in projected] == rows
+
+
+def test_a_labelled_observed_row_is_admitted() -> None:
+    """What a full-mode peer sends: the value beside its companion."""
+    spec = _spec()
+    endpoint = _endpoint(spec, "repositories")
+    row = dict(_committed("repositories")[0]) | {"revision_provenance": "observed", "packet_id_provenance": "observed"}
+    contract = SyncRowContract.from_spec(spec, endpoint)
+    assert contract.defects([row], refuse_undeclared=True) == []
+    assert contract.defects([row | {"revision_provenance": "guessed"}], refuse_undeclared=True) != []
