@@ -35,7 +35,10 @@ CONTRACT = Path(__file__).resolve().parents[2] / ".l9" / "deployment.yaml"
 
 
 def _prerequisites(contract: Path, target: str = "production") -> dict[str, Any]:
-    return yaml.safe_load(contract.read_text())["targets"][target]["host"]["prerequisites"]
+    """The target's prerequisites, of whose files only the packs' (the contract declares others too)."""
+    prerequisites = yaml.safe_load(contract.read_text())["targets"][target]["host"]["prerequisites"]
+    files = [item for item in prerequisites["files"] if item["path"].startswith(f"{PACK_ROOT}/")]
+    return {**prerequisites, "files": files}
 
 
 def _place(files: list[dict[str, Any]], root: Path) -> None:
