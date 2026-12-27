@@ -219,7 +219,8 @@ def download(url: str) -> bytes:
     for wait in (*RETRY_WAITS, None):
         try:
             with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - fixed https host
-                return response.read()
+                body: bytes = response.read()
+                return body
         except (OSError, http.client.HTTPException) as exc:
             refused = isinstance(exc, urllib.error.HTTPError) and exc.code not in RETRY_STATUSES
             if wait is None or refused:
