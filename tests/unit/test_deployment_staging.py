@@ -40,12 +40,11 @@ CONTAINER = {
     "production": "cognitive-engine-graphs-app-1",
     "staging": "cognitive-engine-graphs-staging-app-1",
 }
-# Each target's database is the one container it declares, so a renamed one must be renamed everywhere.
-DATABASE = {
-    env: container["name"]
-    for env in ENVIRONMENTS
-    for container in PROFILE["targets"][env]["host"]["prerequisites"]["containers"]
-}
+# Each target declares its graph, then its PacketStore; a renamed one must be renamed everywhere.
+DATABASE, PACKET_STORE = (
+    {env: PROFILE["targets"][env]["host"]["prerequisites"]["containers"][place]["name"] for env in ENVIRONMENTS}
+    for place in (0, 1)
+)
 GATE = {"production": "constellation-gate-app-1", "staging": "constellation-gate-staging-app-1"}
 ADDRESSES = {
     env: {"NEO4J_URI": f"bolt://{DATABASE[env]}:7687", "GATE_URL": f"http://{GATE[env]}:9000"} for env in ENVIRONMENTS
@@ -87,13 +86,15 @@ def _backup(name: str, env: str) -> list[str]:
 # --- targets and settings -------------------------------------------------------------------------
 
 
-def test_staging_is_production_with_its_own_secrets_and_database() -> None:
-    """Same server, host key, image and settings; the container, volume and password file are its own."""
+def test_staging_is_production_with_its_own_secrets_and_databases() -> None:
+    """Same server, host key, image and settings; the containers, volumes and password file are its own."""
     targets = PROFILE["targets"]
     assert set(targets) == set(ENVIRONMENTS)
     production = json.dumps({**targets["production"], "secrets_environment": "staging"})
-    assert targets["staging"] == json.loads(production.replace(DATABASE["production"], DATABASE["staging"]))
-    assert DATABASE["staging"] != DATABASE["production"]
+    for names in (DATABASE, PACKET_STORE):
+        assert names["staging"] != names["production"]
+        production = production.replace(names["production"], names["staging"])
+    assert targets["staging"] == json.loads(production)
     assert targets["production"]["secrets_environment"] == "prod"
     assert targets["production"]["allowed_source_refs"] == ["refs/tags/v*"]
     assert targets["production"]["ingress"] == {"mode": "none", "hostnames": []}
@@ -118,6 +119,7 @@ def test_staging_text_names_no_production_container_or_folder() -> None:
     )
     assert "constellation-gate" not in rendered.replace("constellation-gate-staging", "")
     assert DATABASE["production"] not in rendered
+    assert PACKET_STORE["production"] not in rendered
     assert CONTAINER["production"] not in rendered
     assert "/production" not in rendered
 
@@ -201,12 +203,15 @@ printf '%s\\n' "$*" >> "$DOCKER_LOG"
 
 
 @pytest.mark.parametrize("env", ENVIRONMENTS)
-def test_backup_addresses_only_this_environments_database(tmp_path: Path, env: str) -> None:
+def test_backup_addresses_only_this_environments_databases(tmp_path: Path, env: str) -> None:
     """Run the contract's backup and verify scripts with a docker that records what it is asked."""
     tools, artifacts, calls = tmp_path / "bin", tmp_path / "artifacts", tmp_path / "docker.log"
     (artifacts / "l9-backup").mkdir(parents=True)
     for database in ("neo4j", "plasticos"):
         (artifacts / "l9-backup" / f"{database}-2026-01-02T03-04-05.backup").write_text("x", encoding="utf-8")
+    (artifacts / "l9-backup" / "packet_store.sql").write_text(
+        "-- PostgreSQL database dump complete\n", encoding="utf-8"
+    )
     tools.mkdir()
     (tools / "docker").write_text(_FAKE_DOCKER, encoding="utf-8")
     (tools / "l9-backup-verify").write_text('#!/bin/sh\nsha256sum -c "$1.sha256"\n', encoding="utf-8")
@@ -229,10 +234,15 @@ def test_backup_addresses_only_this_environments_database(tmp_path: Path, env: s
     archive = tmp_path / "backups" / "cognitive-engine-graphs" / env / "req-1.tar.gz"
     assert run("command") == f"{archive}\n"
     server = DATABASE[env]
-    assert calls.read_text(encoding="utf-8").splitlines() == [
+    asked = calls.read_text(encoding="utf-8").splitlines()
+    # The two ends of the dump's pipe start together, so either may be recorded first.
+    asked[3:5] = sorted(asked[3:5])
+    assert asked == [
         f"exec {server} rm -rf /tmp/l9-backup",
         f"exec {server} mkdir -p /tmp/l9-backup",
         f"exec {server} neo4j-admin database backup --to-path=/tmp/l9-backup neo4j plasticos",
+        f"exec -i {server} sh -c cat > /tmp/l9-backup/packet_store.sql",
+        f"exec {PACKET_STORE[env]} pg_dump --no-owner --no-privileges -U postgres -d packet_store",
         f"cp {server}:/tmp/l9-backup -",
         f"exec {server} rm -rf /tmp/l9-backup",
     ]

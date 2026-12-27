@@ -13,7 +13,7 @@
 #
 # Mounted into /docker-entrypoint-initdb.d by docker-compose.prod.yml. The
 # postgres image runs it once, on an empty data volume, as POSTGRES_USER over
-# the local socket.
+# the local socket. Under l9-deploy, start_packet_store.sh runs it at every start.
 #
 # CEG connects as this role (POSTGRES_DSN), a member of l9_product, and never
 # as the superuser: a superuser bypasses row-level security and the grants
@@ -23,7 +23,8 @@ set -eu
 APP_USER="${CEG_APP_DB_USER:-ceg_app}"
 
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
-  -v app_user="$APP_USER" -v app_password="$CEG_APP_DB_PASSWORD" <<'EOSQL'
+  -v app_user="$APP_USER" <<'EOSQL'
+\getenv app_password CEG_APP_DB_PASSWORD
 SELECT NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'app_user') AS create_role \gset
 \if :create_role
 CREATE ROLE :"app_user" LOGIN;
