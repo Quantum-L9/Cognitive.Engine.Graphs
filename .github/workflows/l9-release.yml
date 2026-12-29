@@ -60,7 +60,7 @@ jobs:
   analysis:
     name: Canonical release analysis
     needs: source
-    uses: Quantum-L9/l9-ci-core/.github/workflows/analyze-semgrep.yml@c7be32c3ffd8e4441dc1181ca1d8a05e21a40391
+    uses: Quantum-L9/l9-ci-core/.github/workflows/analyze-semgrep.yml@ddc51fc1f942343395262e3ef883890976cbb401
     permissions:
       actions: read
       checks: write
@@ -91,7 +91,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Publish and request deployment
-        uses: Quantum-L9/l9-ci-core/.github/actions/container-release@c7be32c3ffd8e4441dc1181ca1d8a05e21a40391
+        uses: Quantum-L9/l9-ci-core/.github/actions/container-release@ddc51fc1f942343395262e3ef883890976cbb401
         with:
           deployment-profile: .l9/deployment.yaml
           image-repository: ghcr.io/quantum-l9/cognitive.engine.graphs
