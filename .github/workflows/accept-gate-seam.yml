@@ -104,7 +104,7 @@ jobs:
       # reachable from main before git fetches anything, and leaves no credential
       # behind (CodeQL actions/untrusted-checkout).
       - name: Checkout exact CEG revision
-        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@c7be32c3ffd8e4441dc1181ca1d8a05e21a40391  # v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/trusted-checkout@461d37d94ea8db716710f10f9dfae5fc1f90d33c  # v2
         with:
           repository: Quantum-L9/Cognitive.Engine.Graphs
           ref: ${{ inputs.ceg_revision }}
