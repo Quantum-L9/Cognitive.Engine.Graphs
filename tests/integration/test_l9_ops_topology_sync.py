@@ -69,6 +69,11 @@ async def driver(
     yield graph_driver
     await lifecycle.shutdown()
     get_state().reset()
+    # The container is shared by the whole session. This boot left the PlasticOS pack's strict constraints in the
+    # `plasticos` database, and every later test that seeds a partial Facility there was refused by them.
+    for tenant in (TENANT, OTHER):
+        cypher = f"CREATE OR REPLACE DATABASE `{tenant}` WAIT"
+        await graph_driver.execute_query(cypher=cypher, parameters={}, database="system")
 
 
 async def _materialize(payloads: list[dict[str, Any]]) -> list[dict[str, Any]]:
