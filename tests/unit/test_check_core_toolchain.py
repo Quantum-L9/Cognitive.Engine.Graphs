@@ -20,6 +20,10 @@ copy of the policy: the networked run in ci.yml reads the real list.
 from __future__ import annotations
 
 import importlib.util
+import json
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -202,6 +206,64 @@ def test_resolver_fails_on_a_missing_tag(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_resolver_refuses_a_non_https_repository() -> None:
     with pytest.raises(ValueError, match="non-https"):
         _mod.resolve_remote_tag("file:///tmp/repo", "1.0.0")
+
+
+DROPPED = 0  # close the connection without an answer
+
+
+@pytest.fixture
+def core(monkeypatch: pytest.MonkeyPatch) -> Iterator[SimpleNamespace]:
+    """Core served from this machine: queued faults first, then a real document.
+
+    ``asked`` counts the requests; ``waits`` records the waits instead of waiting.
+    """
+    state = SimpleNamespace(faults=[], asked=0, waits=[])
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            state.asked += 1
+            status = state.faults.pop(0) if state.faults else 200
+            if status == DROPPED:
+                return
+            body = json.dumps({"path": self.path}).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_: object) -> None:
+            """Keep the test output quiet."""
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        monkeypatch.setenv("no_proxy", "*")
+        monkeypatch.setattr(_mod, "CORE_REPOSITORY", f"http://127.0.0.1:{server.server_port}")
+        monkeypatch.setattr(_mod.time, "sleep", state.waits.append)
+        yield state
+        server.shutdown()
+        thread.join()
+
+
+@pytest.mark.parametrize("fault", [408, 429, 500, 502, 503, 504, DROPPED])
+def test_a_passing_fault_is_tried_again(core: SimpleNamespace, fault: int) -> None:
+    core.faults = [fault, fault]
+    assert _mod.fetch_core("main", "tools.json") == {"path": "/main/tools.json"}
+    assert (core.asked, core.waits) == (3, [1, 2])
+
+
+def test_a_lasting_503_fails_after_four_attempts(core: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+    core.faults = [503] * 9
+    assert _mod.main(["--ref", "main"]) == 2
+    assert (core.asked, core.waits) == (4, [1, 2, 4])
+    assert "could not be checked: HTTP Error 503" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("status", [404, 403])
+def test_a_definite_refusal_is_asked_once(core: SimpleNamespace, status: int) -> None:
+    core.faults = [status]
+    assert _mod.main(["--ref", "main"]) == 2
+    assert (core.asked, core.waits) == (1, [])
 
 
 def test_main_fails_closed_when_core_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:

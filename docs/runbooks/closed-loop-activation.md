@@ -26,7 +26,16 @@ Environment variables are case-insensitive (`engine/config/settings.py`,
   `grep -c _SELECT_MATCH_RESPONSE_FOR_ACTOR_SQL engine/packet/packet_store.py` prints a
   non-zero count, and `grep -c outcome_id_constraint_ensure_enabled engine/config/settings.py`
   prints a non-zero count.
-- A PostgreSQL 16 database for the PacketStore and its owner role.
+- The PacketStore's PostgreSQL 16. A release brings it: the container
+  `cognitive-engine-graphs-postgres` (staging `cognitive-engine-graphs-staging-postgres`)
+  declared in `.l9/deployment.yaml`. The secret store must hold `PACKET_STORE_DSN` for
+  that environment before the release, or the release stops before anything is replaced:
+  `postgresql://ceg_app:<password>@<container>:5432/packet_store`, with a password of
+  32 to 128 letters, digits, `_` or `-` (`openssl rand -hex 32`), different per
+  environment. `ceg_app` is a member of `l9_product`, owns nothing and is no superuser.
+  The string alone turns nothing on. "As the owner" below means the superuser
+  `postgres` over the socket inside that container (`psql -U postgres -d packet_store`);
+  it has no usable password.
 - Neo4j 5.18. The admission and outcome constraints are node property uniqueness
   constraints. The Neo4j Cypher manual does not mark them Enterprise-only (it marks
   existence constraints so); every test ran on Neo4j 5.18 Enterprise, so Community is
@@ -35,8 +44,16 @@ Environment variables are case-insensitive (`engine/config/settings.py`,
 
 ## 1. PacketStore on
 
-Switch: `PACKET_STORE_ENABLED=true`, `PACKET_STORE_DSN=<dsn>` on every CEG instance
-that serves `match` and `outcomes` for the tenant.
+Check first that the container's log ends its last start with `L9_PACKET_STORE_READY`.
+`L9_PACKET_STORE_FAIL` names what is wrong. It does not stop a CEG release.
+
+Switch: `PACKET_STORE_ENABLED=true` on every CEG instance that serves `match` and
+`outcomes` for the tenant (`PACKET_STORE_DSN` is there already, see Preconditions).
+
+`POSTGRES_DSN` is a separate switch and not needed here. Set to the same string, it
+opens CEG's compliance audit pool, which writes the audit log to `packet_audit_log`,
+and it meets one of the conditions of live GDPR erasure. CEG starts without the pool
+when the server is down.
 
 Verify (PostgreSQL, as the owner), after one match:
 
@@ -51,8 +68,11 @@ Back: `PACKET_STORE_ENABLED=false`.
 
 ## 2. Re-apply `engine/packet/packet_store.sql`
 
-Run the file as the owner against the PacketStore database. It is idempotent; it
-adds the `match_query_id` column (catalog-only, no table rewrite), its insert
+Nothing to run where l9-deploy runs the database: the container applies the file and
+the `ceg_app` role at every start, and a release that carries a changed file recreates
+the container on its volume (`tools/declare_packet_store.py` puts the file into the
+contract). Elsewhere, run the file as the owner against the PacketStore database. It is
+idempotent; it adds the `match_query_id` column (catalog-only, no table rewrite), its insert
 trigger and `idx_ps_match_query`.
 
 Verify:
@@ -77,7 +97,9 @@ Back: none needed (the column is nullable and read only under the WP3 flag).
 
 ## 3. Backfill older match responses (batched)
 
-Rows stored before step 2 have a null `match_query_id` and are not found. Backfill
+A database that l9-deploy created has had the column from its first row, so the check
+below already gives 0; skip to it. Elsewhere, rows stored before step 2 have a null
+`match_query_id` and are not found. Backfill
 them as the owner, in batches, repeating until a batch updates 0 rows (the
 statement is the one documented beside the column in `packet_store.sql`, bounded):
 

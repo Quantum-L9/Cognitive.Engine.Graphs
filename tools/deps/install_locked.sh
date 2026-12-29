@@ -138,16 +138,36 @@ CORE_LOCK_REF="${L9_CI_CORE_LOCK_REF:-main}"
 CORE_LOCK_URL="https://raw.githubusercontent.com/Quantum-L9/l9-ci-core/${CORE_LOCK_REF}/.github/actions/install-consumer-ci/toolchain-lock.json"
 pins="$(mktemp)"
 trap 'rm -f "$pins"' EXIT
-# Python, not curl: the slim Docker base images carry no curl.
+# Python, not curl: the slim Docker base images carry no curl. A lost connection, a 429
+# and a 5xx are tried again after 2, 5 and 10 seconds; any other answer (a 404 above
+# all) fails at once. The fourth attempt is the last; there is no fallback version.
 "$PYTHON" - "$CORE_PINS_URL" "$pins" "$CORE_LOCK_URL" bandit pip-audit <<'PY'
+import http.client
 import json
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 
+
+def download(source):
+    waits = [2, 5, 10]
+    while True:
+        try:
+            with urllib.request.urlopen(source, timeout=60) as response:  # noqa: S310 - fixed https URL
+                return response.read().decode("utf-8")
+        except (OSError, http.client.HTTPException) as exc:
+            answered = isinstance(exc, urllib.error.HTTPError)
+            if not waits or (answered and exc.code != 429 and exc.code < 500):
+                sys.exit(f"install_locked: cannot download {source}: {exc!r}")
+            wait = waits.pop(0)
+            sys.stderr.write(f"install_locked: {source}: {exc!r}; trying again in {wait}s\n")
+            time.sleep(wait)
+
+
 url, dest, lock_url, *lock_tools = sys.argv[1:]
-with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - fixed https URL
-    text = response.read().decode("utf-8")
+text = download(url)
 pins = []
 for raw in text.splitlines():
     line = raw.strip()
@@ -158,8 +178,7 @@ for raw in text.splitlines():
     pins.append(line)
 if not pins:
     sys.exit(f"install_locked: no Core pins at {url}")
-with urllib.request.urlopen(lock_url, timeout=60) as response:  # noqa: S310 - fixed https URL
-    lock = json.loads(response.read().decode("utf-8"))
+lock = json.loads(download(lock_url))
 pinned = {line.split("==", 1)[0].lower() for line in pins}
 for tool in lock_tools:
     if tool in pinned:

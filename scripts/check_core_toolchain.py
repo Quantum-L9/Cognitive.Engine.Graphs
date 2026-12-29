@@ -40,13 +40,16 @@ contract or tag fails closed: a toolchain that cannot be checked has not been.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
+import urllib.error
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -58,6 +61,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CORE_REPOSITORY = "https://raw.githubusercontent.com/Quantum-L9/l9-ci-core"
 CORE_TOOLS_PATH = ".github/actions/install-consumer-ci/core-owned-tools.json"
 CORE_TOOLS_SCHEMA = "l9.core-owned-tools/v1"
+# Answers that say "not now" rather than "no", and the seconds before each further attempt.
+RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+RETRY_WAITS = (1, 2, 4)
 
 TagResolver = Callable[[str, str], str]
 
@@ -206,10 +212,27 @@ def check_repository(
     ]
 
 
+def download(url: str) -> bytes:
+    """The body at ``url``. A lost connection, a timeout or a ``RETRY_STATUSES``
+    answer is tried again after each of ``RETRY_WAITS``; any other answer (a 404)
+    and the last failure are raised as they came."""
+    for wait in (*RETRY_WAITS, None):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - fixed https host
+                body: bytes = response.read()
+                return body
+        except (OSError, http.client.HTTPException) as exc:
+            refused = isinstance(exc, urllib.error.HTTPError) and exc.code not in RETRY_STATUSES
+            if wait is None or refused:
+                raise
+            print(f"{url}: {exc}; trying again in {wait}s", file=sys.stderr)
+            time.sleep(wait)
+    raise AssertionError("unreachable: the last attempt returns or raises")
+
+
 def fetch_core(ref: str, path: str) -> dict[str, Any]:
     url = f"{CORE_REPOSITORY}/{ref}/{path}"
-    with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310 - fixed https host
-        document = json.loads(response.read().decode("utf-8"))
+    document = json.loads(download(url).decode("utf-8"))
     if not isinstance(document, dict):
         msg = f"{url} is not a JSON object"
         raise ValueError(msg)
