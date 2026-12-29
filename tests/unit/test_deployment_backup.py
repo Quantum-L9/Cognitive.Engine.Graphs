@@ -9,7 +9,7 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-The deployment contract backs up, verifies and restore-tests every graph database.
+The deployment contract backs up, verifies and restore-tests every graph database and the PacketStore.
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+
+from tools.declare_packet_store import FOLDER
 
 pytestmark = pytest.mark.unit
 
@@ -93,6 +95,29 @@ def test_archive_check_refuses_a_missing_database(tmp_path: Path, artifacts: lis
     assert (result.returncode == 0) is accepted
 
 
+@pytest.mark.parametrize(
+    ("dump", "accepted"),
+    [("--\n-- PostgreSQL database dump complete\n--\n\n", True), ("CREATE TABLE packet_store (", False), (None, False)],
+)
+def test_archive_check_refuses_an_unfinished_packet_store_dump(
+    tmp_path: Path, dump: str | None, accepted: bool
+) -> None:
+    folder = tmp_path / "l9-backup"
+    folder.mkdir()
+    if dump is not None:
+        (folder / "packet_store.sql").write_text(dump, encoding="utf-8")
+    archive = tmp_path / "backup.tar.gz"
+    subprocess.run(["tar", "-czf", str(archive), "-C", str(tmp_path), "l9-backup"], check=True)  # noqa: S603, S607
+    (check,) = [line for line in _script("verify_command").splitlines()[-1].split("; ") if "packet_store.sql" in line]
+    result = subprocess.run(  # noqa: S603
+        ["sh", "-c", f'set -eu; f="$1"; {check}', "sh", str(archive)],  # noqa: S607
+        check=False,
+        stderr=subprocess.DEVNULL,
+    )
+    assert (result.returncode == 0) is accepted
+    assert check.strip().removeprefix('gzip -dc "$f"') in _script("command")
+
+
 @pytest.mark.parametrize("target", ["production", "staging"])
 def test_the_deployment_brings_the_graph_a_target_needs(target: str) -> None:
     """C2 starts empty and nobody sets it up by hand (l9-deploy ADR 0014, 0022, 0024).
@@ -101,15 +126,16 @@ def test_the_deployment_brings_the_graph_a_target_needs(target: str) -> None:
     """
     profile = yaml.safe_load((ROOT / ".l9" / "deployment.yaml").read_text(encoding="utf-8"))
     prerequisites = profile["targets"][target]["host"]["prerequisites"]
-    (graph,) = prerequisites["containers"]
+    graph, _ = prerequisites["containers"]
     environment = profile["runtime"]["environment"]
     data, password = graph["mounts"]
-    assert [data["source"]] == [volume["name"] for volume in prerequisites["volumes"]]
+    assert {"name": data["source"]} in prerequisites["volumes"]
     assert [password["source"]] == [secret["path"] for secret in prerequisites["secret_files"]]
     assert graph["image"].split("@")[1] in _script("restore_test_command")
     assert graph["bootstrap"]["password_env"] == "NEO4J_PASSWORD"
     assert [environment["NEO4J_DATABASE"], *graph["bootstrap"]["databases"]] == DATABASES.split()
-    packs, *published = prerequisites["directories"]
+    packs, *others = prerequisites["directories"]
+    published = [folder for folder in others if not folder["path"].startswith(FOLDER)]
     (mounted,) = profile["runtime"]["volumes"]
     assert (mounted["source"], mounted["target"]) == (packs["path"], environment["DOMAINS_ROOT"])
     # Any other folder belongs to the pack the contract carries, inside the mounted root.

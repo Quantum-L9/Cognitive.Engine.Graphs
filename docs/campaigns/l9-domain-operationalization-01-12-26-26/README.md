@@ -160,7 +160,7 @@ manifest digest, publishing run and OCI reference.
 
 ## Open operator decisions
 
-Recorded 2026-12-26 from the Phase 0 reconciliation. None is decided.
+Recorded 2026-12-26 from the Phase 0 reconciliation. Item 2 is decided in part; the rest are open.
 
 1. **Current-state fact ownership.** `DECISION-WORLD-MODEL-OWNERSHIP.md` (CEG-DN-D1) proposes that
    CEG owns current-state facts and Memory owns decisions and lessons. Topology ADR-0021 and
@@ -170,6 +170,9 @@ Recorded 2026-12-26 from the Phase 0 reconciliation. None is decided.
 2. **Admitting the `l9-ops` tenant in a deployed CEG.** Needs a named human pack reviewer, a
    `TENANT_ALLOWLIST` and database-list change in `.l9/deployment.yaml`, a pack-declaration tool
    that can declare more than one pack, and a release. Staging first.
+   **Decided 2026-12-26 (Founder):** "l9-ops is approved for staging then production". The ruling
+   names no pack digest: the exact reviewed pack bytes and each release still need the Founder's
+   approval.
 3. **Node-wide switches.** The match-intelligence flags in CEG and `CONVERGE_GRAPH_SYNC_ENABLED` in
    EIE are per process, so enabling them for L9 also changes PlasticOS.
 4. **Neo4j Enterprise in production.** Relationship rows (`PROVIDES`, `DEPENDS_ON`) need it; last

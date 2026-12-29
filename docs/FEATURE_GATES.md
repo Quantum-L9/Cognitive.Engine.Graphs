@@ -1284,6 +1284,11 @@ another tenant saw no rows, `record_outcome()` succeeded, and an envelope
 `UPDATE` was refused. No TTL pruning is scheduled (`prune_expired_packets()` has
 no caller). Guards: `tests/architecture/test_prod_postgres_audit_store.py`.
 
+**Under l9-deploy (2026-12-26).** `.l9/deployment.yaml` declares a PostgreSQL per
+environment. `scripts/postgres-init/start_packet_store.sh` applies `packet_store.sql`
+and the app role at every start, which satisfies prerequisites 1 and 2. Both flags stay
+off there; activation follows `docs/runbooks/closed-loop-activation.md`.
+
 ### Wiring
 
 1. `engine/boot.py: GraphLifecycle.startup()` reads `settings.postgres_dsn`;
