@@ -143,6 +143,53 @@ value property, endpoint, direction, StrategicPlanRevision or StrategicNode term
 Proven by [`tests/unit/test_l9_ops_value_provenance.py`](../../../tests/unit/test_l9_ops_value_provenance.py).
 Nothing was sent to a deployed CEG, and no cartridge was changed.
 
+## Slice 3: a measured refresh from the second real publication
+
+Slice 1 is the publication of 2026-12-26T00:58:23Z. Slice 3 is Meta run 52017396168, published
+2026-12-26T22:21:28Z, lowered by the same tool into [`slice-3/`](slice-3/), with
+[`slice-3/delta.jsonl`](slice-3/delta.jsonl) recording what moved. `engine/` and `chassis/` are unchanged.
+
+| Between the two runs | Count |
+|---|---|
+| Units moved / reused unchanged | 5 / 8 (6 repositories moved: one unit describes two) |
+| Repository, Capability nodes: added / only in the earlier run | 0 / 0 (14 and 57 in both) |
+| `PROVIDES` facts in both; evidence rows unchanged / superseded and replaced | 57; 20 / 37 |
+| `DEPENDS_ON` facts in both; evidence rows unchanged / superseded and replaced | 2; 0 / 5 |
+
+A fact is `(type, from, to)`. No fact was present only in the earlier run. If one were, that would not
+retire it: a packet says what it observed and carries no retirement statement. `DEPENDS_ON` edge ids are
+not a stable identity either. Two of the five changed only because the pinned workflow revision did.
+
+Measured on a Neo4j Enterprise testcontainer, slice 1 then slice 3, default flags:
+
+- **Nodes are updated in place.** 14 repositories and 57 capabilities, all equal to the slice-3 manifest.
+- **Edges accumulate.** 62 become 104. 37 of 57 `PROVIDES` facts hold two edges. The two `DEPENDS_ON`
+  facts go from 2 and 3 edges to 4 and 6. Each later revision adds a set.
+- **`match` does not move.** Every score, dimension and rank in `capability_providers` is unchanged for all
+  three capability kinds, with no duplicate row. Both dimensions count distinct ids, not edges.
+- **Citations do go stale.** With the two evidence-citation flags on, 20 of 56 cited references name a
+  superseded packet. The limit of 10 per dimension lets them displace current ones.
+
+The existing withdrawal contract repairs this with no engine change. `--previous DIR
+--withdraw-superseded` (off by default) emits one withdrawal row per superseded evidence row of a fact the
+newer packet states again, and none for a fact it does not state. With `RELATIONSHIP_WITHDRAWAL_ENABLED`
+and `WITHDRAWN_EDGES_EXCLUDED_ENABLED` on, after the 42 rows:
+
+- each `PROVIDES` fact has one live edge, and `DEPENDS_ON` has the newer packet's own five;
+- all 104 edges are still stored, `match` answers as before, and no citation is stale (46 of 46 current);
+- replaying the withdrawals or slice 3 changes nothing.
+
+Limits:
+
+- The reason sent is `source_invalidated`, the nearest in the contract's closed list.
+- The pack's two scoring expressions are `customcypher`, which the exclusion flag does not filter
+  ([`docs/FEATURE_GATES.md`](../../FEATURE_GATES.md)). Withdrawing superseded evidence is safe, but a fact
+  whose every edge is withdrawn would still be counted in the score until the pack tests `_withdrawn`.
+- The lowered assertions carry no `evidence_version`, so a batch that states a withdrawn edge again is
+  refused whole. A late replay therefore cannot revive it, and neither can a real return to an earlier
+  packet.
+- Both flags are per process, so they also change PlasticOS. Nothing was sent to a deployed CEG.
+
 ## Reproduce
 
 ```bash
@@ -150,6 +197,9 @@ python3 <Cursor-Governance>/ops/scripts/topology_query.py status        # the pu
 python3 <Cursor-Governance>/ops/scripts/topology_query.py bundle <unit>  # fetch and verify one bundle
 python tools/lower_topology_packets.py --index docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1/publication-index.jsonl \
   --bundle-root ~/.l9/topology/packets --out docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1
+python tools/lower_topology_packets.py --index docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-3/publication-index.jsonl \
+  --bundle-root ~/.l9/topology/packets --previous docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1 \
+  --evidence-tag slice-3 --out docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-3
 pytest tests/unit/test_lower_topology_packets.py
 pytest tests/integration/test_l9_ops_topology_sync.py   # Neo4j Enterprise testcontainer
 pytest tests/integration/test_l9_ops_strategic_projection.py   # same, synthetic Plan
@@ -173,9 +223,18 @@ Recorded 2026-12-26 from the Phase 0 reconciliation. Item 2 is decided in part; 
    **Decided 2026-12-26 (Founder):** "l9-ops is approved for staging then production". The ruling
    names no pack digest: the exact reviewed pack bytes and each release still need the Founder's
    approval.
+   Found afterwards, 2026-12-26: staging cannot carry this feed. Gate's static registry routes CEG traffic to
+   the production container's address, and staging and production read one pack folder (`.l9/deployment.yaml`),
+   so staging proves only that CEG starts and stays healthy. The contract's backup, verify and restore-test
+   commands name `neo4j` and `plasticos` only: the `l9-ops` database is not backed up yet.
 3. **Node-wide switches.** The match-intelligence flags in CEG and `CONVERGE_GRAPH_SYNC_ENABLED` in
    EIE are per process, so enabling them for L9 also changes PlasticOS.
-4. **Neo4j Enterprise in production.** Relationship rows (`PROVIDES`, `DEPENDS_ON`) need it; last
-   recorded as not available on 2026-12-17, not re-checked.
+4. **Neo4j Enterprise in production.** Relationship rows (`PROVIDES`, `DEPENDS_ON`) need it.
+   The `.l9/deployment.yaml` at tag `v2.6.1`, the deployed release, pins `neo4j:5.15-enterprise` by digest,
+   which meets the 5.7+ requirement (checked 2026-12-26). That is what the release's contract declares; the
+   running server was not queried. It replaces the 2026-12-17 record of "not available".
 5. **Relationship withdrawal** (`RELATIONSHIP_WITHDRAWAL_ENABLED`, default off). Without it each new
-   packet revision adds edges and the earlier revision's edges remain.
+   packet revision adds edges and the earlier revision's edges remain. Measured in slice 3: one refresh took
+   62 edges to 104, `match` results did not change, and evidence citations went stale. Turning on this flag and
+   `WITHDRAWN_EDGES_EXCLUDED_ENABLED`, and sending the superseded rows, restores the current edges as the only
+   live ones.

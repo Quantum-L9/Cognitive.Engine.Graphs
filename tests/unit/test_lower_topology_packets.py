@@ -36,6 +36,7 @@ from engine.sync.generator import (
     MAX_RELATIONSHIP_BATCH,
     MAX_SOURCE_REF_LENGTH,
     RELATIONSHIP_EVIDENCE_SCHEMA,
+    admit_versioned_relationship_rows,
     normalize_relationship_rows,
 )
 from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
@@ -46,6 +47,7 @@ pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[2]
 PACK = DESIGN_PACKS_ROOT / "l9-ops" / "spec.yaml"
 EVIDENCE = ROOT / "docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1"
+REFRESH = EVIDENCE.parent / "slice-3"
 RUN = {"run_id": 7001, "published_at": "2026-12-26T00:58:23Z", "oci_ref": "registry.invalid/packets@sha256:00"}
 ALPHA, BETA, GAMMA = "repo:synthetic-org/alpha", "repo:synthetic-org/beta", "repo:synthetic-org/gamma"
 REV_A, REV_B = "git:" + "a" * 40, "git:" + "b" * 40
@@ -196,7 +198,12 @@ def test_replay_is_byte_identical_and_independent_of_input_order(tmp_path: Path,
     for name, ordered in (("a", entries), ("b", entries[::-1]), ("c", entries)):
         index = write_index(tmp_path, ordered, f"{name}.jsonl")
         out = tmp_path / f"out-{name}"
-        assert lowering.main(["--index", str(index), "--bundle-root", str(tmp_path), "--out", str(out)]) == 0
+        assert (
+            lowering.main(
+                ["--root", str(tmp_path), "--index", str(index), "--bundle-root", str(tmp_path), "--out", str(out)]
+            )
+            == 0
+        )
         outputs.append({p.name: p.read_bytes() for p in sorted(out.iterdir())})
     assert outputs[0] == outputs[1] == outputs[2]
     assert set(outputs[0]) == {"LOWER-RECEIPT.md", "batches.jsonl", "manifest.jsonl"}
@@ -415,6 +422,99 @@ def test_a_packet_that_drops_a_fact_emits_no_withdrawal(tmp_path: Path) -> None:
     assert head["retirement"] == lowering.NO_RETIREMENT
 
 
+# ── Delta and superseded evidence (opt-in) ───────────────────────────────
+
+
+def _two_runs(tmp_path: Path, published_at: str = "2026-12-27T00:00:00Z") -> tuple[Path, Path, Path]:
+    """An earlier run's output, and the index and root of a later one that moves alpha and reuses beta."""
+    old_root, new_root = tmp_path / "old", tmp_path / "new"
+    old_root.mkdir()
+    new_root.mkdir()
+    later = {**RUN, "run_id": 7002, "published_at": published_at}
+    beta_edges = [_edge(20, "EXPOSES", BETA, CAP_TESTED, ["evidence:manifest"])]
+    caps = (CAP_CMD, CAP_ROUTE)
+    old = [
+        make_bundle(old_root, "synthetic-org/alpha", {ALPHA: REV_A}, alpha_edges(), capabilities=caps),
+        make_bundle(old_root, "synthetic-org/beta", {BETA: REV_B}, beta_edges),
+    ]
+    # The later alpha packet re-states CAP_CMD (same edge id) and the dependency on beta (a new edge id) only.
+    edges = [alpha_edges()[0], _edge(21, "DEPENDS_ON", ALPHA, BETA, ["evidence:manifest"])]
+    new = [
+        make_bundle(
+            new_root, "synthetic-org/alpha", {ALPHA: REV_B}, edges, capabilities=caps, seed="1", publication=later
+        ),
+        make_bundle(new_root, "synthetic-org/beta", {BETA: REV_B}, beta_edges, publication=later),
+    ]
+    first = tmp_path / "out-old"
+    index = write_index(old_root, old)
+    assert (
+        lowering.main(
+            ["--root", str(tmp_path), "--index", str(index), "--bundle-root", str(old_root), "--out", str(first)]
+        )
+        == 0
+    )
+    return first, write_index(new_root, new), new_root
+
+
+def test_withdraw_superseded_names_only_restated_facts_and_changes_no_batch(tmp_path: Path) -> None:
+    first, index, root = _two_runs(tmp_path)
+    base = ["--root", str(tmp_path), "--index", str(index), "--bundle-root", str(root)]
+    plain, opted = tmp_path / "plain", tmp_path / "opted"
+    assert lowering.main([*base, "--out", str(plain)]) == 0
+    assert lowering.main([*base, "--previous", str(first), "--withdraw-superseded", "--out", str(opted)]) == 0
+    assert {p.name for p in plain.iterdir()} == {"LOWER-RECEIPT.md", "batches.jsonl", "manifest.jsonl"}
+    assert (plain / "batches.jsonl").read_bytes() == (opted / "batches.jsonl").read_bytes()
+
+    earlier, payloads = _jsonl(first / "batches.jsonl"), _jsonl(opted / "withdrawals.jsonl")
+    old_refs = {r["evidence_ref"]: r for t in ("provides", "depends-on") for r in _rows(earlier, t)}
+    for payload in payloads:
+        rows, refusals = admit_versioned_relationship_rows(
+            payload["batch"], lowering.EDGE_TYPES[payload["entity_type"]]
+        )
+        assert len(rows) == len(payload["batch"])
+        assert refusals == []
+        for row in payload["batch"]:
+            old = old_refs[row["evidence_ref"]]
+            assert (row["from_id"], row["to_id"]) == (old["from_id"], old["to_id"])
+            assert (row["reason"], row["evidence_version"]) == ("source_invalidated", 1798329600)
+    # CAP_ROUTE and CAP_UNRECORDED are absent from the later packet, and beta's packet was reused: none is withdrawn.
+    assert [r["to_id"] for r in _rows(payloads, "provides")] == [CAP_CMD]
+    assert [r["to_id"] for r in _rows(payloads, "depends-on")] == [BETA] * 3
+    head = _jsonl(opted / "manifest.jsonl")[0]
+    assert (head["withdrawals_emitted"], head["retirement"]) == (4, lowering.SUPERSEDED_ONLY)
+
+    (change,) = _jsonl(opted / "delta.jsonl")
+    assert list(change["units"]["moved"]) == ["synthetic-org/alpha"]
+    assert change["units"]["reused"] == ["synthetic-org/beta"]
+    assert change["nodes"]["Capability"]["only_in_previous"] == [CAP_ROUTE, CAP_UNRECORDED]
+    provides = change["edges"]["PROVIDES"]
+    assert provides["facts_only_in_previous"] == [[ALPHA, CAP_ROUTE], [ALPHA, CAP_UNRECORDED]]
+    assert provides["evidence_rows"] == {"previous": 4, "current": 2, "unchanged": 1, "new": 1, "superseded": 1}
+    assert change["only_in_previous_means"] == lowering.ONLY_IN_PREVIOUS
+
+
+def test_supersession_needs_a_newer_publication_and_an_earlier_run(tmp_path: Path, capsys: Any) -> None:
+    first, index, root = _two_runs(tmp_path, published_at=RUN["published_at"])
+    base = ["--root", str(tmp_path), "--index", str(index), "--bundle-root", str(root), "--out", str(tmp_path / "out")]
+    assert lowering.main([*base, "--previous", str(first)]) == 1
+    assert "not newer than the previous one" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+    with pytest.raises(SystemExit):
+        lowering.main([*base, "--withdraw-superseded"])
+
+
+def test_the_committed_delta_is_the_one_between_the_committed_runs() -> None:
+    runs = [{name: _jsonl(run / f"{name}.jsonl") for name in ("manifest", "batches")} for run in (EVIDENCE, REFRESH)]
+    (change,) = _jsonl(REFRESH / "delta.jsonl")
+    assert change == lowering.delta(*runs)
+    assert (len(change["units"]["moved"]), len(change["units"]["reused"])) == (5, 8)
+    assert runs[1]["manifest"][-1]["content"] == lowering.expected_content(runs[1]["batches"])
+    assert (REFRESH / "LOWER-RECEIPT.md").read_text(encoding="utf-8") == lowering.render_receipt(
+        runs[1]["manifest"], "slice-3"
+    )
+    _assert_contract(runs[1]["batches"])
+
+
 # ── Refusals ───────────────────────────────────────────────────────────────────
 
 
@@ -521,3 +621,23 @@ def test_committed_receipt_binds_every_row_to_a_published_packet_and_revision() 
     for row in _rows(payloads, "provides") + _rows(payloads, "depends-on"):
         assert row["source_revision"] == revisions[row["from_id"]]
         assert row["evidence_ref"].startswith(f"topology:{packet_of[row['from_id']]}/edge:")
+
+
+@pytest.mark.parametrize("option", ["--index", "--out", "--previous"])
+def test_a_path_outside_the_root_is_refused_and_writes_nothing(
+    option: str, tmp_path: Path, entries: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    paths = {"--index": write_index(root, entries), "--out": root / "out", "--previous": root / "earlier"}
+    paths[option] = root / ".." / "outside"
+    if option == "--index":
+        paths[option].write_text(paths["--out"].name, encoding="utf-8")
+    argv = ["--root", str(root), "--bundle-root", str(tmp_path)]
+    for name, path in paths.items():
+        if name != "--previous" or option == "--previous":
+            argv += [name, str(path)]
+    assert lowering.main(argv) == 1
+    assert f"{option} must stay under --root" in capsys.readouterr().err
+    assert not (root / "out").exists()
+    assert option == "--index" or not (tmp_path / "outside").exists()

@@ -46,6 +46,11 @@ Rules, each one tested in ``tests/unit/test_lower_topology_packets.py``:
 * Everything not lowered is counted by kind, and lowered plus not-lowered edges equal the edges read.
 * Absence is not retirement. A repository, capability or edge a packet no longer carries produces
   no row and no withdrawal here.
+* ``--previous DIR`` (an earlier run's output) adds ``delta.jsonl``, what moved between the two runs.
+  ``--withdraw-superseded`` with it adds ``withdrawals.jsonl``: one relationship-evidence withdrawal
+  row (contract v1) for each earlier edge row whose fact, ``(type, from, to)``, a newer packet of the
+  same repository states again under new evidence. A fact the newer packet does not state is never
+  withdrawn. Both are off by default and change no batch.
 
 The mapping (``COMPILED_EDGE``, ``LEVEL_CONFIDENCE``, ``is_test_path``) is the one the frozen
 CEG-DOMAIN-NEUTRAL-DOGFOOD S2 lowering used (``tests/fixtures/design_packs/l9-org/s2-snapshot/lower.py``),
@@ -62,6 +67,17 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from tools.path_policy import (
+    PathPolicyError,
+    resolve_existing_file_under_root,
+    resolve_root,
+    resolve_under_root,
+)
 
 TENANT = "l9-ops"
 SCHEMA = "l9-ops.topology-lower/v1"
@@ -91,6 +107,16 @@ NO_RETIREMENT = (
     "Absence is not retirement: a repository, capability or edge that a supplied packet does not carry "
     "produces no row and no withdrawal. This run emits no withdrawal rows."
 )
+DELTA_SCHEMA = "l9-ops.topology-delta/v1"
+SUPERSEDED_ONLY = (
+    "Absence is not retirement: withdrawals.jsonl names only superseded evidence of facts that a newer packet of the "
+    "same repository states again. A fact no supplied packet carries gets no withdrawal."
+)
+ONLY_IN_PREVIOUS = (
+    "Present only in the earlier run means that no packet of the later run states it. The packets carry no retirement "
+    "statement, so this does not establish that the fact ended, and nothing here withdraws it."
+)
+WITHDRAWAL_REASON = "source_invalidated"  # engine/sync/generator.py WITHDRAWAL_REASONS, a closed list
 
 
 class LoweringError(ValueError):
@@ -143,6 +169,13 @@ def _published_at(publication: dict[str, Any], created_at: Any, unit: str) -> st
     return value
 
 
+def _require_accepted(packet: dict[str, Any], unit: str) -> None:
+    if packet.get("packet_type") != PACKET_TYPE or packet.get("packet_version") != PACKET_VERSION:
+        raise LoweringError(f"{unit}: not an {PACKET_TYPE} {PACKET_VERSION} packet")
+    if (packet.get("validation") or {}).get("status") != "passed":
+        raise LoweringError(f"{unit}: the packet's validation did not pass, so it is not an accepted packet")
+
+
 def load_bundle(directory: Path, entry: dict[str, Any]) -> Bundle:
     """Read one bundle, refusing it unless it is the accepted packet its publication recorded."""
     unit = str(entry.get("unit", ""))
@@ -163,10 +196,7 @@ def load_bundle(directory: Path, entry: dict[str, Any]) -> Bundle:
         return data
 
     packet = json.loads(read("packet.json"))
-    if packet.get("packet_type") != PACKET_TYPE or packet.get("packet_version") != PACKET_VERSION:
-        raise LoweringError(f"{unit}: not an {PACKET_TYPE} {PACKET_VERSION} packet")
-    if (packet.get("validation") or {}).get("status") != "passed":
-        raise LoweringError(f"{unit}: the packet's validation did not pass, so it is not an accepted packet")
+    _require_accepted(packet, unit)
     published_at = _published_at(publication, packet.get("created_at"), unit)
     payloads: dict[str, Any] = {}
     counts: dict[str, int] = {}
@@ -230,6 +260,16 @@ def _capability_row(capability_id: str, record: dict[str, Any] | None, edge_id: 
         | _provenance(bundle)
         | {"record_ref": f"topology:{bundle.packet_id}:capability-records#{sha256(canonical(record))}"}
     )
+
+
+def _evidence_refusal(confidence: dict[str, Any], sources: list[Any], cited: list[Any]) -> str:
+    if confidence.get("conflict_status") != "none":
+        return "conflicting evidence"
+    if confidence.get("level") not in LEVEL_CONFIDENCE:
+        return "unmapped confidence level"
+    if not sources:
+        return "no resolvable evidence"
+    return "" if cited else "test-only evidence"
 
 
 def _source_ref(bundle: Bundle, source: dict[str, Any]) -> str:
@@ -299,6 +339,15 @@ class _Lowering:
             self.edges[edge_kind][row["evidence_ref"]] = row
         self.capabilities_without_provides += len(set(records) - provided)
 
+    def _endpoint_refusal(self, repository: str, target: str, edge_kind: str) -> str:
+        if repository not in self.revisions:
+            return "source repository not described by a supplied packet"
+        if edge_kind == "depends-on" and target not in self.revisions:
+            return "target repository not described by a supplied packet"
+        if edge_kind == "depends-on" and target == repository:
+            return "self dependency"
+        return ""
+
     def _edge_row(
         self, bundle: Bundle, edge: dict[str, Any], repository: str, evidence: dict[str, Any], edge_kind: str
     ) -> dict[str, Any] | None:
@@ -306,21 +355,7 @@ class _Lowering:
         confidence = edge.get("confidence") or {}
         sources = [evidence[ref]["source_ref"] for ref in edge["evidence_refs"] if ref in evidence]
         cited = [s for s in sources if s.get("source_path") and not is_test_path(s["source_path"])]
-        reason = ""
-        if repository not in self.revisions:
-            reason = "source repository not described by a supplied packet"
-        elif edge_kind == "depends-on" and target not in self.revisions:
-            reason = "target repository not described by a supplied packet"
-        elif edge_kind == "depends-on" and target == repository:
-            reason = "self dependency"
-        elif confidence.get("conflict_status") != "none":
-            reason = "conflicting evidence"
-        elif confidence.get("level") not in LEVEL_CONFIDENCE:
-            reason = "unmapped confidence level"
-        elif not sources:
-            reason = "no resolvable evidence"
-        elif not cited:
-            reason = "test-only evidence"
+        reason = self._endpoint_refusal(repository, target, edge_kind) or _evidence_refusal(confidence, sources, cited)
         if reason:
             self.skip(edge, reason)
             return None
@@ -394,7 +429,118 @@ def expected_content(payloads: list[dict[str, Any]], tenant: str = TENANT) -> di
     return {"nodes": dict(sorted(nodes.items())), "edges": dict(sorted(edges.items()))}
 
 
-def manifest_rows(bundles: list[Bundle], payloads: list[dict[str, Any]], account: dict[str, Any]) -> list[dict]:
+def _rows_of(payloads: list[dict[str, Any]], entity_type: str) -> list[dict[str, Any]]:
+    return [row for payload in payloads if payload["entity_type"] == entity_type for row in payload["batch"]]
+
+
+def _fact(row: dict[str, Any]) -> tuple[str, str]:
+    """The logical edge within one relationship type. Edge ids are not used: a Topology edge id covers the
+    asserted object (a pinned workflow revision, for one), so it moves while the relation stays."""
+    return row["from_id"], row["to_id"]
+
+
+def superseded_withdrawals(previous: list[dict[str, Any]], current: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Withdrawal payloads for the evidence of ``previous`` that ``current`` supersedes.
+
+    A row qualifies only when a newer publication of its source repository states the same fact under other
+    evidence. ``evidence_version`` is that publication's time in seconds: deterministic, and later for every
+    later publication. Send these after the current batches, so that no fact is ever without a live edge.
+    """
+    before = {r["repository_id"]: r for r in _rows_of(previous, "repositories")}
+    after = {r["repository_id"]: r for r in _rows_of(current, "repositories")}
+    out = []
+    for entity_type, edge_type in EDGE_TYPES.items():
+        rows = _rows_of(current, entity_type)
+        restated, kept = {_fact(r) for r in rows}, {r["evidence_ref"] for r in rows}
+        batch = []
+        for row in sorted(_rows_of(previous, entity_type), key=lambda r: r["evidence_ref"]):
+            if _fact(row) not in restated or row["evidence_ref"] in kept:
+                continue
+            repository = row["from_id"]
+            published = datetime.fromisoformat(after[repository]["observed_at"])
+            if published <= datetime.fromisoformat(before[repository]["observed_at"]):
+                raise LoweringError(f"{repository}: the current publication is not newer than the previous one")
+            batch.append(
+                {
+                    "relationship_type": edge_type,
+                    "evidence_ref": row["evidence_ref"],
+                    "from_id": repository,
+                    "to_id": row["to_id"],
+                    "evidence_version": int(published.timestamp()),
+                    "op": "withdraw",
+                    "reason": WITHDRAWAL_REASON,
+                }
+            )
+        out += [
+            {"entity_type": entity_type, "batch": batch[i : i + MAX_BATCH]} for i in range(0, len(batch), MAX_BATCH)
+        ]
+    return out
+
+
+def delta(previous: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    """What moved between two runs' manifests and batches, by kind. ``previous`` / ``current``: ``{manifest, batches}``."""
+    old, new = previous["manifest"], current["manifest"]
+    units = [{i["unit"]: i["packet_id"] for i in m[0]["inputs"]} for m in (old, new)]
+    shared = sorted(units[0].keys() & units[1].keys())
+    out: dict[str, Any] = {
+        "schema": DELTA_SCHEMA,
+        "runs": {
+            name: {
+                "content_sha256": m[-1]["content_sha256"],
+                "publications": sorted({f"{i['publication']['run_id']} {i['publication']['published_at']}" for i in m[0]["inputs"]}),
+            }
+            for name, m in (("previous", old), ("current", new))
+        },
+        "units": {
+            "moved": {u: {"from": units[0][u], "to": units[1][u]} for u in shared if units[0][u] != units[1][u]},
+            "reused": [u for u in shared if units[0][u] == units[1][u]],
+            "only_in_current": sorted(units[1].keys() - units[0].keys()),
+            "only_in_previous": sorted(units[0].keys() - units[1].keys()),
+        },
+        "nodes": {},
+        "edges": {},
+        "only_in_previous_means": ONLY_IN_PREVIOUS,
+    }  # fmt: skip
+    for entity_type, (label, key) in NODE_TYPES.items():
+        a, b = ({r[key]: r for r in _rows_of(run["batches"], entity_type)} for run in (previous, current))
+        changed: dict[str, int] = {}
+        for node in a.keys() & b.keys():
+            for prop in a[node].keys() | b[node].keys():
+                if a[node].get(prop) != b[node].get(prop):
+                    changed[prop] = changed.get(prop, 0) + 1
+        out["nodes"][label] = {
+            "in_both": len(a.keys() & b.keys()),
+            "added": sorted(b.keys() - a.keys()),
+            "only_in_previous": sorted(a.keys() - b.keys()),
+            "properties_changed": dict(sorted(changed.items())),
+        }
+    withdrawable = superseded_withdrawals(previous["batches"], current["batches"])
+    for entity_type, edge_type in EDGE_TYPES.items():
+        a_rows, b_rows = _rows_of(previous["batches"], entity_type), _rows_of(current["batches"], entity_type)
+        a_facts, b_facts = {_fact(r) for r in a_rows}, {_fact(r) for r in b_rows}
+        a_refs, b_refs = {r["evidence_ref"] for r in a_rows}, {r["evidence_ref"] for r in b_rows}
+        out["edges"][edge_type] = {
+            "facts_in_both": len(a_facts & b_facts),
+            "facts_added": sorted(map(list, b_facts - a_facts)),
+            "facts_only_in_previous": sorted(map(list, a_facts - b_facts)),
+            "evidence_rows": {
+                "previous": len(a_refs),
+                "current": len(b_refs),
+                "unchanged": len(a_refs & b_refs),
+                "new": len(b_refs - a_refs),
+                "superseded": len(_rows_of(withdrawable, entity_type)),
+            },
+        }
+    return out
+
+
+def _read_jsonl(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()[1:]]
+
+
+def manifest_rows(
+    bundles: list[Bundle], payloads: list[dict[str, Any]], account: dict[str, Any], withdrawals: int = 0
+) -> list[dict]:
     """The receipt: header (inputs, counts, what was not lowered), one digest per batch, stored content."""
     content = expected_content(payloads)
     counts: dict[str, int] = {}
@@ -426,8 +572,8 @@ def manifest_rows(bundles: list[Bundle], payloads: list[dict[str, Any]], account
         "inputs": inputs,
         "counts": dict(sorted(counts.items())),
         "not_lowered": account,
-        "withdrawals_emitted": 0,
-        "retirement": NO_RETIREMENT,
+        "withdrawals_emitted": withdrawals,
+        "retirement": SUPERSEDED_ONLY if withdrawals else NO_RETIREMENT,
         "evidence_ref_rule": "topology:<packet id>/<edge id>",
         "observation_time": "publication.published_at (the publishing run); packet created_at is never used",
     }
@@ -438,7 +584,10 @@ def manifest_rows(bundles: list[Bundle], payloads: list[dict[str, Any]], account
     return [head, *batches, {"content": content, "content_sha256": sha256(canonical(content))}]
 
 
-def render_receipt(rows: list[dict]) -> str:
+TABLE_RULE = "|---|---|"
+
+
+def render_receipt(rows: list[dict], evidence_tag: str = "slice-1") -> str:
     """The receipt as Markdown, derived only from the manifest rows."""
     head, tail = rows[0], rows[-1]
     account = head["not_lowered"]
@@ -448,7 +597,7 @@ def render_receipt(rows: list[dict]) -> str:
         "origin: engine-specific",
         "engine: graph",
         "layer: [docs]",
-        "tags: [campaign, l9-domain-operationalization-01, evidence, slice-1]",
+        f"tags: [campaign, l9-domain-operationalization-01, evidence, {evidence_tag}]",
         "owner: engine-team",
         "status: active",
         "/L9_META -->",
@@ -474,11 +623,11 @@ def render_receipt(rows: list[dict]) -> str:
             f"| `{item['manifest_digest']}` | {pub['run_id']} | {pub['published_at']} |"
             for repo in item["repositories"]
         ]
-    lines += ["", "## Lowered", "", "| Stored | Count |", "|---|---|"]
+    lines += ["", "## Lowered", "", "| Stored | Count |", TABLE_RULE]
     lines += [f"| {label} | {count} |" for label, count in head["counts"].items()]
     lines += ["", "## Not lowered", "", f"Edges read: {account['edges_read']}. Lowered: "]
     lines[-1] += ", ".join(f"{count} {kind}" for kind, count in sorted(account["edges_lowered"].items())) + "."
-    lines += ["", "| Edge kind (reason) | Count |", "|---|---|"]
+    lines += ["", "| Edge kind (reason) | Count |", TABLE_RULE]
     lines += [f"| {kind} | {count} |" for kind, count in account["edges_not_lowered"].items()]
     lines += [
         "",
@@ -488,15 +637,15 @@ def render_receipt(rows: list[dict]) -> str:
         ),
         "",
         "| Packet payload never lowered | Records |",
-        "|---|---|",
+        TABLE_RULE,
     ]
     lines += [f"| {name} | {count} |" for name, count in account["payload_records_not_lowered"].items()]
     return "\n".join(lines) + "\n"
 
 
-def write_jsonl(path: Path, rows: list[dict]) -> None:
+def write_jsonl(path: Path, rows: list[dict], evidence_tag: str = "slice-1") -> None:
     meta = {"l9_schema": 1, "origin": "engine-specific", "engine": "graph", "layer": ["docs"],
-            "tags": ["campaign", "l9-domain-operationalization-01", "evidence", "slice-1"], "owner": "engine-team",
+            "tags": ["campaign", "l9-domain-operationalization-01", "evidence", evidence_tag], "owner": "engine-team",
             "status": "active"}  # fmt: skip
     lines = [json.dumps({"_l9_meta": meta}), *(json.dumps(r, sort_keys=True, ensure_ascii=False) for r in rows)]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -507,18 +656,44 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--index", type=Path, required=True, help="JSON Lines: one bundle and its publication per line")
     parser.add_argument("--bundle-root", type=Path, required=True, help="Directory the index's bundle paths are under")
     parser.add_argument("--out", type=Path, required=True, help="Directory for batches.jsonl, manifest.jsonl, receipt")
+    parser.add_argument("--evidence-tag", default="slice-1", help="Tag in the outputs' L9_META header")
+    parser.add_argument("--previous", type=Path, help="An earlier run's --out directory: also write delta.jsonl")
+    parser.add_argument(
+        "--withdraw-superseded", action="store_true", help="With --previous: also write withdrawals.jsonl"
+    )
+    parser.add_argument(
+        "--root", default=".", help="--index, --previous and --out must stay under it (default: working directory)"
+    )
     args = parser.parse_args(argv)
+    if args.withdraw_superseded and args.previous is None:
+        parser.error("--withdraw-superseded needs --previous")
+    tag = args.evidence_tag
+    change: dict[str, Any] | None = None
+    withdrawals: list[dict[str, Any]] = []
     try:
-        bundles = read_index(args.index, args.bundle_root)
+        root = resolve_root(args.root)
+        index = resolve_existing_file_under_root(args.index, root, option="--index")
+        out = resolve_under_root(args.out, root, option="--out")
+        bundles = read_index(index, args.bundle_root)
         payloads, account = lower(bundles)
-    except (LoweringError, OSError, KeyError, json.JSONDecodeError) as exc:
+        if args.previous is not None:
+            previous = resolve_under_root(args.previous, root, option="--previous")
+            earlier = {name: _read_jsonl(previous / f"{name}.jsonl") for name in ("manifest", "batches")}
+            change = delta(earlier, {"manifest": manifest_rows(bundles, payloads, account), "batches": payloads})
+            if args.withdraw_superseded:
+                withdrawals = superseded_withdrawals(earlier["batches"], payloads)
+    except (LoweringError, PathPolicyError, OSError, KeyError, json.JSONDecodeError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
-    rows = manifest_rows(bundles, payloads, account)
-    args.out.mkdir(parents=True, exist_ok=True)
-    write_jsonl(args.out / "batches.jsonl", payloads)
-    write_jsonl(args.out / "manifest.jsonl", rows)
-    (args.out / "LOWER-RECEIPT.md").write_text(render_receipt(rows), encoding="utf-8")
+    rows = manifest_rows(bundles, payloads, account, sum(len(p["batch"]) for p in withdrawals))
+    out.mkdir(parents=True, exist_ok=True)
+    write_jsonl(out / "batches.jsonl", payloads, tag)
+    write_jsonl(out / "manifest.jsonl", rows, tag)
+    (out / "LOWER-RECEIPT.md").write_text(render_receipt(rows, tag), encoding="utf-8")
+    if change is not None:
+        write_jsonl(out / "delta.jsonl", [change], tag)
+    if args.withdraw_superseded:
+        write_jsonl(out / "withdrawals.jsonl", withdrawals, tag)
     print(json.dumps({"counts": rows[0]["counts"], "content_sha256": rows[-1]["content_sha256"]}, sort_keys=True))
     return 0
 
