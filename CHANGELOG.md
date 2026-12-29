@@ -25,6 +25,10 @@ Patch release. The engine is unchanged apart from its Gate_SDK, and no second pa
 
 - `tools/declare_domain_pack.py` keeps every other tenant's pack byte for byte when it adds or
   replaces one (#888).
+- Production and staging each get a PostgreSQL 16 server for the PacketStore, with its own volumes
+  and a 512 MB memory limit (#897). CEG does not use it yet: `PACKET_STORE_ENABLED` stays off, and a
+  release is not refused when that server is down. A release is refused when the environment's secret
+  store has no `PACKET_STORE_DSN`. The backup commands now include this database.
 
 ### Changed
 
