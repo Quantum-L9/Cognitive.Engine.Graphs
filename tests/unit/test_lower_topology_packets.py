@@ -198,7 +198,12 @@ def test_replay_is_byte_identical_and_independent_of_input_order(tmp_path: Path,
     for name, ordered in (("a", entries), ("b", entries[::-1]), ("c", entries)):
         index = write_index(tmp_path, ordered, f"{name}.jsonl")
         out = tmp_path / f"out-{name}"
-        assert lowering.main(["--index", str(index), "--bundle-root", str(tmp_path), "--out", str(out)]) == 0
+        assert (
+            lowering.main(
+                ["--root", str(tmp_path), "--index", str(index), "--bundle-root", str(tmp_path), "--out", str(out)]
+            )
+            == 0
+        )
         outputs.append({p.name: p.read_bytes() for p in sorted(out.iterdir())})
     assert outputs[0] == outputs[1] == outputs[2]
     assert set(outputs[0]) == {"LOWER-RECEIPT.md", "batches.jsonl", "manifest.jsonl"}
@@ -442,13 +447,18 @@ def _two_runs(tmp_path: Path, published_at: str = "2026-12-27T00:00:00Z") -> tup
     ]
     first = tmp_path / "out-old"
     index = write_index(old_root, old)
-    assert lowering.main(["--index", str(index), "--bundle-root", str(old_root), "--out", str(first)]) == 0
+    assert (
+        lowering.main(
+            ["--root", str(tmp_path), "--index", str(index), "--bundle-root", str(old_root), "--out", str(first)]
+        )
+        == 0
+    )
     return first, write_index(new_root, new), new_root
 
 
 def test_withdraw_superseded_names_only_restated_facts_and_changes_no_batch(tmp_path: Path) -> None:
     first, index, root = _two_runs(tmp_path)
-    base = ["--index", str(index), "--bundle-root", str(root)]
+    base = ["--root", str(tmp_path), "--index", str(index), "--bundle-root", str(root)]
     plain, opted = tmp_path / "plain", tmp_path / "opted"
     assert lowering.main([*base, "--out", str(plain)]) == 0
     assert lowering.main([*base, "--previous", str(first), "--withdraw-superseded", "--out", str(opted)]) == 0
@@ -464,9 +474,8 @@ def test_withdraw_superseded_names_only_restated_facts_and_changes_no_batch(tmp_
         assert len(rows) == len(payload["batch"])
         assert refusals == []
         for row in payload["batch"]:
-            assert (row["from_id"], row["to_id"]) == tuple(
-                old_refs[row["evidence_ref"]][k] for k in ("from_id", "to_id")
-            )
+            old = old_refs[row["evidence_ref"]]
+            assert (row["from_id"], row["to_id"]) == (old["from_id"], old["to_id"])
             assert (row["reason"], row["evidence_version"]) == ("source_invalidated", 1798329600)
     # CAP_ROUTE and CAP_UNRECORDED are absent from the later packet, and beta's packet was reused: none is withdrawn.
     assert [r["to_id"] for r in _rows(payloads, "provides")] == [CAP_CMD]
@@ -486,7 +495,7 @@ def test_withdraw_superseded_names_only_restated_facts_and_changes_no_batch(tmp_
 
 def test_supersession_needs_a_newer_publication_and_an_earlier_run(tmp_path: Path, capsys: Any) -> None:
     first, index, root = _two_runs(tmp_path, published_at=RUN["published_at"])
-    base = ["--index", str(index), "--bundle-root", str(root), "--out", str(tmp_path / "out")]
+    base = ["--root", str(tmp_path), "--index", str(index), "--bundle-root", str(root), "--out", str(tmp_path / "out")]
     assert lowering.main([*base, "--previous", str(first)]) == 1
     assert "not newer than the previous one" in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
@@ -612,3 +621,23 @@ def test_committed_receipt_binds_every_row_to_a_published_packet_and_revision() 
     for row in _rows(payloads, "provides") + _rows(payloads, "depends-on"):
         assert row["source_revision"] == revisions[row["from_id"]]
         assert row["evidence_ref"].startswith(f"topology:{packet_of[row['from_id']]}/edge:")
+
+
+@pytest.mark.parametrize("option", ["--index", "--out", "--previous"])
+def test_a_path_outside_the_root_is_refused_and_writes_nothing(
+    option: str, tmp_path: Path, entries: list[dict[str, Any]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    paths = {"--index": write_index(root, entries), "--out": root / "out", "--previous": root / "earlier"}
+    paths[option] = root / ".." / "outside"
+    if option == "--index":
+        paths[option].write_text(paths["--out"].name, encoding="utf-8")
+    argv = ["--root", str(root), "--bundle-root", str(tmp_path)]
+    for name, path in paths.items():
+        if name != "--previous" or option == "--previous":
+            argv += [name, str(path)]
+    assert lowering.main(argv) == 1
+    assert f"{option} must stay under --root" in capsys.readouterr().err
+    assert not (root / "out").exists()
+    assert option == "--index" or not (tmp_path / "outside").exists()
