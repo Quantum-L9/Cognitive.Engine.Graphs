@@ -48,7 +48,7 @@ else may cite the fact by its key and never decides that.
 | Values EIE infers or enriches about them | EIE, with its evidence and qualification | **CEG** for currentness; EIE for how a value was reached | nobody, for L9 | CEG realizes its class above, and EIE's writes are on for the tenant |
 | Current findings and deployed releases, as state of a repository | CI, assurance and deployment receipts | **CEG** | nobody; no feed exists | a feed exists and the checks below pass |
 | Decisions, experience, lessons, institutional knowledge | people and agents, through Memory's admission | **Memory** | Memory | never |
-| The admitted Strategic Plan | Memory | **Memory** | Memory | never; CEG may hold a read model with refs, kinds and digests, no text |
+| The admitted Strategic Plan | Memory | **Memory** | Memory | never; CEG may hold a read model with opaque keys and kinds, no text and no names |
 | Execution continuity: sessions, checkpoints, obligations | the executing session | **State** | State | never |
 
 "Historical evidence" of a CEG-owned fact stays with the fact: a retired or superseded edge is marked,

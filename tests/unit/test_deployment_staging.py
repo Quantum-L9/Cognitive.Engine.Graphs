@@ -27,6 +27,8 @@ from typing import Any
 import pytest
 import yaml
 
+from tools.declare_domain_pack import PACK_ROOTS
+
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -87,14 +89,20 @@ def _backup(name: str, env: str) -> list[str]:
 
 
 def test_staging_is_production_with_its_own_secrets_and_databases() -> None:
-    """Same server, host key, image and settings; the containers, volumes and password file are its own."""
+    """Same server, host key, image and settings; the containers, volumes, packs and password file are its own."""
     targets = PROFILE["targets"]
     assert set(targets) == set(ENVIRONMENTS)
-    production = json.dumps({**targets["production"], "secrets_environment": "staging"})
+    own = {"secrets_environment": "staging", "runtime": targets["staging"]["runtime"]}
+    production = json.dumps({**targets["production"], **own})
+    production = production.replace(PACK_ROOTS["production"], PACK_ROOTS["staging"])
     for names in (DATABASE, PACKET_STORE):
         assert names["staging"] != names["production"]
         production = production.replace(names["production"], names["staging"])
     assert targets["staging"] == json.loads(production)
+    (shared,), (mounted,) = PROFILE["runtime"]["volumes"], targets["staging"]["runtime"]["volumes"]
+    assert "runtime" not in targets["production"]
+    assert shared["source"] == PACK_ROOTS["production"]
+    assert mounted == {**shared, "source": PACK_ROOTS["staging"]}
     assert targets["production"]["secrets_environment"] == "prod"
     assert targets["production"]["allowed_source_refs"] == ["refs/tags/v*"]
     assert targets["production"]["ingress"] == {"mode": "none", "hostnames": []}
@@ -118,6 +126,9 @@ def test_staging_text_names_no_production_container_or_folder() -> None:
         ]
     )
     assert "constellation-gate" not in rendered.replace("constellation-gate-staging", "")
+    # The project-wide volume names production's folder; staging's own entry takes its place (l9-deploy ADR 0033).
+    assert rendered.count(PACK_ROOTS["production"] + '"') == 1
+    assert PACK_ROOTS["production"] + "/" not in rendered
     assert DATABASE["production"] not in rendered
     assert PACKET_STORE["production"] not in rendered
     assert CONTAINER["production"] not in rendered

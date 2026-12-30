@@ -111,21 +111,22 @@ Nobody has a shell on the production host, so a pack reaches it only through a r
 `.l9/deployment.yaml`. After `publish` has written the offline store:
 
 ```bash
-.venv/bin/python tools/declare_domain_pack.py --root /operator/ceg-packs --tenant-id plasticos
+.venv/bin/python tools/declare_domain_pack.py --root /operator/ceg-packs --tenant-id plasticos --target staging
 ```
 
 It re-admits the store's current revision, then writes the revision's folders and the three files
-(`spec.yaml`, `receipt.json`, `current.json`) between the domain pack markers of the contract. The
-packs of other tenants in that block stay byte for byte, so a store needs to hold only the tenant
+(`spec.yaml`, `receipt.json`, `current.json`) between that target's domain pack markers. The
+packs of other tenants, and the other target, stay byte for byte, so a store needs to hold only the tenant
 being declared.
 Commit that change, raise the version, merge, tag and run `l9-release.yml`; l9-deploy places the
-bytes, checks their digests and starts CEG. Production and staging share one pack folder, so a
-release to either serves the pack to both the next time each loads it.
+bytes, checks their digests and starts CEG. Staging and production each have a pack folder of their
+own (l9-deploy ADR 0033). Declare a new pack for staging, release, and qualify it there; then declare
+the same store for production and release again.
 
 A tenant's first pack also needs, in the same contract: the tenant in `TENANT_ALLOWLIST`, and
-`AUTO_CREATE_DOMAIN_DATABASE: "true"` **already released to both targets**. Boot stops when a pack in
-the shared folder has no database, so a target still running a release without that setting would not
-come back from a restart. Add the tenant's database to the three backup commands in the release that
+`AUTO_CREATE_DOMAIN_DATABASE: "true"` **already released to both targets**. Boot stops when a served
+pack has no database, so a target still running a release without that setting would not come back
+from a restart. Add the tenant's database to the three backup commands in the release that
 carries the pack, not before: a database that does not exist fails the backup.
 
 To go back, run `rollback` on the store, declare again and release. A release declares one
