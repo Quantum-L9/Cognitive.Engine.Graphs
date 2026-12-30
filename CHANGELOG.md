@@ -17,6 +17,39 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.6.2] - 2026-12-30 — Ready for a second domain pack
+
+Patch release. The engine's code is unchanged; Gate_SDK and five other locked libraries move. No
+second pack is served yet, and the PlasticOS pack is byte for byte the one 2.6.1 carries.
+
+### Added
+
+- `tools/declare_domain_pack.py` keeps every other tenant's pack byte for byte when it adds or
+  replaces one (#888).
+- Production and staging each get a PostgreSQL 16 server for the PacketStore, with its own volumes
+  and a 512 MB memory limit (#897). CEG does not use it yet: `PACKET_STORE_ENABLED` stays off, and a
+  release is not refused when that server is down. A release is refused when the environment's secret
+  store has no `PACKET_STORE_DSN`. The backup commands now include this database.
+
+### Changed
+
+- CEG creates a missing tenant database at start (`AUTO_CREATE_DOMAIN_DATABASE`). Production and
+  staging share one pack folder, and boot stops when a pack there has no database, so this setting
+  must run on both targets before a second pack is released.
+- `l9-ops` joins `TENANT_ALLOWLIST`. No pack is published for it, so its requests are still refused.
+- Gate_SDK 1.3.4 to 1.4.0, following its `v1` channel. A refused packet's reason is now logged on
+  the node, with secrets redacted. Tracing exists but stays off: its extra is not installed.
+- Locked runtime libraries (#902): FastAPI 0.168.4, python-multipart 0.0.37, PyYAML 6.0.5,
+  APScheduler 3.11.4, prometheus-client 0.27.0.
+- `tools/lower_topology_packets.py`, an operator tool outside the running service, reads Topology
+  Packet 1.3.0 beside 1.2.0, lists what moved between two runs, and can name superseded evidence for
+  withdrawal (#893, #909).
+
+### Fixed
+
+- Every pull request is analysed by SonarQube again; a head with no measured coverage had ended green
+  with no scan (#907).
+
 ## [2.6.1] - 2026-12-25 — Production can serve the PlasticOS pack
 
 Patch release. The engine is unchanged; the deployment contract now carries what serving a
