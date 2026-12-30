@@ -13,7 +13,7 @@ status: active
 Lower accepted Topology Packets into native ``sync`` batches for the ``l9-ops`` design pack.
 
 L9-DOMAIN-OPERATIONALIZATION-01 slice 1. Pure and deterministic: accepted Topology Packet bundles
-(packet type ``l9.topology`` 1.2.0, the directories ``topology_query.py bundle`` returns) plus the
+(packet type ``l9.topology`` 1.2.0 or 1.3.0, the directories ``topology_query.py bundle`` returns) plus the
 publication that delivered each one in, ordered ``{entity_type, batch}`` payloads and a receipt out.
 It sends nothing: the batches are what a caller hands to the engine's ``sync`` action.
 
@@ -29,6 +29,9 @@ Rules, each one tested in ``tests/unit/test_lower_topology_packets.py``:
 
 * A bundle is read only when its ``manifest.json`` digest is the one its publication recorded, every
   payload file read has the hash the manifest lists, and the packet's own validation passed.
+* A 1.3.0 packet writes each payload in Topology's compact encoding. The hash is checked on the file's bytes,
+  then Topology's own decoder (``tools/vendor/l9_constellation_topology``, a pinned copy) gives back the same
+  records a 1.2.0 packet carries and checks them against the digest the payload records. Decoded records share values and are only read here.
 * Ids are the packet's own: ``repo:<owner>/<name>`` and ``capability:<kind>:<hash>``. No repository
   is named in this file; whatever the supplied packets describe is lowered.
 * Lowered: one Repository per repository record, ``PROVIDES`` from ``EXPOSES`` / ``IMPLEMENTS`` edges
@@ -78,11 +81,17 @@ from tools.path_policy import (
     resolve_root,
     resolve_under_root,
 )
+from tools.vendor.l9_constellation_topology.compact_payload import (
+    CompactPayloadError,
+    DecodeContext,
+    decode_compact_payload,
+)
 
 TENANT = "l9-ops"
 SCHEMA = "l9-ops.topology-lower/v1"
 PACKET_TYPE = "l9.topology"
-PACKET_VERSION = "1.2.0"
+# Accepted packet version -> whether its payload files are compact, as Topology's ``uses_compact_payloads`` says.
+PACKET_VERSIONS = {"1.2.0": False, "1.3.0": True}
 MAX_BATCH = 500  # engine/sync/generator.py MAX_RELATIONSHIP_BATCH
 MAX_EVIDENCE_REF = 256  # engine/sync/generator.py MAX_EVIDENCE_REF_LENGTH
 MAX_SOURCE_REF = 512  # engine/sync/generator.py MAX_SOURCE_REF_LENGTH
@@ -170,10 +179,26 @@ def _published_at(publication: dict[str, Any], created_at: Any, unit: str) -> st
 
 
 def _require_accepted(packet: dict[str, Any], unit: str) -> None:
-    if packet.get("packet_type") != PACKET_TYPE or packet.get("packet_version") != PACKET_VERSION:
-        raise LoweringError(f"{unit}: not an {PACKET_TYPE} {PACKET_VERSION} packet")
+    if packet.get("packet_type") != PACKET_TYPE or packet.get("packet_version") not in PACKET_VERSIONS:
+        raise LoweringError(f"{unit}: not an {PACKET_TYPE} {' or '.join(PACKET_VERSIONS)} packet")
     if (packet.get("validation") or {}).get("status") != "passed":
         raise LoweringError(f"{unit}: the packet's validation did not pass, so it is not an accepted packet")
+
+
+def _records(data: bytes, packet_version: str, name: str, unit: str, context: DecodeContext) -> list[Any]:
+    """One payload file's records, read in the encoding its packet version declares and in no other.
+
+    ``context`` holds the packet's domains decoded so far; the decoder checks the records against their own digest.
+    """
+    document = json.loads(data)
+    if PACKET_VERSIONS[packet_version]:
+        try:
+            return decode_compact_payload(name, document, context)
+        except CompactPayloadError as exc:
+            raise LoweringError(f"{unit}: payload {name}: {exc}") from exc
+    if not isinstance(document, list):
+        raise LoweringError(f"{unit}: payload {name} of a {packet_version} packet is not a list of records")
+    return document
 
 
 def load_bundle(directory: Path, entry: dict[str, Any]) -> Bundle:
@@ -201,11 +226,13 @@ def load_bundle(directory: Path, entry: dict[str, Any]) -> Bundle:
     payloads: dict[str, Any] = {}
     counts: dict[str, int] = {}
     digests: dict[str, str] = {}
-    for name, path in sorted(packet["payload_refs"].items()):
+    context = DecodeContext()
+    # Evidence first: the other domains of a 1.3.0 packet name it by row number.
+    for name, path in sorted(packet["payload_refs"].items(), key=lambda ref: (ref[0] != "evidence", ref[0])):
         data = read(path)
         if packet["payload_hashes"].get(name) != sha256(data):
             raise LoweringError(f"{unit}: payload {name} is not the one the packet names")
-        records = json.loads(data)
+        records = _records(data, packet["packet_version"], name, unit, context)
         counts[name] = len(records)
         if name in READ_PAYLOADS:
             payloads[name], digests[name] = records, sha256(data)

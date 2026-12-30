@@ -41,6 +41,7 @@ from engine.sync.generator import (
 )
 from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
 from tools import lower_topology_packets as lowering
+from tools.vendor.l9_constellation_topology.compact_payload import COMPACT_PAYLOAD_ENCODING
 
 pytestmark = pytest.mark.unit
 
@@ -92,6 +93,52 @@ def alpha_edges() -> list[dict[str, Any]]:
     ]
 
 
+def compact_document(records: list[Any], evidence_ids: tuple[str, ...] = ()) -> dict[str, Any]:
+    """``records`` in the 1.3.0 encoding, written out by hand: one table, for the first path that repeats a value,
+    and ``evidence_refs`` as row numbers where ``evidence_ids`` holds the id.
+
+    Topology's encoder is not run here. The layout is its documented one, so the decoder is checked against the
+    format and not against its own inverse.
+    """
+    paths: list[list[str]] = []
+    shapes: list[list[int]] = []
+    rows: list[list[Any]] = []
+
+    def pairs(value: Any, prefix: list[str]) -> list[tuple[list[str], Any]]:
+        if isinstance(value, dict) and value:
+            return [pair for key in sorted(value) for pair in pairs(value[key], [*prefix, key])]
+        return [(prefix, value)]
+
+    for record in records:
+        flat = pairs(record, [])
+        if evidence_ids:
+            row_of = {identifier: row for row, identifier in enumerate(evidence_ids)}
+            flat = [(p, [row_of.get(i, i) for i in v] if p == ["evidence_refs"] else v) for p, v in flat]
+        paths += [p for p, _ in flat if p not in paths]
+        shape = [paths.index(p) for p, _ in flat]
+        shapes += [shape] if shape not in shapes else []
+        rows.append([shapes.index(shape), *(v for _, v in flat)])
+    tables: list[list[Any] | None] = [None] * len(paths)
+    for index in range(len(paths)):
+        cells = [(row, 1 + shapes[row[0]].index(index)) for row in rows if index in shapes[row[0]]]
+        distinct = [v for n, v in enumerate(r[c] for r, c in cells) if v not in [r[c] for r, c in cells[:n]]]
+        if len(distinct) < len(cells):
+            tables[index] = distinct
+            for row, column in cells:
+                row[column] = distinct.index(row[column])
+            break
+    return {
+        "encoding": COMPACT_PAYLOAD_ENCODING,
+        "paths": paths,
+        "shapes": shapes,
+        "tables": tables,
+        "rows": rows,
+        "derived": [],
+        "references": {"evidence_refs": ["evidence", "evidence_id"]} if evidence_ids else {},
+        "records_digest": lowering.sha256(lowering.canonical(records) + b"\n"),
+    }
+
+
 def make_bundle(
     root: Path,
     unit: str,
@@ -102,6 +149,7 @@ def make_bundle(
     seed: str = "0",
     publication: dict[str, Any] | None = None,
     packet_overrides: dict[str, Any] | None = None,
+    compact: bool = False,
 ) -> dict[str, Any]:
     """Write a synthetic bundle under ``root`` and return its index entry."""
     art = "artifact:" + "a1" * 32
@@ -126,10 +174,13 @@ def make_bundle(
     }  # fmt: skip
     directory = root / unit.replace("/", "--")
     (directory / "payload").mkdir(parents=True)
+    evidence_ids = tuple(e["evidence_id"] for e in payloads["evidence"])
     files, refs, hashes = [], {}, {}
     for name, records in payloads.items():
         path = f"payload/{name.replace('_', '-')}.json"
-        data = lowering.canonical(records)
+        data = lowering.canonical(
+            compact_document(records, () if name == "evidence" else evidence_ids) if compact else records
+        )
         (directory / path).write_bytes(data)
         refs[name], hashes[name] = path, lowering.sha256(data)
         files.append({"path": path, "content_hash": hashes[name]})
@@ -137,7 +188,7 @@ def make_bundle(
     packet = {
         "packet_id": "packet:" + semantic.removeprefix("sha256:"),
         "packet_type": "l9.topology",
-        "packet_version": "1.2.0",
+        "packet_version": "1.3.0" if compact else "1.2.0",
         "created_at": "1970-01-01T00:00:00Z",
         "semantic_hash": semantic,
         "artifact_hash": lowering.sha256(semantic.encode()),
@@ -539,7 +590,7 @@ def test_a_bundle_that_is_not_the_published_accepted_packet_is_refused(tmp_path:
     root, entry = build("unaccepted", packet_overrides={"validation": {"status": "failed"}})
     _refused(root, [entry], "not an accepted packet")
     root, entry = build("version", packet_overrides={"packet_version": "1.1.0"})
-    _refused(root, [entry], r"not an l9\.topology 1\.2\.0 packet")
+    _refused(root, [entry], r"not an l9\.topology 1\.2\.0 or 1\.3\.0 packet")
     root, entry = build("escape")
     _refused(root, [entry | {"bundle": "../digest/synthetic-org--alpha"}], "under --bundle-root")
 
@@ -641,3 +692,89 @@ def test_a_path_outside_the_root_is_refused_and_writes_nothing(
     assert f"{option} must stay under --root" in capsys.readouterr().err
     assert not (root / "out").exists()
     assert option == "--index" or not (tmp_path / "outside").exists()
+
+
+VENDORED = ROOT / "tools/vendor/l9_constellation_topology"
+
+
+def _rewrite_payload(root: Path, entry: dict[str, Any], name: str, document: Any) -> None:
+    """Replace one payload file and re-seal the bundle, so only the payload's content can be refused."""
+    directory = root / entry["bundle"]
+    packet = json.loads((directory / "packet.json").read_bytes())
+    data = lowering.canonical(document)
+    (directory / packet["payload_refs"][name]).write_bytes(data)
+    packet["payload_hashes"][name] = lowering.sha256(data)
+    (directory / "packet.json").write_bytes(lowering.canonical(packet))
+    manifest = json.loads((directory / "manifest.json").read_bytes())
+    for item in manifest["files"]:
+        item["content_hash"] = lowering.sha256((directory / item["path"]).read_bytes())
+    (directory / "manifest.json").write_bytes(lowering.canonical(manifest))
+    entry["manifest_digest"] = lowering.sha256((directory / "manifest.json").read_bytes())
+
+
+def _alpha(root: Path, *, compact: bool) -> dict[str, Any]:
+    root.mkdir()
+    caps = (CAP_CMD, CAP_ROUTE, CAP_TESTED)
+    return make_bundle(root, "synthetic-org/alpha", {ALPHA: REV_A}, alpha_edges(), capabilities=caps, compact=compact)
+
+
+def test_the_vendored_decoder_is_the_file_its_source_names() -> None:
+    source = json.loads((VENDORED / "SOURCE.json").read_text(encoding="utf-8"))
+    assert source["repository"] == "Quantum-L9/l9-constellation-topology"
+    assert len(source["revision"]) == 40
+    assert lowering.sha256((VENDORED / "compact_payload.py").read_bytes()) == source["sha256"]
+
+
+def test_the_same_packet_in_both_encodings_lowers_to_the_same_bytes(tmp_path: Path) -> None:
+    outputs, heads = [], []
+    for name, compact in (("plain", False), ("compact", True)):
+        root = tmp_path / name
+        index = write_index(root, [_alpha(root, compact=compact)])
+        out = root / "out"
+        argv = ["--root", str(tmp_path), "--index", str(index), "--bundle-root", str(root), "--out", str(out)]
+        assert lowering.main(argv) == 0
+        head, *rest = lowering._read_jsonl(out / "manifest.jsonl")
+        outputs.append(((out / "batches.jsonl").read_bytes(), rest))
+        heads.append(head)
+    assert outputs[0] == outputs[1]
+    # The receipt's input block names the files that were read, so it is the one thing that may differ.
+    inputs = [head.pop("inputs")[0] for head in heads]
+    assert heads[0] == heads[1]
+    differing = {key for key in inputs[0] if inputs[0][key] != inputs[1][key]}
+    assert differing == {"manifest_digest", "packet_version", "payload_sha256"}
+
+
+def test_lowering_leaves_decoded_records_unchanged(tmp_path: Path) -> None:
+    root = tmp_path / "compact"
+    bundles = lowering.read_index(write_index(tmp_path, [_alpha(root, compact=True)]), root)
+    before = lowering.canonical(bundles[0].payloads)
+    lowering.lower(bundles)
+    assert lowering.canonical(bundles[0].payloads) == before
+
+
+@pytest.mark.parametrize(
+    ("compact", "document", "reason"),
+    [
+        (True, [], "payload is not l9.topology-payload-compact/v1"),
+        (True, {**compact_document([{"a": 1}]), "rows": [[7, 1]]}, "starts with a shape index"),
+        (True, {**compact_document([{"a": 1}]), "rows": [[0, 2]]}, "do not match the payload's records digest"),
+        (False, compact_document([{"a": 1}]), "of a 1.2.0 packet is not a list of records"),
+    ],
+)
+def test_a_payload_in_the_wrong_encoding_is_refused(compact: bool, document: Any, reason: str, tmp_path: Path) -> None:
+    root = tmp_path / "bundles"
+    entry = _alpha(root, compact=compact)
+    _rewrite_payload(root, entry, "semantic_claims", document)  # a payload that is only counted is decoded too
+    index = write_index(tmp_path, [entry])
+    with pytest.raises(lowering.LoweringError, match=reason):
+        lowering.read_index(index, root)
+
+
+@pytest.mark.parametrize("version", ["1.1.0", "1.3.1", "1.4.0", "2.0.0", "1.3"])
+def test_any_other_packet_version_is_refused(version: str, tmp_path: Path) -> None:
+    entry = make_bundle(
+        tmp_path, "synthetic-org/alpha", {ALPHA: REV_A}, [], packet_overrides={"packet_version": version}, compact=True
+    )
+    index = write_index(tmp_path, [entry])
+    with pytest.raises(lowering.LoweringError, match=r"not an l9\.topology 1\.2\.0 or 1\.3\.0 packet"):
+        lowering.read_index(index, tmp_path)

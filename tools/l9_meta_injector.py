@@ -1837,6 +1837,10 @@ SCOPE_PATTERNS: tuple[str, ...] = (
 # Tracked paths that are never eligible, with the reason. Keep this short: a
 # file that merely lacks a header belongs in HEADERLESS_BASELINE instead.
 EXCLUDED_PATTERNS: dict[str, str] = {
+    "tools/vendor/**": (
+        "byte-for-byte upstream copies: a header would change the digest that the SOURCE.json beside "
+        "each one pins (tests/unit/test_lower_topology_packets.py)"
+    ),
     "artifacts/**": (
         "generated: rewritten on every run by tools/audit_engine.py (write_report), "
         "tools/spec_extract.py and tools/audit_harness.py, which emit no header"
