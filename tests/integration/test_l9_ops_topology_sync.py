@@ -9,14 +9,14 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-L9-DOMAIN-OPERATIONALIZATION-01 slice 1: materialize the batches lowered from the real published
-Topology Packets (``docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1``) on Neo4j
+L9-DOMAIN-OPERATIONALIZATION-01 slice 1: materialize lowered batches of the shape of a real run
+(``tests/fixtures/l9_ops_topology/slice-1``, every identifier replaced) on Neo4j
 Enterprise through the engine handlers (strict boot ``init_schema``, node ``sync``, relationship
 ``sync``), then read the ``l9-ops`` graph back by content. Every node and edge must equal
 ``manifest.jsonl``, a replay must create nothing, and the PlasticOS tenant served beside it must
 neither receive nor accept any of it.
 
-Slice 3, a measured refresh: the next real publication (``slice-3``) synced on top of the first. Under
+Slice 3, a measured refresh: the shape of the next real publication (``slice-3``) synced on top of the first. Under
 default flags each re-stated fact gains a parallel edge and ``match`` answers the same; the existing
 relationship-evidence withdrawal contract, both flags on, leaves only the newer packet's edges live.
 """
@@ -39,7 +39,7 @@ pytestmark = pytest.mark.integration
 
 TENANT = lowering.TENANT
 OTHER = "plasticos"
-EVIDENCE = Path(__file__).resolve().parents[2] / "docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1"
+EVIDENCE = Path(__file__).resolve().parents[2] / "tests/fixtures/l9_ops_topology/slice-1"
 REFRESH = EVIDENCE.parent / "slice-3"
 ID_PROPS = dict(lowering.NODE_TYPES.values())
 

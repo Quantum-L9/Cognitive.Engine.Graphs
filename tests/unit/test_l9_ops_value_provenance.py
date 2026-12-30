@@ -43,7 +43,7 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
 PACK = DESIGN_PACKS_ROOT / "l9-ops" / "spec.yaml"
-BATCHES = ROOT / "docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1/batches.jsonl"
+BATCHES = ROOT / "tests/fixtures/l9_ops_topology/slice-1/batches.jsonl"
 GOVERNED = frozenset({"revision", "packet_id"})
 
 
@@ -64,8 +64,8 @@ def _committed(entity_type: str) -> list[dict[str, Any]]:
     return rows
 
 
-def test_pack_is_the_proposed_0_7_0() -> None:
-    assert _spec().domain.version == "0.7.0-proposed"
+def test_pack_is_the_proposed_0_8_0() -> None:
+    assert _spec().domain.version == "0.8.0-proposed"
 
 
 def test_repository_governs_exactly_revision_and_packet_id() -> None:
