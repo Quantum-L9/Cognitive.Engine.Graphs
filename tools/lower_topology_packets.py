@@ -13,7 +13,7 @@ status: active
 Lower accepted Topology Packets into native ``sync`` batches for the ``l9-ops`` design pack.
 
 L9-DOMAIN-OPERATIONALIZATION-01 slice 1. Pure and deterministic: accepted Topology Packet bundles
-(packet type ``l9.topology`` 1.2.0 or 1.3.0, the directories ``topology_query.py bundle`` returns) plus the
+(packet type ``l9.topology`` 1.2.0, 1.3.0 or 1.4.0, the directories ``topology_query.py bundle`` returns) plus the
 publication that delivered each one in, ordered ``{entity_type, batch}`` payloads and a receipt out.
 It sends nothing: the batches are what a caller hands to the engine's ``sync`` action.
 
@@ -29,9 +29,12 @@ Rules, each one tested in ``tests/unit/test_lower_topology_packets.py``:
 
 * A bundle is read only when its ``manifest.json`` digest is the one its publication recorded, every
   payload file read has the hash the manifest lists, and the packet's own validation passed.
-* A 1.3.0 packet writes each payload in Topology's compact encoding. The hash is checked on the file's bytes,
+* A packet from 1.3.0 on writes each payload in Topology's compact encoding. The hash is checked on the file's bytes,
   then Topology's own decoder (``tools/vendor/l9_constellation_topology``, a pinned copy) gives back the same
   records a 1.2.0 packet carries and checks them against the digest the payload records. Decoded records share values and are only read here.
+* A 1.4.0 packet also states, per repository and per extractor family, how much of the source was read
+  (``scope_coverage_records``, Topology ADR-0076). ``manifest.jsonl`` keeps that statement beside the packet that made it.
+  Nothing is withdrawn on it, and an older packet's manifest entry says nothing about coverage.
 * Ids are the packet's own: ``repo:<owner>/<name>`` and ``capability:<kind>:<hash>``. No repository
   is named in this file; whatever the supplied packets describe is lowered.
 * Lowered: one Repository per repository record, ``PROVIDES`` from ``EXPOSES`` / ``IMPLEMENTS`` edges
@@ -91,7 +94,9 @@ TENANT = "l9-ops"
 SCHEMA = "l9-ops.topology-lower/v1"
 PACKET_TYPE = "l9.topology"
 # Accepted packet version -> whether its payload files are compact, as Topology's ``uses_compact_payloads`` says.
-PACKET_VERSIONS = {"1.2.0": False, "1.3.0": True}
+PACKET_VERSIONS = {"1.2.0": False, "1.3.0": True, "1.4.0": True}
+COVERAGE = "scope_coverage_records"
+COVERAGE_VERSIONS = frozenset({"1.4.0"})  # Always declares the domain, empty or not; an older packet never does.
 MAX_BATCH = 500  # engine/sync/generator.py MAX_RELATIONSHIP_BATCH
 MAX_EVIDENCE_REF = 256  # engine/sync/generator.py MAX_EVIDENCE_REF_LENGTH
 MAX_SOURCE_REF = 512  # engine/sync/generator.py MAX_SOURCE_REF_LENGTH
@@ -201,6 +206,40 @@ def _records(data: bytes, packet_version: str, name: str, unit: str, context: De
     return document
 
 
+def _require_versioned_coverage(packet: dict[str, Any], records: list[Any] | None, unit: str) -> None:
+    """A 1.4.0 packet states the coverage of exactly the repositories it read; an older one states none.
+
+    So "read in full" is never assumed for a repository whose packet does not say it.
+    """
+    version = packet["packet_version"]
+    if (version in COVERAGE_VERSIONS) != (records is not None):
+        raise LoweringError(f"{unit}: a {version} packet {'omits' if records is None else 'declares'} {COVERAGE}")
+    if records is None:
+        return
+    stated = sorted(record["scope_id"] for record in records)
+    read = sorted(item["subject_id"] for item in packet["inputs"]["repository_model_packets"])
+    if stated != read:
+        raise LoweringError(f"{unit}: {COVERAGE} names {stated}, the packet read {read}")
+
+
+def _coverage_statement(bundle: Bundle) -> dict[str, Any]:
+    """The packet's coverage per repository and family as its producer stated it, or nothing for an older packet."""
+    if COVERAGE not in bundle.payloads:
+        return {}
+    statement = [
+        {
+            "repository_id": record["scope_id"],
+            "source_packet_id": record["source_packet_id"],
+            "coverage_policy": record["coverage_policy"],
+            "coverage": record["coverage"],
+            "tracked_tree_oid": record["tracked_tree_oid"],
+            "families": {family["family_id"]: family["scope_status"] for family in record["families"]},
+        }
+        for record in bundle.payloads[COVERAGE]
+    ]
+    return {"scope_coverage": sorted(statement, key=lambda item: item["repository_id"])}
+
+
 def load_bundle(directory: Path, entry: dict[str, Any]) -> Bundle:
     """Read one bundle, refusing it unless it is the accepted packet its publication recorded."""
     unit = str(entry.get("unit", ""))
@@ -227,18 +266,19 @@ def load_bundle(directory: Path, entry: dict[str, Any]) -> Bundle:
     counts: dict[str, int] = {}
     digests: dict[str, str] = {}
     context = DecodeContext()
-    # Evidence first: the other domains of a 1.3.0 packet name it by row number.
+    # Evidence first: the other domains of a compact packet name it by row number.
     for name, path in sorted(packet["payload_refs"].items(), key=lambda ref: (ref[0] != "evidence", ref[0])):
         data = read(path)
         if packet["payload_hashes"].get(name) != sha256(data):
             raise LoweringError(f"{unit}: payload {name} is not the one the packet names")
         records = _records(data, packet["packet_version"], name, unit, context)
         counts[name] = len(records)
-        if name in READ_PAYLOADS:
+        if name in (*READ_PAYLOADS, COVERAGE):
             payloads[name], digests[name] = records, sha256(data)
     missing = sorted(set(READ_PAYLOADS) - set(payloads))
     if missing:
         raise LoweringError(f"{unit}: the packet carries no {missing} payload")
+    _require_versioned_coverage(packet, payloads.get(COVERAGE), unit)
     kept = {"run_id": str(publication["run_id"]), "published_at": published_at}
     if publication.get("oci_ref"):
         kept["oci_ref"] = str(publication["oci_ref"])
@@ -590,6 +630,7 @@ def manifest_rows(
                 key=lambda r: r["repository_id"],
             ),
             "payload_sha256": b.payload_sha256,
+            **_coverage_statement(b),
         }
         for b in sorted(bundles, key=lambda b: (b.unit, b.packet_id))
     ]  # fmt: skip
