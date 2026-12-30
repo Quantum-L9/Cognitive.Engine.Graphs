@@ -26,9 +26,9 @@ campaign's result ("no demonstrated leverage", S4 and S4-R) stands. Its packs
 |---|---|
 | Design pack `l9-ops`, `0.3.0-proposed` in slice 1, now `0.5.0-proposed` | [`tests/fixtures/design_packs/l9-ops/spec.yaml`](../../../tests/fixtures/design_packs/l9-ops/spec.yaml) |
 | Lowering tool | [`tools/lower_topology_packets.py`](../../../tools/lower_topology_packets.py) |
-| Unit tests (synthetic bundles, and the committed receipt) | [`tests/unit/test_lower_topology_packets.py`](../../../tests/unit/test_lower_topology_packets.py) |
+| Unit tests (synthetic bundles and runs) | [`tests/unit/test_lower_topology_packets.py`](../../../tests/unit/test_lower_topology_packets.py) |
 | Integration test (Neo4j Enterprise testcontainer) | [`tests/integration/test_l9_ops_topology_sync.py`](../../../tests/integration/test_l9_ops_topology_sync.py) |
-| Real run: index, batches, manifest, receipt | [`slice-1/`](slice-1/) |
+| Real run: counts and digests | [`REAL-RUNS.md`](REAL-RUNS.md) |
 
 The domain id is `l9-ops`. `l9` is not a legal tenant id: the grammar needs 3 to 63 characters
 (`engine/utils/security.py` `tenant_id_defect`).
@@ -42,8 +42,8 @@ published source supplies them. `engine/` and `chassis/` are unchanged.
 Source: the 13 units published by `Quantum-L9/l9-meta-injector` run 51874236416 at
 2026-12-26T00:58:23Z, fetched with `Cursor-Governance/ops/scripts/topology_query.py` (each bundle
 checked against the manifest digest its publication recorded). Every packet is `l9.topology` 1.2.0
-with validation `passed`. Packet ids, bundle digests and source revisions per repository are in
-[`slice-1/LOWER-RECEIPT.md`](slice-1/LOWER-RECEIPT.md).
+with validation `passed`. The files of the run are not in this public repository; their digests are in
+[`REAL-RUNS.md`](REAL-RUNS.md).
 
 | Lowered | Count |
 |---|---|
@@ -123,7 +123,7 @@ value property, endpoint, direction, StrategicPlanRevision or StrategicNode term
   `eie-ceg-sync/v2`. Its `revision` and `packet_id` then sync in full mode, where an observed value is
   eligible to be sent, labelled `observed`, with no enrichment step. Before, a cartridge declaring
   them was refused ("sent by EIE, not declared by CEG"), so both fields stayed in legacy mode.
-- **What stays the same.** The lowering tool sends no companion. The committed slice-1 batches pass
+- **What stays the same.** The lowering tool sends no companion. The slice-1 batches pass
   the row contract unchanged, and the generated sync Cypher under default flags is byte-identical
   (the `l9-ops` digest in `tests/unit/test_extension_capture.py` did not move).
 - **Not expressible.** The cartridge's four aggregates (`provided_capability_count`,
@@ -146,8 +146,7 @@ Nothing was sent to a deployed CEG, and no cartridge was changed.
 ## Slice 3: a measured refresh from the second real publication
 
 Slice 1 is the publication of 2026-12-26T00:58:23Z. Slice 3 is Meta run 52017396168, published
-2026-12-26T22:21:28Z, lowered by the same tool into [`slice-3/`](slice-3/), with
-[`slice-3/delta.jsonl`](slice-3/delta.jsonl) recording what moved. `engine/` and `chassis/` are unchanged.
+2026-12-26T22:21:28Z, lowered by the same tool ([`REAL-RUNS.md`](REAL-RUNS.md)). `engine/` and `chassis/` are unchanged.
 
 | Between the two runs | Count |
 |---|---|
@@ -195,18 +194,15 @@ Limits:
 ```bash
 python3 <Cursor-Governance>/ops/scripts/topology_query.py status        # the published units
 python3 <Cursor-Governance>/ops/scripts/topology_query.py bundle <unit>  # fetch and verify one bundle
-python tools/lower_topology_packets.py --index docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1/publication-index.jsonl \
-  --bundle-root ~/.l9/topology/packets --out docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1
-python tools/lower_topology_packets.py --index docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-3/publication-index.jsonl \
-  --bundle-root ~/.l9/topology/packets --previous docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1 \
-  --evidence-tag slice-3 --out docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-3
+# RUN is a directory outside every public repository; topology_ceg.py index writes INDEX.jsonl there.
+python tools/lower_topology_packets.py --root "$RUN" --index "$RUN/INDEX.jsonl" --bundle-root ~/.l9/topology/packets --out "$RUN/now"
 pytest tests/unit/test_lower_topology_packets.py
 pytest tests/integration/test_l9_ops_topology_sync.py   # Neo4j Enterprise testcontainer
 pytest tests/integration/test_l9_ops_strategic_projection.py   # same, synthetic Plan
 ```
 
-The raw bundles are not committed (about 580 MB). `publication-index.jsonl` names each one by its
-manifest digest, publishing run and OCI reference.
+Neither the bundles nor what is lowered from them belongs in this public repository: both name files of
+private ones. [`REAL-RUNS.md`](REAL-RUNS.md) has the counts and digests.
 
 ## Open operator decisions
 
