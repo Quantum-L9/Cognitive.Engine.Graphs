@@ -52,6 +52,12 @@ def _place(files: list[dict[str, Any]], root: Path, target: str = "production") 
         path.write_bytes(data)
 
 
+@pytest.fixture(autouse=True)
+def _working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tool writes only below the directory it is run from."""
+    monkeypatch.chdir(tmp_path)
+
+
 def _arguments(store: Path, tenant_id: str, contract: Path, target: str) -> list[str]:
     return ["--root", str(store), "--tenant-id", tenant_id, "--target", target, "--contract", str(contract)]
 
@@ -180,6 +186,25 @@ def test_a_second_tenant_joins_one_target_and_the_other_does_not_get_it(
     _place(after["files"], tmp_path / "host", target)
     monkeypatch.setattr(settings, "domain_pack_receipts_enabled", True)
     assert sorted(DomainPackLoader(str(tmp_path / "host")).list_domains()) == ["l9-ops", "plasticos"]
+
+
+@pytest.mark.parametrize("through_a_link", [False, True])
+def test_a_contract_outside_the_working_directory_is_refused_and_untouched(
+    through_a_link: bool, declared: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    contract, store = declared
+    before = contract.read_bytes()
+    inside = tmp_path / "checkout"
+    inside.mkdir()
+    monkeypatch.chdir(inside)
+    named = contract
+    if through_a_link:
+        named = inside / "deployment.yaml"
+        named.symlink_to(contract)
+    with pytest.raises(SystemExit) as refused:
+        main(_arguments(store, "plasticos", named, "staging"))
+    assert refused.value.code == 2
+    assert contract.read_bytes() == before
 
 
 @pytest.mark.parametrize("target", TARGETS)

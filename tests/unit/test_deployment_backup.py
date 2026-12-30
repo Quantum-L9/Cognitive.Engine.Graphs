@@ -133,7 +133,7 @@ def test_the_deployment_brings_the_graph_a_target_needs(target: str) -> None:
     assert [password["source"]] == [secret["path"] for secret in prerequisites["secret_files"]]
     assert graph["image"].split("@")[1] in _script("restore_test_command")
     assert graph["bootstrap"]["password_env"] == "NEO4J_PASSWORD"
-    assert [environment["NEO4J_DATABASE"], *graph["bootstrap"]["databases"]] == DATABASES.split()
+    assert DATABASES.split() == [environment["NEO4J_DATABASE"], *graph["bootstrap"]["databases"]]
     packs, *others = prerequisites["directories"]
     published = [folder for folder in others if not folder["path"].startswith(FOLDER)]
     (mounted,) = profile["targets"][target].get("runtime", profile["runtime"])["volumes"]

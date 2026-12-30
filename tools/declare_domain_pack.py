@@ -32,6 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from engine.config.loader import DomainCurrent, load_native_revision, read_native_file, read_native_record
+from tools.path_policy import PathPolicyError, resolve_existing_file_under_root, resolve_root
 
 PACK_ROOTS = {
     "production": "/srv/l9/config/cognitive-engine-graphs/domains",
@@ -107,10 +108,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, required=True, help="store written by tools/publish_domain_pack.py")
     parser.add_argument("--tenant-id", required=True)
     parser.add_argument("--target", required=True, choices=sorted(PACK_ROOTS), help="whose pack folder")
-    parser.add_argument("--contract", type=Path, default=Path(".l9/deployment.yaml"))
+    parser.add_argument(
+        "--contract", type=Path, default=Path(".l9/deployment.yaml"), help="under the working directory"
+    )
     args = parser.parse_args(argv)
+    try:
+        contract = resolve_existing_file_under_root(args.contract, resolve_root("."), option="--contract")
+    except PathPolicyError:
+        parser.error("--contract must stay under the working directory")
     pack = render(args.root, args.tenant_id, args.target)
-    args.contract.write_text(declare(args.contract.read_text(), args.tenant_id, pack, args.target))
+    contract.write_text(declare(contract.read_text(), args.tenant_id, pack, args.target))
     return 0
 
 
