@@ -10,7 +10,8 @@ status: active
 
 # Review packet: L9 operational pack 0.7.0-reviewed
 
-**Not approved yet.** An agent prepared this packet. It is not a review.
+**Replaced on 2026-12-30 by [PACK-REVIEW-0.8.0.md](PACK-REVIEW-0.8.0.md). Do not sign this one.** It was
+safe, but it could not say which repositories refer to another. It was never signed.
 
 The question is whether to approve these exact bytes as the L9 domain that staging and then
 production serve.
@@ -82,15 +83,4 @@ A count with nothing recorded is unknown, never zero.
 
 ## How to approve
 
-Post this on the pull request that carries this file, from your own GitHub account. The comment's
-link becomes the approval reference in the receipt.
-
-```text
-I have personally reviewed the L9 operational pack 0.7.0-reviewed, sha256
-deb3cb42b5bdc15b5146a2ae0dd2339dc568a45b8e7513f5d31e6ae03f38a688.
-I approve these exact bytes for staging, then production.
-Reviewer: <full name>
-```
-
-Approving releases nothing. The pack ships in a release after 2.6.2, once staging and production have
-separate pack folders.
+Do not. See the 0.8.0 packet.

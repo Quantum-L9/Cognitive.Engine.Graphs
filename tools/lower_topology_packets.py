@@ -41,6 +41,13 @@ Rules, each one tested in ``tests/unit/test_lower_topology_packets.py``:
   that reach a capability, with that Capability, and ``DEPENDS_ON`` between repositories only where
   the packet carries a ``DEPENDS_ON`` edge whose target is a repository described by a supplied
   packet. An artifact's edge belongs to the repository that owns the artifact.
+* ``DEPENDS_ON`` also comes from Topology's claims (``DEPENDENCY_CLAIMS``): a package taken from another
+  repository, a workflow or action of it that is run, or a checkout of it whose code a later step runs. Topology states these with file
+  and line but draws no edge. The claim must name a repository a supplied packet describes, and passes the
+  same evidence rules as an edge. ``evidence_ref`` then names the claim. Each also gives a RepositoryReference
+  record: who names whom, the kind, the file and line, and the revision. A bare checkout gives the record with the
+  kind ``checkout_only`` and no ``DEPENDS_ON``: it shows presence, not use. A later packet that still states it
+  updates the record; one that no longer does leaves it behind with the older packet's id, so it shows as not current.
 * Every edge row satisfies the relationship-evidence row contract
   (``engine/sync/generator.py`` ``_REQUIRED_ROW_KEYS``) and carries ``source_revision``, the git
   revision of the packet input the source repository was read at.
@@ -49,7 +56,8 @@ Rules, each one tested in ``tests/unit/test_lower_topology_packets.py``:
   a new assertion, never a rewrite of the stored one.
 * Observation time is the publishing run's time. A packet's ``created_at`` is fixed at the epoch
   and is never used; a publication time equal to it is refused.
-* Everything not lowered is counted by kind, and lowered plus not-lowered edges equal the edges read.
+* Everything not lowered is counted by kind, and lowered plus not-lowered edges equal the edges read. The same
+  holds for the claims of those predicates that name a described repository other than their own.
 * Absence is not retirement. A repository, capability or edge a packet no longer carries produces
   no row and no withdrawal here.
 * ``--previous DIR`` (an earlier run's output) adds ``delta.jsonl``, what moved between the two runs.
@@ -68,6 +76,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from dataclasses import dataclass
 from datetime import datetime
@@ -105,17 +114,49 @@ LEVEL_CONFIDENCE = {"high": 0.9, "medium": 0.6, "low": 0.3}  # Topology confiden
 NODE_TYPES = {  # entity_type -> (label, id property), sync order
     "repositories": ("Repository", "repository_id"),
     "capabilities": ("Capability", "capability_id"),
+    "references": ("RepositoryReference", "reference_id"),
 }
-EDGE_TYPES = {"provides": "PROVIDES", "depends-on": "DEPENDS_ON"}  # entity_type -> relationship type
+EDGE_TYPES = {  # entity_type -> relationship type
+    "provides": "PROVIDES",
+    "depends-on": "DEPENDS_ON",
+    "reference-declared-in": "DECLARED_IN",
+    "reference-to": "REFERS_TO",
+}
 # Topology edge type -> (target id prefix, node type, edge type), as the frozen S2 lowering.
 COMPILED_EDGE = {
     "EXPOSES": ("capability:", "capabilities", "provides"),
     "IMPLEMENTS": ("capability:", "capabilities", "provides"),
 }
 DEPENDENCY_EDGE = "DEPENDS_ON"
+_SLUG = r"(?P<slug>[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+?)(?:\.git)?"
+PRESENCE_KIND = "checkout_only"
+# Claim predicate -> the kind of dependency, and the form of its object, from which the repository is read. A closed
+# list. Topology owns what a claim means; CEG only joins the units, which a packet of one repository cannot do
+# (Topology ADR-0044). Topology's owner confirmed the list on 2026-12-30: the join over units stays here.
+DEPENDENCY_CLAIMS = {
+    "package.dependency_repository": ("package", re.compile(rf".* -> {_SLUG}")),
+    "package.optional_dependency_repository": ("package", re.compile(rf".* -> {_SLUG}")),
+    "workflow.checkout_executed": (
+        "executed_checkout",
+        re.compile(rf".*: {_SLUG} via (?:uses-local|working-directory|run|launcher|install)"),
+    ),
+    "workflow.uses_action": ("action", re.compile(rf"{_SLUG}(?:/[^@]*)?@.+")),
+    "workflow.uses_reusable_workflow": ("reusable_workflow", re.compile(rf"{_SLUG}/[^@]*@.+")),
+}
+# A checkout shows that a repository is present, not that anything uses it (Topology's policy:
+# "unknown-not-edge"). It gives a reference record that says so, and never a DEPENDS_ON row.
+PRESENCE_CLAIMS = {"workflow.checkout_repository": (PRESENCE_KIND, re.compile(_SLUG))}
+FIXTURE_SEGMENTS = frozenset({"fixture", "fixtures"})  # Topology ADR-0044 rule 4
 REPOSITORY_PREFIX = "repo:"
 TEST_SEGMENTS = frozenset({"test", "tests"})
-READ_PAYLOADS = ("repository_records", "capability_records", "artifact_records", "edge_records", "evidence")
+READ_PAYLOADS = (
+    "repository_records",
+    "capability_records",
+    "artifact_records",
+    "edge_records",
+    "semantic_claims",
+    "evidence",
+)
 EPOCH = "1970-01-01T00:00:00Z"
 NO_RETIREMENT = (
     "Absence is not retirement: a repository, capability or edge that a supplied packet does not carry "
@@ -339,6 +380,12 @@ def _evidence_refusal(confidence: dict[str, Any], sources: list[Any], cited: lis
     return "" if cited else "test-only evidence"
 
 
+def _cited(edge: dict[str, Any], evidence: dict[str, Any]) -> list[dict[str, Any]]:
+    """The sources that evidence the edge's subject itself, not its tests."""
+    sources = [evidence[ref]["source_ref"] for ref in edge["evidence_refs"] if ref in evidence]
+    return [s for s in sources if s.get("source_path") and not is_test_path(s["source_path"])]
+
+
 def _source_ref(bundle: Bundle, source: dict[str, Any]) -> str:
     line = source.get("line_number")
     return f"topology:{bundle.packet_id}:{source['source_path']}" + ("" if line is None else f":{line}")
@@ -353,6 +400,10 @@ class _Lowering:
         self.edges: dict[str, dict[str, dict[str, Any]]] = {t: {} for t in EDGE_TYPES}
         self.skipped: dict[str, int] = {}
         self.edges_read = 0
+        self.claims_read = 0
+        self.claims_lowered = 0
+        self.dependency_rows = 0
+        self.claims_skipped: dict[str, int] = {}
         self.revisions: dict[str, str] = {}
         self.capabilities_without_provides = 0
 
@@ -395,8 +446,9 @@ class _Lowering:
                 continue
             source_id = edge["source_id"]
             repository = source_id if source_id.startswith(REPOSITORY_PREFIX) else owner.get(source_id)
-            row = self._edge_row(bundle, edge, repository or "", evidence, edge_kind)
+            row, reason = self._edge_row(bundle, edge, repository or "", evidence, edge_kind)
             if row is None:
+                self.skip(edge, reason)
                 continue
             if edge_kind == "provides":
                 provided.add(target)
@@ -405,6 +457,57 @@ class _Lowering:
                 )
             self.edges[edge_kind][row["evidence_ref"]] = row
         self.capabilities_without_provides += len(set(records) - provided)
+        self.claim_rows(bundle, owner, evidence)
+
+    def claim_rows(self, bundle: Bundle, owner: dict[str, str], evidence: dict[str, Any]) -> None:
+        """Reference records and ``DEPENDS_ON`` rows from the claims that name another described repository."""
+        described = {rid.casefold(): rid for rid in self.revisions}  # GitHub names ignore case
+        for claim in sorted(bundle.payloads["semantic_claims"], key=lambda c: str(c["claim_id"])):
+            predicate = str(claim.get("predicate"))
+            kind, form = {**DEPENDENCY_CLAIMS, **PRESENCE_CLAIMS}.get(predicate, ("", None))
+            named = form.fullmatch(str(claim.get("object"))) if form else None
+            target = described.get(f"{REPOSITORY_PREFIX}{named['slug']}".casefold()) if named else None
+            subject = str(claim.get("subject_id"))
+            repository = subject if subject.startswith(REPOSITORY_PREFIX) else owner.get(subject, "")
+            if target is None or target == repository:
+                continue
+            self.claims_read += 1
+            statement = {**claim, "edge_id": claim["claim_id"], "target_id": target}
+            cited = [s for s in _cited(statement, evidence) if not FIXTURE_SEGMENTS & set(s["source_path"].split("/"))]
+            row, reason = self._edge_row(bundle, statement, repository, evidence, "depends-on")
+            if row is None or not cited:
+                key = f"{claim['predicate']} ({reason or 'fixture evidence'})"
+                self.claims_skipped[key] = self.claims_skipped.get(key, 0) + 1
+                continue
+            self.claims_lowered += 1
+            if kind != PRESENCE_KIND:
+                self.dependency_rows += 1
+                self.edges["depends-on"][row["evidence_ref"]] = row
+            self._reference(bundle, row, kind, cited[0])
+
+    def _reference(self, bundle: Bundle, row: dict[str, Any], kind: str, source: dict[str, Any]) -> None:
+        """One record per naming repository, named repository, kind and file; the first line that states it."""
+        path, line = source["source_path"], source.get("line_number")
+        identity = sha256(canonical([row["from_id"], row["to_id"], kind, path]))
+        reference_id = f"reference:{identity.removeprefix('sha256:')}"
+        known = self.nodes["references"].get(reference_id)
+        if known and (known.get("source_line") or 0) <= (line or 0):
+            return
+        record = {
+            "reference_id": reference_id,
+            "declaring_repository_id": row["from_id"],
+            "repository_id": row["to_id"],
+            "reference_kind": kind,
+            "source_path": path,
+            "revision": row["source_revision"],
+        }
+        record |= {} if line is None else {"source_line": line}
+        self.nodes["references"][reference_id] = (
+            record | _provenance(bundle) | {"record_ref": row["evidence_ref"].replace("/", ":semantic-claims#", 1)}
+        )
+        for entity_type, end in (("reference-declared-in", row["from_id"]), ("reference-to", row["to_id"])):
+            ref = f"topology:{bundle.packet_id}/{reference_id}#{entity_type}"
+            self.edges[entity_type][ref] = {**row, "from_id": reference_id, "to_id": end, "evidence_ref": ref}
 
     def _endpoint_refusal(self, repository: str, target: str, edge_kind: str) -> str:
         if repository not in self.revisions:
@@ -417,22 +520,21 @@ class _Lowering:
 
     def _edge_row(
         self, bundle: Bundle, edge: dict[str, Any], repository: str, evidence: dict[str, Any], edge_kind: str
-    ) -> dict[str, Any] | None:
+    ) -> tuple[dict[str, Any] | None, str]:
+        """``(row, "")``, or ``(None, reason)`` for an edge or claim the row contract cannot carry."""
         target = edge["target_id"]
         confidence = edge.get("confidence") or {}
         sources = [evidence[ref]["source_ref"] for ref in edge["evidence_refs"] if ref in evidence]
-        cited = [s for s in sources if s.get("source_path") and not is_test_path(s["source_path"])]
+        cited = _cited(edge, evidence)
         reason = self._endpoint_refusal(repository, target, edge_kind) or _evidence_refusal(confidence, sources, cited)
         if reason:
-            self.skip(edge, reason)
-            return None
+            return None, reason
         evidence_ref = f"topology:{bundle.packet_id}/{edge['edge_id']}"
         source_ref = _source_ref(bundle, cited[0])
         if len(evidence_ref) > MAX_EVIDENCE_REF or len(source_ref) > MAX_SOURCE_REF:
-            self.skip(edge, "reference longer than the row contract allows")
-            return None
+            return None, "reference longer than the row contract allows"
         inferred = (edge.get("properties") or {}).get("basis") == "inferred"
-        return {
+        row = {
             "from_id": repository,
             "to_id": target,
             "evidence_ref": evidence_ref,
@@ -442,6 +544,7 @@ class _Lowering:
             "polarity": "positive",
             "source_revision": self.revisions[repository],
         }
+        return row, ""
 
     def payloads(self) -> list[dict[str, Any]]:
         out = []
@@ -460,16 +563,22 @@ def lower(bundles: list[Bundle]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     for bundle in work.bundles:
         work.edge_rows(bundle)
     payloads = work.payloads()
-    lowered = {t: len(rows) for t, rows in work.edges.items()}
+    # Rows from a packet's edges only; those from claims are counted beside them.
+    lowered = {t: len(work.edges[t]) for t in ("provides", "depends-on")}
+    lowered["depends-on"] -= work.dependency_rows
     kinds: dict[str, int] = {}
     for bundle in work.bundles:
         for name, count in bundle.payload_counts.items():
             if name not in ("repository_records", "edge_records", "capability_records"):
                 kinds[name] = kinds.get(name, 0) + count
+    kinds["semantic_claims"] -= work.claims_lowered
     account = {
         "edges_read": work.edges_read,
         "edges_lowered": lowered,
         "edges_not_lowered": dict(sorted(work.skipped.items())),
+        "dependency_claims_read": work.claims_read,
+        "dependency_claims_lowered": work.claims_lowered,
+        "dependency_claims_not_lowered": dict(sorted(work.claims_skipped.items())),
         "capability_records_without_a_lowered_provides": work.capabilities_without_provides,
         "payload_records_not_lowered": dict(sorted(kinds.items())),
     }
@@ -570,6 +679,8 @@ def delta(previous: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
     }  # fmt: skip
     for entity_type, (label, key) in NODE_TYPES.items():
         a, b = ({r[key]: r for r in _rows_of(run["batches"], entity_type)} for run in (previous, current))
+        if not a and not b:  # neither run has the kind
+            continue
         changed: dict[str, int] = {}
         for node in a.keys() & b.keys():
             for prop in a[node].keys() | b[node].keys():
@@ -584,6 +695,8 @@ def delta(previous: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
     withdrawable = superseded_withdrawals(previous["batches"], current["batches"])
     for entity_type, edge_type in EDGE_TYPES.items():
         a_rows, b_rows = _rows_of(previous["batches"], entity_type), _rows_of(current["batches"], entity_type)
+        if not a_rows and not b_rows:
+            continue
         a_facts, b_facts = {_fact(r) for r in a_rows}, {_fact(r) for r in b_rows}
         a_refs, b_refs = {r["evidence_ref"] for r in a_rows}, {r["evidence_ref"] for r in b_rows}
         out["edges"][edge_type] = {
@@ -655,6 +768,15 @@ def manifest_rows(
 TABLE_RULE = "|---|---|"
 
 
+def _claim_lines(account: dict[str, Any]) -> list[str]:
+    read, lowered = account["dependency_claims_read"], account["dependency_claims_lowered"]
+    lines = ["", f"Dependency claims read: {read}. Lowered: {lowered}."]
+    if account["dependency_claims_not_lowered"]:
+        lines += ["", "| Dependency claim (reason) | Count |", TABLE_RULE]
+        lines += [f"| {kind} | {count} |" for kind, count in account["dependency_claims_not_lowered"].items()]
+    return lines
+
+
 def render_receipt(rows: list[dict], evidence_tag: str = "slice-1") -> str:
     """The receipt as Markdown, derived only from the manifest rows."""
     head, tail = rows[0], rows[-1]
@@ -697,6 +819,8 @@ def render_receipt(rows: list[dict], evidence_tag: str = "slice-1") -> str:
     lines[-1] += ", ".join(f"{count} {kind}" for kind, count in sorted(account["edges_lowered"].items())) + "."
     lines += ["", "| Edge kind (reason) | Count |", TABLE_RULE]
     lines += [f"| {kind} | {count} |" for kind, count in account["edges_not_lowered"].items()]
+    if "dependency_claims_read" in account:  # a manifest written before claims were read has none
+        lines += _claim_lines(account)
     lines += [
         "",
         (

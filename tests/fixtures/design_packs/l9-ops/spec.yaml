@@ -48,10 +48,19 @@
 # this tenant, so a StrategicNode holds an opaque node_key and neither its statement nor its ref, and
 # the sender names every Plan relation by a digest over private content. The Plan's words and names
 # stay in L9 Memory; this graph answers with keys, kinds and counts.
+#
+# Direction repository_references (0.8.0): what refers to a named repository, so a change to it can be
+# checked against them. Each answer is one RepositoryReference: the declaring repository, the kind, the file
+# and line, and the revision and time it was read at, all from an accepted packet's claim. The kinds package,
+# reusable_workflow, action and executed_checkout (a later step runs its code) state a dependency.
+# checkout_only does not: the repository is checked out and its use is not established, so it makes no
+# DEPENDS_ON edge and scores states_dependency 0. A reference the declaring repository's newest packet no
+# longer states stays, scores current_statement 0 and keeps its old time; nothing withdraws it. An answer
+# lists what was observed: a repository that is not in it was not shown to be independent.
 domain:
   id: l9-ops
   name: L9 engineering organization operational domain
-  version: 0.7.0-proposed
+  version: 0.8.0-proposed
   description: L9 repositories, the capabilities they provide and their repository dependencies, from accepted Topology Packets, and the admitted Strategic Plan revision projected from L9 Memory.
 ontology:
   nodes:
@@ -86,6 +95,24 @@ ontology:
         - {name: observed_at, type: string}
         - {name: source_class, type: enum, values: [compiled, curated]}
         - {name: record_ref, type: string}
+    - label: RepositoryReference
+      managedby: sync
+      candidate: true
+      properties:
+        - {name: reference_id, type: string, required: true, nullable: false}
+        - {name: declaring_repository_id, type: string}
+        # The repository referred to.
+        - {name: repository_id, type: string}
+        - {name: reference_kind, type: enum, values: [package, reusable_workflow, action, executed_checkout, checkout_only]}
+        - {name: source_path, type: string}
+        - {name: source_line, type: int}
+        # The declaring repository's revision the statement was read at.
+        - {name: revision, type: string}
+        - {name: packet_id, type: string}
+        - {name: publication_run_id, type: string}
+        - {name: observed_at, type: string}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
     - label: StrategicPlanRevision
       managedby: sync
       queryentity: true
@@ -114,6 +141,8 @@ ontology:
   edges:
     - {type: PROVIDES, from: Repository, to: Capability, direction: DIRECTED, category: capability, managedby: sync}
     - {type: DEPENDS_ON, from: Repository, to: Repository, direction: DIRECTED, category: context, managedby: sync}
+    - {type: DECLARED_IN, from: RepositoryReference, to: Repository, direction: DIRECTED, category: context, managedby: sync}
+    - {type: REFERS_TO, from: RepositoryReference, to: Repository, direction: DIRECTED, category: context, managedby: sync}
     - {type: IN_REVISION, from: StrategicNode, to: StrategicPlanRevision, direction: DIRECTED, category: context, managedby: sync}
     - {type: ADVANCES, from: StrategicNode, to: StrategicNode, direction: DIRECTED, category: intent, managedby: sync}
     - {type: ENABLES, from: StrategicNode, to: StrategicNode, direction: DIRECTED, category: intent, managedby: sync}
@@ -126,14 +155,17 @@ ontology:
 matchentities:
   candidate:
     - {label: Repository, matchdirection: capability_providers}
+    - {label: RepositoryReference, matchdirection: repository_references}
     - {label: StrategicNode, matchdirection: strategic_frontier}
   queryentity:
     - {label: Capability, matchdirection: capability_providers}
+    - {label: Repository, matchdirection: repository_references}
     - {label: StrategicPlanRevision, matchdirection: strategic_frontier}
 queryschema:
-  matchdirections: [capability_providers, strategic_frontier]
+  matchdirections: [capability_providers, repository_references, strategic_frontier]
   fields:
     - {name: capability_kind, type: string, required: true}
+    - {name: repository_id, type: string, required: true}
     - {name: plan_revision_ref, type: string, required: true}
 traversal:
   steps:
@@ -141,6 +173,10 @@ traversal:
       pattern: '(candidate:Repository)-[:PROVIDES]->(capability:Capability)'
       required: true
       matchdirections: [capability_providers]
+    - name: referenced_repository
+      pattern: '(candidate:RepositoryReference)-[:REFERS_TO]->(referenced:Repository)'
+      required: true
+      matchdirections: [repository_references]
     - name: strategic_node_revision
       pattern: '(candidate:StrategicNode)-[:IN_REVISION]->(revision:StrategicPlanRevision)'
       required: true
@@ -154,6 +190,14 @@ gates:
     queryparam: capability_kind
     nullbehavior: fail
     matchdirections: [capability_providers]
+  - name: refers_to_named_repository
+    type: traversal
+    edgetype: REFERS_TO
+    tonode: Repository
+    candidateprop: repository_id
+    queryparam: repository_id
+    nullbehavior: fail
+    matchdirections: [repository_references]
   - name: in_named_revision
     type: traversal
     edgetype: IN_REVISION
@@ -193,6 +237,46 @@ scoring:
       evidence_edges:
         paths:
           - - {type: DEPENDS_ON, direction: in, to_label: Repository}
+    - name: states_dependency
+      description: 1 for a kind that states a dependency, 0 for a checkout whose use is not established.
+      source: computed
+      computation: customcypher
+      expression: "CASE WHEN candidate.reference_kind = 'checkout_only' THEN 0.0 ELSE 1.0 END"
+      weightkey: w_states
+      defaultweight: 0.4
+      matchdirections: [repository_references]
+      evidence_edges:
+        paths:
+          - - {type: REFERS_TO, direction: out, to_label: Repository}
+    - name: current_statement
+      description: 1 when the declaring repository's newest packet still states the reference, else 0.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN EXISTS { (candidate)-[:DECLARED_IN]->(declaring:Repository)
+        WHERE declaring.packet_id = candidate.packet_id } THEN 1.0 ELSE 0.0 END
+      weightkey: w_current
+      defaultweight: 0.4
+      matchdirections: [repository_references]
+      evidence_edges:
+        paths:
+          - - {type: DECLARED_IN, direction: out, to_label: Repository}
+    - name: declaring_reach
+      description: Distinct repositories observed to depend on the declaring repository, n/(n+2); unknown when none is observed.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN NOT EXISTS { (candidate)-[:DECLARED_IN]->(:Repository)<-[:DEPENDS_ON]-(:Repository) } THEN null ELSE
+        1.0 - 1.0 / (1.0 + 0.5 * toFloat(size(reduce(seen = [], rid IN
+        [(candidate)-[:DECLARED_IN]->(:Repository)<-[:DEPENDS_ON]-(further:Repository) | further.repository_id]
+        | CASE WHEN rid IN seen THEN seen ELSE seen + rid END)))) END
+      weightkey: w_reach
+      defaultweight: 0.2
+      matchdirections: [repository_references]
+      evidence_edges:
+        paths:
+          - - {type: DECLARED_IN, direction: out, to_label: Repository}
+            - {type: DEPENDS_ON, direction: in, to_label: Repository}
     - name: plan_leverage
       description: Distinct Plan nodes that depend on, are enabled by, or are enabled under this one, n/(n+2); unknown when none is recorded.
       source: computed
@@ -251,6 +335,9 @@ sync:
     - {path: /v1/sync/capabilities, targetnode: Capability, idproperty: capability_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/provides, targetedge: PROVIDES, fromnode: Repository, tonode: Capability, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/depends-on, targetedge: DEPENDS_ON, fromnode: Repository, tonode: Repository, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/references, targetnode: RepositoryReference, idproperty: reference_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/reference-declared-in, targetedge: DECLARED_IN, fromnode: RepositoryReference, tonode: Repository, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/reference-to, targetedge: REFERS_TO, fromnode: RepositoryReference, tonode: Repository, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/strategic-plan-revisions, targetnode: StrategicPlanRevision, idproperty: plan_revision_ref, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/strategic-nodes, targetnode: StrategicNode, idproperty: strategic_node_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/in-revision, targetedge: IN_REVISION, fromnode: StrategicNode, tonode: StrategicPlanRevision, batchstrategy: UNWINDMERGE}
