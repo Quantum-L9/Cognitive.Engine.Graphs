@@ -29,7 +29,12 @@ faster than a search by hand and covers less. Production is a separate decision 
 | Read key: another tenant, a write, another action | 403 each |
 | A foreign key under a known key id | 400 |
 | Redeploy of 2.7.0, rollback to 2.6.2, return to 2.7.0 | 40 s and 42 s; all 33 answers byte-equal before and after |
-| Backups before the load, after it, and around the rollback | restore-tested; the PlasticOS database stayed at the same transaction throughout |
+| Backups before the load, after it, around the rollback and after the repaired load | restore-tested; the PlasticOS database stayed at the same transaction throughout |
+
+**After the repair (#922):** the load of 20:56 sent 793 rows of the same packets and created 66 relations, for the
+33 references that had been missing; its repeat at 20:59 created 0. All 30 repositories and 155 of 155 references
+are equal to the load, the three provider answers and the four refusals are as above, and 90 questions, 8 at a
+time, were answered in 11.4 s.
 
 The first question in staging failed: Gate did not hold the public key CEG signs with there. No question
 had gone through staging before. The key was added; production was checked and has it.
@@ -101,6 +106,27 @@ asked the graph, two used the published search and GitHub code search. Run on th
 - The graph gave 44 places; the agents found four more by opening the files it named.
 - The 32 further places are in four repositories Topology does not publish. The graph's answer did not say so.
   Since Cursor-Governance #2473 every answer lists the repositories it covers.
-- **So the graph is about ten times faster and less complete.** Before a breaking change, search GitHub for what the
-  answer does not cover.
-- **NOT RUN:** the same task on the repaired load, and the graph together with a search for the rest.
+
+The same task again on the repaired load. By then one more call had been added to a loaded repository, at 20:32,
+after the packets were published. So there are 55 places in the loaded repositories and 32 in the others.
+
+| | Graph | Graph | Graph, then search | Graph, then search |
+|---|---|---|---|---|
+| Loaded repositories, of 55 | 55 | 55 | 55 | 55 |
+| Other repositories, of 32 | 0 | 0 | 32 | 32 |
+| Time | 130 s | 124 s | 630 s | 1196 s |
+| Tokens, a session's own overhead included | 242,733 | 240,406 | 257,047 | 291,245 |
+
+- The graph itself gave 54. All four agents found the new call by reading or searching files. **The graph is as old as its
+  newest packets**, and each answer carries that time.
+- The agents with the graph alone named every repository their answer does not cover, as the answer now asks.
+- One of the agents with a search named the right file for 8 of the 32 places, with estimated line numbers.
+
+**What this says:**
+
+- For the repositories it covers, the graph gives the complete list in seconds; an agent that also checks it at the
+  source needs about two minutes.
+- **For a list that must be complete across the organization, the graph saved no time:** 630 and 1196 s, against 647 and
+  1015 s by hand, for the same 32 further places. Nearly all of it goes into the repositories the graph does not hold.
+  The gain depends on publishing those, not on the engine.
+- One task and two agents for each way. That shows an order of magnitude, not a rate.
