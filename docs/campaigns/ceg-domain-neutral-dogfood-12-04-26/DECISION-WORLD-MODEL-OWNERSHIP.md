@@ -111,7 +111,7 @@ Which party should realize each principle, and when should the change take effec
 
 | Principle | Realized by today | Evidence |
 |---|---|---|
-| Stateless compilation | Topology | `docs/adr/0041-scope-aware-currentness-and-retirement.md:79-82`; `docs/adr/0021-internalize-publication-planning-and-memory-lowering.md:97` |
+| Stateless compilation | Topology | `ADR-0041:79-82`; `ADR-0021:97` |
 | Scope-aware completeness | Meta asserts coverage (Meta ADR-100); Topology carries it; Memory judges it | `0041:131-147`, `0041:157-175` |
 | Multi-source support | Topology's input model | `0041:100-101`; `ARCHITECTURE.md:26-30` |
 | Atomic reconciliation | Memory, at admission | `0041:83-87` |
