@@ -91,7 +91,8 @@ def declared(tmp_path: Path) -> tuple[Path, Path]:
 def test_the_contract_carries_the_store_byte_for_byte(target: str, declared: tuple[Path, Path], tmp_path: Path) -> None:
     contract, store = declared
     prerequisites = _prerequisites(contract, target)
-    files = prerequisites["files"]
+    # The store holds one tenant; the contract may carry others beside it.
+    files = [item for item in prerequisites["files"] if "/plasticos/" in item["path"]]
     _place(files, tmp_path / "host", target)
     placed = {path.relative_to(tmp_path / "host") for path in (tmp_path / "host").rglob("*") if path.is_file()}
     assert len(placed) == 3
@@ -175,7 +176,9 @@ def test_a_second_tenant_joins_one_target_and_the_other_does_not_get_it(
     assert main(arguments) == 0
     before, after = _prerequisites(CONTRACT, target), _prerequisites(contract, target)
     for key in ("directories", "files"):
-        assert [item for item in after[key] if "/l9-ops" not in item["path"]] == before[key]
+        # Staging already carries the reviewed pack; declaring the tenant again replaces it.
+        others = [item for item in before[key] if "/l9-ops" not in item["path"]]
+        assert [item for item in after[key] if "/l9-ops" not in item["path"]] == others
         assert len([item for item in after[key] if "/l9-ops" in item["path"]]) == 3
     (other,) = {*TARGETS} - {target}
     was, now = (yaml.safe_load(path.read_text())["targets"][other] for path in (CONTRACT, contract))
