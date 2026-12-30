@@ -31,7 +31,7 @@
 # StrategicNode hold a read model of one admitted Strategic Plan revision. The Plan's only store is L9
 # Memory. Cursor-Governance ops/autonomy/planner_ceg.py verifies the admitted revision there and sends
 # it here; nothing in this graph admits, changes or replaces a Plan, and the whole projection can be
-# sent again from Memory. A node id is <revision_ref>#<node_ref>, so each revision is its own set of
+# sent again from Memory. A node id is <revision_ref>#<node_key>, so each revision is its own set of
 # nodes and an earlier revision is never rewritten. Plan relations are what the Plan states, so their
 # rows are "reported", never "observed". RELIES_ON is the only edge between a Plan and the observed
 # graph: the Plan states that the node depends on that repository.
@@ -44,12 +44,14 @@
 # <name>_provenance companion, the two Repository values an EIE l9-ops cartridge observes that are
 # properties here. Nothing else moved: no new value property, no endpoint, no direction.
 #
-# Plan confidentiality (0.6.0): StrategicNode holds statement_digest instead of statement. The Plan's
-# words stay in L9 Memory; this graph answers with refs, kinds and counts.
+# Plan confidentiality (0.7.0): match returns every property of a candidate to any caller that may query
+# this tenant, so a StrategicNode holds an opaque node_key and neither its statement nor its ref, and
+# the sender names every Plan relation by a digest over private content. The Plan's words and names
+# stay in L9 Memory; this graph answers with keys, kinds and counts.
 domain:
   id: l9-ops
   name: L9 engineering organization operational domain
-  version: 0.6.0-proposed
+  version: 0.7.0-proposed
   description: L9 repositories, the capabilities they provide and their repository dependencies, from accepted Topology Packets, and the admitted Strategic Plan revision projected from L9 Memory.
 ontology:
   nodes:
@@ -100,14 +102,12 @@ ontology:
       candidate: true
       properties:
         - {name: strategic_node_id, type: string, required: true, nullable: false}
-        # The node's own ref, stable across revisions.
-        - {name: node_ref, type: string}
+        # An opaque key over the node's revision, ref, kind and full statement. The ref is a descriptive
+        # name, so it is not here, and guessing it confirms nothing without the exact statement.
+        - {name: node_key, type: string}
         - {name: node_kind, type: enum, values: [strategic_goal, strategic_target, strategic_commitment, strategic_hypothesis]}
         # A hypothesis is a belief the Plan holds, never intent and never an observation.
         - {name: epistemic_class, type: enum, values: [strategic_intent, hypothesis]}
-        # A digest of the node's statement, so the Planner can see drift. Never the text: match returns
-        # every property of a candidate to any caller that may query this tenant.
-        - {name: statement_digest, type: string}
         - {name: plan_revision_ref, type: string}
         - {name: record_ref, type: string}
         - {name: source_class, type: enum, values: [compiled, curated]}
