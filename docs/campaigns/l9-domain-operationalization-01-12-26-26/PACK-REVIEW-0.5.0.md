@@ -10,7 +10,10 @@ status: active
 
 # Review packet: L9 operational pack 0.5.0-reviewed
 
-**Not approved yet.** An agent prepared this packet. It is not a review.
+**Withdrawn 2026-12-30. Do not approve these bytes.** The pack stores the text of each Strategic Plan
+statement, and `match` returns it to every caller Gate grants `match` on `l9-ops`. The Founder asked on
+2026-12-30 to protect the Plan's confidentiality. A successor pack that holds no statement text gets its
+own packet and its own digest. What follows is kept as the record of what was offered.
 
 The question is whether to approve these exact bytes as the L9 domain that staging and then
 production serve.
@@ -65,6 +68,8 @@ A count with nothing recorded is unknown, never zero.
   rule adds the two questions together. Publication uses the per-question rule, which passes.
 
 ## How to approve
+
+Withdrawn, see the top of this file: no approval is asked for these bytes. The request had been:
 
 Post this on the pull request that carries this file, from your own GitHub account. The comment's
 link becomes the approval reference in the receipt.
