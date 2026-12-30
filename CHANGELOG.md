@@ -36,6 +36,9 @@ not: its pack folder holds only PlasticOS, byte for byte the pack 2.6.2 carries,
 - The deployment creates an `l9-ops` database on both targets, and backup, verify and restore-test cover
   it. In production it stays empty.
 - The `l9-ops` design pack holds no statement, name or reference of the Strategic Plan (#910, #912).
+- The pack answers what refers to a repository, before it is changed (`repository_references`, #916): the
+  kind, the file and line, the revision, and whether the newest packet still says so. A checkout whose use
+  is not established is kept apart from a dependency.
 - `tools/lower_topology_packets.py` reads Topology Packet 1.4.0 (#914). Its manifest keeps, per
   repository and extractor family, how much of the source the producer read. Nothing is withdrawn on it.
 
