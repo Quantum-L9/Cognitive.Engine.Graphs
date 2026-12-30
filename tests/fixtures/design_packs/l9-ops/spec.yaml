@@ -48,10 +48,17 @@
 # this tenant, so a StrategicNode holds an opaque node_key and neither its statement nor its ref, and
 # the sender names every Plan relation by a digest over private content. The Plan's words and names
 # stay in L9 Memory; this graph answers with keys, kinds and counts.
+#
+# Direction repository_dependents (0.8.0): what depends on a named repository. Each answer is one
+# RepositoryDependency: the dependent, the kind (a package it takes, a workflow or action it runs, a
+# checkout), the file and line that state it, and the revision and time it was read at. All of it is an
+# accepted packet's claim. A dependency the dependent's newest packet no longer states stays, scores
+# current_statement 0 and keeps its old time; nothing withdraws it. An answer lists what was observed: a
+# repository that is not in it was not shown to be independent.
 domain:
   id: l9-ops
   name: L9 engineering organization operational domain
-  version: 0.7.0-proposed
+  version: 0.8.0-proposed
   description: L9 repositories, the capabilities they provide and their repository dependencies, from accepted Topology Packets, and the admitted Strategic Plan revision projected from L9 Memory.
 ontology:
   nodes:
@@ -86,6 +93,24 @@ ontology:
         - {name: observed_at, type: string}
         - {name: source_class, type: enum, values: [compiled, curated]}
         - {name: record_ref, type: string}
+    - label: RepositoryDependency
+      managedby: sync
+      candidate: true
+      properties:
+        - {name: dependency_id, type: string, required: true, nullable: false}
+        - {name: dependent_repository_id, type: string}
+        # The repository depended on.
+        - {name: repository_id, type: string}
+        - {name: dependency_kind, type: enum, values: [package, reusable_workflow, action, checkout]}
+        - {name: source_path, type: string}
+        - {name: source_line, type: int}
+        # The dependent's revision the statement was read at.
+        - {name: revision, type: string}
+        - {name: packet_id, type: string}
+        - {name: publication_run_id, type: string}
+        - {name: observed_at, type: string}
+        - {name: source_class, type: enum, values: [compiled, curated]}
+        - {name: record_ref, type: string}
     - label: StrategicPlanRevision
       managedby: sync
       queryentity: true
@@ -114,6 +139,8 @@ ontology:
   edges:
     - {type: PROVIDES, from: Repository, to: Capability, direction: DIRECTED, category: capability, managedby: sync}
     - {type: DEPENDS_ON, from: Repository, to: Repository, direction: DIRECTED, category: context, managedby: sync}
+    - {type: DECLARED_IN, from: RepositoryDependency, to: Repository, direction: DIRECTED, category: context, managedby: sync}
+    - {type: ON_REPOSITORY, from: RepositoryDependency, to: Repository, direction: DIRECTED, category: context, managedby: sync}
     - {type: IN_REVISION, from: StrategicNode, to: StrategicPlanRevision, direction: DIRECTED, category: context, managedby: sync}
     - {type: ADVANCES, from: StrategicNode, to: StrategicNode, direction: DIRECTED, category: intent, managedby: sync}
     - {type: ENABLES, from: StrategicNode, to: StrategicNode, direction: DIRECTED, category: intent, managedby: sync}
@@ -126,14 +153,17 @@ ontology:
 matchentities:
   candidate:
     - {label: Repository, matchdirection: capability_providers}
+    - {label: RepositoryDependency, matchdirection: repository_dependents}
     - {label: StrategicNode, matchdirection: strategic_frontier}
   queryentity:
     - {label: Capability, matchdirection: capability_providers}
+    - {label: Repository, matchdirection: repository_dependents}
     - {label: StrategicPlanRevision, matchdirection: strategic_frontier}
 queryschema:
-  matchdirections: [capability_providers, strategic_frontier]
+  matchdirections: [capability_providers, repository_dependents, strategic_frontier]
   fields:
     - {name: capability_kind, type: string, required: true}
+    - {name: repository_id, type: string, required: true}
     - {name: plan_revision_ref, type: string, required: true}
 traversal:
   steps:
@@ -141,6 +171,10 @@ traversal:
       pattern: '(candidate:Repository)-[:PROVIDES]->(capability:Capability)'
       required: true
       matchdirections: [capability_providers]
+    - name: dependency_repository
+      pattern: '(candidate:RepositoryDependency)-[:ON_REPOSITORY]->(dependency:Repository)'
+      required: true
+      matchdirections: [repository_dependents]
     - name: strategic_node_revision
       pattern: '(candidate:StrategicNode)-[:IN_REVISION]->(revision:StrategicPlanRevision)'
       required: true
@@ -154,6 +188,14 @@ gates:
     queryparam: capability_kind
     nullbehavior: fail
     matchdirections: [capability_providers]
+  - name: depends_on_named_repository
+    type: traversal
+    edgetype: ON_REPOSITORY
+    tonode: Repository
+    candidateprop: repository_id
+    queryparam: repository_id
+    nullbehavior: fail
+    matchdirections: [repository_dependents]
   - name: in_named_revision
     type: traversal
     edgetype: IN_REVISION
@@ -193,6 +235,35 @@ scoring:
       evidence_edges:
         paths:
           - - {type: DEPENDS_ON, direction: in, to_label: Repository}
+    - name: current_statement
+      description: 1 when the dependent's newest packet still states the dependency, else 0.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN EXISTS { (candidate)-[:DECLARED_IN]->(dependent:Repository)
+        WHERE dependent.packet_id = candidate.packet_id } THEN 1.0 ELSE 0.0 END
+      weightkey: w_current
+      defaultweight: 0.5
+      matchdirections: [repository_dependents]
+      evidence_edges:
+        paths:
+          - - {type: DECLARED_IN, direction: out, to_label: Repository}
+    - name: dependent_reach
+      description: Distinct repositories observed to depend on the dependent itself, n/(n+2); unknown when none is observed.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN NOT EXISTS { (candidate)-[:DECLARED_IN]->(:Repository)<-[:DEPENDS_ON]-(:Repository) } THEN null ELSE
+        1.0 - 1.0 / (1.0 + 0.5 * toFloat(size(reduce(seen = [], rid IN
+        [(candidate)-[:DECLARED_IN]->(:Repository)<-[:DEPENDS_ON]-(further:Repository) | further.repository_id]
+        | CASE WHEN rid IN seen THEN seen ELSE seen + rid END)))) END
+      weightkey: w_reach
+      defaultweight: 0.5
+      matchdirections: [repository_dependents]
+      evidence_edges:
+        paths:
+          - - {type: DECLARED_IN, direction: out, to_label: Repository}
+            - {type: DEPENDS_ON, direction: in, to_label: Repository}
     - name: plan_leverage
       description: Distinct Plan nodes that depend on, are enabled by, or are enabled under this one, n/(n+2); unknown when none is recorded.
       source: computed
@@ -251,6 +322,9 @@ sync:
     - {path: /v1/sync/capabilities, targetnode: Capability, idproperty: capability_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/provides, targetedge: PROVIDES, fromnode: Repository, tonode: Capability, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/depends-on, targetedge: DEPENDS_ON, fromnode: Repository, tonode: Repository, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/dependencies, targetnode: RepositoryDependency, idproperty: dependency_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/dependency-declared-in, targetedge: DECLARED_IN, fromnode: RepositoryDependency, tonode: Repository, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/dependency-on, targetedge: ON_REPOSITORY, fromnode: RepositoryDependency, tonode: Repository, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/strategic-plan-revisions, targetnode: StrategicPlanRevision, idproperty: plan_revision_ref, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/strategic-nodes, targetnode: StrategicNode, idproperty: strategic_node_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/in-revision, targetedge: IN_REVISION, fromnode: StrategicNode, tonode: StrategicPlanRevision, batchstrategy: UNWINDMERGE}
