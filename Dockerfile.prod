@@ -10,7 +10,7 @@
 #
 # L9 Engine — Multi-stage Production Dockerfile
 
-FROM python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159 AS builder
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS builder
 
 WORKDIR /build
 
@@ -29,7 +29,7 @@ COPY engine/ ./engine/
 COPY chassis/ ./chassis/
 
 # --- Production ---
-FROM python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 ARG L9_PROJECT=l9-engine
 ARG L9_ENV=prod

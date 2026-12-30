@@ -167,7 +167,7 @@ build_sdk_node() {
     git -C "$SDK_REPO" show "HEAD:examples/minimal_node/${f}" > "${ctx}/examples/minimal_node/${f}"
   done
   cat > "${ctx}/Dockerfile.src" <<DOCKERFILE
-FROM python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 WORKDIR /srv
 ENV PYTHONPATH=/srv PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 COPY requirements-runtime.txt /tmp/requirements-runtime.txt
