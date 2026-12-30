@@ -54,18 +54,18 @@ def test_a_plan_node_declares_opaque_keys_and_kinds_only(label: str) -> None:
 
 
 def test_only_the_frontier_direction_can_return_a_plan_node() -> None:
-    """``repository_dependents`` and ``capability_providers`` answer with records Topology stated, never the Plan's."""
+    """``repository_references`` and ``capability_providers`` answer with records Topology stated, never the Plan's."""
     spec = yaml.safe_load((DESIGN_PACKS_ROOT / "l9-ops" / "spec.yaml").read_text(encoding="utf-8"))
     candidates = {c["matchdirection"]: c["label"] for c in spec["matchentities"]["candidate"]}
     assert candidates == {
         "capability_providers": "Repository",
-        "repository_dependents": "RepositoryDependency",
+        "repository_references": "RepositoryReference",
         "strategic_frontier": "StrategicNode",
     }
-    (dependency,) = [n for n in spec["ontology"]["nodes"] if n["label"] == "RepositoryDependency"]
-    assert not {p["name"] for p in dependency["properties"]} & {"strategic_node_id", "node_key", "plan_revision_ref"}
-    ends = {(e["from"], e["to"]) for e in spec["ontology"]["edges"] if "RepositoryDependency" in (e["from"], e["to"])}
-    assert ends == {("RepositoryDependency", "Repository")}
+    (reference,) = [n for n in spec["ontology"]["nodes"] if n["label"] == "RepositoryReference"]
+    assert not {p["name"] for p in reference["properties"]} & {"strategic_node_id", "node_key", "plan_revision_ref"}
+    ends = {(e["from"], e["to"]) for e in spec["ontology"]["edges"] if "RepositoryReference" in (e["from"], e["to"])}
+    assert ends == {("RepositoryReference", "Repository")}
 
 
 def test_the_pack_declares_no_statement_property_anywhere() -> None:

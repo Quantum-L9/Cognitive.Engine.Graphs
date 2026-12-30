@@ -915,23 +915,24 @@ def _dependencies(root: Path, claims: list[dict[str, Any]], **options: Any) -> t
     [
         ("package.dependency_repository", "beta-lib -> synthetic-org/beta", "package"),
         ("package.optional_dependency_repository", "dev: beta-lib -> synthetic-org/beta", "package"),
-        ("workflow.checkout_repository", "Synthetic-Org/Beta", "checkout"),
+        ("workflow.checkout_executed", "build: Synthetic-Org/Beta via install", "executed_checkout"),
+        ("workflow.checkout_repository", "synthetic-org/beta", "checkout_only"),
         ("workflow.uses_action", "synthetic-org/beta/.github/actions/x@v1", "action"),
         ("workflow.uses_action", "synthetic-org/beta@v1", "action"),
         ("workflow.uses_reusable_workflow", "synthetic-org/beta/.github/workflows/x.yml@v1", "reusable_workflow"),
     ],
 )
-def test_a_claim_that_names_a_described_repository_is_a_dependency(
+def test_a_claim_that_names_a_described_repository_gives_a_reference(
     predicate: str, stated: str, kind: str, tmp_path: Path
 ) -> None:
     payloads, account = _dependencies(tmp_path, [_claim(1, predicate, stated, ARTIFACT)])
     _assert_contract(payloads)
-    (record,) = _rows(payloads, "dependencies")
+    (record,) = _rows(payloads, "references")
     packet = record["packet_id"]
-    assert {k: v for k, v in record.items() if k != "dependency_id"} == {
-        "dependent_repository_id": ALPHA,
+    assert {k: v for k, v in record.items() if k != "reference_id"} == {
+        "declaring_repository_id": ALPHA,
         "repository_id": BETA,
-        "dependency_kind": kind,
+        "reference_kind": kind,
         "source_path": ".github/workflows/ci.yml",
         "source_line": 12,
         "revision": REV_A,
@@ -941,9 +942,11 @@ def test_a_claim_that_names_a_described_repository_is_a_dependency(
         "source_class": "compiled",
         "record_ref": f"topology:{packet}:semantic-claims#claim:{1:064x}",
     }
-    ends = [(r["to_id"]) for t in ("dependency-declared-in", "dependency-on") for r in _rows(payloads, t)]
+    ends = [(r["to_id"]) for t in ("reference-declared-in", "reference-to") for r in _rows(payloads, t)]
     assert ends == [ALPHA, BETA]
-    assert [(r["from_id"], r["to_id"]) for r in _rows(payloads, "depends-on")] == [(ALPHA, BETA)]
+    # A checkout shows presence, not use: it is recorded and makes no dependency.
+    dependency = [] if kind == "checkout_only" else [(ALPHA, BETA)]
+    assert [(r["from_id"], r["to_id"]) for r in _rows(payloads, "depends-on")] == dependency
     assert (account["dependency_claims_read"], account["dependency_claims_lowered"]) == (1, 1)
     assert account["payload_records_not_lowered"]["semantic_claims"] == 2  # beta's own two
 
@@ -956,13 +959,14 @@ def test_a_claim_that_names_a_described_repository_is_a_dependency(
         ("workflow.checkout_repository", "beta"),
         ("workflow.checkout_repository", "synthetic-org/alpha"),  # itself
         ("workflow.uses_action", "synthetic-org/beta/.github/actions/x"),  # not the predicate's form
+        ("workflow.checkout_executed", "build: synthetic-org/beta via reading"),
         ("workflow.checkout_ref", "synthetic-org/beta"),  # not in the closed list
         ("json.value", "synthetic-org/beta"),
     ],
 )
 def test_only_an_exact_name_in_a_listed_claim_counts(predicate: str, stated: str, tmp_path: Path) -> None:
     payloads, account = _dependencies(tmp_path, [_claim(1, predicate, stated)])
-    assert not _rows(payloads, "dependencies") + _rows(payloads, "depends-on")
+    assert not _rows(payloads, "references") + _rows(payloads, "depends-on")
     assert account["dependency_claims_read"] == 0
 
 
@@ -979,7 +983,7 @@ def test_a_claim_without_clean_evidence_is_counted_not_lowered(
 ) -> None:
     claims = [_claim(1, "workflow.checkout_repository", "synthetic-org/beta", **extra)]
     payloads, account = _dependencies(tmp_path, claims)
-    assert not _rows(payloads, "dependencies") + _rows(payloads, "depends-on")
+    assert not _rows(payloads, "references") + _rows(payloads, "depends-on")
     assert account["dependency_claims_not_lowered"] == {f"workflow.checkout_repository ({reason})": 1}
 
 
@@ -987,7 +991,7 @@ def test_one_file_that_states_a_dependency_twice_is_one_record_and_a_later_packe
     claims = [_claim(n, "workflow.checkout_repository", "synthetic-org/beta") for n in (1, 2)]
     before, _ = _dependencies(tmp_path / "a", claims)
     after, _ = _dependencies(tmp_path / "b", claims, seed="1")
-    (old,), (new,) = _rows(before, "dependencies"), _rows(after, "dependencies")
-    assert old["dependency_id"] == new["dependency_id"]
+    (old,), (new,) = _rows(before, "references"), _rows(after, "references")
+    assert old["reference_id"] == new["reference_id"]
     assert old["packet_id"] != new["packet_id"]
-    assert len(_rows(before, "dependency-on")) == 1
+    assert len(_rows(before, "reference-to")) == 1

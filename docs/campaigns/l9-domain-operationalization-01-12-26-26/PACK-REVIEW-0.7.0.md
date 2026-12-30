@@ -11,7 +11,7 @@ status: active
 # Review packet: L9 operational pack 0.7.0-reviewed
 
 **Replaced on 2026-12-30 by [PACK-REVIEW-0.8.0.md](PACK-REVIEW-0.8.0.md). Do not sign this one.** It was
-safe, but it could not say which repositories depend on another. It was never signed.
+safe, but it could not say which repositories refer to another. It was never signed.
 
 The question is whether to approve these exact bytes as the L9 domain that staging and then
 production serve.
