@@ -145,7 +145,7 @@ jobs:
       # named: a moving tag would let whoever moves it change what runs here.
       - name: Install Core toolchain (Semgrep included)
         id: core
-        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@1f2873c9ac758fa1eef341f0a09ab62234520f84  # v2
+        uses: Quantum-L9/l9-ci-core/.github/actions/install-consumer-ci@ddc51fc1f942343395262e3ef883890976cbb401  # v2
       - name: Run Semgrep
         env:
           SEMGREP: ${{ steps.core.outputs.semgrep-executable }}
