@@ -380,6 +380,13 @@ def _evidence_refusal(confidence: dict[str, Any], sources: list[Any], cited: lis
     return "" if cited else "test-only evidence"
 
 
+def _named_repository(claim: dict[str, Any], described: dict[str, str]) -> tuple[str, str | None]:
+    """The kind of reference a claim makes and the described repository it names, if it names one."""
+    kind, form = {**DEPENDENCY_CLAIMS, **PRESENCE_CLAIMS}.get(str(claim.get("predicate")), ("", None))
+    named = form.fullmatch(str(claim.get("object"))) if form else None
+    return kind, described.get(f"{REPOSITORY_PREFIX}{named['slug']}".casefold()) if named else None
+
+
 def _cited(edge: dict[str, Any], evidence: dict[str, Any]) -> list[dict[str, Any]]:
     """The sources that evidence the edge's subject itself, not its tests."""
     sources = [evidence[ref]["source_ref"] for ref in edge["evidence_refs"] if ref in evidence]
@@ -464,23 +471,14 @@ class _Lowering:
         described = {rid.casefold(): rid for rid in self.revisions}  # GitHub names ignore case
         places: dict[tuple[str, str, str, str], dict[int, dict[str, Any]]] = {}
         for claim in sorted(bundle.payloads["semantic_claims"], key=lambda c: str(c["claim_id"])):
-            predicate = str(claim.get("predicate"))
-            kind, form = {**DEPENDENCY_CLAIMS, **PRESENCE_CLAIMS}.get(predicate, ("", None))
-            named = form.fullmatch(str(claim.get("object"))) if form else None
-            target = described.get(f"{REPOSITORY_PREFIX}{named['slug']}".casefold()) if named else None
+            kind, target = _named_repository(claim, described)
             subject = str(claim.get("subject_id"))
             repository = subject if subject.startswith(REPOSITORY_PREFIX) else owner.get(subject, "")
             if target is None or target == repository:
                 continue
-            self.claims_read += 1
-            statement = {**claim, "edge_id": claim["claim_id"], "target_id": target}
-            cited = [s for s in _cited(statement, evidence) if not FIXTURE_SEGMENTS & set(s["source_path"].split("/"))]
-            row, reason = self._edge_row(bundle, statement, repository, evidence, "depends-on")
-            if row is None or not cited:
-                key = f"{claim['predicate']} ({reason or 'fixture evidence'})"
-                self.claims_skipped[key] = self.claims_skipped.get(key, 0) + 1
+            row, cited = self._stated(bundle, {**claim, "target_id": target}, repository, evidence)
+            if row is None:
                 continue
-            self.claims_lowered += 1
             if kind != PRESENCE_KIND:
                 self.dependency_rows += 1
                 self.edges["depends-on"][row["evidence_ref"]] = row
@@ -490,6 +488,21 @@ class _Lowering:
         for place, lines in places.items():
             for number, line in enumerate(sorted(lines)):
                 self._reference(bundle, lines[line], place, number, line)
+
+    def _stated(
+        self, bundle: Bundle, claim: dict[str, Any], repository: str, evidence: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """The row of one claim and the lines that evidence it, or ``(None, [])``; counted either way."""
+        self.claims_read += 1
+        statement = {**claim, "edge_id": claim["claim_id"]}
+        cited = [s for s in _cited(statement, evidence) if not FIXTURE_SEGMENTS & set(s["source_path"].split("/"))]
+        row, reason = self._edge_row(bundle, statement, repository, evidence, "depends-on")
+        if row is None or not cited:
+            key = f"{claim['predicate']} ({reason or 'fixture evidence'})"
+            self.claims_skipped[key] = self.claims_skipped.get(key, 0) + 1
+            return None, []
+        self.claims_lowered += 1
+        return row, cited
 
     def _reference(
         self, bundle: Bundle, row: dict[str, Any], place: tuple[str, str, str, str], number: int, line: int
