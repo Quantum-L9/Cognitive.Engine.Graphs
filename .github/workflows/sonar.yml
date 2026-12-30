@@ -177,7 +177,7 @@ jobs:
         # Core's run-sonar with the CORE-COV input, at l9-ci-core #670's merge
         # commit. A head with no Analyze run is scanned by the next step.
         if: steps.analyze.outputs.run-id != ''
-        uses: Quantum-L9/l9-ci-core/.github/actions/run-sonar@ddc51fc1f942343395262e3ef883890976cbb401
+        uses: Quantum-L9/l9-ci-core/.github/actions/run-sonar@a86b0154cb17e94ee6b2d146ad65b56363e80636
         with:
           sonar-token: ${{ secrets.SONAR_TOKEN }}
           coverage-artifact: ${{ steps.analyze.outputs.artifact }}
