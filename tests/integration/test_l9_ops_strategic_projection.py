@@ -19,6 +19,7 @@ tenant served beside it accepts none of it.
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 import pytest
@@ -47,6 +48,14 @@ RELATIONS = [
 ]
 
 
+def _digest(statement: str) -> str:
+    return "sha256:" + hashlib.sha256(statement.encode()).hexdigest()
+
+
+def _digests(found: dict[str, dict[str, Any]]) -> set[str]:
+    return {row["candidate"]["statement_digest"] for row in found.values()}
+
+
 def _edge(rev: str, name: str, from_id: str, to_id: str) -> dict[str, Any]:
     return {
         "from_id": from_id,
@@ -72,7 +81,7 @@ def _plan(rev: str, statement: str = "text") -> list[dict[str, Any]]:
             "node_ref": ref,
             "node_kind": kind,
             "epistemic_class": "hypothesis" if kind == "strategic_hypothesis" else "strategic_intent",
-            "statement": f"{statement} {ref}",
+            "statement_digest": _digest(f"{statement} {ref}"),
             "plan_revision_ref": rev,
             "record_ref": record,
             "source_class": "curated",
@@ -171,12 +180,28 @@ async def test_a_later_revision_leaves_the_earlier_one_untouched(driver: Any) ->
     before = await _snapshot(driver, REV1)
     await _sync(_plan(REV2, statement="revised"))
     assert await _snapshot(driver, REV1) == before
-    assert {r["candidate"]["statement"].split()[0] for r in (await _frontier(REV1)).values()} == {"text"}
+    assert _digests(await _frontier(REV1)) == {_digest(f"text {ref}") for ref in await _frontier(REV1)}
     second = await _frontier(REV2)
-    assert {r["candidate"]["statement"].split()[0] for r in second.values()} == {"revised"}
+    assert _digests(second) == {_digest(f"revised {ref}") for ref in second}
     # Another revision relying on the same repository is not a peer of this one.
     assert second["target/a"]["dimension_scores"]["shared_reliance"] == pytest.approx(1 / 3)
     assert await _frontier("plan-revision/never-projected@1") == {}
+
+
+async def test_the_plan_text_cannot_be_stored_or_returned(driver: Any) -> None:  # noqa: F811
+    """A sender that still sends the text gets it dropped or refused; no caller of match can read it."""
+    from engine.handlers import ValidationError, handle_sync
+
+    await _observed_graph()
+    revision, nodes, *_ = _plan(REV1)
+    spoken = [{**row, "statement": "the words of the plan"} for row in nodes["batch"]]
+    await _sync([revision])
+    try:
+        await handle_sync(TENANT, {**nodes, "batch": spoken})
+    except ValidationError as refused:
+        assert "the words of the plan" not in str(refused)  # noqa: PT017 -- both outcomes are correct
+    assert "the words of the plan" not in repr(await _snapshot(driver, REV1))
+    assert all("statement" not in row["candidate"] for row in (await _frontier(REV1)).values())
 
 
 async def test_changed_content_and_an_unknown_repository_are_refused(driver: Any) -> None:  # noqa: F811
