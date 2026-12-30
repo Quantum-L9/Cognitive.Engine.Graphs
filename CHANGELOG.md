@@ -17,6 +17,11 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `tools/lower_topology_packets.py` reads Topology Packet 1.4.0. Its manifest keeps, per repository and
+  extractor family, how much of the source the producer read. Nothing is withdrawn on it.
+
 ## [2.6.2] - 2026-12-30 — Ready for a second domain pack
 
 Patch release. The engine's code is unchanged; Gate_SDK and five other locked libraries move. No

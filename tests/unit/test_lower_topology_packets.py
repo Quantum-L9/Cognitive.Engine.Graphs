@@ -150,6 +150,7 @@ def make_bundle(
     publication: dict[str, Any] | None = None,
     packet_overrides: dict[str, Any] | None = None,
     compact: bool = False,
+    coverage: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Write a synthetic bundle under ``root`` and return its index entry."""
     art = "artifact:" + "a1" * 32
@@ -172,6 +173,8 @@ def make_bundle(
         "semantic_claims": [{"claim_id": "claim:1"}, {"claim_id": "claim:2"}],
         "risks": [],
     }  # fmt: skip
+    if coverage is not None:
+        payloads[lowering.COVERAGE] = coverage
     directory = root / unit.replace("/", "--")
     (directory / "payload").mkdir(parents=True)
     evidence_ids = tuple(e["evidence_id"] for e in payloads["evidence"])
@@ -590,7 +593,7 @@ def test_a_bundle_that_is_not_the_published_accepted_packet_is_refused(tmp_path:
     root, entry = build("unaccepted", packet_overrides={"validation": {"status": "failed"}})
     _refused(root, [entry], "not an accepted packet")
     root, entry = build("version", packet_overrides={"packet_version": "1.1.0"})
-    _refused(root, [entry], r"not an l9\.topology 1\.2\.0 or 1\.3\.0 packet")
+    _refused(root, [entry], r"not an l9\.topology 1\.2\.0 or 1\.3\.0 or 1\.4\.0 packet")
     root, entry = build("escape")
     _refused(root, [entry | {"bundle": "../digest/synthetic-org--alpha"}], "under --bundle-root")
 
@@ -770,11 +773,121 @@ def test_a_payload_in_the_wrong_encoding_is_refused(compact: bool, document: Any
         lowering.read_index(index, root)
 
 
-@pytest.mark.parametrize("version", ["1.1.0", "1.3.1", "1.4.0", "2.0.0", "1.3"])
+@pytest.mark.parametrize("version", ["1.1.0", "1.3.1", "1.4.1", "1.5.0", "2.0.0", "1.3"])
 def test_any_other_packet_version_is_refused(version: str, tmp_path: Path) -> None:
     entry = make_bundle(
         tmp_path, "synthetic-org/alpha", {ALPHA: REV_A}, [], packet_overrides={"packet_version": version}, compact=True
     )
     index = write_index(tmp_path, [entry])
-    with pytest.raises(lowering.LoweringError, match=r"not an l9\.topology 1\.2\.0 or 1\.3\.0 packet"):
+    with pytest.raises(lowering.LoweringError, match=r"not an l9\.topology 1\.2\.0 or 1\.3\.0 or 1\.4\.0 packet"):
         lowering.read_index(index, tmp_path)
+
+
+def _coverage(scope: str, **families: str) -> dict[str, Any]:
+    """One 1.4.0 coverage record (Topology ``domain/coverage.py``) with the given family statuses."""
+    return {
+        "scope_id": scope,
+        "source_packet_id": "packet:" + "c" * 64,
+        "source_semantic_hash": "sha256:" + "d" * 64,
+        "coverage_policy": "l9.interpretation-coverage/v1",
+        "coverage": "partial",
+        "tracked_tree_oid": "e" * 40,
+        "tracked_object_format": "sha1",
+        "tracked_coverage_receipt_sha256": "f" * 64,
+        "families": [
+            {
+                "family_id": name,
+                "extractor_ids": [f"{name}/v1"],
+                "consulted": status != "not_consulted",
+                "files_claimed": 3,
+                "files_skipped": {"secret_path": 0, "over_size_limit": 0},
+                "assertion_count": 2,
+                "scope_status": status,
+            }
+            for name, status in families.items()
+        ],
+    }
+
+
+def _index_with_coverage(
+    root: Path,
+    coverage: list[dict[str, Any]] | None,
+    version: str = "1.4.0",
+    edges: list[dict[str, Any]] | None = None,
+    **options: Any,
+) -> Path:
+    """One compact alpha bundle under ``root`` and the index that names it."""
+    root.mkdir()
+    entry = make_bundle(
+        root,
+        "synthetic-org/alpha",
+        {ALPHA: REV_A},
+        alpha_edges() if edges is None else edges,
+        capabilities=(CAP_CMD, CAP_ROUTE, CAP_TESTED),
+        compact=True,
+        coverage=coverage,
+        packet_overrides={"packet_version": version},
+        **options,
+    )
+    return write_index(root, [entry])
+
+
+def test_a_1_4_0_packet_lowers_as_1_3_0_and_its_coverage_is_kept_per_family(tmp_path: Path) -> None:
+    old, new = tmp_path / "old", tmp_path / "new"
+    earlier = lowering.read_index(_index_with_coverage(old, None, "1.3.0"), old)
+    stated = [_coverage(ALPHA, prose="complete", workflow="partial")]
+    later = lowering.read_index(_index_with_coverage(new, stated), new)
+    (batches, before), (batches_1_4, account) = lowering.lower(earlier), lowering.lower(later)
+    assert batches_1_4 == batches
+    assert account["payload_records_not_lowered"].pop(lowering.COVERAGE) == 1
+    assert account == before
+    head = lowering.manifest_rows(later, batches_1_4, account)[0]
+    assert head["inputs"][0]["scope_coverage"] == [
+        {
+            "repository_id": ALPHA,
+            "source_packet_id": "packet:" + "c" * 64,
+            "coverage_policy": "l9.interpretation-coverage/v1",
+            "coverage": "partial",
+            "tracked_tree_oid": "e" * 40,
+            "families": {"prose": "complete", "workflow": "partial"},
+        }
+    ]
+    assert "scope_coverage" not in lowering.manifest_rows(earlier, batches, before)[0]["inputs"][0]
+
+
+@pytest.mark.parametrize(
+    ("version", "coverage", "reason"),
+    [
+        ("1.4.0", None, r"a 1\.4\.0 packet omits scope_coverage_records"),
+        ("1.3.0", [_coverage(ALPHA)], r"a 1\.3\.0 packet declares scope_coverage_records"),
+        ("1.4.0", [], r"names \[\], the packet read"),
+        ("1.4.0", [_coverage(BETA, prose="complete")], r"synthetic-org/beta'\], the packet read"),
+        ("1.4.0", [_coverage(ALPHA), _coverage(ALPHA)], "the packet read"),
+    ],
+)
+def test_coverage_that_disagrees_with_its_packet_is_refused(
+    version: str, coverage: list[dict[str, Any]] | None, reason: str, tmp_path: Path
+) -> None:
+    root = tmp_path / "bundles"
+    index = _index_with_coverage(root, coverage, version)
+    with pytest.raises(lowering.LoweringError, match=reason):
+        lowering.read_index(index, root)
+
+
+def test_a_fact_missing_from_a_fully_covered_packet_is_still_not_withdrawn(tmp_path: Path) -> None:
+    """Coverage is evidence for a later decision (Topology ADR-0041); this tool takes none on it."""
+    complete = [_coverage(ALPHA, prose="complete") | {"coverage": "complete"}]
+    later = {**RUN, "run_id": 7002, "published_at": "2026-12-27T00:00:00Z"}
+    first, second = tmp_path / "first", tmp_path / "second"
+    runs = (
+        (first, _index_with_coverage(first, complete), []),
+        (
+            second,
+            _index_with_coverage(second, complete, edges=[], seed="1", publication=later),
+            ["--previous", str(first / "out"), "--withdraw-superseded"],
+        ),
+    )
+    for root, index, more in runs:
+        argv = ["--root", str(tmp_path), "--index", str(index), "--bundle-root", str(root), "--out", str(root / "out")]
+        assert lowering.main([*argv, *more]) == 0
+    assert _jsonl(second / "out" / "withdrawals.jsonl") == []
