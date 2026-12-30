@@ -71,6 +71,13 @@ def _evidence(name: str, path: str, line: int | None = 3) -> dict[str, Any]:
     return {"evidence_id": f"evidence:{name}", "source_ref": ref}
 
 
+MORE_LINES = [
+    _evidence("workflow_30", ".github/workflows/ci.yml", 30),
+    _evidence("workflow_41", ".github/workflows/ci.yml", 41),
+    _evidence("other_workflow", ".github/workflows/release.yml", 5),
+]
+
+
 def alpha_edges() -> list[dict[str, Any]]:
     """Every case the tool distinguishes, once."""
     art, orphan = "artifact:" + "a1" * 32, "artifact:" + "ff" * 32
@@ -171,6 +178,7 @@ def make_bundle(
             _evidence("test", "tests/unit/test_app.py"),
             _evidence("noline", "README.md", None),
             _evidence("workflow", ".github/workflows/ci.yml", 12),
+            *(MORE_LINES if claims else []),
         ],
         "semantic_claims": claims or [{"claim_id": "claim:1"}, {"claim_id": "claim:2"}],
         "risks": [],
@@ -997,7 +1005,7 @@ def test_a_claim_without_clean_evidence_is_counted_not_lowered(
     assert account["dependency_claims_not_lowered"] == {f"workflow.checkout_repository ({reason})": 1}
 
 
-def test_one_file_that_states_a_dependency_twice_is_one_record_and_a_later_packet_updates_it(tmp_path: Path) -> None:
+def test_one_line_that_two_claims_state_is_one_record_and_a_later_packet_updates_it(tmp_path: Path) -> None:
     claims = [_claim(n, "workflow.checkout_repository", "synthetic-org/beta") for n in (1, 2)]
     before, _ = _dependencies(tmp_path / "a", claims)
     after, _ = _dependencies(tmp_path / "b", claims, seed="1")
@@ -1005,3 +1013,41 @@ def test_one_file_that_states_a_dependency_twice_is_one_record_and_a_later_packe
     assert old["reference_id"] == new["reference_id"]
     assert old["packet_id"] != new["packet_id"]
     assert len(_rows(before, "reference-to")) == 1
+
+
+ACTION = "synthetic-org/beta/.github/actions/{}@v1"
+
+
+def _lines(payloads: list[dict[str, Any]]) -> dict[tuple[str, int], str]:
+    return {(r["source_path"], r["source_line"]): r["reference_id"] for r in _rows(payloads, "references")}
+
+
+def test_every_line_that_names_a_repository_is_a_reference(tmp_path: Path) -> None:
+    # Two actions in one file, one of them used twice there and once in another file.
+    everywhere = ["evidence:workflow_41", "evidence:workflow", "evidence:other_workflow"]
+    claims = [
+        _claim(1, "workflow.uses_action", ACTION.format("x"), evidence_refs=everywhere),
+        _claim(2, "workflow.uses_action", ACTION.format("y"), evidence_refs=["evidence:workflow_30"]),
+    ]
+    payloads, account = _dependencies(tmp_path, claims)
+    _assert_contract(payloads)
+    ci, release = ".github/workflows/ci.yml", ".github/workflows/release.yml"
+    assert sorted(_lines(payloads)) == [(ci, 12), (ci, 30), (ci, 41), (release, 5)]
+    stated = {r["source_line"]: r["record_ref"][-1] for r in _rows(payloads, "references")}
+    assert stated == {12: "1", 30: "2", 41: "1", 5: "1"}
+    assert len(set(_lines(payloads).values())) == len(_rows(payloads, "reference-to")) == 4
+    assert account["dependency_claims_lowered"] == len(_rows(payloads, "depends-on")) == 2
+
+
+def test_a_line_that_moves_keeps_its_reference_and_a_new_one_after_it_changes_none(tmp_path: Path) -> None:
+    def ids(name: str, *lines: str) -> list[str]:
+        claim = _claim(1, "workflow.uses_action", ACTION.format("x"), evidence_refs=[f"evidence:{n}" for n in lines])
+        return [i for _, i in sorted(_lines(_dependencies(tmp_path / name, [claim])[0]).items())]
+
+    one, moved = ids("one", "workflow"), ids("moved", "workflow_30")
+    two, two_moved = ids("two", "workflow", "workflow_30"), ids("two_moved", "workflow_30", "workflow_41")
+    assert one == moved == two[:1]
+    assert two == two_moved
+    # The first line's identity is the one that loads before 2026-12-30 wrote.
+    plain = lowering.sha256(lowering.canonical([ALPHA, BETA, "action", ".github/workflows/ci.yml"]))
+    assert one == [f"reference:{plain.removeprefix('sha256:')}"]
