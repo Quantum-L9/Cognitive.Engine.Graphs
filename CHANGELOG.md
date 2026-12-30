@@ -17,6 +17,13 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`tools/lower_topology_packets.py` keeps every line that names a repository.** It kept one line per
+  file and kind, so a workflow that uses six different actions of one repository showed as one place. A
+  line's identity follows its order in the file, so a line that only moves keeps its record, and every
+  record that earlier loads wrote keeps its identity.
+
 ## [2.7.0] - 2026-12-30 — Staging serves the L9 domain
 
 Minor release. The engine's code is unchanged. Staging gets the reviewed `l9-ops` pack. Production does
