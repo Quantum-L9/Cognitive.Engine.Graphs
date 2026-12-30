@@ -52,16 +52,21 @@ def _digest(statement: str) -> str:
     return "sha256:" + hashlib.sha256(statement.encode()).hexdigest()
 
 
-def _digests(found: dict[str, dict[str, Any]]) -> set[str]:
-    return {row["candidate"]["statement_digest"] for row in found.values()}
+def _key(rev: str, ref: str) -> str:
+    """An opaque key over revision, ref, kind and full statement, as the Planner derives one."""
+    return _digest("|".join([rev, ref, KINDS[ref], f"the statement of {ref}"]))
+
+
+def _node(rev: str, ref: str) -> str:
+    return f"{rev}#{_key(rev, ref)}"
 
 
 def _edge(rev: str, name: str, from_id: str, to_id: str) -> dict[str, Any]:
     return {
         "from_id": from_id,
         "to_id": to_id,
-        "evidence_ref": f"{rev}/{name}",
-        "source_ref": f"memory:record-of-{rev}#{name}",
+        "evidence_ref": f"{rev}/{_digest(name)}",
+        "source_ref": f"memory:record-of-{rev}#{_digest(name)}",
         "confidence": 1.0,
         "assertion_status": "reported",
         "polarity": "positive",
@@ -69,19 +74,18 @@ def _edge(rev: str, name: str, from_id: str, to_id: str) -> dict[str, Any]:
 
 
 def _relies(rev: str, node: str, repository: str) -> dict[str, Any]:
-    return _edge(rev, f"relies:{node}->{repository}", f"{rev}#{node}", repository)
+    return _edge(rev, f"relies:{node}->{repository}", _node(rev, node), repository)
 
 
-def _plan(rev: str, statement: str = "text") -> list[dict[str, Any]]:
+def _plan(rev: str) -> list[dict[str, Any]]:
     record = f"memory:record-of-{rev}"
     revision = {"plan_revision_ref": rev, "plan_ref": "plan/synthetic", "graph_digest": f"sha256:{rev}"}
     nodes = [
         {
-            "strategic_node_id": f"{rev}#{ref}",
-            "node_ref": ref,
+            "strategic_node_id": _node(rev, ref),
+            "node_key": _key(rev, ref),
             "node_kind": kind,
             "epistemic_class": "hypothesis" if kind == "strategic_hypothesis" else "strategic_intent",
-            "statement_digest": _digest(f"{statement} {ref}"),
             "plan_revision_ref": rev,
             "record_ref": record,
             "source_class": "curated",
@@ -91,10 +95,10 @@ def _plan(rev: str, statement: str = "text") -> list[dict[str, Any]]:
     batches = {
         "strategic-plan-revisions": [{**revision, "record_ref": record, "source_class": "curated"}],
         "strategic-nodes": nodes,
-        "in-revision": [_edge(rev, f"in:{ref}", f"{rev}#{ref}", rev) for ref in KINDS],
+        "in-revision": [_edge(rev, f"in:{ref}", _node(rev, ref), rev) for ref in KINDS],
     }
     for entity, source, target in RELATIONS:
-        row = _edge(rev, f"{entity}:{source}->{target}", f"{rev}#{source}", f"{rev}#{target}")
+        row = _edge(rev, f"{entity}:{source}->{target}", _node(rev, source), _node(rev, target))
         batches.setdefault(entity, []).append(row)
     batches["relies-on"] = [
         _relies(rev, "target/a", REPO),
@@ -132,7 +136,8 @@ async def _frontier(rev: str) -> dict[str, dict[str, Any]]:
 
     request = {"query": {"plan_revision_ref": rev}, "match_direction": "strategic_frontier", "top_n": 100}
     rows = (await handle_match(TENANT, request))["candidates"]
-    found = {row["candidate"]["node_ref"]: row for row in rows}
+    refs = {_key(rev, ref): ref for ref in KINDS}
+    found = {refs[row["candidate"]["node_key"]]: row for row in rows}
     assert len(found) == len(rows), "a node was returned twice"
     return found
 
@@ -178,30 +183,37 @@ async def test_a_later_revision_leaves_the_earlier_one_untouched(driver: Any) ->
     await _observed_graph()
     await _sync(_plan(REV1))
     before = await _snapshot(driver, REV1)
-    await _sync(_plan(REV2, statement="revised"))
+    await _sync(_plan(REV2))
     assert await _snapshot(driver, REV1) == before
-    assert _digests(await _frontier(REV1)) == {_digest(f"text {ref}") for ref in await _frontier(REV1)}
+    assert set(await _frontier(REV1)) == set(KINDS)
     second = await _frontier(REV2)
-    assert _digests(second) == {_digest(f"revised {ref}") for ref in second}
+    assert set(second) == set(KINDS)
     # Another revision relying on the same repository is not a peer of this one.
     assert second["target/a"]["dimension_scores"]["shared_reliance"] == pytest.approx(1 / 3)
     assert await _frontier("plan-revision/never-projected@1") == {}
 
 
-async def test_the_plan_text_cannot_be_stored_or_returned(driver: Any) -> None:  # noqa: F811
-    """A sender that still sends the text gets it dropped or refused; no caller of match can read it."""
+async def test_the_plans_words_and_names_cannot_be_stored_or_returned(
+    driver: Any,  # noqa: F811
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A sender that still sends them gets them dropped or refused; nothing stored, answered or logged has them."""
     from engine.handlers import ValidationError, handle_sync
 
+    caplog.set_level("DEBUG")
+    words, name = "MARKED-WORDS-OF-THE-PLAN", "target/MARKED-NAME-OF-THE-PLAN"
     await _observed_graph()
     revision, nodes, *_ = _plan(REV1)
-    spoken = [{**row, "statement": "the words of the plan"} for row in nodes["batch"]]
     await _sync([revision])
+    answer = ""
     try:
-        await handle_sync(TENANT, {**nodes, "batch": spoken})
+        spoken = [{**row, "statement": words, "node_ref": name} for row in nodes["batch"]]
+        answer = repr(await handle_sync(TENANT, {**nodes, "batch": spoken}))
     except ValidationError as refused:
-        assert "the words of the plan" not in str(refused)  # noqa: PT017 -- both outcomes are correct
-    assert "the words of the plan" not in repr(await _snapshot(driver, REV1))
-    assert all("statement" not in row["candidate"] for row in (await _frontier(REV1)).values())
+        answer = str(refused)
+    seen = " ".join([answer, repr(await _snapshot(driver, REV1)), repr(await _frontier(REV1)), caplog.text])
+    assert words not in seen
+    assert name not in seen
 
 
 async def test_changed_content_and_an_unknown_repository_are_refused(driver: Any) -> None:  # noqa: F811
@@ -210,7 +222,7 @@ async def test_changed_content_and_an_unknown_repository_are_refused(driver: Any
     await _observed_graph()
     await _sync(_plan(REV1))
     before, count = await _snapshot(driver, REV1), await _count(driver, TENANT)
-    moved = _edge(REV1, "advances:target/a->goal/g", f"{REV1}#target/b", f"{REV1}#goal/g")
+    moved = _edge(REV1, "advances:target/a->goal/g", _node(REV1, "target/b"), _node(REV1, "goal/g"))
     with pytest.raises(ValidationError, match="nothing written"):
         await handle_sync(TENANT, {"entity_type": "advances", "batch": [moved]})
     absent = _relies(REV1, "target/a", "repo:synthetic-org/not-in-the-graph")

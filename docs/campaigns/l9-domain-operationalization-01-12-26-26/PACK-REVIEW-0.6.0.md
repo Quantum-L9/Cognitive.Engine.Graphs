@@ -10,7 +10,9 @@ status: active
 
 # Review packet: L9 operational pack 0.6.0-reviewed
 
-**Not approved yet.** An agent prepared this packet. It is not a review.
+**Withdrawn 2026-12-30. Do not approve these bytes** (sha256 beginning `a3e94159`). They hold no statement
+text but do hold each Plan node's reference, and the admitted Plan's references are descriptive names.
+[PACK-REVIEW-0.7.0.md](PACK-REVIEW-0.7.0.md) replaces this packet. What follows is kept as the record.
 
 The question is whether to approve these exact bytes as the L9 domain that staging and then
 production serve.
@@ -75,6 +77,8 @@ A count with nothing recorded is unknown, never zero.
   rule adds the two questions together. Publication uses the per-question rule, which passes.
 
 ## How to approve
+
+Withdrawn, see the top of this file: no approval is asked for these bytes. The request had been:
 
 Post this on the pull request that carries this file, from your own GitHub account. The comment's
 link becomes the approval reference in the receipt.
