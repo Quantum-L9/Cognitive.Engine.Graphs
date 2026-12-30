@@ -26,7 +26,7 @@ from tools.declare_packet_store import FOLDER
 pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
-DATABASES = "neo4j plasticos"
+DATABASES = "neo4j plasticos l9-ops"
 _SUBSTITUTIONS = {"project": "cognitive-engine-graphs", "environment": "production", "request_id": "req-1"}
 
 
@@ -73,9 +73,10 @@ def test_restore_can_read_the_artifacts_and_unpack_beside_them() -> None:
 @pytest.mark.parametrize(
     ("artifacts", "accepted"),
     [
-        (["neo4j-2026-01-02T03-04-05.backup", "plasticos-2026-01-02T03-04-05.backup"], True),
-        (["neo4j-2026-01-02T03-04-05.backup"], False),
-        (["plasticos-2026-01-02T03-04-05.backup"], False),
+        (["neo4j", "plasticos", "l9-ops"], True),
+        (["neo4j", "plasticos"], False),
+        (["neo4j", "l9-ops"], False),
+        (["plasticos", "l9-ops"], False),
     ],
 )
 def test_archive_check_refuses_a_missing_database(tmp_path: Path, artifacts: list[str], accepted: bool) -> None:
@@ -83,7 +84,7 @@ def test_archive_check_refuses_a_missing_database(tmp_path: Path, artifacts: lis
     folder = tmp_path / "l9-backup"
     folder.mkdir()
     for artifact in artifacts:
-        (folder / artifact).write_text("x", encoding="utf-8")
+        (folder / f"{artifact}-2026-01-02T03-04-05.backup").write_text("x", encoding="utf-8")
     archive = tmp_path / "backup.tar.gz"
     subprocess.run(["tar", "-czf", str(archive), "-C", str(tmp_path), "l9-backup"], check=True)  # noqa: S603, S607
     check = re.search(r"for db in .*?; done", _script("verify_command"), flags=re.DOTALL)

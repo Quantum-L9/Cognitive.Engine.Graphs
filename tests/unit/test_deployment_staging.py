@@ -89,8 +89,29 @@ def _backup(name: str, env: str) -> list[str]:
 
 
 def test_staging_is_production_with_its_own_secrets_and_databases() -> None:
-    """Same server, host key, image and settings; the containers, volumes, packs and password file are its own."""
-    targets = PROFILE["targets"]
+    """Same server, host key, image and settings; the containers, volumes, packs and password file are its own.
+
+    One pack is staging's alone: l9-ops, until it is qualified there. Production names it nowhere but in the
+    list of databases, which both have because the backup commands are shared.
+    """
+    targets = json.loads(json.dumps(PROFILE["targets"]))
+    prerequisites = targets["staging"]["host"]["prerequisites"]
+    folder = f"{PACK_ROOTS['staging']}/l9-ops"
+    only_staging = {
+        key: [item for item in prerequisites[key] if f"{item['path']}/".startswith(f"{folder}/")]
+        for key in ("directories", "files")
+    }
+    revision = f"{folder}/revisions/0b5d5db2b455cb30efee5079b837d00379d5f510356a268a8c7b7017a85731c1"
+    assert [item["path"] for item in only_staging["directories"]] == [folder, f"{folder}/revisions", revision]
+    assert [item["path"] for item in only_staging["files"]] == [
+        f"{revision}/spec.yaml",
+        f"{revision}/receipt.json",
+        f"{folder}/current.json",
+    ]
+    assert only_staging["files"][0]["sha256"] == revision.rsplit("/", 1)[-1]
+    assert "/l9-ops" not in json.dumps(targets["production"])
+    for key, items in only_staging.items():
+        prerequisites[key] = [item for item in prerequisites[key] if item not in items]
     assert set(targets) == set(ENVIRONMENTS)
     own = {"secrets_environment": "staging", "runtime": targets["staging"]["runtime"]}
     production = json.dumps({**targets["production"], **own})
@@ -218,7 +239,7 @@ def test_backup_addresses_only_this_environments_databases(tmp_path: Path, env: 
     """Run the contract's backup and verify scripts with a docker that records what it is asked."""
     tools, artifacts, calls = tmp_path / "bin", tmp_path / "artifacts", tmp_path / "docker.log"
     (artifacts / "l9-backup").mkdir(parents=True)
-    for database in ("neo4j", "plasticos"):
+    for database in ("neo4j", "plasticos", "l9-ops"):
         (artifacts / "l9-backup" / f"{database}-2026-01-02T03-04-05.backup").write_text("x", encoding="utf-8")
     (artifacts / "l9-backup" / "packet_store.sql").write_text(
         "-- PostgreSQL database dump complete\n", encoding="utf-8"
@@ -251,7 +272,7 @@ def test_backup_addresses_only_this_environments_databases(tmp_path: Path, env: 
     assert asked == [
         f"exec {server} rm -rf /tmp/l9-backup",
         f"exec {server} mkdir -p /tmp/l9-backup",
-        f"exec {server} neo4j-admin database backup --to-path=/tmp/l9-backup neo4j plasticos",
+        f"exec {server} neo4j-admin database backup --to-path=/tmp/l9-backup neo4j plasticos l9-ops",
         f"exec -i {server} sh -c cat > /tmp/l9-backup/packet_store.sql",
         f"exec {PACKET_STORE[env]} pg_dump --no-owner --no-privileges -U postgres -d packet_store",
         f"cp {server}:/tmp/l9-backup -",
