@@ -214,7 +214,7 @@ Recorded 2026-12-26 from the Phase 0 reconciliation. Item 1 is decided, item 2 i
 
 1. **Current-state fact ownership. Decided 2026-12-30 (Founder):** CEG-DN-D1 Option C with Option B's
    fact-class split. CEG owns the operational graph and the lifecycle of current-state facts; Memory
-   owns knowledge, decisions and lessons. The table, and what a class must prove before it moves, are
+   owns knowledge, decisions and lessons. The table, and what a class must prove before CEG realizes it, are
    in [DECISION-WORLD-MODEL-OWNERSHIP.md](../ceg-domain-neutral-dogfood-12-04-26/DECISION-WORLD-MODEL-OWNERSHIP.md#0-decision).
    A first sync does not wait for it.
 2. **Admitting the `l9-ops` tenant in a deployed CEG.** Needs a named human pack reviewer, a

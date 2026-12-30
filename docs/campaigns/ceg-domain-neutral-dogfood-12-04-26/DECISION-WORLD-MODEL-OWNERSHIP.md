@@ -41,11 +41,11 @@ The Founder's words, 2026-12-30 (UTC), typed in session `session_0144YsS3ovewKjS
 One owner decides the lifecycle of each class: whether a fact is current, retired or restored. Everyone
 else may cite the fact by its key and never decides that.
 
-| Fact class | Evidence comes from | Lifecycle owner | Realized today | Moves to CEG when |
+| Fact class | Evidence comes from | Lifecycle owner | Realized today | CEG realizes it when |
 |---|---|---|---|---|
-| Repositories, capabilities, artifacts and their revisions | Topology Packets | **CEG** | Memory, per ADR-0041; CEG holds none live | the checks below pass for this class |
-| Relationships between them (provides, depends on) | Topology Packets | **CEG** | Memory, per ADR-0041; CEG supersedes evidence behind default-off flags, on test data | the checks below pass for this class |
-| Values EIE infers or enriches about them | EIE, with its evidence and qualification | **CEG** for currentness; EIE for how a value was reached | nobody, for L9 | its class above has moved, and EIE's writes are on for the tenant |
+| Repositories, capabilities, artifacts and their revisions | Topology Packets | **CEG** | nobody: ADR-0041 assigned it to Memory, which never built it and holds none; CEG holds none live | the checks below pass for this class |
+| Relationships between them (provides, depends on) | Topology Packets | **CEG** | nobody, as above; CEG supersedes evidence behind default-off flags, on test data only | the checks below pass for this class |
+| Values EIE infers or enriches about them | EIE, with its evidence and qualification | **CEG** for currentness; EIE for how a value was reached | nobody, for L9 | CEG realizes its class above, and EIE's writes are on for the tenant |
 | Current findings and deployed releases, as state of a repository | CI, assurance and deployment receipts | **CEG** | nobody; no feed exists | a feed exists and the checks below pass |
 | Decisions, experience, lessons, institutional knowledge | people and agents, through Memory's admission | **Memory** | Memory | never |
 | The admitted Strategic Plan | Memory | **Memory** | Memory | never; CEG may hold a read model with refs, kinds and digests, no text |
@@ -54,10 +54,14 @@ else may cite the fact by its key and never decides that.
 "Historical evidence" of a CEG-owned fact stays with the fact: a retired or superseded edge is marked,
 not deleted.
 
-### What a class must prove before it moves
+### What a class must prove before CEG realizes it
 
-The Founder's decision sets the owner. It does not say that CEG's machinery for the job exists. Until a
-class has all of these on a real graph, its present realization stays in force and nothing is moved:
+The Founder's decision sets the owner. It does not say that CEG's machinery for the job exists. For
+Topology's facts there is nothing to move, only to build. Checked by Memory's owner on 2026-12-30, the
+hosted Memory holds no Topology entity, relationship or claim that they could find, it never built scope
+observation or restoration, and it refuses a plan that carries scope observations. So no such fact is
+current, retired or restored anywhere today, and nobody should expect Memory to supply that meanwhile.
+CEG may call a class realized only when it has all of these on a real graph:
 
 1. **Completeness.** Absence retires a fact only inside a scope the evidence declares complete. Topology
    measures completeness per repository and interpretation family, so CEG decides per family, not per
