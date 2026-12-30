@@ -387,3 +387,17 @@ is found by the next nightly that is dispatched (the CEG ValueError regression
 at `1f849d23` was found that way). Running them on a pull request needs the
 DEEP-GUARD (c′) job on CEG: services plus a changed-file selection, as EIE #500
 does. That is not built here.
+
+## 2026-12-30: the SDK Biome caller is removed
+
+`l9-lint-test-node.yml` is gone. Its Biome job called `l9-biome-scan.yml` of
+`Quantum-L9/l9-ci-sdk` at a commit of 2026-07-31. The SDK made that workflow
+its own self-check on 2026-10-15, so no newer SDK revision can be called, and
+Core retired the starter that brought it here on 2026-10-22. The job was
+advisory; Core's Biome check blocks. The file's type check and test jobs need a root
+`package.json`, which this repository does not have, so they never ran.
+
+What changes: a push to `main`, and a pull request into another base than
+`main`, no longer get the advisory scan. Core judges the same files when the
+pull request targets `main`. The rows above that name this file record the
+state of 2026-12-02.

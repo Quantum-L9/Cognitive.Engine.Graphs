@@ -43,7 +43,6 @@ REMOVED = {
     ("contracts.yml", "contract-files"): ("143057184993", "143057185386"),
     ("contracts.yml", "contract-scan"): ("143057184993", "143057185004"),
     ("contracts.yml", "meta-headers"): ("143057184993", "143057185530"),
-    ("l9-lint-test-node.yml", "biome"): ("143057185858", "143057189014"),
     ("ci.yml", "scorecard"): ("143057188837", "143057185903"),
 }
 CODEQL_PROOF = ("143057185000", "143057183751")
@@ -117,13 +116,18 @@ def test_the_removed_jobs_keep_their_names_and_triggers() -> None:
         ("contracts.yml", "contract-files"): "Verify Contract Files Exist",
         ("contracts.yml", "contract-scan"): "Scan for Contract Violations",
         ("contracts.yml", "meta-headers"): "Verify L9_META Headers",
-        ("l9-lint-test-node.yml", "biome"): "Biome (format + lint) — SDK-owned",
         ("ci.yml", "scorecard"): "OpenSSF Scorecard",
     }
     for (workflow, job), name in names.items():
         assert _workflow(workflow)["jobs"][job]["name"] == name
-    for workflow in ("l9-lint-test.yml", "contracts.yml", "l9-lint-test-node.yml"):
+    for workflow in ("l9-lint-test.yml", "contracts.yml"):
         assert "pull_request" in _triggers(_workflow(workflow)), workflow
+
+
+def test_no_workflow_calls_a_reusable_workflow_of_the_ci_sdk() -> None:
+    """The SDK keeps its Biome workflow for itself since 2026-10-15; Core runs the check for consumers."""
+    callers = [p.name for p in WORKFLOWS.glob("*.y*ml") if "l9-ci-sdk/.github/workflows/" in p.read_text("utf-8")]
+    assert callers == []
 
 
 def test_ci_gate_does_not_require_the_skipped_scorecard() -> None:
