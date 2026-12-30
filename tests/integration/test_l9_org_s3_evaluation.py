@@ -129,7 +129,10 @@ async def test_base_evaluation_matches_the_reproduction_record(engine: Any) -> N
     record = json.loads(RECORD.read_text(encoding="utf-8"))
     evaluation = await _run("base")
     digest = hashlib.sha256((w.SNAPSHOT / "manifest.jsonl").read_bytes()).hexdigest()
-    assert record["snapshot_manifest_sha256"] == f"sha256:{digest}"
+    # The snapshot was redacted on 2026-12-30: the record names the original, REDACTION.md binds both files.
+    original = record["snapshot_manifest_sha256"].removeprefix("sha256:")
+    row = f"| `tests/fixtures/design_packs/l9-org/s2-snapshot/manifest.jsonl` | `{original}` | `{digest}` |"
+    assert (RECORD.parents[2] / "REDACTION.md").read_text(encoding="utf-8").count(row) == 1
     assert record["flags"] == dict.fromkeys(w.FLAGS, True)
     for direction in w.DIRECTIONS:
         assert record["requests"][direction]["match_direction"] == direction
