@@ -136,7 +136,7 @@ def test_the_deployment_brings_the_graph_a_target_needs(target: str) -> None:
     assert [environment["NEO4J_DATABASE"], *graph["bootstrap"]["databases"]] == DATABASES.split()
     packs, *others = prerequisites["directories"]
     published = [folder for folder in others if not folder["path"].startswith(FOLDER)]
-    (mounted,) = profile["runtime"]["volumes"]
+    (mounted,) = profile["targets"][target].get("runtime", profile["runtime"])["volumes"]
     assert (mounted["source"], mounted["target"]) == (packs["path"], environment["DOMAINS_ROOT"])
     # Any other folder belongs to the pack the contract carries, inside the mounted root.
     assert all(folder["path"].startswith(packs["path"] + "/") for folder in published)
