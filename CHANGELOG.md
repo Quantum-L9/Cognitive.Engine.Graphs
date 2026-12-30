@@ -17,10 +17,27 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.7.0] - 2026-12-30 — Staging serves the L9 domain
+
+Minor release. The engine's code is unchanged. Staging gets the reviewed `l9-ops` pack. Production does
+not: its pack folder holds only PlasticOS, byte for byte the pack 2.6.2 carries, and it still refuses
+`l9-ops`.
+
+### Before deploying this release
+
+- l9-deploy must hold its #245 (a target's own volumes) and #250 (a hyphen in a database name). Older
+  versions refuse this contract.
+
 ### Added
 
-- `tools/lower_topology_packets.py` reads Topology Packet 1.4.0. Its manifest keeps, per repository and
-  extractor family, how much of the source the producer read. Nothing is withdrawn on it.
+- Staging has a domain pack folder of its own (l9-deploy ADR 0033), so a pack can be qualified there
+  before production has it. `tools/declare_domain_pack.py` takes `--target` and writes one target's
+  packs, only below the directory it is run from (#913).
+- The deployment creates an `l9-ops` database on both targets, and backup, verify and restore-test cover
+  it. In production it stays empty.
+- The `l9-ops` design pack holds no statement, name or reference of the Strategic Plan (#910, #912).
+- `tools/lower_topology_packets.py` reads Topology Packet 1.4.0 (#914). Its manifest keeps, per
+  repository and extractor family, how much of the source the producer read. Nothing is withdrawn on it.
 
 ## [2.6.2] - 2026-12-30 — Ready for a second domain pack
 

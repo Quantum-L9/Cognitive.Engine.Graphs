@@ -218,7 +218,7 @@ def test_backup_addresses_only_this_environments_databases(tmp_path: Path, env: 
     """Run the contract's backup and verify scripts with a docker that records what it is asked."""
     tools, artifacts, calls = tmp_path / "bin", tmp_path / "artifacts", tmp_path / "docker.log"
     (artifacts / "l9-backup").mkdir(parents=True)
-    for database in ("neo4j", "plasticos"):
+    for database in ("neo4j", "plasticos", "l9-ops"):
         (artifacts / "l9-backup" / f"{database}-2026-01-02T03-04-05.backup").write_text("x", encoding="utf-8")
     (artifacts / "l9-backup" / "packet_store.sql").write_text(
         "-- PostgreSQL database dump complete\n", encoding="utf-8"
@@ -251,7 +251,7 @@ def test_backup_addresses_only_this_environments_databases(tmp_path: Path, env: 
     assert asked == [
         f"exec {server} rm -rf /tmp/l9-backup",
         f"exec {server} mkdir -p /tmp/l9-backup",
-        f"exec {server} neo4j-admin database backup --to-path=/tmp/l9-backup neo4j plasticos",
+        f"exec {server} neo4j-admin database backup --to-path=/tmp/l9-backup neo4j plasticos l9-ops",
         f"exec -i {server} sh -c cat > /tmp/l9-backup/packet_store.sql",
         f"exec {PACKET_STORE[env]} pg_dump --no-owner --no-privileges -U postgres -d packet_store",
         f"cp {server}:/tmp/l9-backup -",

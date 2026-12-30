@@ -186,8 +186,9 @@ backup:
   # workflow. Neo4j 5 Enterprise serves online backup on 127.0.0.1:6362 inside
   # its own container by default, so neo4j-admin runs there and the artifact is
   # copied out; no credential is on any command line.
-  # Databases: `neo4j` (the default) and `plasticos` (the tenant's graph; a tenant
-  # database is named after its domain id). A database that is missing fails the
+  # Databases: `neo4j` (the default), `plasticos` and `l9-ops` (the tenants' graphs; a
+  # tenant database is named after its domain id). The deployment creates both on both
+  # targets, so they exist before a target serves the pack. One that is missing fails the
   # backup. Serving another tenant means adding its database to all three commands.
   # The same archive holds packet_store.sql, a dump of the PacketStore's PostgreSQL
   # taken over that server's own socket. It carries no roles and no grants: the
@@ -206,11 +207,11 @@ backup:
       trap 'rm -f "$out.tmp"; docker exec "$server" rm -rf /tmp/l9-backup >/dev/null 2>&1 || true' EXIT
       docker exec "$server" rm -rf /tmp/l9-backup
       docker exec "$server" mkdir -p /tmp/l9-backup
-      docker exec "$server" neo4j-admin database backup --to-path=/tmp/l9-backup neo4j plasticos
+      docker exec "$server" neo4j-admin database backup --to-path=/tmp/l9-backup neo4j plasticos l9-ops
       docker exec "${{server%-neo4j}}-postgres" pg_dump --no-owner --no-privileges -U postgres -d packet_store \
         | docker exec -i "$server" sh -c 'cat > /tmp/l9-backup/packet_store.sql'
       docker cp "$server:/tmp/l9-backup" - | gzip > "$out.tmp"
-      for db in neo4j plasticos; do gzip -dc "$out.tmp" | tar -t | grep -q "/$db-.*[.]backup$"; done
+      for db in neo4j plasticos l9-ops; do gzip -dc "$out.tmp" | tar -t | grep -q "/$db-.*[.]backup$"; done
       gzip -dc "$out.tmp" | tar -x -O l9-backup/packet_store.sql | tail -n 5 | grep -q 'PostgreSQL database dump complete'
       mv "$out.tmp" "$out"
       sha256sum "$out" > "$out.sha256"
@@ -223,7 +224,7 @@ backup:
       f="$(ls -1t /srv/l9/backups/{project}/{environment}/*.tar.gz | head -n 1)";
       test -n "$f";
       /usr/local/sbin/l9-backup-verify "$f";
-      for db in neo4j plasticos; do gzip -dc "$f" | tar -t | grep -q "/$db-.*[.]backup$"; done;
+      for db in neo4j plasticos l9-ops; do gzip -dc "$f" | tar -t | grep -q "/$db-.*[.]backup$"; done;
       gzip -dc "$f" | tar -x -O l9-backup/packet_store.sql | tail -n 5 | grep -q 'PostgreSQL database dump complete'
   # Isolated restore: the newest verified backup is restored into a throwaway,
   # network-less Neo4j of the same pinned image, never into the live database,
@@ -249,7 +250,7 @@ backup:
       chmod -R a+rX "$t/l9-backup";
       docker run --rm --network none -e NEO4J_ACCEPT_LICENSE_AGREEMENT=yes -v "$t/l9-backup":/backups:ro
       neo4j:5.15-enterprise@sha256:b8491b6dcf998f216079d4793dde4b7d81759d8c05792fa48787c810e9e21e52
-      sh -euc 'for db in neo4j plasticos; do
+      sh -euc 'for db in neo4j plasticos l9-ops; do
       cp /backups/$db-*.backup /tmp/;
       neo4j-admin database restore --from-path="$(ls /tmp/$db-*.backup)" "$db";
       neo4j-admin database check "$db"; done';
@@ -402,7 +403,7 @@ targets:
               password_env: NEO4J_PASSWORD
               # A tenant's graph is a database named after its domain id. CEG
               # exits at start when a served tenant's database is missing.
-              databases: [plasticos]
+              databases: [plasticos, l9-ops]
           # The PacketStore's PostgreSQL 16, by the digest of docker-compose.prod.yml. CEG connects
           # as ceg_app, which owns nothing and is a member of l9_product. l9-deploy's own bootstrap
           # for PostgreSQL would make that role the database's owner, able to drop it with its
@@ -514,7 +515,7 @@ targets:
               user: neo4j
               initial_password_file: /run/l9/initial-password
               password_env: NEO4J_PASSWORD
-              databases: [plasticos]
+              databases: [plasticos, l9-ops]
           - name: cognitive-engine-graphs-staging-postgres
             image: *postgres_image
             network: l9-runtime
