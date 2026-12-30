@@ -15,8 +15,9 @@ relationship-evidence row contract, accounts for everything it does not lower, a
 absence as retirement.
 
 The bundles built here are SYNTHETIC: minimal ``l9.topology`` 1.2.0 bundles for a fictional owner,
-with real digests so the tool's verification runs. The last tests read the committed receipt of the
-real published packets (``docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1``).
+with real digests so the tool's verification runs. The last tests read ``tests/fixtures/l9_ops_topology``: two runs
+of the shape of real ones, with every identifier replaced. Real batches name files of private repositories
+and never go into this public one.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
 PACK = DESIGN_PACKS_ROOT / "l9-ops" / "spec.yaml"
-EVIDENCE = ROOT / "docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1"
+EVIDENCE = ROOT / "tests/fixtures/l9_ops_topology/slice-1"
 REFRESH = EVIDENCE.parent / "slice-3"
 RUN = {"run_id": 7001, "published_at": "2026-12-26T00:58:23Z", "oci_ref": "registry.invalid/packets@sha256:00"}
 ALPHA, BETA, GAMMA = "repo:synthetic-org/alpha", "repo:synthetic-org/beta", "repo:synthetic-org/gamma"
@@ -650,7 +651,7 @@ def test_committed_receipt_is_consistent_and_its_batches_honour_the_contract() -
         assert entry["sha256"] == lowering.sha256(lowering.canonical(payload))
     assert tail["content"] == lowering.expected_content(payloads)
     assert tail["content_sha256"] == lowering.sha256(lowering.canonical(tail["content"]))
-    assert (EVIDENCE / "LOWER-RECEIPT.md").read_text(encoding="utf-8") == lowering.render_receipt(manifest)
+    assert (EVIDENCE / "LOWER-RECEIPT.md").read_text(encoding="utf-8") == lowering.render_receipt(manifest, "slice-1")
     _assert_contract(payloads)
     account = head["not_lowered"]
     assert sum(account["edges_lowered"].values()) + sum(account["edges_not_lowered"].values()) == account["edges_read"]
@@ -676,6 +677,15 @@ def test_committed_receipt_binds_every_row_to_a_published_packet_and_revision() 
     for row in _rows(payloads, "provides") + _rows(payloads, "depends-on"):
         assert row["source_revision"] == revisions[row["from_id"]]
         assert row["evidence_ref"].startswith(f"topology:{packet_of[row['from_id']]}/edge:")
+
+
+def test_no_lowered_run_is_committed_in_this_public_repository() -> None:
+    """A real run names files, routes and revisions of private repositories (removed on 2026-12-30)."""
+    campaign = ROOT / "docs/campaigns/l9-domain-operationalization-01-12-26-26"
+    assert sorted(p.name for p in campaign.rglob("*") if p.is_file() and p.suffix != ".md") == []
+    fixtures = [p.read_text(encoding="utf-8") for p in EVIDENCE.parent.rglob("*") if p.is_file()]
+    assert fixtures
+    assert not [text for text in fixtures if "quantum-l9" in text.lower()]
 
 
 @pytest.mark.parametrize("option", ["--index", "--out", "--previous"])

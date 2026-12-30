@@ -43,7 +43,7 @@ pytestmark = pytest.mark.unit
 
 ROOT = Path(__file__).resolve().parents[2]
 PACK = DESIGN_PACKS_ROOT / "l9-ops" / "spec.yaml"
-BATCHES = ROOT / "docs/campaigns/l9-domain-operationalization-01-12-26-26/slice-1/batches.jsonl"
+BATCHES = ROOT / "tests/fixtures/l9_ops_topology/slice-1/batches.jsonl"
 GOVERNED = frozenset({"revision", "packet_id"})
 
 
