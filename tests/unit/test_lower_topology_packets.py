@@ -93,8 +93,9 @@ def alpha_edges() -> list[dict[str, Any]]:
     ]
 
 
-def compact_document(records: list[Any]) -> dict[str, Any]:
-    """``records`` in the 1.3.0 encoding, written out by hand: one table, for the first path that repeats a value.
+def compact_document(records: list[Any], evidence_ids: tuple[str, ...] = ()) -> dict[str, Any]:
+    """``records`` in the 1.3.0 encoding, written out by hand: one table, for the first path that repeats a value,
+    and ``evidence_refs`` as row numbers where ``evidence_ids`` holds the id.
 
     Topology's encoder is not run here. The layout is its documented one, so the decoder is checked against the
     format and not against its own inverse.
@@ -110,6 +111,9 @@ def compact_document(records: list[Any]) -> dict[str, Any]:
 
     for record in records:
         flat = pairs(record, [])
+        if evidence_ids:
+            row_of = {identifier: row for row, identifier in enumerate(evidence_ids)}
+            flat = [(p, [row_of.get(i, i) for i in v] if p == ["evidence_refs"] else v) for p, v in flat]
         paths += [p for p, _ in flat if p not in paths]
         shape = [paths.index(p) for p, _ in flat]
         shapes += [shape] if shape not in shapes else []
@@ -123,7 +127,16 @@ def compact_document(records: list[Any]) -> dict[str, Any]:
             for row, column in cells:
                 row[column] = distinct.index(row[column])
             break
-    return {"encoding": COMPACT_PAYLOAD_ENCODING, "paths": paths, "shapes": shapes, "tables": tables, "rows": rows}
+    return {
+        "encoding": COMPACT_PAYLOAD_ENCODING,
+        "paths": paths,
+        "shapes": shapes,
+        "tables": tables,
+        "rows": rows,
+        "derived": [],
+        "references": {"evidence_refs": ["evidence", "evidence_id"]} if evidence_ids else {},
+        "records_digest": lowering.sha256(lowering.canonical(records) + b"\n"),
+    }
 
 
 def make_bundle(
@@ -161,10 +174,13 @@ def make_bundle(
     }  # fmt: skip
     directory = root / unit.replace("/", "--")
     (directory / "payload").mkdir(parents=True)
+    evidence_ids = tuple(e["evidence_id"] for e in payloads["evidence"])
     files, refs, hashes = [], {}, {}
     for name, records in payloads.items():
         path = f"payload/{name.replace('_', '-')}.json"
-        data = lowering.canonical(compact_document(records) if compact else records)
+        data = lowering.canonical(
+            compact_document(records, () if name == "evidence" else evidence_ids) if compact else records
+        )
         (directory / path).write_bytes(data)
         refs[name], hashes[name] = path, lowering.sha256(data)
         files.append({"path": path, "content_hash": hashes[name]})
@@ -741,6 +757,7 @@ def test_lowering_leaves_decoded_records_unchanged(tmp_path: Path) -> None:
     [
         (True, [], "payload is not l9.topology-payload-compact/v1"),
         (True, {**compact_document([{"a": 1}]), "rows": [[7, 1]]}, "starts with a shape index"),
+        (True, {**compact_document([{"a": 1}]), "rows": [[0, 2]]}, "do not match the payload's records digest"),
         (False, compact_document([{"a": 1}]), "of a 1.2.0 packet is not a list of records"),
     ],
 )

@@ -1,6 +1,6 @@
 {
   "repository": "Quantum-L9/l9-constellation-topology",
   "path": "src/l9_constellation_topology/packets/compact_payload.py",
-  "revision": "0000000000000000000000000000000000000000",
-  "sha256": "sha256:acfe4a0086447ffb88ebeebfccc189e14dc609006c88a9a5827b2820c35a841a"
+  "revision": "e242c88629c16397eb68b6dae43678d389a95416",
+  "sha256": "sha256:96db13a98eef0d312d28ebbbc8630e894179777feeb936c05d515be60a8ac784"
 }
