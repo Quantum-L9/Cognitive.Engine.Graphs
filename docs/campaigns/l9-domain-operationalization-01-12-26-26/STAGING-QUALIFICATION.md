@@ -80,8 +80,9 @@ workflow input. Topology does not read either as a dependency.
 - **One restart per release.** In staging the change of version took about 40 s. After it Gate answers 503
   `no_healthy_node` until its next health probe, up to 20 s.
 - **A second database beside its own** in the same Neo4j server. An `l9-ops` key is refused for its tenant.
-- **A way back.** The rollback to 2.6.2 and the return were run twice in staging. Both databases kept their
-  content; 2.6.2 does not serve `l9-ops`.
+- **A way back.** The rollback to 2.6.2 and the return were run twice in staging: at 18:39 and 18:44, before the
+  first load, and at 19:46 and 19:47, after it. Both databases kept their content; 2.6.2 does not serve
+  `l9-ops`.
 - **NOT RUN:** a real PlasticOS request through this pair in staging. There is no PlasticOS key there, and test
   data was deliberately not written into its staging database.
 
