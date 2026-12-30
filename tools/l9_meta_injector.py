@@ -1935,7 +1935,6 @@ HEADERLESS_BASELINE: frozenset[str] = frozenset(
         ".github/pull_request_template.md",
         ".github/workflows/coderabbit-notify.yml",
         ".github/workflows/governance.yml",
-        ".github/workflows/l9-lint-test-node.yml",
         ".github/workflows/l9-lint-test.yml",
         ".l9/baselines/packet-envelope.yml",
         ".l9/ci.json",
