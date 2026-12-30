@@ -19,9 +19,6 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
-- The `l9-ops` design pack answers what depends on a named repository (`repository_dependents`,
-  0.8.0-proposed): the dependent, the kind, the file and line, and whether its newest packet still says so.
-  `tools/lower_topology_packets.py` reads these from a closed list of Topology's claims.
 - `tools/lower_topology_packets.py` reads Topology Packet 1.4.0. Its manifest keeps, per repository and
   extractor family, how much of the source the producer read. Nothing is withdrawn on it.
 
