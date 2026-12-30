@@ -101,10 +101,14 @@ def test_w7_removes_only_reach_edges() -> None:
 
 def test_reproduction_record_binds_the_committed_snapshot_and_flags() -> None:
     record = json.loads(RECORD.read_text(encoding="utf-8"))
-    for key, path in (("snapshot_manifest_sha256", w.SNAPSHOT / "manifest.jsonl"),
-                      ("snapshot_batches_sha256", w.SNAPSHOT / "batches.jsonl"),
-                      ("pack_spec_sha256", w.PACK / "spec.yaml")):  # fmt: skip
-        assert record[key] == "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(), key
+    # The snapshot was redacted on 2026-12-30: the record names the original, REDACTION.md binds both files.
+    redaction = (RECORD.parents[2] / "REDACTION.md").read_text(encoding="utf-8")
+    for key, name in (("snapshot_manifest_sha256", "manifest.jsonl"), ("snapshot_batches_sha256", "batches.jsonl")):
+        original = record[key].removeprefix("sha256:")
+        here = hashlib.sha256((w.SNAPSHOT / name).read_bytes()).hexdigest()
+        row = f"| `tests/fixtures/design_packs/l9-org/s2-snapshot/{name}` | `{original}` | `{here}` |"
+        assert redaction.count(row) == 1, key
+    assert record["pack_spec_sha256"] == "sha256:" + hashlib.sha256((w.PACK / "spec.yaml").read_bytes()).hexdigest()
     assert record["served_revision"]["sha256"] == record["pack_spec_sha256"].removeprefix("sha256:")
     assert record["flags"] == dict.fromkeys(w.FLAGS, True)
     assert sorted(record["requests"]) == sorted(w.DIRECTIONS)
