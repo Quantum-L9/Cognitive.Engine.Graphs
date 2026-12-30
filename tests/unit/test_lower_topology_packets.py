@@ -765,8 +765,9 @@ def test_a_payload_in_the_wrong_encoding_is_refused(compact: bool, document: Any
     root = tmp_path / "bundles"
     entry = _alpha(root, compact=compact)
     _rewrite_payload(root, entry, "semantic_claims", document)  # a payload that is only counted is decoded too
+    index = write_index(tmp_path, [entry])
     with pytest.raises(lowering.LoweringError, match=reason):
-        lowering.read_index(write_index(tmp_path, [entry]), root)
+        lowering.read_index(index, root)
 
 
 @pytest.mark.parametrize("version", ["1.1.0", "1.3.1", "1.4.0", "2.0.0", "1.3"])
@@ -774,5 +775,6 @@ def test_any_other_packet_version_is_refused(version: str, tmp_path: Path) -> No
     entry = make_bundle(
         tmp_path, "synthetic-org/alpha", {ALPHA: REV_A}, [], packet_overrides={"packet_version": version}, compact=True
     )
+    index = write_index(tmp_path, [entry])
     with pytest.raises(lowering.LoweringError, match=r"not an l9\.topology 1\.2\.0 or 1\.3\.0 packet"):
-        lowering.read_index(write_index(tmp_path, [entry]), tmp_path)
+        lowering.read_index(index, tmp_path)
