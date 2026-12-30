@@ -20,6 +20,9 @@ This is a new mission. It does not reopen or rescore CEG-DOMAIN-NEUTRAL-DOGFOOD
 campaign's result ("no demonstrated leverage", S4 and S4-R) stands. Its packs
 `tests/fixtures/design_packs/l9-org` and `l9-org-r` and its records are unchanged.
 
+Staging has served the domain from live data since 2026-12-30:
+[`STAGING-QUALIFICATION.md`](STAGING-QUALIFICATION.md).
+
 ## Slice 1: accepted Topology Packets to `l9-ops` sync batches
 
 | Piece | File |
