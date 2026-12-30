@@ -210,13 +210,13 @@ manifest digest, publishing run and OCI reference.
 
 ## Open operator decisions
 
-Recorded 2026-12-26 from the Phase 0 reconciliation. Item 2 is decided in part; the rest are open.
+Recorded 2026-12-26 from the Phase 0 reconciliation. Item 1 is decided, item 2 in part; the rest are open.
 
-1. **Current-state fact ownership.** `DECISION-WORLD-MODEL-OWNERSHIP.md` (CEG-DN-D1) proposes that
-   CEG owns current-state facts and Memory owns decisions and lessons. Topology ADR-0021 and
-   ADR-0041 still assign durable topology facts and retirement to Memory, and the standalone World
-   Model candidate in `l9-wip` (branch `node-l9-world-model`, U-WM-017) claims the same ground.
-   Slice 1 needs no ruling. Retirement and continuous sync do.
+1. **Current-state fact ownership. Decided 2026-12-30 (Founder):** CEG-DN-D1 Option C with Option B's
+   fact-class split. CEG owns the operational graph and the lifecycle of current-state facts; Memory
+   owns knowledge, decisions and lessons. The table, and what a class must prove before it moves, are
+   in [DECISION-WORLD-MODEL-OWNERSHIP.md](../ceg-domain-neutral-dogfood-12-04-26/DECISION-WORLD-MODEL-OWNERSHIP.md#0-decision).
+   A first sync does not wait for it.
 2. **Admitting the `l9-ops` tenant in a deployed CEG.** Needs a named human pack reviewer, a
    `TENANT_ALLOWLIST` and database-list change in `.l9/deployment.yaml`, a pack-declaration tool
    that can declare more than one pack, and a release. Staging first.

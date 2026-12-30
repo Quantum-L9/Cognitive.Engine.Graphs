@@ -10,13 +10,86 @@ status: active
 
 # Cross-owner decision: who realizes the operational L9 world model (CEG-DN-D1)
 
-**Status:** Proposed. This is a bounded cross-owner decision record prepared by CEG for the
-owners of Constellation Topology, `l9-graphiti-memory` (Memory) and CEG. It changes no ADR
-and no other repository. Topology ADR-0041 and ADR-0021 remain in force until their owner
-supersedes them.
+**Status:** Decided by the Founder on 2026-12-30: Option C with Option B's fact-class split. The
+decision and its fact-class table are in [section 0](#0-decision). Sections 1 to 6 are the proposal as
+prepared on 2026-12-04, kept as the record; where they differ, section 0 wins. This file changes no
+ADR in another repository: Topology ADR-0021 and ADR-0041 and Memory ADR-095 are reconciled by their
+own owners, who cite the table here.
 
 **Evidence basis.** `l9-constellation-topology` `main` `1adca2d`, `l9-meta-injector` checkout
 as of 2026-12-04, CEG `main` `7e7911e`. Topology paths below are relative to that repository.
+
+## 0. Decision
+
+The Founder's words, 2026-12-30 (UTC), typed in session `session_0144YsS3ovewKjSa6ApLH5cK`:
+
+> Adopt CEG-DN-D1 Option C with Option B's fact-class split.
+>
+> CEG owns the operational graph and current-state fact lifecycle. Memory owns institutional
+> knowledge, decisions, experience and lessons. State owns execution continuity. Topology remains the
+> canonical structural evidence producer. EIE owns evidence acquisition, qualification and inference.
+>
+> Reconcile Topology ADR-0021, ADR-0041, Memory ADR-095 and affected downstream contracts through
+> their owners. Preserve completeness, provenance, ordering, idempotency, retirement, restoration and
+> historical evidence safeguards.
+>
+> No competing world model service. Preserve and harvest relevant l9-wip specifications. Do not
+> delete historical work.
+
+### Fact classes
+
+One owner decides the lifecycle of each class: whether a fact is current, retired or restored. Everyone
+else may cite the fact by its key and never decides that.
+
+| Fact class | Evidence comes from | Lifecycle owner | Realized today | Moves to CEG when |
+|---|---|---|---|---|
+| Repositories, capabilities, artifacts and their revisions | Topology Packets | **CEG** | Memory, per ADR-0041; CEG holds none live | the checks below pass for this class |
+| Relationships between them (provides, depends on) | Topology Packets | **CEG** | Memory, per ADR-0041; CEG supersedes evidence behind default-off flags, on test data | the checks below pass for this class |
+| Values EIE infers or enriches about them | EIE, with its evidence and qualification | **CEG** for currentness; EIE for how a value was reached | nobody, for L9 | its class above has moved, and EIE's writes are on for the tenant |
+| Current findings and deployed releases, as state of a repository | CI, assurance and deployment receipts | **CEG** | nobody; no feed exists | a feed exists and the checks below pass |
+| Decisions, experience, lessons, institutional knowledge | people and agents, through Memory's admission | **Memory** | Memory | never |
+| The admitted Strategic Plan | Memory | **Memory** | Memory | never; CEG may hold a read model with refs, kinds and digests, no text |
+| Execution continuity: sessions, checkpoints, obligations | the executing session | **State** | State | never |
+
+"Historical evidence" of a CEG-owned fact stays with the fact: a retired or superseded edge is marked,
+not deleted.
+
+### What a class must prove before it moves
+
+The Founder's decision sets the owner. It does not say that CEG's machinery for the job exists. Until a
+class has all of these on a real graph, its present realization stays in force and nothing is moved:
+
+1. **Completeness.** Absence retires a fact only inside a scope the evidence declares complete. Topology
+   measures completeness per repository and interpretation family, so CEG decides per family, not per
+   repository. A packet that does not say it is complete retires nothing.
+2. **Provenance.** Every current fact names the packet, publication and revision it came from.
+3. **Ordering.** An older publication never replaces a newer one.
+4. **Idempotency.** Sending the same evidence again changes nothing.
+5. **Retirement and restoration.** A retired fact can be read as retired, and evidence that returns
+   restores it under the same key.
+6. **Atomicity.** A scope is applied whole or not at all.
+7. **Tenant isolation.** PlasticOS answers are equal with the machinery on.
+
+They are generic mechanisms behind default-off flags, with no L9 meaning in `engine/` (ADR-112). Items
+2 and 4 are proved for the `l9-ops` pack on a container, and supersession of restated relationships
+with them. Items 1, 5 for absence, and 6 across batches are not built. [CENSUS.md](CENSUS.md) section C
+lists the gaps.
+
+### What this does not wait for, and what it does
+
+- A first `l9-ops` sync does not wait: it writes facts and their evidence and retires nothing.
+- Superseding evidence that a newer packet states again does not need completeness.
+- Retiring on absence waits for item 1, which needs Topology's packet to carry coverage (finding 3).
+- The S4 result, "no demonstrated leverage", stands as recorded and is not rescored. The decision
+  settles who owns the facts, not whether the ranking is useful.
+
+### Harvest, nothing deleted
+
+| Source | What to reuse |
+|---|---|
+| `l9-wip` branches `node-l9-world-model` and `extract/world-model` | specifications of currentness, retirement and restoration, as input to the generic mechanisms; not a service |
+| `l9-constellation-topology` at `76ffd44a035cdb57ec6c438452356dfb03703981`: `reconcile_scope`, scope observations and their tests | the reconciliation cases, as acceptance cases for item 1 |
+| CEG `engine/sync/idea_portfolio.py` | revision chain, compare-and-set state node, whole-delta transaction (CENSUS section C) |
 
 ## 1. Question
 
@@ -118,4 +191,5 @@ cannot be read as retirement.
 | Memory owner | Narrow ADR-095 / `0041:233` scope to institutional records under C. Confirm the "cite by key, never decide lifecycle" rule. | Same |
 | CEG owner | Accept the realizer role for current-state classes. Commit the lifecycle work as generic mechanisms behind default-off flags, with no L9 semantics in `engine/` (ADR-112). | After S4 demonstrated leverage |
 
-Until these are recorded by their owners, this document is advisory.
+This closing line of the proposal said the document was advisory until the owners recorded it. The
+direction is now decided (section 0); each owner still records its own part.
