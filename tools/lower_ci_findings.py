@@ -30,6 +30,8 @@ Rules, each one tested in ``tests/unit/test_lower_ci_findings.py``. Core means `
   not know is refused, never skipped.
 * An input is refused unless GitHub's own answer in the same read proves its repository public (Core AGENTS.md
   section 111, ``target_visibility.classify``). The refusal names nothing.
+* Before anything leaves ``lower``, every text in it is searched for a repository that the whole run does not prove
+  public (``require_public_names``). It is the last look: each field has its own rule before it.
 * A remediation item counts only with Core's marker AND an accepted creator: anyone can write a marker.
   The job and the workflow in its body are used only when they reproduce the key in the marker (``remediation_items.run_key``).
 * Every node is immutable and every read adds its own evidence edges, so load order cannot matter: the newest
@@ -54,6 +56,7 @@ import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -107,13 +110,22 @@ EDGE_TYPES = {  # entity_type -> (from label, relationship type, to label)
 NO_RETIREMENT = "Absence is not an end: what a read does not carry gets no row, and this run emits no withdrawal rows."
 
 _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
-_SLUG = re.compile(r"([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)")
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _CHECK = re.compile(r"[\w .,:/()\[\]+@#=-]{1,200}")
-_WORKFLOW_PATH = re.compile(r"[\w./-]{1,200}")
+_WORKFLOW_PATH = re.compile(r"\.github/workflows/[\w.-]{1,180}")  # GitHub reads no folder below it
 _CALLED = re.compile(r"([^/\s]+/[^/\s]+)/(\.github/workflows/[^@\s]+)@\S+")
 _BODY_WORKFLOW = re.compile(r"^- Workflow: `([^`\n]+)` `([^`\n]+)`$", re.MULTILINE)
 _BODY_RUN = re.compile(r"^- Run: https://github\.com/([^/\s]+/[^/\s]+)/actions/runs/(\d{1,20})\b", re.MULTILINE)
+
+# The only word pairs a/b that are written and name no repository. Everything else of that form needs proof.
+_FORMS = re.compile(  # whole texts that this reader builds; a group is the repository in one
+    rf"""{re.escape(MANIFEST_SCHEMA)}
+    | {_WORKFLOW_PATH.pattern}
+    | ci-read:sha256:[0-9a-f]{{64}}/(?:remediation-items|[0-9a-f]{{64}}@[0-9TZ:-]{{20}})
+    | workflow:({_REPOSITORY.pattern})/{_WORKFLOW_PATH.pattern}
+    | github:({_REPOSITORY.pattern})/(?:issues|actions/runs)/[0-9]+""",
+    re.VERBOSE,
+)
 
 
 class LoweringError(ValueError):
@@ -178,6 +190,26 @@ def public_repositories(answers: Iterable[Any]) -> dict[str, Mapping[str, Any]]:
     return {name: body for name, body in proven.items() if name not in refused}
 
 
+def word_pairs(text: str) -> list[str]:
+    """Every ``a/b`` in a text that could be ``owner/name``, in lower case, also inside an address or a longer path."""
+    ends = [(re.search(r"[A-Za-z0-9-]*$", a), re.match(r"[A-Za-z0-9._-]*", b)) for a, b in pairwise(text.split("/"))]
+    pairs = [(a[0].lstrip("-"), b[0]) for a, b in ends if a and b]
+    return [f"{owner}/{name}".lower() for owner, name in pairs if owner and name]
+
+
+def require_public_names(value: Any, public: frozenset[str]) -> None:
+    """Refuse to write a text that names a repository outside ``public``, whatever field it is in."""
+    if isinstance(value, Mapping):
+        require_public_names([*value.keys(), *value.values()], public)
+    elif isinstance(value, list):
+        for entry in value:
+            require_public_names(entry, public)
+    elif isinstance(value, str) and "/" in value:
+        form = _FORMS.fullmatch(value)
+        if not public.issuperset(word_pairs(value if form is None else form[1] or form[2] or "")):
+            raise LoweringError("a text to be written names a repository that is not proven public")
+
+
 def item_key(*parts: str) -> str:
     """Core's identity of an item: SHA-256 over its schema, kind and fixed fields."""
     return sha256("\n".join((ITEM_SCHEMA, *parts)).encode()).removeprefix("sha256:")
@@ -219,6 +251,9 @@ class _Read:
         self.lists = lists
         self.sources = [source for name, source in SOURCES.items() if name in clean]
         self.public = public_repositories(lists["visibility"])
+        answered = {str(_map(answer).get("repository", "")).lower() for answer in lists["visibility"]}
+        self.denied = answered - set(self.public)
+        self.unproven: set[str] = set()  # names that this read was asked for and could not prove
         home = self.public.get(str(clean.get("repository", "")).lower())
         if home is None:
             raise LoweringError("an input's repository is not proven public by GitHub's answer in the same read")
@@ -234,7 +269,10 @@ class _Read:
 
     def name_of(self, repository: str) -> str:
         """The repository's full name as GitHub writes it, or ``""`` unless it is proven public."""
-        return str(_map(self.public.get(repository.lower())).get("full_name", ""))
+        name = str(_map(self.public.get(repository.lower())).get("full_name", ""))
+        if not name:
+            self.unproven.add(repository.lower())
+        return name
 
     def require_no_unproven_name(self, text: str) -> None:
         """A kept text may name only repositories that this read proves public, whoever owns them.
@@ -242,9 +280,8 @@ class _Read:
         Any ``owner/name`` counts: nothing tells a repository from another word pair, and a wrong guess would publish
         the name. The remedy is an answer about that repository, or a name of another form.
         """
-        for owner, name in _SLUG.findall(text):
-            if f"{owner}/{name}".lower() not in self.public:
-                raise LoweringError("an input names a repository that is not proven public")
+        if not self.public.keys() >= set(word_pairs(text)):
+            raise LoweringError("an input names a repository that is not proven public")
 
     def run(self, repository: str, run_id: str) -> Mapping[str, Any]:
         """The one recorded run with this id in this repository, or nothing."""
@@ -418,6 +455,9 @@ class _Lowering:
         stated = _BODY_RUN.search(body)
         if " / " not in job[0] or stated is None:
             return
+        if not read.name_of(stated[1]):  # the run's address is the evidence, and it names the repository
+            self.left_out["called workflow of a run in a repository not proven public"] += 1
+            return
         run = read.run(*stated.groups())
         called = list(map(_map, run.get("referenced_workflows") or []))
         found = _CALLED.fullmatch(str(called[0].get("path"))) if len(called) == 1 else None
@@ -492,6 +532,9 @@ def lower(
         "retirement": NO_RETIREMENT,
         "content_sha256": sha256(canonical(payloads)),
     }
+    proven = set().union(*(r.public for r in reads.values())).difference(*(r.unproven for r in reads.values()))
+    proven |= {read.slug for read in reads.values()}  # its own answer admitted the read
+    require_public_names([payloads, manifest], frozenset(proven.difference(*(r.denied for r in reads.values()))))
     return payloads, manifest
 
 
