@@ -69,7 +69,6 @@ pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[2]
 IMPORTANCE_BLOB = "c4f34dd517d9b41cc3947928183664e8eae529ab"  # SCR-11 (L8): docstrings, strict inputs
 DORMANT_MODULES = (
-    "engine.scoring.belief_propagation",
     "engine.scoring.importance",
     "engine.scoring.helpfulness",
 )
@@ -131,7 +130,7 @@ def _production_imports() -> set[str]:
     found: set[str] = set()
     for base in (ROOT / "engine", ROOT / "chassis"):
         for path in base.rglob("*.py"):
-            if any(path.name == f"{name}.py" for name in ("belief_propagation", "importance", "helpfulness")):
+            if any(path.name == f"{name}.py" for name in ("importance", "helpfulness")):
                 continue
             tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
             for node in ast.walk(tree):
@@ -156,6 +155,15 @@ def test_dormant_modules_have_no_production_caller_and_are_not_imported() -> Non
     # Git blob ids are SHA-1 by definition; this is an identity check, not a security digest.
     digest = hashlib.sha1(header + payload, usedforsecurity=False).hexdigest()
     assert digest == IMPORTANCE_BLOB
+
+
+def test_removed_dead_modules_stay_removed() -> None:
+    """belief_propagation (DEFERRED-005), diagnostics and personas were deleted
+    2026-12-31 (zero production callers). Pin their absence so they cannot
+    silently return; revival requires a consumer and a registry entry."""
+    assert not (ROOT / "engine/scoring/belief_propagation.py").exists()
+    assert not (ROOT / "engine/diagnostics").exists()
+    assert not (ROOT / "engine/personas").exists()
 
 
 def test_assembler_null_clause_clamps_null_and_keeps_a_zero_weight(monkeypatch: pytest.MonkeyPatch) -> None:
