@@ -1,0 +1,13 @@
+{
+  "schema": "l9.cto-grants/v1",
+  "campaign": "L9-DOMAIN-OPERATIONALIZATION-01",
+  "grants": [],
+  "auditors": [
+    {
+      "session": "session_01X2K62K81VMxXzaTpYZiN46",
+      "cto_session": "session_01X2K62GfAezbcF68WRQL2Li",
+      "author": "Claude <noreply@anthropic.com>",
+      "brief_sha256": "4ff651cb06a331ef4a5f1012077277d912c1bfde1fdb47d96794eac3bd5d9fc4"
+    }
+  ]
+}
