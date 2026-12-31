@@ -22,8 +22,17 @@ from typing import Any
 
 import pytest
 
+from tests.integration.test_l9_ops_second_load import _deployed_pack
 from tests.integration.test_l9_ops_topology_sync import TENANT, driver  # noqa: F401
-from tests.unit.test_lower_topology_packets import ALPHA, BETA, CAP_CMD, CAP_ROUTE, CAP_UNRECORDED, _rows
+from tests.unit.test_lower_topology_packets import (
+    ALPHA,
+    BETA,
+    CAP_CMD,
+    CAP_ROUTE,
+    CAP_UNRECORDED,
+    _rows,
+    write_index,
+)
 from tests.unit.test_reconcile_topology_packets import FULL, V1, coverage, family, packet, run
 from tools import lower_topology_packets as lowering
 
@@ -83,6 +92,11 @@ def _states(answer: dict[str, Any]) -> dict[str, str]:
     assert {r["fact_status"]["status"] for r in answer["candidates"]} <= {"confirmed", "unconfirmed"}
     assert {r["fact_status"]["status"] for r in answer["retired_candidates"]["rows"]} <= {"retired"}
     assert "fact_status_gaps" not in answer
+    best = ("confirmed", "unconfirmed", "retired")
+    for status in (row["fact_status"] for row in rows):  # contract v1: no row contradicts its whole list
+        assert not status["truncated"]
+        assert status["status"] == min((f["status"] for f in status["facts"]), key=best.index)
+        assert all(("withdrawn" in f) == (f["status"] == "retired") for f in status["facts"])
     return states
 
 
@@ -167,6 +181,8 @@ async def test_a_reference_has_the_same_three_states(graph: Any, tmp_path: Path)
     second = max(_rows(before.batches, "references"), key=lambda r: r["source_line"])
     assert ended["candidate"] == {"reference_id": second["reference_id"]}
     assert ended["fact_status"]["status"] == "retired"
+    named = {f["type"]: f["object"]["id"] for f in ended["fact_status"]["facts"]}
+    assert named == {"DECLARED_IN": ALPHA, "REFERS_TO": BETA}  # whose reference it was, and to what
 
 
 # ── 2. and 3. What retires and what does not ─────────────────────────────────
@@ -302,13 +318,55 @@ async def test_a_run_that_stops_after_any_batch_leaves_no_wrong_state_and_the_ne
         lines = await _match("repository_references", repository_id=BETA)
         by_line = {r["candidate"]["source_line"]: r["fact_status"]["status"] for r in lines["candidates"]}
         assert by_line[3] == "confirmed", stop
-        assert by_line.get(9) in ("confirmed", "unconfirmed", None), stop
+        gone = [r["fact_status"]["status"] for r in lines["retired_candidates"]["rows"]]
+        assert [s for s in (by_line.get(9), *gone) if s] in (["confirmed"], ["unconfirmed"], ["retired"]), stop
         # The same run again, then the next one; or the next one alone, lowered against the run that stopped.
         await _apply(second)
         repaired = await _stored(graph)
         await _apply(third)
         finals.append((repaired, await _stored(graph)))
     assert all(final == finals[-1] for final in finals)
+
+
+@pytest.mark.parametrize("first_edge", ["reference-declared-in", "reference-to"])
+async def test_a_stop_between_the_two_edges_of_a_reference_never_loses_it(
+    graph: Any, tmp_path: Path, first_edge: str
+) -> None:
+    """Both ways and in both orders: a reference is ranked or named retired, and confirmed only on both edges."""
+    beta: Load = {BETA: {"provides": []}}
+    stated: Load = {ALPHA: {"provides": [], "refers_to_beta_at": (3,), "seed": "same"}} | beta
+    first = _lower(tmp_path, 10, stated)
+    second = _lower(tmp_path, 11, {ALPHA: {"provides": []}} | beta, first)
+    third = _lower(tmp_path, 12, stated, second)  # the first packet again: both edges are reinstated
+    (reference,) = _rows(first.batches, "references")
+
+    async def state() -> str | None:
+        answer = await _match("repository_references", repository_id=BETA)
+        assert "fact_status_gaps" not in answer
+        rows = [*answer["candidates"], *answer["retired_candidates"]["rows"]]
+        assert [r["candidate"]["reference_id"] for r in rows] == [reference["reference_id"]]
+        assert (rows[0]["fact_status"]["status"] == "retired") == (not answer["candidates"])
+        assert len({f["status"] for f in rows[0]["fact_status"]["facts"]}) == 1
+        return str(rows[0]["fact_status"]["status"])
+
+    def ordered(payloads: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        edges = [p for p in payloads if p["entity_type"] in ("reference-declared-in", "reference-to")]
+        return sorted(edges, key=lambda p: p["entity_type"] != first_edge)
+
+    await _apply(first)
+    assert await state() == "confirmed"
+    await _send(*second.batches)
+    assert await state() == "unconfirmed"
+    for payload in ordered(second.withdrawals):
+        await _send(payload)
+        assert await state() == "retired"
+    await _send(*(p for p in third.batches if p["entity_type"] in ("repositories", "references")))
+    assert await state() == "retired"  # its packet is current again, its edges are not back yet
+    one, other = ordered(third.batches)
+    await _send(one)
+    assert await state() == "retired"
+    await _send(other)
+    assert await state() == "confirmed"
 
 
 async def test_the_next_run_alone_settles_what_a_stopped_run_left(graph: Any, tmp_path: Path) -> None:
@@ -346,6 +404,30 @@ async def test_a_missing_older_or_foreign_vector_only_ever_retires_less(graph: A
         assert _states(await _match()) == {ALPHA: "confirmed"}, name
 
 
+async def test_a_graph_loaded_before_this_change_is_taken_over_without_losing_anything(
+    graph: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Today's rows carry no version and today's packets no coverage: the first run confirms and supersedes only."""
+    from engine.config.settings import settings
+
+    where = tmp_path / "today"
+    entries = [packet(where, ALPHA, [CAP_CMD, CAP_ROUTE], 10, version="1.3.0")]
+    today = lowering.lower(lowering.read_index(write_index(where, entries), where))[0]
+    with monkeypatch.context() as patch:
+        for flag in FLAGS:
+            patch.setattr(settings, flag, False)
+        await _send(*today)
+    assert _states(await _match(capability_kind="http-route")) == {ALPHA: "confirmed"}  # readable before any new load
+    vector = lowering.Reconciliation([], [], lowering.accepted_from_batches(today))
+    first = _lower(tmp_path, 11, {ALPHA: {"provides": [CAP_CMD]}}, vector)
+    await _apply(first)
+    assert _states(await _match()) == {ALPHA: "confirmed"}
+    assert _states(await _match(capability_kind="http-route")) == {ALPHA: "unconfirmed"}  # its family was never stated
+    second = _lower(tmp_path, 12, {ALPHA: {"provides": []}}, first)
+    await _apply(second)
+    assert _states(await _match()) == {ALPHA: "retired"}  # stated under coverage since, so a real end shows
+
+
 # ── 7. Breadth ───────────────────────────────────────────────────────────────
 
 
@@ -357,6 +439,69 @@ async def test_breadth_counts_the_distinct_confirmed_capabilities(graph: Any, tm
     await _apply(after)
     scores = {r["candidate"]["repository_id"]: r["dimension_scores"]["capability_breadth"] for r in (await _match())["candidates"]}  # fmt: skip
     assert scores == {ALPHA: pytest.approx(2 / 4), BETA: pytest.approx(1 / 3)}  # n/(n+2): 2 and 1, not 3 and 2
+
+
+async def _scores(direction: str, identity: str, **query: str) -> dict[str, dict[str, Any]]:
+    """Every dimension of every ranked row; None where the dimension is not known."""
+    rows = (await _match(direction, **query))["candidates"]
+    return {
+        row["candidate"][identity]: {
+            name: round(value, 4) if row["dimension_known"][name] else None
+            for name, value in row["dimension_scores"].items()
+        }
+        for row in rows
+    }
+
+
+async def test_every_score_that_moves_against_the_deployed_pack(
+    graph: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The before-and-after table of PACK-REVIEW-0.10.0.md: one graph, answered by 0.8.0 as signed and by this pack."""
+    from engine.config.loader import DomainPackLoader, validate_native_bytes
+
+    load: Load = {name: {"provides": [CAP_CMD, CAP_UNRECORDED]} for name in (ALPHA, GAMMA)}
+    before = _lower(tmp_path, 10, load | {BETA: {"provides": [CAP_CMD, CAP_UNRECORDED]}})
+    newer: Load = {ALPHA: {"provides": [CAP_CMD]}, GAMMA: {"provides": [CAP_UNRECORDED], "refers_to_beta_at": (3,)}}
+    after = _lower(tmp_path, 11, newer | {BETA: {"provides": [CAP_UNRECORDED], "version": "1.3.0"}}, before)
+    await _apply(before)
+    await _apply(after)
+    revision = "plan:synthetic@1"
+    await _send({"entity_type": "strategic-plan-revisions", "batch": [{"plan_revision_ref": revision}]})
+    for name in (ALPHA, BETA):
+        node = f"{revision}#{name}"
+        await _send({"entity_type": "strategic-nodes", "batch": [{"strategic_node_id": node, "plan_revision_ref": revision}]})  # fmt: skip
+        for entity, target in (("in-revision", revision), ("relies-on", name)):
+            row = {"from_id": node, "to_id": target, "evidence_ref": f"plan:{entity}:{name}", "source_ref": "plan:x"}
+            await _send({"entity_type": entity, "batch": [row | {"confidence": 1.0, "assertion_status": "reported", "polarity": "positive"}]})  # fmt: skip
+
+    async def table() -> dict[str, Any]:
+        return {
+            "providers": await _scores("capability_providers", "repository_id", capability_kind="command"),
+            "references": await _scores("repository_references", "declaring_repository_id", repository_id=BETA),
+            "plan": {k.split("#")[1]: v for k, v in (await _scores("strategic_frontier", "strategic_node_id", plan_revision_ref=revision)).items()},
+        }  # fmt: skip
+
+    now = await table()
+    deployed = validate_native_bytes(_deployed_pack(), TENANT, complete=True)
+    monkeypatch.setattr(DomainPackLoader, "load_domain", lambda _loader, _domain: deployed)
+    then = await table()
+    moved = {
+        (question, name, dimension): (then[question][name][dimension], value)
+        for question, rows in now.items()
+        for name, row in rows.items()
+        for dimension, value in row.items()
+        if then[question][name][dimension] != value
+    }
+    assert {q: rows.keys() for q, rows in now.items()} == {q: rows.keys() for q, rows in then.items()}
+    assert moved == {
+        # Two capabilities ever, one of them retired; and two ever, one of them unconfirmed.
+        ("providers", ALPHA, "capability_breadth"): (0.5, 0.3333),
+        ("providers", BETA, "capability_breadth"): (0.5, 0.3333),
+        # The retired one is no longer counted for the Plan either.
+        ("plan", ALPHA, "capability_support"): (0.5, 0.3333),
+    }
+    # Shown, not changed: capability_support still counts the unconfirmed capability of beta.
+    assert now["plan"][BETA]["capability_support"] == 0.5
 
 
 # ── What the answer says when it cannot know ─────────────────────────────────
@@ -398,7 +543,7 @@ async def test_a_failed_or_cut_read_is_stated_and_never_reads_as_confirmed(
 
     async def failing(self: Any, cypher: str, *args: Any, **kwargs: Any) -> Any:
         if "fs_live" in cypher:
-            raise RuntimeError("synthetic")
+            raise TimeoutError("synthetic")
         return await plain(self, cypher, *args, **kwargs)
 
     with monkeypatch.context() as patch:

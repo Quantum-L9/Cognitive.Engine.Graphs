@@ -17,6 +17,7 @@ else is governed, and the lowering tool's committed Repository rows are admitted
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,29 @@ def _committed(entity_type: str) -> list[dict[str, Any]]:
 
 def test_pack_is_the_proposed_0_10_0() -> None:
     assert _spec().domain.version == "0.10.0-proposed"
+
+
+def test_the_review_packet_names_the_exact_bytes_to_approve() -> None:
+    """The digest in the review packet is that of this source with its two lines relabelled, and those bytes load."""
+    source = PACK.read_bytes()
+    relabel = {
+        b"\n  version: 0.10.0-proposed\n": b"\n  version: 0.10.0-reviewed\n",
+        b'\n# "-proposed" is deliberate and must not be relabelled reviewed/production.\n': (
+            b'\n# "-reviewed" means a named reviewer approved these exact bytes; see its receipt.\n'
+        ),
+    }
+    reviewed = source
+    for old, new in relabel.items():
+        assert reviewed.count(old) == 1
+        reviewed = reviewed.replace(old, new)
+    campaign = ROOT / "docs/campaigns/l9-domain-operationalization-01-12-26-26"
+    packet = (campaign / "PACK-REVIEW-0.10.0.md").read_text(encoding="utf-8")
+    assert packet.count(hashlib.sha256(source).hexdigest()) == 1
+    assert packet.count(hashlib.sha256(reviewed).hexdigest()) == 2
+    assert (
+        validate_native_bytes(reviewed, "l9-ops", complete=True, require_reviewed=True).domain.version
+        == "0.10.0-reviewed"
+    )
 
 
 def test_repository_governs_exactly_revision_and_packet_id() -> None:

@@ -2388,7 +2388,11 @@ def _warn_uniform_gds_aggregation(spec: DomainSpec) -> None:
 
 
 class FactObserverEdgeSpec(BaseModel):
-    """FACT-STATUS: the edge from the candidate to the node that names its newest observation."""
+    """FACT-STATUS: the edge from the candidate to the node that names its newest observation.
+
+    The fact rests on it as well: it is confirmed only when both edges are, and retired when either is.
+    The pack gives it a traversal gate of its own, so that a match ranks no candidate without it.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -2436,6 +2440,12 @@ class FactStatusSpec(BaseModel):
 
 def _validate_fact_status(spec: DomainSpec) -> None:
     """Each entry names a traversal gate the engine can read back, once per match direction."""
+    from engine.utils.fact_status import RESERVED_PARAMETERS
+
+    names = {field.name for field in spec.queryschema.fields} | {p.name for p in spec.derivedparameters}
+    if spec.factstatus and (taken := sorted(names & RESERVED_PARAMETERS)):
+        msg = f"factstatus reserves the parameter name(s) {taken}"
+        raise ValueError(msg)
     gates = {gate.name: gate for gate in spec.gates}
     properties = {node.label: {p.name for p in node.properties} for node in spec.ontology.nodes}
     edges = {(edge.type, edge.from_, edge.to) for edge in spec.ontology.edges}

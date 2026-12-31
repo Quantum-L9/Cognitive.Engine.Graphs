@@ -331,8 +331,7 @@ def test_a_line_that_ends_retires_its_reference_and_leaves_the_others(tmp_path: 
     )
     assert ended == {("DECLARED_IN", second, ALPHA): "retired", ("REFERS_TO", second, BETA): "retired"}
     assert [r["reference_id"] for r in _rows(after.batches, "references")] == [first]
-    # Within the repository the edge that answers read goes first.
-    assert [p["entity_type"] for p in after.withdrawals] == ["reference-to", "reference-declared-in", "depends-on"]
+    assert [p["entity_type"] for p in after.withdrawals] == ["reference-declared-in", "reference-to", "depends-on"]
 
 
 # ── Order, replay and the files of a run ─────────────────────────────────────

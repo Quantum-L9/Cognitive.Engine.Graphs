@@ -10,6 +10,9 @@ status: active
 
 # Review packet: L9 operational pack 0.9.0-reviewed
 
+> **Do not approve this digest.** The operator requested changes to 0.9.0 on 2026-12-31. It is replaced by
+> [0.10.0](PACK-REVIEW-0.10.0.md). This file stays as the record.
+
 **Not approved yet.** An agent prepared this packet. It is not a review.
 
 The question is whether to approve these exact bytes as the next L9 domain pack. Until you do, staging and

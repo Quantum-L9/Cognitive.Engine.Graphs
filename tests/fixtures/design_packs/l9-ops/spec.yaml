@@ -63,7 +63,8 @@
 # repository (evidence_ref starts topology:<its packet_id>/). unconfirmed: a live edge that packet does not
 # state; not stated is not ended. retired: every edge is withdrawn, which only a complete, comparable, newer
 # observation does (tools/lower_topology_packets.py --reconcile). A retired fact qualifies nothing, a confirmed
-# and an unconfirmed one do. The answer states the status beside the score (factstatus); no score, weight or
+# and an unconfirmed one do. A reference is one fact on two edges, REFERS_TO and DECLARED_IN, and as good as the
+# weaker one. The answer states the status beside the score (factstatus); no score, weight or
 # threshold carries it, except that capability_breadth counts confirmed capabilities only.
 domain:
   id: l9-ops
@@ -208,6 +209,13 @@ gates:
     tonode: Repository
     candidateprop: repository_id
     queryparam: repository_id
+    nullbehavior: fail
+    matchdirections: [repository_references]
+  # A reference rests on both of its edges: without a live DECLARED_IN it is retired, not ranked.
+  - name: declared_by_a_repository
+    type: traversal
+    edgetype: DECLARED_IN
+    tonode: Repository
     nullbehavior: fail
     matchdirections: [repository_references]
   - name: in_named_revision

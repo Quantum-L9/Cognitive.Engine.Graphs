@@ -19,6 +19,9 @@ from those edges and from the newest observation the pack names, and decides not
 * ``unconfirmed``: a live edge exists and that observation does not state it, which does not say it ended;
 * ``retired``: every edge is withdrawn (relationship-evidence withdrawal, contract v1).
 
+A fact may rest on a second edge, the one to the node that names the observation. Both are read, and the fact has
+the weaker status of the two, so a change of one before the other never shows a state the source did not state.
+
 This module only builds Cypher and shapes rows. Labels, types and properties pass ``sanitize_label``;
 every value is a parameter its caller binds.
 """
@@ -37,6 +40,7 @@ RAW_KEY = "fact_status_raw"
 STATUS_KEY = "fact_status"
 RETIRED_KEY = "retired_candidates"
 GAPS_KEY = "fact_status_gaps"
+RESERVED_PARAMETERS = frozenset({"fs_head", "fs_tail", "fs_cap"})
 
 
 @dataclass(frozen=True)
@@ -51,80 +55,119 @@ class FactPlan:
     # The gate's own predicate over ``t``, its operand already bound; "" when it filters nothing.
     target_filter: str
     observer_property: str
-    # (edge type, label) from the candidate to the node that names the observation; None: the candidate does.
-    observer_edge: tuple[str, str] | None
-    # ``$`` references of the bound text before and after the observation in an ``evidence_ref``, and of the cap.
+    # (edge type, label, id property) from the candidate to the node that names the observation; None: the
+    # candidate names it. The fact then rests on this edge too: it is no better than the weaker of the two.
+    observer_edge: tuple[str, str, str] | None
+    # The text before and after the observation in an ``evidence_ref``.
     prefix_head: str
     prefix_tail: str
-    cap: str
+    # Most facts and rows reported.
+    limit: int
+
+    @property
+    def parameters(self) -> dict[str, Any]:
+        """The values both statements bind, under names a pack may not use (``RESERVED_PARAMETERS``)."""
+        # One more than the limit, so a cut is seen and stated.
+        return {"fs_head": self.prefix_head, "fs_tail": self.prefix_tail, "fs_cap": self.limit + 1}
 
 
-def _observer(plan: FactPlan) -> str:
-    prop = sanitize_label(plan.observer_property)
-    if plan.observer_edge is None:
-        return f"candidate.{prop}"
-    edge_type, label = plan.observer_edge
-    return f"head([(candidate)-[:{sanitize_label(edge_type)}]->(fs_o:{sanitize_label(label)}) | fs_o.{prop}])"
+_BEST_FIRST = (
+    "ORDER BY fs_level DESC, coalesce({0}._withdrawn_version, {0}.evidence_version, -1) DESC, {0}.evidence_ref"
+)
+_CITED = (
+    "level: fs_level, evidence_ref: {0}.evidence_ref, version: {0}._withdrawn_version, "
+    "reason: {0}._withdrawn_reason, at: {0}._withdrawn_at"
+)
 
 
-def _edges(plan: FactPlan) -> str:
-    where = f" WHERE {plan.target_filter}" if plan.target_filter else ""
-    return f"(candidate)-[rel:{sanitize_label(plan.edge_type)}]->(t:{sanitize_label(plan.target_label)}){where}"
+def _level(edge: str) -> str:
+    return (
+        f"CASE WHEN coalesce({edge}._withdrawn, false) THEN 0 "
+        f"WHEN coalesce(left({edge}.evidence_ref, size(fs_prefix)) = fs_prefix, false) THEN 2 ELSE 1 END AS fs_level"
+    )
+
+
+def _fact_pattern(plan: FactPlan, candidate: str) -> str:
+    edge_type, label = sanitize_label(plan.edge_type), sanitize_label(plan.target_label)
+    return f"({candidate})-[rel:{edge_type}]->(t:{label})"
+
+
+def _observer_pattern(edge: tuple[str, str, str]) -> str:
+    edge_type, label = sanitize_label(edge[0]), sanitize_label(edge[1])
+    return f"(candidate)-[hop:{edge_type}]->(fs_o:{label})"
 
 
 def facts_expression(plan: FactPlan) -> str:
     """The candidate's facts, best status first, one map per target; at most ``cap`` of them.
 
-    Each fact cites its best edge: the live one the newest observation states, else the newest live one,
-    else the one withdrawn last.
+    Each fact cites its best edge: the live one the newest observation states, else the newest live one, else the one
+    withdrawn last. With an observer edge, the best one of those comes beside it under ``hop``.
     """
-    prefix = f"{plan.prefix_head} + {_observer(plan)} + {plan.prefix_tail}"
+    observed = sanitize_label(plan.observer_property)
+    prefix = f"$fs_head + {{0}}.{observed} + $fs_tail AS fs_prefix"
+    if plan.observer_edge is None:
+        observer = f"WITH {prefix.format('candidate')}, null AS fs_hop "
+        joint = "fs_fact.level"
+    else:
+        identity = sanitize_label(plan.observer_edge[2])
+        observer = (
+            f"MATCH {_observer_pattern(plan.observer_edge)} WITH hop, fs_o, {prefix.format('fs_o')} "
+            f"WITH hop, fs_o, fs_prefix, {_level('hop')} {_BEST_FIRST.format('hop')} LIMIT 1 "
+            f"WITH fs_prefix, {{{_CITED.format('hop')}, id: toString(fs_o.{identity})}} AS fs_hop "
+        )
+        joint = "CASE WHEN fs_fact.hop.level < fs_fact.level THEN fs_fact.hop.level ELSE fs_fact.level END"
+    where = f" WHERE {plan.target_filter}" if plan.target_filter else ""
     return (
-        f"COLLECT {{ MATCH {_edges(plan)} WITH t, rel, {prefix} AS fs_prefix "
-        "WITH t, rel, CASE WHEN coalesce(rel._withdrawn, false) THEN 0 "
-        "WHEN coalesce(left(rel.evidence_ref, size(fs_prefix)) = fs_prefix, false) THEN 2 ELSE 1 END AS fs_level "
-        "ORDER BY fs_level DESC, coalesce(rel._withdrawn_version, rel.evidence_version, -1) DESC, rel.evidence_ref "
-        "WITH t, head(collect({level: fs_level, evidence_ref: rel.evidence_ref, version: rel._withdrawn_version, "
-        "reason: rel._withdrawn_reason, at: rel._withdrawn_at})) AS fs_best "
-        f"RETURN fs_best {{.*, id: toString(t.{sanitize_label(plan.target_id)})}} AS fs_fact "
-        f"ORDER BY fs_fact.level DESC, fs_fact.id LIMIT {plan.cap} }}"
+        f"COLLECT {{ {observer}MATCH {_fact_pattern(plan, 'candidate')}{where} "
+        f"WITH t, rel, fs_hop, {_level('rel')} {_BEST_FIRST.format('rel')} "
+        f"WITH t, fs_hop, head(collect({{{_CITED.format('rel')}}})) AS fs_best "
+        f"RETURN fs_best {{.*, id: toString(t.{sanitize_label(plan.target_id)}), hop: fs_hop}} AS fs_fact "
+        f"ORDER BY {joint} DESC, fs_fact.id LIMIT $fs_cap }}"
     )
 
 
 def retired_query(plan: FactPlan) -> str:
     """Candidates that hold facts the gate asks for, every one of them retired, in id order; at most ``cap``."""
     identity = sanitize_label(plan.candidate_id)
-    pattern, _, _ = _edges(plan).partition(" WHERE ")
+    candidate = f"candidate:{sanitize_label(plan.candidate_label)}"
     where = f"WHERE {plan.target_filter} " if plan.target_filter else ""
-    label = sanitize_label(plan.candidate_label)
+    ended = "fs_live = 0"
+    if plan.observer_edge is not None:
+        live = "coalesce(hop._withdrawn, false) = false"
+        ended += f" OR NOT EXISTS {{ {_observer_pattern(plan.observer_edge)} WHERE {live} }}"
     return (
-        f"MATCH {pattern.replace('(candidate)', f'(candidate:{label})', 1)} {where}"
+        f"MATCH {_fact_pattern(plan, candidate)} {where}"
         "WITH candidate, max(CASE WHEN coalesce(rel._withdrawn, false) THEN 0 ELSE 1 END) AS fs_live "
-        f"WHERE fs_live = 0 WITH candidate ORDER BY candidate.{identity} ASC LIMIT {plan.cap} "
+        f"WHERE {ended} WITH candidate ORDER BY candidate.{identity} ASC LIMIT $fs_cap "
         f"RETURN candidate.{identity} AS candidate_id, {facts_expression(plan)} AS {RAW_KEY} ORDER BY candidate_id ASC"
     )
 
 
-def fact_status(facts: Any, target_label: str, limit: int) -> dict[str, Any] | None:
+def fact_status(facts: Any, plan: FactPlan) -> dict[str, Any] | None:
     """The row's ``fact_status``; None when no fact was read, which means the status is not known."""
     if not isinstance(facts, list) or not facts:
         return None
-    shown = []
-    for fact in facts[:limit]:
-        entry: dict[str, Any] = {
-            "object": {"label": target_label, "id": fact["id"]},
-            "status": _BY_LEVEL[fact["level"]],
-            "evidence_ref": fact["evidence_ref"],
-        }
-        if fact["level"] == 0:
-            entry["withdrawn"] = {key: fact[key] for key in ("version", "reason", "at")}
-        shown.append(entry)
+    entries: list[dict[str, Any]] = []
+    for fact in facts:
+        hop = fact.get("hop")
+        sides = [(plan.edge_type, plan.target_label, fact)]
+        if hop is not None and plan.observer_edge is not None:
+            sides.insert(0, (plan.observer_edge[0], plan.observer_edge[1], hop))
+        # Both edges come from one statement, so both report its one status: the weaker of the two.
+        level = min(side["level"] for _, _, side in sides)
+        gone = max((s for _, _, s in sides if s["level"] == 0), key=lambda s: s["version"] or -1, default=None)
+        for edge_type, label, side in sides:
+            entry = {"type": edge_type, "object": {"label": label, "id": side["id"]}, "status": _BY_LEVEL[level]}
+            entry["evidence_ref"] = side["evidence_ref"]
+            if gone is not None:
+                entry["withdrawn"] = {key: gone[key] for key in ("version", "reason", "at")}
+            entries.append(entry)
     # Facts arrive best first, so a cut never changes the row's own status.
-    return {"status": shown[0]["status"], "facts": shown, "truncated": len(facts) > limit}
+    return {"status": entries[0]["status"], "facts": entries[: plan.limit], "truncated": len(entries) > plan.limit}
 
 
 def attach(
-    candidates: list[Any], retired: list[dict[str, Any]] | None, plan: FactPlan, *, limit: int
+    candidates: list[Any], retired: list[dict[str, Any]] | None, plan: FactPlan
 ) -> tuple[dict[str, Any], list[str]]:
     """Put ``fact_status`` on each ranked row; return the response keys to add and what could not be read.
 
@@ -133,31 +176,25 @@ def attach(
     retired either: neither read is stated as if it held for both.
     """
     gaps: list[str] = [] if retired is not None else [RETIRED_KEY]
-    ended = {str(row["candidate_id"]): row for row in (retired or [])[:limit]}
+    ended = {str(row["candidate_id"]): row for row in (retired or [])[: plan.limit]}
     for row in candidates:
         if not isinstance(row, dict):
             continue
-        status = fact_status(row.pop(RAW_KEY, None), plan.target_label, limit)
+        status = fact_status(row.pop(RAW_KEY, None), plan)
         node = row.get("candidate")
         identity = str(node.get(plan.candidate_id)) if isinstance(node, dict) else ""
         moved = ended.pop(identity, None) is not None and (status is None or status["status"] != RETIRED)
         if status is None or moved:
             gaps.append(identity)
         else:
-            row[STATUS_KEY] = _typed(status, plan.edge_type)
+            row[STATUS_KEY] = status
     if retired is None:
         return {}, gaps
-    rows = [
-        {
-            "candidate": {plan.candidate_id: row["candidate_id"]},
-            STATUS_KEY: _typed(fact_status(row[RAW_KEY], plan.target_label, limit), plan.edge_type),
-        }
-        for row in ended.values()
-    ]
-    return {RETIRED_KEY: {"rows": rows, "truncated": len(retired) > limit}}, gaps
-
-
-def _typed(status: dict[str, Any] | None, edge_type: str) -> dict[str, Any] | None:
-    if status is not None:
-        status["facts"] = [{"type": edge_type, **fact} for fact in status["facts"]]
-    return status
+    rows = []
+    for identity, row in ended.items():
+        status = fact_status(row[RAW_KEY], plan)
+        if status is None or status["status"] != RETIRED:  # nothing to cite, or it returned during this read
+            gaps.append(identity)
+            continue
+        rows.append({"candidate": {plan.candidate_id: row["candidate_id"]}, STATUS_KEY: status})
+    return {RETIRED_KEY: {"rows": rows, "truncated": len(retired) > plan.limit}}, gaps

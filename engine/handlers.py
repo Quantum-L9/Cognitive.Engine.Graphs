@@ -1291,11 +1291,12 @@ def _fact_plan(
             target_id=_candidate_id_property(domain_spec, str(gate.tonode)),
             target_filter=target_filter,
             observer_property=entry.observerproperty,
-            observer_edge=(hop.type, hop.to_label) if hop else None,
-            prefix_head=compiler._bind(gate, "factstatus_head", head),
-            prefix_tail=compiler._bind(gate, "factstatus_tail", tail),
-            # One more than the limit, so a cut is seen and stated.
-            cap=compiler._bind(gate, "factstatus_cap", int(_fact_settings.match_fact_status_limit) + 1),
+            observer_edge=(
+                (hop.type, hop.to_label, _candidate_id_property(domain_spec, hop.to_label)) if hop else None
+            ),
+            prefix_head=head,
+            prefix_tail=tail,
+            limit=int(_fact_settings.match_fact_status_limit),
         )
     return None
 
@@ -1308,8 +1309,6 @@ async def _match_fact_status(
     The ranked rows' facts were read by the match statement that scored them. The retired read is a second statement;
     when it fails the answer says so in ``fact_status_gaps`` and the ranking stands.
     """
-    from engine.config.settings import settings as _fact_settings
-
     plan: facts.FactPlan | None = ctx["fact_plan"]
     if plan is None:
         return {}
@@ -1320,14 +1319,13 @@ async def _match_fact_status(
         try:
             rows = await graph_driver.execute_query(
                 cypher=facts.retired_query(again),
-                parameters={**ctx["resolved_query"], **compiler.last_query_params},
+                parameters={**ctx["resolved_query"], **compiler.last_query_params, **again.parameters},
                 database=ctx["domain_spec"].domain.id,
             )
             retired = [dict(row) for row in rows]
-        # broad-except retained (#642): the status is a report beside the ranking; its failure is stated, not raised
-        except Exception:
+        except GraphDriver.query_failures():  # a report beside the ranking: its failure is stated, not raised
             logger.exception("Retired-candidate read failed for tenant=%s", tenant)
-    added, gaps = facts.attach(candidates_out, retired, plan, limit=int(_fact_settings.match_fact_status_limit))
+    added, gaps = facts.attach(candidates_out, retired, plan)
     return added | ({facts.GAPS_KEY: gaps} if gaps else {})
 
 
@@ -2755,6 +2753,8 @@ def _match_query_bindings(ctx: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         **ctx["arbitration_params"],
         **ctx["knownness_params"],
     }
+    if ctx["fact_plan"] is not None:
+        parameters |= ctx["fact_plan"].parameters
     cypher = ctx["cypher"]
     if ctx["edge_evidence"] is not None:
         from engine.models.payloads import ENTITY_REF_PATTERN

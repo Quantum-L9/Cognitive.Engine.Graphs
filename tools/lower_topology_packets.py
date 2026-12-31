@@ -181,8 +181,8 @@ RECONCILED = (
     "that a complete, comparable and newer observation of its family no longer states. reconciliation.jsonl names the "
     "observation for each. Any other fact the packets do not state stays, unconfirmed."
 )
-# Within one repository a reference first loses the edge that answers read, so an interrupted run leaves none half ended.
-WITHDRAWAL_ORDER = ("reference-to", "reference-declared-in", "depends-on", "provides")
+# Within one repository. The two edges of a reference are one fact to a reader, so a stop between them is retired.
+WITHDRAWAL_ORDER = ("reference-declared-in", "reference-to", "depends-on", "provides")
 WITHDRAWAL_REASON = "source_invalidated"  # engine/sync/generator.py WITHDRAWAL_REASONS, a closed list
 
 
