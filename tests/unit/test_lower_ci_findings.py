@@ -606,6 +606,19 @@ def test_a_repository_that_another_read_of_the_run_denies_is_refused_without_its
     assert "hidden" not in str(refusal.value)
 
 
+@pytest.mark.parametrize("answer", [[], [DENIED]], ids=["none", "private"])
+def test_audit_a_run_of_a_hidden_repository_is_no_source_reference(answer: list[dict[str, Any]]) -> None:
+    """The job ran in a hidden repository and called a public workflow: the run's address holds the hidden name."""
+    called = f"{SHARED}/.github/workflows/build.yml@v1"
+    document = read(ALPHA, items=[run_item(ALPHA, 1, source=HIDDEN)], runs=[a_run(HIDDEN, 1, called)])
+    document["visibility"] += answer
+    try:
+        said = json.dumps(ci.lower([document]))
+    except ci.LoweringError as refusal:
+        said = str(refusal)
+    assert "hidden" not in said
+
+
 def test_a_called_workflow_of_a_hidden_repository_is_left_out_without_the_name() -> None:
     payloads, manifest = ci.lower([failing(ALPHA, 1, called=f"{HIDDEN}/.github/workflows/x.yml@v1")])
     assert "hidden" not in json.dumps([payloads, manifest])
