@@ -35,9 +35,9 @@ DIX-REL-2 covers 1 and 6, the closed outcomes of 2, and the parts of 4, 5, 7 and
 ## What the real receipts contain
 
 - A receipt names its product, environment, status, commit, image by digest and times. Deployments and rollbacks are lowered; an operation receipt changes no release and is only counted.
-- Passing and failing deployments, and passing rollbacks, were seen. The statuses BLOCKED, UNKNOWN and PASS_WITH_FINDINGS and the recovery of a first deployment were not; synthetic receipts cover those.
-- No failing receipt was seen with the producer's observation, so each of them leaves its outcome open.
+- The statuses are PASS, PASS_WITH_FINDINGS, BLOCKED, FAIL and UNKNOWN. Synthetic receipts cover each of them.
+- A receipt that did not pass does not tell by itself what it left running, so its outcome is open.
 - A receipt cannot tell a version. The link to a release goes through the commit.
-- The evidence expires with the artifact that holds it, sooner than its workflow asks for. A gap is not an ending.
+- The evidence expires with the artifact that holds it. A gap is not an ending.
 
 **Limit:** `DEPLOYED` is Cypher that a pack or an engine action must carry before a caller can ask it.

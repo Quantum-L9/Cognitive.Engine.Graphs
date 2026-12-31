@@ -106,7 +106,7 @@ def test_hosts_steps_and_error_texts_are_not_lowered(tmp_path: Path) -> None:
     recorder = syn.three_facts(tmp_path)
     recorder.artifact(syn.receipt(syn.C110, LATER, status="FAIL", steps=[syn.restored_step(syn.C100)]))
     text = json.dumps(_lower(recorder)[0])
-    for private in ("198.51.100.7", "synthetic-key", "synthetic failure", "not automatically rolled back"):
+    for private in ("198.51.100.7", "synthetic-key", "synthetic failure", "invented open question"):
         assert private not in text
 
 
