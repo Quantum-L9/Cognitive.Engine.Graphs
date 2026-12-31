@@ -70,8 +70,6 @@ def test_a_record_links_two_packages_by_digest_and_names_the_contracts_used(stor
     assert len(bound) == 2
     uses = {(e["from_id"], e["to_id"]) for e in _rows(payloads, "uses-contract")}
     assert {contract for package, contract in uses if package == shop} == {V1, "example.behavior/price@1"}
-    offers = {(e["from_id"], e["to_id"]) for e in _rows(payloads, "offers-contract")}
-    assert (pricing, V1) in offers
 
 
 def test_every_edge_names_the_digest_of_a_supplied_document(store: syn.Store) -> None:
@@ -142,7 +140,7 @@ def test_an_older_compilation_read_last_stays_the_older_one(store: syn.Store) ->
     payloads, _ = impact.lower(store.documents())
     observed = _rows(payloads, "compilation-observations")
     assert len(observed) == 2
-    latest = max(observed, key=lambda o: o["observed_epoch"])
+    latest = max(observed, key=lambda o: o["observed_micros"])
     assert latest["manifest_digest"] == impact.sha256(impact.canonical(newer))
 
 
@@ -233,11 +231,19 @@ def test_a_file_of_another_schema_than_the_index_says_is_refused(store: syn.Stor
         store.documents()
 
 
-@pytest.mark.parametrize("published_at", [None, "yesterday", "2026-12-28T00:00:00"])
-def test_a_publication_without_a_time_is_refused(store: syn.Store, published_at: str | None) -> None:
+@pytest.mark.parametrize("published_at", [None, "yesterday", "2026-12-28T00:00:00", "2026-12-28T00:00:00.1234567Z"])
+def test_a_publication_without_an_exact_time_is_refused(store: syn.Store, published_at: str | None) -> None:
     store.add(syn.DIRECT)["publication"]["published_at"] = published_at
     with pytest.raises(impact.ImpactError, match="published_at"):
         store.documents()
+
+
+def test_two_documents_that_name_one_package_differently_are_refused(store: syn.Store) -> None:
+    renamed = {**syn.record(syn.PROVIDER, V1), "product_ref": "example/other-name"}
+    _add_all(store, syn.PROVIDER, syn.package("example/shop", renamed))
+    documents = store.documents()
+    with pytest.raises(impact.ImpactError, match=r"compiled-packages .* state a different \['product_id'\]"):
+        impact.lower(documents)
 
 
 def test_a_verified_document_without_its_fields_is_refused_by_name(store: syn.Store) -> None:

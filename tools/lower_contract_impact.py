@@ -45,7 +45,7 @@ import json
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -78,10 +78,11 @@ EDGE_TYPES = {  # entity_type -> relationship type
     "compiled-to": "COMPILED_TO",
     "bound-to": "BOUND_TO",
     "uses-contract": "USES_CONTRACT",
-    "offers-contract": "OFFERS_CONTRACT",
 }
 # The row contract asks for a number. The digest was checked, so the document says this; it is not a likelihood.
 ATTESTED = 1.0
+MICROSECOND_DIGITS = 6
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 LIMITS = (
     (
         "The producers state no build time. The newest observation is the one published last, so a late rebuild of old "
@@ -154,13 +155,16 @@ def _published(publication: Any, name: str) -> tuple[str, str]:
     if not isinstance(publication, dict) or publication.get("run_id") in (None, ""):
         raise ImpactError(f"{name}: publication.run_id is required")
     value = publication.get("published_at")
+    fraction = str(value).replace(",", ".").partition(".")[2]
+    if len(fraction) - len(fraction.lstrip("0123456789")) > MICROSECOND_DIGITS:  # read, it would be cut without a word
+        raise ImpactError(f"{name}: publication.published_at is finer than a microsecond: {value!r}")
     try:
         moment = datetime.fromisoformat(str(value))
     except ValueError as exc:
         raise ImpactError(f"{name}: publication.published_at is not ISO-8601: {value!r}") from exc
     if moment.tzinfo is None:
         raise ImpactError(f"{name}: publication.published_at needs a UTC offset: {value!r}")
-    return str(publication["run_id"]), moment.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return str(publication["run_id"]), moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def load_document(root: Path, entry: dict[str, Any]) -> Document:
@@ -198,11 +202,10 @@ def read_index(index: Path, root: Path) -> list[Document]:
 
 @dataclass(frozen=True, order=True)
 class Contract:
-    """A contract by its exact reference. ``digest`` is stated for a behavior contract only."""
+    """A contract by its exact reference."""
 
     ref: str
     kind: str  # "surface" or "behavior", as the record names it
-    digest: str = ""
 
 
 @dataclass(frozen=True, order=True)
@@ -224,7 +227,6 @@ class Compiled:
 
     product: str
     records: tuple[Record, ...]
-    offers: tuple[Contract, ...]
     properties: dict[str, Any]
 
 
@@ -232,7 +234,7 @@ def _contracts(surface: dict[str, Any]) -> tuple[Contract, ...]:
     behavior = surface.get("behavior_contract_ref")
     named = [Contract(surface["contract_ref"], "surface")]
     if behavior:
-        named.append(Contract(behavior, "behavior", surface.get("behavior_contract_digest") or ""))
+        named.append(Contract(behavior, "behavior"))
     return tuple(named)
 
 
@@ -305,7 +307,7 @@ class _Lowering:
     ) -> None:
         """Store an edge. *revision* belongs to one publication, so only an edge of an observation may carry it."""
         identity = _identity([entity_type, *ends, pointer])
-        row = {
+        row: dict[str, Any] = {
             "from_id": ends[0],
             "to_id": ends[1],
             "evidence_ref": f"{document.ref}/{entity_type}/{identity}",
@@ -325,11 +327,9 @@ class _Lowering:
             body = document.body
             try:
                 emission = body["emission"]
-                surfaces = emission.get("public_programmatic_surfaces") or []
                 self.compiled[document.digest] = Compiled(
                     body["product_ref"],
                     _records(body.get("consumed_packages")),
-                    tuple(sorted({c for s in surfaces for c in _contracts(s)})),
                     _set(
                         {
                             "authority_revision": body["authority_revision"],
@@ -352,7 +352,6 @@ class _Lowering:
         for document in self.documents:
             compiled = self.compiled[document.digest]
             self._bindings(document, compiled)
-            self._offers(document, compiled)
 
     def _bindings(self, document: Document, compiled: Compiled) -> None:
         for record in compiled.records:
@@ -361,12 +360,6 @@ class _Lowering:
             for contract in record.contracts:
                 self.node("semantic-contracts", {"contract_id": contract.ref})
                 self.edge("uses-contract", (document.digest, contract.ref), document, f"{pointer}/{contract.kind}")
-
-    def _offers(self, document: Document, compiled: Compiled) -> None:
-        for contract in compiled.offers:
-            self.node("semantic-contracts", {"contract_id": contract.ref})
-            pointer = f"emission/public_programmatic_surfaces/{contract.kind}"
-            self.edge("offers-contract", (document.digest, contract.ref), document, pointer)
 
     def _package_node(self, product: str, digest: str, properties: dict[str, Any]) -> None:
         self.node("compiled-products", {"product_id": product})
@@ -385,13 +378,15 @@ class _Lowering:
                     f"{document.published_at}, so which is newer is not stated"
                 )
             stated = [compiled.product, digest, document.run_id, document.published_at]
+            micros = (datetime.fromisoformat(document.published_at) - EPOCH) // timedelta(microseconds=1)
             observation = {
                 "observation_id": "observation:" + _identity(stated),
                 "product_id": compiled.product,
                 "manifest_digest": digest,
                 "publication_run_id": document.run_id,
                 "observed_at": document.published_at,
-                "observed_epoch": int(datetime.fromisoformat(document.published_at).timestamp()),
+                "observed_epoch": micros // 1_000_000,
+                "observed_micros": micros,  # the stated time in full; the order goes by this
             }
             identity = self.node("compilation-observations", observation)
             of = (identity, compiled.product)
@@ -406,7 +401,7 @@ class _Lowering:
         revisions = _revisions(list(self.edges["observation-of"].values()))
         for observation in sorted(
             self.nodes["compilation-observations"].values(),
-            key=lambda o: (o["product_id"], o["observed_epoch"], o["observation_id"]),
+            key=lambda o: (o["product_id"], o["observed_micros"], o["observation_id"]),
         ):
             out.append(
                 {k: observation[k] for k in ("product_id", "manifest_digest", "observed_at", "publication_run_id")}

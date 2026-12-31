@@ -31,17 +31,19 @@ contract change touches, how well each link is supported and which requirements 
 
 `l9.semantic-compiler.package-artifact-manifest/v1`, read at l9-semantic-compiler-engine `f5bd4e8` (0.26.0). `package-build`
 writes it to `<out>/package/evidence/artifact-manifest.yaml`. Its digest is that of its canonical JSON. It is published nowhere
-central, so the tool runs on files it is handed. It states the contracts a product offers and one record for each direct
-package it consumes. It does not state lower layers, requirements nobody answered, or when it was built.
+central, so the tool runs on files it is handed. It holds one record for each direct package a product
+consumes, and the contracts it offers. It does not state lower layers, requirements nobody answered, or when it was built.
 
 ## Decisions
 
 - **Order is publication time**, given in the index, because the producer states none. A late rebuild of old source
   therefore counts as newer. The account says so under `limits` and shows the source revision beside the time where the
-  index states it. Two compilations of one product at one time are refused.
+  index states it. The stated time is kept to the microsecond: `observed_micros` gives the order, `observed_epoch` stays whole
+  seconds. A finer time, or two compilations of one product at one time, is refused.
 - **Nodes are immutable.** Properties follow from the key, so load order cannot matter.
-- **A contract is its exact reference.** Nothing parses a version.
+- **A contract is its exact reference.** Nothing parses a version. The digest of a behavior contract is not read here;
+  DIX-FND-2 reads and stores it, and also what a package offers.
 
 Proposed names: `CompiledProduct`, `CompiledPackage`, `CompilationObservation`, `SemanticContract`; `OBSERVATION_OF`,
-`COMPILED_TO`, `BOUND_TO`, `USES_CONTRACT`, `OFFERS_CONTRACT`. Imported from `tools/lower_topology_packets.py`: `canonical`,
+`COMPILED_TO`, `BOUND_TO`, `USES_CONTRACT`. Imported from `tools/lower_topology_packets.py`: `canonical`,
 `sha256`, `write_jsonl`, `MAX_BATCH`.
