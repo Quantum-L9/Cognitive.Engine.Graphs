@@ -126,7 +126,7 @@ EDGE_TYPES = {  # entity_type -> (from label, relationship type, to label)
 NO_RETIREMENT = "Absence is not an end: what a read does not carry gets no row, and this run emits no withdrawal rows."
 
 _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
-_SLUG = re.compile(r"(?<![A-Za-z0-9._-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)")
+_SLUG = re.compile(r"([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)")
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _CHECK = re.compile(r"[\w .,:/()\[\]+@#=-]{1,200}")
 _RULE = re.compile(r"[\w./:@+-]{1,200}")
@@ -135,7 +135,7 @@ _LEG_ID = re.compile(r"[A-Za-z0-9._-]{1,200}")
 _WORKFLOW_PATH = re.compile(r"[\w./-]{1,200}")
 _CALLED = re.compile(r"([^/\s]+/[^/\s]+)/(\.github/workflows/[^@\s]+)@\S+")
 _BODY_WORKFLOW = re.compile(r"^- Workflow: `([^`\n]+)` `([^`\n]+)`$", re.MULTILINE)
-_BODY_RUN = re.compile(r"^- Run: https://github\.com/([^/\s]+/[^/\s]+)/actions/runs/([0-9]{1,20})\b", re.MULTILINE)
+_BODY_RUN = re.compile(r"^- Run: https://github\.com/([^/\s]+/[^/\s]+)/actions/runs/(\d{1,20})\b", re.MULTILINE)
 
 
 class LoweringError(ValueError):
@@ -270,7 +270,6 @@ class _Read:
         self.lists = lists
         self.sources = [source for name, source in SOURCES.items() if name in clean]
         self.public = public_repositories(lists["visibility"])
-        self.owners = {name.split("/", 1)[0] for name in self.public}
         home = self.public.get(str(clean.get("repository", "")).lower())
         if home is None:
             raise LoweringError("an input's repository is not proven public by GitHub's answer in the same read")
@@ -290,9 +289,13 @@ class _Read:
         return str(_map(self.public.get(repository.lower())).get("full_name", ""))
 
     def require_no_unproven_name(self, text: str) -> None:
-        """A kept text that names a repository of a known owner needs that repository proven public too."""
+        """A kept text may name only repositories that this read proves public, whoever owns them.
+
+        Any ``owner/name`` counts: nothing tells a repository from another word pair, and a wrong guess would publish
+        the name. The remedy is an answer about that repository, or a name of another form.
+        """
         for owner, name in _SLUG.findall(text):
-            if owner.lower() in self.owners and f"{owner}/{name}".lower() not in self.public:
+            if f"{owner}/{name}".lower() not in self.public:
                 raise LoweringError("an input names a repository that is not proven public")
 
     def run(self, repository: str, run_id: str) -> Mapping[str, Any]:

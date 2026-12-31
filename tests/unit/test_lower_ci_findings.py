@@ -177,6 +177,26 @@ def test_a_called_workflow_that_the_run_does_not_name_alone_is_not_guessed(calle
     assert manifest["left_out"] == {"called workflow not named by the run alone": 1}
 
 
+def test_a_job_that_no_caller_names_is_in_no_called_workflow() -> None:
+    run = a_run(ALPHA, 1, f"{SHARED}/.github/workflows/build.yml@v1")
+    payloads, manifest = ci.lower([read(ALPHA, items=[run_item(ALPHA, 1, "build")], runs=[run])])
+    assert [row["to_id"] for row in rows(payloads, "job-failure-ran-in")] == [f"workflow:{ALPHA}/{OWN}"]
+    assert manifest["left_out"] == {}
+
+
+def test_a_run_recorded_twice_with_different_content_names_no_called_workflow() -> None:
+    runs = [a_run(ALPHA, 1, f"{SHARED}/.github/workflows/{name}.yml@v1") for name in ("one", "two")]
+    payloads, manifest = ci.lower([read(ALPHA, items=[run_item(ALPHA, 1)], runs=runs)])
+    assert [row["to_id"] for row in rows(payloads, "job-failure-ran-in")] == [f"workflow:{ALPHA}/{OWN}"]
+    assert manifest["left_out"] == {"called workflow not named by the run alone": 1}
+
+
+def test_a_called_workflow_that_is_the_jobs_own_is_named_once_as_observed() -> None:
+    payloads, _ = ci.lower([failing(ALPHA, 1, called=f"{ALPHA}/{OWN}@v1")])
+    (row,) = rows(payloads, "job-failure-ran-in")
+    assert (row["to_id"], row["assertion_status"]) == (f"workflow:{ALPHA}/{OWN}", "observed")
+
+
 def test_what_the_key_proves_is_observed_and_what_the_run_suggests_is_inferred() -> None:
     payloads, _ = ci.lower([failing(ALPHA, 1)])
     by_target = {row["to_id"]: row for row in rows(payloads, "job-failure-ran-in")}
@@ -275,8 +295,9 @@ def test_an_older_night_does_not_replace_a_newer_one() -> None:
 
 
 def test_two_reads_that_contradict_each_other_at_one_time_are_refused() -> None:
+    reads = [failing(ALPHA, 1), read(ALPHA, items=[closed(run_item(ALPHA, 1))])]
     with pytest.raises(ci.LoweringError, match="different states of one finding at one time"):
-        ci.lower([failing(ALPHA, 1), read(ALPHA, items=[closed(run_item(ALPHA, 1))])])
+        ci.lower(reads)
 
 
 # ── AC-3 ────────────────────────────────────────────────────────────────────
@@ -606,5 +627,27 @@ def test_the_command_writes_the_batches_and_a_manifest(tmp_path: Path) -> None:
     ],
 )
 def test_a_document_of_another_shape_is_refused(change: dict[str, Any], message: str) -> None:
+    document = read(ALPHA) | change
     with pytest.raises(ci.LoweringError, match=message):
-        ci.lower([read(ALPHA) | change])
+        ci.lower([document])
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        "Scan other-org/hidden-client",
+        "build (other-org/hidden-client, 3.12)",
+        "clone git@example.invalid:other-org/hidden-client",
+        "scan _other-org/hidden-client",
+    ],
+)
+def test_a_job_name_that_names_a_hidden_repository_of_an_unknown_owner_is_refused(job: str) -> None:
+    document = read(ALPHA, items=[run_item(ALPHA, 1, job)])
+    with pytest.raises(ci.LoweringError, match="not proven public") as refusal:
+        ci.lower([document])
+    assert "hidden" not in str(refusal.value)
+    link = read(ALPHA, items=[run_item(ALPHA, 1, "see https://example.invalid/other-org/hidden-client")])
+    with pytest.raises(ci.LoweringError, match="not proven public"):
+        ci.lower([link])
+    proven = document | {"visibility": [*document["visibility"], visible("other-org/hidden-client")]}
+    assert [row["check"] for row in rows(ci.lower([proven])[0], "job-failures")] == [job]
