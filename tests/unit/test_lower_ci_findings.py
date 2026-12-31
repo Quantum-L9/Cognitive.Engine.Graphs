@@ -162,8 +162,8 @@ def test_a_shared_workflow_is_the_surface_of_exactly_the_failures_it_holds() -> 
     surfaces: dict[str, set[str]] = {}
     for row in rows(payloads, "job-failure-ran-in"):
         surfaces.setdefault(row["to_id"], set()).add(owner[row["from_id"]])
-    assert surfaces.pop(SHARED_WORKFLOW) == {f"repo:{ALPHA}", f"repo:{BETA}"}
-    assert surfaces == {f"workflow:{name}/{OWN}": {f"repo:{name}"} for name in (ALPHA, BETA, GAMMA)}
+    own = {f"workflow:{name}/{OWN}": {f"repo:{name}"} for name in (ALPHA, BETA, GAMMA)}
+    assert surfaces == own | {SHARED_WORKFLOW: {f"repo:{ALPHA}", f"repo:{BETA}"}}
     text = json.dumps([payloads, manifest]).lower()
     assert not [word for word in ("cause", "because", "reason", "due to") if word in text]
 
@@ -508,11 +508,23 @@ def test_one_answer_that_denies_it_wins_over_one_that_proves_it() -> None:
         ci.lower([document])
 
 
-def test_a_job_name_that_names_a_hidden_repository_is_refused_without_the_name() -> None:
-    document = read(ALPHA, items=[run_item(ALPHA, 1, f"Compare {HIDDEN}")])
-    with pytest.raises(ci.LoweringError, match="not proven public") as refusal:
-        ci.lower([document])
-    assert "hidden" not in str(refusal.value)
+@pytest.mark.parametrize("state", ["open", "closed"])
+@pytest.mark.parametrize(
+    "job", [f"Compare {HIDDEN}", "build (linux/amd64)", "see https://example.invalid/other-org/hidden-client"]
+)
+def test_a_job_name_with_an_unproven_pair_is_withheld_and_stops_nothing(job: str, state: str) -> None:
+    issue = run_item(ALPHA, 1, job)
+    first = read(ALPHA, items=[closed(issue) if state == "closed" else issue])
+    payloads, manifest = ci.lower([first, failing(BETA, 2)])
+    findings_of = {row["repository_id"]: row for row in rows(payloads, "job-failures")}
+    withheld = findings_of[f"repo:{ALPHA}"]
+    assert withheld["item_key"] in issue["body"]
+    assert "check" not in withheld
+    assert findings_of[f"repo:{BETA}"]["check"] == "nightly / build"
+    assert sorted(last(manifest)) == sorted(["CLOSED_AT" if state == "closed" else "OPEN_AT", "OPEN_AT"])
+    assert manifest["left_out"] == {"job name withheld": 1}
+    said = json.dumps([payloads, manifest])
+    assert not [word for word in ("hidden", "linux", "amd64") if word in said]
 
 
 @pytest.mark.parametrize("core_leg", [True, False])
@@ -721,13 +733,10 @@ def test_a_document_of_another_shape_is_refused(change: dict[str, Any], message:
         "scan _other-org/hidden-client",
     ],
 )
-def test_a_job_name_that_names_a_hidden_repository_of_an_unknown_owner_is_refused(job: str) -> None:
+def test_a_job_name_that_names_a_hidden_repository_of_an_unknown_owner_is_withheld(job: str) -> None:
     document = read(ALPHA, items=[run_item(ALPHA, 1, job)])
-    with pytest.raises(ci.LoweringError, match="not proven public") as refusal:
-        ci.lower([document])
-    assert "hidden" not in str(refusal.value)
-    link = read(ALPHA, items=[run_item(ALPHA, 1, "see https://example.invalid/other-org/hidden-client")])
-    with pytest.raises(ci.LoweringError, match="not proven public"):
-        ci.lower([link])
+    payloads, manifest = ci.lower([document])
+    assert "hidden" not in json.dumps([payloads, manifest])
+    assert manifest["left_out"] == {"job name withheld": 1}
     proven = document | {"visibility": [*document["visibility"], visible("other-org/hidden-client")]}
     assert [row["check"] for row in rows(ci.lower([proven])[0], "job-failures")] == [job]

@@ -61,8 +61,10 @@ These names are proposals to the owner of `l9-ops`.
 **Order.** A node never changes, and each read adds its own evidence. The newest observation decides what was last
 stated, so a late older night cannot replace a newer one.
 
-**Status.** The words follow the answer format of `CEG-PACK-CURRENTNESS` (pull request #938, not merged; nothing here
-depends on its code). `confirmed`: the newest read of that repository and source states the finding. `unconfirmed`: that
+**Status.** The words are those of the fact status contract v1 in
+[CEG-PACK-CURRENTNESS](../../l9-domain-operationalization-01-12-26-26/lanes/CEG-PACK-CURRENTNESS.md), pinned at
+`b86f8b6dacb71304a0d737bfec92ed1bfb7e8580`; nothing here depends on its code. A row without any status is shown as
+"not known". `confirmed`: the newest read of that repository and source states the finding. `unconfirmed`: that
 read does not. A closed finding is a stated fact, not an absence. Nothing is `retired`: no withdrawal row is made.
 
 ## Acceptance criteria

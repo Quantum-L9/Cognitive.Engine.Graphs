@@ -66,9 +66,12 @@ with every engine flag at its default.
 - **A receipt's `result`** is Core's own statement about one run and is kept as `outcome`. It is not an assurance
   verdict. A receipt has no time, so it counts only beside the recorded run of the same attempt.
 - **Rule ids and hidden names.** A rule id of a Semgrep instance may come from a repository's own rulepack, so an
-  `owner/name` in it needs proof, as in a job name. The rules of Core's other scanners are fixed and public, and some of
-  their ids have that form (`actions/code-injection`), so they are kept.
+  `owner/name` in it needs proof; without it the run is refused. The rules of Core's other scanners are fixed and
+  public, and some of their ids have that form (`actions/code-injection`), so they are kept.
 - **Security items are not lowered.** They regroup alerts, and the alert is the fact.
+- **Status words.** They are those of the fact status contract v1, pinned at
+  `docs/campaigns/l9-domain-operationalization-01-12-26-26/lanes/CEG-PACK-CURRENTNESS.md`, commit
+  `b86f8b6dacb71304a0d737bfec92ed1bfb7e8580`. A row without any status is shown as "not known", never as confirmed.
 
 ## Known limits
 

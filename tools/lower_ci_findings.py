@@ -37,6 +37,7 @@ Rules, each one tested in ``tests/unit/test_lower_ci_findings.py``. Core means `
   section 111, ``target_visibility.classify``). The refusal names nothing.
 * A remediation item counts only with Core's marker AND an accepted creator: anyone can write a marker.
   The job and the workflow in its body are used only when they reproduce the key in the marker (``remediation_items.run_key``).
+  A job name with an ``a/b`` pair that the read does not prove a public repository is withheld and counted.
 * Every node is immutable and every read adds its own evidence edges, so load order cannot matter: the newest
   ``CiObservation`` a finding is linked to by ``OPEN_AT``, ``CLOSED_AT`` or ``SET_ASIDE_AT`` is its last stated state.
 * ``CLOSED_AT`` needs the producer's own rule. An alert: state ``fixed``, and the newest analysis of its category
@@ -279,15 +280,13 @@ class _Read:
         """The repository's full name as GitHub writes it, or ``""`` unless it is proven public."""
         return str(_map(self.public.get(repository.lower())).get("full_name", ""))
 
-    def require_no_unproven_name(self, text: str) -> None:
-        """A kept text may name only repositories that this read proves public, whoever owns them.
+    def names_unproven(self, text: str) -> bool:
+        """Whether a text names a repository that this read does not prove public, whoever owns it.
 
         Any ``owner/name`` counts: nothing tells a repository from another word pair, and a wrong guess would publish
         the name. The remedy is an answer about that repository, or a name of another form.
         """
-        for owner, name in _SLUG.findall(text):
-            if f"{owner}/{name}".lower() not in self.public:
-                raise LoweringError("an input names a repository that is not proven public")
+        return any(f"{owner}/{name}".lower() not in self.public for owner, name in _SLUG.findall(text))
 
     def run(self, repository: str, run_id: str) -> Mapping[str, Any]:
         """The one recorded run with this id in this repository, or nothing."""
@@ -513,8 +512,8 @@ class _Lowering:
             return
         rule = _map(alert.get("rule")).get("id")
         rule = rule if isinstance(rule, str) and _RULE.fullmatch(rule) else ""
-        if not _central_tool(instance):  # a repository's own rulepack may name anything
-            read.require_no_unproven_name(rule)
+        if not _central_tool(instance) and read.names_unproven(rule):  # its own rulepack may name anything
+            raise LoweringError("an input names a repository that is not proven public")
         record = f"github:{read.slug}/code-scanning/alerts/{number}"
         state, revision, source_ref = str(alert.get("state")), str(latest.get("commit_sha", "")), record
         stated = {"open": "open-at", "dismissed": "set-aside-at"}.get(state)
@@ -567,7 +566,9 @@ class _Lowering:
         body = str(issue.get("body"))
         job = proven_job(key, body)
         check = job[0] if job and _CHECK.fullmatch(job[0]) else ""
-        read.require_no_unproven_name(check)
+        if read.names_unproven(check):  # it stays in GitHub's list for good, so it must not stop the run
+            check = ""
+            self.left_out["job name withheld"] += 1
         if not job:
             self.left_out["job name that does not reproduce its item's key"] += 1
         record = f"github:{read.slug}/issues/{issue['number']}"
