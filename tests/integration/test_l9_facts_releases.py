@@ -169,6 +169,24 @@ async def test_a_no_effect_receipt_does_not_close_an_earlier_open_one(
     assert (await _production(graph))["status"] == "unconfirmed"
 
 
+@pytest.mark.parametrize("order", [("rolled_back", "unknown"), ("unknown", "rolled_back")])
+async def test_observations_that_disagree_are_both_kept_and_confirm_nothing(
+    graph: Any, folder: Callable[[str], Path], order: tuple[str, str]
+) -> None:
+    failed = syn.receipt(syn.C110, "2031-01-07T10:00:00Z", status="FAIL", steps=[syn.restored_step(syn.C100)])
+    for outcome in (*order, order[0]):
+        recorder = syn.first_example(folder(f"run-{len(await _content(graph))}-{outcome}"))
+        await _load(recorder.artifact(failed, observed=syn.observation(failed, outcome)).index())
+    row = await _production(graph)
+    assert (row["commit_sha"], row["status"]) == (syn.C100, "unconfirmed")
+    kept = await graph.execute_query(
+        cypher="MATCH (o:OutcomeObservation)-[:OBSERVES]->(:DeploymentReceipt) RETURN o.outcome AS outcome",
+        parameters={},
+        database=syn.TENANT,
+    )
+    assert sorted(row["outcome"] for row in kept) == ["rolled_back", "unknown"]
+
+
 async def test_a_rollback_moves_its_own_environment_only(graph: Any, folder: Callable[[str], Path]) -> None:
     recorder = syn.first_example(folder("run"))
     recorder.artifact(syn.receipt(syn.C110, "2031-01-06T10:00:00Z"))
