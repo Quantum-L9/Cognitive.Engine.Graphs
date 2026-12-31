@@ -10,10 +10,12 @@ in a multi-line ``MERGE``.
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
 
+from tools import cypher_lint
 from tools.cypher_lint import Finding, scan_source, scan_tree
 
 pytestmark = pytest.mark.unit
@@ -554,3 +556,21 @@ def test_live_engine_tree_has_no_blocking_findings() -> None:
     root = Path(__file__).resolve().parents[2]
     blocking = [f for f in scan_tree(root) if f.blocking]
     assert blocking == [], "\n".join(f"{f.rel_path}:{f.line_no} {f.kind} {{{f.expression}}}" for f in blocking)
+
+
+@pytest.mark.parametrize(
+    ("spec", "key", "conv"),
+    [("%s", None, "s"), ("%05d", None, "d"), ("%-08.3f", None, "f"), ("%(k)010x", "k", "x"), ("%*.*f", None, "f")],
+)
+def test_percent_spec_reads_padded_widths(spec: str, key: str | None, conv: str) -> None:
+    match = cypher_lint._PERCENT_SPEC_RE.fullmatch(spec)
+    assert match is not None
+    assert (match.group("key"), match.group("conv")) == (key, conv)
+
+
+def test_percent_spec_does_not_backtrack_over_a_run_of_zeros() -> None:
+    """Flags keep every zero they read; a second reading of it as a width costs n^2 steps."""
+    text = "%" + "0" * 40_000 + "!"
+    start = time.process_time()
+    assert cypher_lint._PERCENT_SPEC_RE.search(text) is None
+    assert time.process_time() - start < 5

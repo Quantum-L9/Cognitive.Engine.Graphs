@@ -98,9 +98,9 @@ def test_model_id_and_snapshot_are_deterministic() -> None:
     kge = KGESpec(model="CompoundE3D", embeddingdim=6, trainingrelations=["R"], seed=3)
     triples = (KGETriple("a", "R", "b", "A", "B"),)
     snapshot = graph_snapshot_fingerprint(triples)
-    assert deterministic_model_id("tenant-a", "tenant-a", "sha256:spec", snapshot, kge) == deterministic_model_id(
-        "tenant-a", "tenant-a", "sha256:spec", snapshot, kge
-    )
+    first = deterministic_model_id("tenant-a", "tenant-a", "sha256:spec", snapshot, kge)
+    second = deterministic_model_id("tenant-a", "tenant-a", "sha256:spec", snapshot, kge)
+    assert first == second
 
 
 def test_cross_tenant_write_is_refused() -> None:

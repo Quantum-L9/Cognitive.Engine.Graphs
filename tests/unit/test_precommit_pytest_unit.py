@@ -84,3 +84,13 @@ def test_staged_test_module_still_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(hook, "_run_pytest", lambda args: calls.append(args) or 0)
     assert hook.main(["tests/unit/test_settings.py", "tests/conftest.py"]) == 0
     assert calls == [["tests/unit/test_settings.py"]]
+
+
+@pytest.mark.unit
+def test_pytest_gets_only_modules_listed_under_tests(tmp_path: Path) -> None:
+    """A staged name that leaves tests/ names an existing file, but is never handed to pytest."""
+    (tmp_path / "tests" / "unit").mkdir(parents=True)
+    (tmp_path / "tests" / "unit" / "test_in.py").write_text("", encoding="utf-8")
+    (tmp_path / "test_out.py").write_text("", encoding="utf-8")
+    staged = ["tests/unit/test_in.py", "tests/../test_out.py"]
+    assert select_unit_tests(staged, tmp_path) == ["tests/unit/test_in.py"]

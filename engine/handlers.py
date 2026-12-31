@@ -4237,7 +4237,7 @@ def _admin_served_revision(revision: ServedRevision) -> dict[str, Any]:
     return record
 
 
-async def _admin_list_domains(
+def _admin_list_domains(
     tenant: str,
     payload: dict[str, Any],
     graph_driver: GraphDriver,
@@ -4252,7 +4252,7 @@ async def _admin_list_domains(
     }
 
 
-async def _admin_get_domain(
+def _admin_get_domain(
     tenant: str,
     payload: dict[str, Any],
     graph_driver: GraphDriver,
@@ -4291,7 +4291,7 @@ async def _admin_trigger_gds(
     # --- W2-01: Score Calibration ---
 
 
-async def _admin_calibration_run(
+def _admin_calibration_run(
     tenant: str,
     payload: dict[str, Any],
     graph_driver: GraphDriver,
@@ -4405,7 +4405,7 @@ async def _admin_apply_weight_proposal(
     # ── W3-04: Capability Delegation ────────────────────────────
 
 
-async def _admin_delegate_capability(
+def _admin_delegate_capability(
     tenant: str,
     payload: dict[str, Any],
     graph_driver: GraphDriver,
@@ -4506,7 +4506,7 @@ async def _admin_delegate_capability(
     }
 
 
-async def _admin_revoke_capability(
+def _admin_revoke_capability(
     tenant: str,
     payload: dict[str, Any],
     graph_driver: GraphDriver,
@@ -4538,7 +4538,7 @@ async def _admin_revoke_capability(
     }
 
 
-async def _admin_capability_audit(
+def _admin_capability_audit(
     tenant: str,
     payload: dict[str, Any],
     graph_driver: GraphDriver,
@@ -4640,7 +4640,7 @@ async def _admin_trigger_kge(
     return receipt.to_dict()
 
 
-async def _admin_kge_status(
+def _admin_kge_status(
     tenant: str,
     payload: dict[str, Any],
     graph_driver: GraphDriver,
@@ -4917,7 +4917,7 @@ async def _admin_gds_health(
     # --- W6-04: Feature Status ---
 
 
-async def _admin_feature_status(
+def _admin_feature_status(
     tenant: str,
     payload: dict[str, Any],
     graph_driver: GraphDriver,
@@ -5093,7 +5093,7 @@ async def _admin_domain_density_report(
     # --- S2-23: Auto-tune aggregation strategies ---
 
 
-async def _admin_auto_tune(
+def _admin_auto_tune(
     tenant: str,
     payload: dict[str, Any],
     graph_driver: GraphDriver,
@@ -5364,15 +5364,15 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
 
     async def _dispatch_admin_1() -> dict[str, Any] | None:
         if subaction == "list_domains":
-            return await _admin_list_domains(tenant, payload, graph_driver, domain_loader)
+            return _admin_list_domains(tenant, payload, graph_driver, domain_loader)
         if subaction == "get_domain":
-            return await _admin_get_domain(tenant, payload, graph_driver, domain_loader)
+            return _admin_get_domain(tenant, payload, graph_driver, domain_loader)
         if subaction == "init_schema":
             return await _admin_init_schema(tenant, payload, graph_driver, domain_loader)
         if subaction == "trigger_gds":
             return await _admin_trigger_gds(tenant, payload, graph_driver, domain_loader)
         if subaction == "calibration_run":
-            return await _admin_calibration_run(tenant, payload, graph_driver, domain_loader)
+            return _admin_calibration_run(tenant, payload, graph_driver, domain_loader)
         if subaction == "score_feedback":
             return await _admin_score_feedback(tenant, payload, graph_driver, domain_loader)
         return None
@@ -5381,15 +5381,15 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         if subaction == "apply_weight_proposal":
             return await _admin_apply_weight_proposal(tenant, payload, graph_driver, domain_loader)
         if subaction == "delegate_capability":
-            return await _admin_delegate_capability(tenant, payload, graph_driver, domain_loader)
+            return _admin_delegate_capability(tenant, payload, graph_driver, domain_loader)
         if subaction == "revoke_capability":
-            return await _admin_revoke_capability(tenant, payload, graph_driver, domain_loader)
+            return _admin_revoke_capability(tenant, payload, graph_driver, domain_loader)
         if subaction == "capability_audit":
-            return await _admin_capability_audit(tenant, payload, graph_driver, domain_loader)
+            return _admin_capability_audit(tenant, payload, graph_driver, domain_loader)
         if subaction == "trigger_kge":
             return await _admin_trigger_kge(tenant, payload, graph_driver, domain_loader)
         if subaction == "kge_status":
-            return await _admin_kge_status(tenant, payload, graph_driver, domain_loader)
+            return _admin_kge_status(tenant, payload, graph_driver, domain_loader)
         return None
 
     async def _dispatch_admin_3() -> dict[str, Any] | None:
@@ -5402,7 +5402,7 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         if subaction == "gds_health":
             return await _admin_gds_health(tenant, payload, graph_driver, domain_loader)
         if subaction == "feature_status":
-            return await _admin_feature_status(tenant, payload, graph_driver, domain_loader)
+            return _admin_feature_status(tenant, payload, graph_driver, domain_loader)
         if subaction == "evaluate":
             return await _admin_evaluate(tenant, payload, graph_driver, domain_loader)
         return None
@@ -5413,7 +5413,7 @@ async def handle_admin(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         if subaction == "domain_density_report":
             return await _admin_domain_density_report(tenant, payload, graph_driver, domain_loader)
         if subaction == "auto_tune":
-            return await _admin_auto_tune(tenant, payload, graph_driver, domain_loader)
+            return _admin_auto_tune(tenant, payload, graph_driver, domain_loader)
         if subaction == "discover_weights":
             return await _admin_discover_weights(tenant, payload, graph_driver, domain_loader)
         if subaction in _HEALTH_SUBACTIONS:

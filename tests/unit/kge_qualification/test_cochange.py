@@ -97,7 +97,9 @@ def test_dataset_round_trips_and_splits_without_leakage(repo: Path) -> None:
     assert_no_leakage(split, ds.events)
 
 
-@pytest.mark.parametrize(("train", "valid"), [(0.0, 0.1), (0.9, 0.2), (0.5, 0.0)])
+@pytest.mark.parametrize(
+    ("train", "valid"), [(0.0, 0.1), (0.9, 0.2), (0.5, 0.0), (float("nan"), 0.1), (0.5, float("nan"))]
+)
 def test_cutoffs_refuse_bad_fractions(train: float, valid: float) -> None:
     ev = [TimedTriple("a", "CHANGES_WITH", "b", t) for t in range(10)]
     with pytest.raises(ValueError, match="train_fraction"):
@@ -126,6 +128,8 @@ def test_cli_writes_dataset_and_never_mutates_repo(repo: Path, tmp_path: Path) -
             "0.4",
             "--valid-fraction",
             "0.3",
+            "--root",
+            str(tmp_path),
             "--out",
             str(out),
         ]
@@ -143,4 +147,33 @@ def test_cli_refuses_a_repo_argument_without_a_name(tmp_path: Path) -> None:
 
 
 def test_cli_refuses_a_bad_ref(repo: Path, tmp_path: Path) -> None:
-    assert cochange.main(["--repo", f"r={repo}", "--ref", "no-such-ref", "--out", str(tmp_path / "x.json")]) == 2
+    assert (
+        cochange.main(
+            ["--repo", f"r={repo}", "--ref", "no-such-ref", "--root", str(tmp_path), "--out", str(tmp_path / "x.json")]
+        )
+        == 2
+    )
+
+
+def test_an_option_shaped_ref_never_reaches_git(repo: Path, tmp_path: Path) -> None:
+    """``git log --output=<file>`` truncates <file>; as a ref it is refused before git runs."""
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep\n", encoding="utf-8")
+    argv = ["--repo", f"r={repo}", f"--ref=--output={victim}", "--root", str(tmp_path), "--out", str(tmp_path / "x")]
+    assert cochange.main(argv) == 2
+    assert victim.read_text(encoding="utf-8") == "keep\n"
+
+
+@pytest.mark.parametrize("ref", ["", "--all", "main\n--all", "main dev"])
+def test_read_commits_takes_exactly_one_revision(repo: Path, ref: str) -> None:
+    with pytest.raises(ValueError, match="one git revision"):
+        cochange.read_commits(repo, ref)
+
+
+def test_cli_refuses_an_output_outside_the_root(repo: Path, tmp_path: Path) -> None:
+    root = tmp_path / "allowed"
+    root.mkdir()
+    escaped = tmp_path / "x.json"
+    argv = ["--repo", f"r={repo}", "--ref", "main", "--max-files", "4", "--root", str(root), "--out", str(escaped)]
+    assert cochange.main(argv) == 2
+    assert not escaped.exists()

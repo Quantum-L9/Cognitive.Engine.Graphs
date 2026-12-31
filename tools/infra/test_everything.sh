@@ -23,6 +23,7 @@
 #
 # Optional .env vars (tests skip gracefully if not set):
 #   APP_API_HOST         — API host (default: localhost)
+#   APP_API_SCHEME       — http or https (default: http on the local host, else https, the only one allowed there)
 #   REDIS_CONTAINER      — Redis container/service name (default: redis)
 #   NEO4J_PORT           — Neo4j HTTP port (default: 7474)
 #   DASHBOARD_PORT       — Dashboard port (default: 5050)
@@ -70,8 +71,18 @@ fi
 API_KEY="${APP_API_KEY:?ERROR: APP_API_KEY not set in .env — cannot run tests}"
 API_HOST="${APP_API_HOST:-localhost}"
 API_PORT="${APP_PORT:-8000}"
-# Loopback HTTP: smoke checks stay on the local host; the stack has no TLS listener.
-API_URL="http://${API_HOST}:${API_PORT}"  # NOSONAR
+# The checks below send APP_API_KEY. Clear text is for the local host only, where
+# the stack has no TLS listener; any other host is reached over TLS or not at all.
+case "$API_HOST" in
+    localhost | 127.0.0.1 | "[::1]") API_SCHEME="${APP_API_SCHEME:-http}" ;;
+    *) API_SCHEME="${APP_API_SCHEME:-https}"
+        if [[ "$API_SCHEME" != "https" ]]; then
+            echo "ERROR: APP_API_SCHEME must be https for APP_API_HOST=${API_HOST}: the API key is not sent in clear text" >&2
+            exit 2
+        fi
+        ;;
+esac
+API_URL="${API_SCHEME}://${API_HOST}:${API_PORT}"
 
 REDIS_CONTAINER="${REDIS_CONTAINER:-redis}"
 NEO4J_PORT="${NEO4J_PORT:-7474}"

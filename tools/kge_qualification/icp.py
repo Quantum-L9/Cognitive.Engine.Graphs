@@ -43,7 +43,6 @@ import math
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -53,6 +52,7 @@ from tools.kge_qualification.dataset import Dataset, load
 from tools.kge_qualification.metrics import auc, auc_ci, realistic_rank
 from tools.kge_qualification.receipt import receipt
 from tools.kge_qualification.splits import LeakageError, assert_no_leakage, chronological_split
+from tools.path_policy import resolve_existing_file_under_root, resolve_root, resolve_under_root
 
 CLAIM_SCOPE = "measurement on the named dataset only; no predictive or commercial value claim"
 
@@ -175,8 +175,9 @@ def run(ds: Dataset, *, seed: int, epochs: int, dim: int, lr: float, margin: flo
 
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="ICP centroid qualification run (offline).")
-    ap.add_argument("--dataset", type=Path, required=True)
-    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--dataset", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--root", default=".", help="Allowed root for --dataset and --out (default: current directory)")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--epochs", type=int, default=40)
     ap.add_argument("--dim", type=int, default=12)
@@ -184,12 +185,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--margin", type=float, default=1.0)
     args = ap.parse_args(argv)
     try:
-        ds = load(args.dataset)
+        root = resolve_root(args.root)
+        out = resolve_under_root(args.out, root, option="--out")
+        ds = load(resolve_existing_file_under_root(args.dataset, root, option="--dataset"))
         rec = run(ds, seed=args.seed, epochs=args.epochs, dim=args.dim, lr=args.lr, margin=args.margin)
     except (adapter.ParkedForQualificationError, LeakageError, ValueError, OSError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
-    args.out.write_text(json.dumps(rec, indent=2, sort_keys=True), encoding="utf-8")
+    out.write_text(json.dumps(rec, indent=2, sort_keys=True), encoding="utf-8")
     for name, v in rec["results"].items():
         if "scorers" in v:
             print(name, "  ".join(f"{n}={d['auc']:.3f}" for n, d in v["scorers"].items()))

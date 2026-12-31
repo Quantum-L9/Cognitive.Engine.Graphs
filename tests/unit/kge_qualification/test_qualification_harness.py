@@ -111,7 +111,9 @@ class TestCalibrationMetrics:
 class TestUncertainty:
     def test_bootstrap_is_seeded(self) -> None:
         v = list(range(50))
-        assert metrics.bootstrap_ci(v, seed=3) == metrics.bootstrap_ci(v, seed=3)
+        first = metrics.bootstrap_ci(v, seed=3)
+        second = metrics.bootstrap_ci(v, seed=3)
+        assert first == second
 
     def test_paired_bootstrap(self) -> None:
         d = metrics.paired_bootstrap_delta([1.0] * 30, [0.0] * 30)
@@ -123,8 +125,10 @@ class TestUncertainty:
 
 class TestSplits:
     def test_fixture_is_deterministic(self) -> None:
-        assert synthetic_commerce.build().digest == synthetic_commerce.build().digest
-        assert synthetic_commerce.build(seed=1).digest != synthetic_commerce.build().digest
+        first = synthetic_commerce.build().digest
+        second = synthetic_commerce.build().digest
+        assert first == second
+        assert synthetic_commerce.build(seed=1).digest != first
 
     def test_chronological_split_has_no_leakage_and_reports_dropped(self) -> None:
         ds = synthetic_commerce.build()

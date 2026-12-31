@@ -111,7 +111,20 @@ def select_unit_tests(changed: list[str], repo: Path) -> list[str]:
         if _keep_selected(item, seen, staged, repo):
             seen.add(item)
             unique.append(item)
-    return unique
+    return _own_test_modules(unique, repo)
+
+
+def _own_test_modules(selected: list[str], repo: Path) -> list[str]:
+    """The repository's test modules named in *selected*, in path order.
+
+    pytest gets names from this listing of ``tests/``, never the hook's own
+    arguments, so a staged name cannot become an option or leave the tree.
+    """
+    wanted = set(selected)
+    if not wanted:
+        return []
+    listed = sorted(path.relative_to(repo).as_posix() for path in (repo / "tests").rglob("test_*.py"))
+    return [name for name in listed if name in wanted]
 
 
 def _keep_selected(item: str, seen: set[str], staged: set[str], repo: Path) -> bool:

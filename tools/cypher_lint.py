@@ -158,7 +158,7 @@ _CLAUSE_KEYWORD_RE = re.compile(
     r"|UNWIND|ORDER BY|FOREACH|UNION)\b"
 )
 _PERCENT_SPEC_RE = re.compile(
-    r"%(?:\((?P<key>[^)]*)\))?[#0 +\-]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[hlL]?(?P<conv>[diouxXeEfFgGcrsa%])"
+    r"%(?:\((?P<key>[^)]*)\))?[#0 +\-]*+(?:\d+|\*)?(?:\.(?:\d+|\*))?[hlL]?(?P<conv>[diouxXeEfFgGcrsa%])"
 )
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)
 SINK_CALLS = frozenset({"execute_query", "execute_write", "run", "_raw_execute_query", "_raw_execute_write"})

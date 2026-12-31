@@ -26,10 +26,10 @@ settings=/run/l9/settings/environment
 export POSTGRES_USER=postgres POSTGRES_DB=packet_store CEG_APP_DB_USER=ceg_app
 . /usr/local/bin/docker-entrypoint.sh # the image's own functions; sourced, it runs nothing
 
-if [ "${2:-}" = prepare ]; then # as the user postgres
+if [[ "${2:-}" = prepare ]]; then # as the user postgres
   docker_setup_env
   docker_create_db_directories
-  if [ -z "$DATABASE_ALREADY_EXISTS" ]; then
+  if [[ -z "$DATABASE_ALREADY_EXISTS" ]]; then
     docker_init_database_dir
     pg_setup_hba_conf postgres
   fi
@@ -57,13 +57,13 @@ give_up() {
 }
 
 trap 'exit 0' INT TERM
-until [ -r "$settings" ]; do pause 1; done
+until [[ -r "$settings" ]]; do pause 1; done
 . "$settings"
 head="postgresql://$CEG_APP_DB_USER:"
 tail="@$1:5432/$POSTGRES_DB"
 password="${PACKET_STORE_DSN#"$head"}"
 password="${password%"$tail"}"
-[ "$PACKET_STORE_DSN" = "$head$password$tail" ] || give_up "PACKET_STORE_DSN must be $head<password>$tail"
+[[ "$PACKET_STORE_DSN" = "$head$password$tail" ]] || give_up "PACKET_STORE_DSN must be $head<password>$tail"
 [[ "$password" =~ ^[A-Za-z0-9_-]{32,128}$ ]] || give_up "the password must be 32 to 128 letters, digits, _ or -"
 unset PACKET_STORE_DSN
 
