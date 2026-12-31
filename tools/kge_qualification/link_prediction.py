@@ -40,7 +40,6 @@ import json
 import sys
 import time
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -57,6 +56,7 @@ from tools.kge_qualification.splits import (
     assert_no_leakage,
     chronological_split,
 )
+from tools.path_policy import resolve_existing_file_under_root, resolve_root, resolve_under_root
 
 PRIMARY_POLICY = "type_compatible"
 CLAIM_SCOPE = "measurement on the named dataset only; no predictive or commercial value claim"
@@ -251,8 +251,9 @@ def run(ds: Dataset, *, seeds: Sequence[int], epochs: int, dim: int, lr: float, 
 
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="KGE link-prediction and calibration qualification run (offline).")
-    ap.add_argument("--dataset", type=Path, required=True)
-    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--dataset", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--root", default=".", help="Allowed root for --dataset and --out (default: current directory)")
     ap.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
     ap.add_argument("--epochs", type=int, default=40)
     ap.add_argument("--dim", type=int, default=12)
@@ -260,12 +261,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--margin", type=float, default=1.0)
     args = ap.parse_args(argv)
     try:
-        ds = load(args.dataset)
+        root = resolve_root(args.root)
+        out = resolve_under_root(args.out, root, option="--out")
+        ds = load(resolve_existing_file_under_root(args.dataset, root, option="--dataset"))
         rec = run(ds, seeds=args.seeds, epochs=args.epochs, dim=args.dim, lr=args.lr, margin=args.margin)
     except (adapter.ParkedForQualificationError, LeakageError, ValueError, OSError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 2
-    args.out.write_text(json.dumps(rec, indent=2, sort_keys=True), encoding="utf-8")
+    out.write_text(json.dumps(rec, indent=2, sort_keys=True), encoding="utf-8")
     for name, per in sorted(rec["results"].items()):
         print(f"{name:28s} {PRIMARY_POLICY} MRR={per[PRIMARY_POLICY]['mrr']:.3f}")
     print(f"best baseline on VALID: {rec['best_baseline_on_valid']}")

@@ -59,18 +59,17 @@ def require_offline_unpark() -> None:
 
 @contextlib.contextmanager
 def seeded_default_rng(seed: int) -> Iterator[None]:
-    """Pin ``np.random.default_rng()`` (no-argument calls only) for one training run.
+    """Pin ``np.random.default_rng()`` (calls without a seed, or with ``None``) for one training run.
 
     CompoundE3D.train draws from an unseeded generator (KGE-004); the existing
     unit tests pin it the same way. Seeding does not remove the set-order
     dependence KGE-004 also names, so receipts record PYTHONHASHSEED.
     """
     real = np.random.default_rng
+    pinned = seed
 
-    def _seeded(*args: Any, **kwargs: Any) -> np.random.Generator:
-        if not args and not kwargs:
-            return real(seed)
-        return real(*args, **kwargs)
+    def _seeded(seed: Any = None) -> np.random.Generator:  # numpy's own signature
+        return real(pinned if seed is None else seed)
 
     np.random.default_rng = _seeded  # type: ignore[assignment]
     try:

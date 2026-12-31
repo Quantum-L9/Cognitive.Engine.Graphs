@@ -341,3 +341,32 @@ def test_deep_mri_summary_zero_healthy(tmp_path: Path) -> None:
     proc = _run([BASH, "-c", f"set -euo pipefail\n{line}"], cwd=tmp_path, env=_env(tmp_path, stubs))
 
     assert proc.stdout == "║  Healthy:           0\n", proc.stderr
+
+
+# ── test_everything: the API key never travels in clear text off the host ───
+
+DEFAULT_HOST = "localhost"
+
+
+@pytest.mark.parametrize(
+    ("host", "scheme", "used"),
+    [
+        (None, None, "http"),
+        ("127.0.0.1", None, "http"),
+        ("localhost", "https", "https"),
+        ("api.example.invalid", None, "https"),
+        ("api.example.invalid", "http", None),
+        ("localhost.example.invalid", "http", None),
+    ],
+)
+def test_api_url_is_clear_text_only_on_the_local_host(
+    tmp_path: Path, host: str | None, scheme: str | None, used: str | None
+) -> None:
+    text = (REPO / "tools" / "infra" / "test_everything.sh").read_text(encoding="utf-8")
+    block = text[text.index('API_HOST="') : text.index('REDIS_CONTAINER="')]
+    env = _env(tmp_path, APP_API_HOST=host, APP_API_SCHEME=scheme, APP_PORT=None)
+
+    proc = _run([BASH, "-c", f'{block}\nprintf "%s" "$API_URL"'], cwd=tmp_path, env=env)
+
+    assert proc.stdout == (f"{used}://{host or DEFAULT_HOST}:8000" if used else "")
+    assert proc.returncode == (0 if used else 2), proc.stderr

@@ -44,6 +44,7 @@ from pathlib import Path
 
 from tools.kge_qualification.dataset import Dataset
 from tools.kge_qualification.splits import RelationDomain, TimedTriple
+from tools.path_policy import resolve_root, resolve_under_root
 
 RELATION = "CHANGES_WITH"
 ENTITY_TYPE = "File"
@@ -56,6 +57,7 @@ DEFAULT_EXCLUDE = (
     "*.map",
 )
 _COMMIT_MARK = "\x1e"
+_LOG_FORMAT = f"--format={_COMMIT_MARK}%ct"
 
 
 @dataclass(frozen=True)
@@ -74,9 +76,17 @@ class ExportStats:
 
 
 def read_commits(repo: Path, ref: str) -> list[Commit]:
-    """Non-merge commits reachable from ``ref``, oldest first. Read-only."""
+    """Non-merge commits reachable from ``ref``, oldest first. Read-only.
+
+    ``ref`` goes to git on stdin, never in its argument list, and an option-shaped
+    ref is refused: ``git log --output=<file>`` would overwrite a file.
+    """
+    if not ref or ref.startswith("-") or any(ch.isspace() for ch in ref):
+        msg = f"ref must be one git revision, got {ref!r}"
+        raise ValueError(msg)
     out = subprocess.run(
-        ["git", "-C", str(repo), "log", ref, "--no-merges", "--reverse", f"--format={_COMMIT_MARK}%ct", "--name-only"],
+        ["git", "-C", str(repo), "log", "--stdin", "--no-merges", "--reverse", _LOG_FORMAT, "--name-only"],
+        input=f"{ref}\n",
         check=True,
         capture_output=True,
         text=True,
@@ -121,7 +131,8 @@ def build_events(
 
 def cutoffs(events: Sequence[TimedTriple], train_fraction: float, valid_fraction: float) -> tuple[int, int]:
     """Event-time cutoffs at the given fractions of the distinct commit times."""
-    if not 0 < train_fraction < train_fraction + valid_fraction < 1:
+    valid_end = train_fraction + valid_fraction
+    if not 0 < train_fraction < valid_end or not valid_end < 1:  # "not <" also refuses NaN
         msg = f"need 0 < train_fraction < train_fraction + valid_fraction < 1, got {train_fraction}, {valid_fraction}"
         raise ValueError(msg)
     times = sorted({e.t for e in events})
@@ -129,7 +140,7 @@ def cutoffs(events: Sequence[TimedTriple], train_fraction: float, valid_fraction
         msg = f"need at least 3 distinct commit times, got {len(times)}"
         raise ValueError(msg)
     i = max(0, min(len(times) - 3, int(len(times) * train_fraction) - 1))
-    j = max(i + 1, min(len(times) - 2, int(len(times) * (train_fraction + valid_fraction)) - 1))
+    j = max(i + 1, min(len(times) - 2, int(len(times) * valid_end) - 1))
     return times[i], times[j]
 
 
@@ -163,9 +174,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--exclude", nargs="*", default=list(DEFAULT_EXCLUDE))
     ap.add_argument("--train-fraction", type=float, default=0.7)
     ap.add_argument("--valid-fraction", type=float, default=0.1)
-    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--root", default=".", help="Allowed root for --out (default: current directory)")
     args = ap.parse_args(argv)
     try:
+        out = resolve_under_root(args.out, resolve_root(args.root), option="--out")
         repos = [(name, read_commits(path, args.ref)) for name, path in args.repo]
         events, stats = build_events(repos, max_files=args.max_files, exclude=args.exclude)
         names = "+".join(name for name, _ in args.repo)
@@ -178,7 +191,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (ValueError, subprocess.CalledProcessError) as exc:
         sys.stderr.write(f"cochange: {exc}\n")
         return 2
-    args.out.write_text(json.dumps(ds.to_json(), sort_keys=True) + "\n", encoding="utf-8")
+    out.write_text(json.dumps(ds.to_json(), sort_keys=True) + "\n", encoding="utf-8")
     sys.stderr.write(json.dumps({"digest": ds.digest, "events": len(events), **stats.__dict__}) + "\n")
     return 0
 

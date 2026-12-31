@@ -545,7 +545,7 @@ class CompoundE3D:
         if not self._trained:
             return 0.0
         dist = self._distance(head, relation, tail)
-        if dist == 0.0:
+        if dist <= 0.0:  # a norm is never negative
             return 1.0
         # Convert distance to similarity score via sigmoid
         return float(1.0 / (1.0 + np.exp(dist - self.config.margin)))
