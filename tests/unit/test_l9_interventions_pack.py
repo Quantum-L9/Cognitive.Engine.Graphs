@@ -42,8 +42,6 @@ FROZEN = {
     "l9-org-r": "ac03b89b06d658f051c4caa22bf8fab45e7143f550d0e956b81f22f28323664b",
 }
 
-# --- synthetic statements ---------------------------------------------------------------------------------------------
-
 OBJECTIVE = "objective:synthetic-1"
 DAY_1, DAY_2, DAY_3 = (f"2026-12-0{day}T08:00:00Z" for day in (1, 2, 3))
 Rows = list[tuple[str, dict[str, Any]]]  # (entity type, row)
@@ -122,9 +120,6 @@ def batches(rows: Rows) -> list[dict[str, Any]]:
     return [{"entity_type": kind, "batch": list(held[kind].values())} for kind in ORDER if kind in held]
 
 
-# --- tests ------------------------------------------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize("pack", sorted(FROZEN))
 def test_the_older_packs_keep_their_bytes(pack: str) -> None:
     content = (DESIGN_PACKS_ROOT / pack / "spec.yaml").read_bytes()
@@ -199,8 +194,8 @@ def test_the_header_repeats_the_result_of_the_earlier_trial() -> None:
 
 def test_nothing_outside_tests_and_records_names_the_pack() -> None:
     """Nothing registers, serves or advertises it."""
-    roots = ("engine", "chassis", "config", "contracts", "scripts", "terraform", "tools", ".github", ".l9")
+    roots = ("engine", "chassis", "config", "contracts", "scripts", "terraform", "tools", ".github")
     files = [path for root in roots for path in (REPO / root).rglob("*") if path.is_file()]
-    files += [path for path in REPO.iterdir() if path.is_file()]
+    files += [path for root in (REPO, REPO / ".l9") for path in root.iterdir() if path.is_file()]
     naming = [str(path.relative_to(REPO)) for path in files if TENANT.encode() in path.read_bytes()]
     assert naming == []

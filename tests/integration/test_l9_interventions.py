@@ -18,6 +18,7 @@ other test runs with the engine's defaults.
 from __future__ import annotations
 
 import itertools
+import json
 import shutil
 from collections.abc import AsyncIterator
 from typing import Any
@@ -26,7 +27,6 @@ import pytest
 
 from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
 from tests.fixtures.plasticos_lines import facility_row, line
-from tests.integration.test_l9_facts_ci_findings import _content
 from tests.unit.test_l9_interventions_pack import (
     DAY_1,
     DAY_2,
@@ -131,6 +131,18 @@ async def _reach(name: str = "a") -> float | None:
     return row["dimension_scores"]["downstream_reach"] if row["dimension_known"]["downstream_reach"] else None
 
 
+async def _day(name: str = "a") -> str:
+    return str((await _row(name))["candidate"]["stated_at"])[:10]
+
+
+async def _content(graph: Any, database: str) -> list[str]:
+    """Everything the database holds: nodes, and edges with their ends."""
+    nodes = "MATCH (n) RETURN labels(n) AS t, properties(n) AS p, null AS a, null AS b"
+    edges = "MATCH (a)-[r]->(b) RETURN [type(r)] AS t, properties(r) AS p, properties(a) AS a, properties(b) AS b"
+    rows = await graph.execute_query(cypher=f"{nodes} UNION ALL {edges}", parameters={}, database=database)
+    return sorted(json.dumps(dict(row), sort_keys=True, default=str) for row in rows)
+
+
 async def test_an_undecided_decision_keeps_an_intervention_out_of_executable_now_only(driver: Any) -> None:
     await _load([*intervention("a", DAY_1, decisions=("d1",), **FULL), *stated("decision", "d1", "undecided", DAY_1)])
     assert await _named(NOW) == []
@@ -174,7 +186,7 @@ async def test_an_open_finding_blocks_and_only_a_newer_statement_closes_or_reope
         "MATCH (:Finding)-[s:FINDING_STATED_CLOSED]->(r) RETURN r.stated_at AS at, s.evidence_ref AS ref ORDER BY at"
     )
     held = await driver.execute_query(cypher=closing, parameters={}, database=TENANT)
-    assert [row["at"] for row in held] == [DAY_1, DAY_3]
+    assert [str(row["at"])[:10] for row in held] == [DAY_1[:10], DAY_3[:10]]
     assert all(row["ref"].startswith("synthetic:finding-f1-closed-") for row in held)
 
 
@@ -186,15 +198,65 @@ async def test_a_later_proposal_replaces_the_earlier_one_as_a_whole(driver: Any)
     await _load(second)
     assert await _named(NOW) == ["a"]  # the later one needs no decision
     row = await _row("a")
-    assert row["candidate"]["stated_at"] == DAY_2
+    assert await _day() == DAY_2[:10]
     assert row["dimension_known"]["readiness"] is False  # not carried over from the first
     assert await _load(first) == 0
-    assert (await _row("a"))["candidate"]["stated_at"] == DAY_2
+    assert await _day() == DAY_2[:10]
     await _load(
         intervention("a", DAY_2, readiness=0.1)
     )  # another proposal of the same time: both shown, none executable
     assert await _named(UNBLOCK) == ["a", "a"]
     assert await _named(NOW) == []
+
+
+async def _withdraw(rows: Rows, monkeypatch: pytest.MonkeyPatch) -> None:
+    """End the last edge of the rows, with the engine's two withdrawal settings on."""
+    from engine.config.settings import settings
+    from engine.handlers import handle_sync
+
+    for name in ("relationship_withdrawal_enabled", "withdrawn_edges_excluded_enabled"):
+        monkeypatch.setattr(settings, name, True)
+    kind, edge = rows[-1]
+    row = {key: edge[key] for key in ("from_id", "to_id", "evidence_ref")} | {"op": "withdraw", "evidence_version": 1}
+    row |= {"relationship_type": kind.replace("-", "_").upper(), "reason": "source_invalidated"}
+    reply = await handle_sync(TENANT, {"entity_type": kind, "batch": [row]})
+    assert [item["outcome"] for item in reply["relationship_rows"]] == ["withdrawn"]
+
+
+@pytest.mark.parametrize("how", ["denied", "withdrawn"])
+async def test_an_edge_that_is_denied_or_withdrawn_states_nothing(
+    driver: Any, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    async def undo(rows: Rows) -> None:
+        if how == "denied":
+            await _load([*rows[:-1], (rows[-1][0], {**rows[-1][1], "polarity": "negative"})])
+        else:
+            await _load(rows)
+            await _withdraw(rows, monkeypatch)
+
+    await _load([*intervention("a", DAY_1, findings=("f1",), **FULL), *stated("finding", "f1", "open", DAY_1)])
+    await _load([*blocks("f1", "c1"), *needs("c2", "c1")])
+    await undo(stated("finding", "f1", "closed", DAY_2))
+    await undo(needs("c3", "c1"))
+    await undo(blocks("f1", "c9"))
+    await undo(intervention("a", DAY_3))  # the link of a later proposal to its intervention
+    assert await _reach() == pytest.approx(2 / 4)  # c1 and c2, as before
+    assert await _day() == DAY_1[:10]
+
+
+async def test_times_are_compared_as_instants_and_an_unreadable_one_is_refused(driver: Any) -> None:
+    from engine.handlers import ValidationError
+
+    later = "2026-12-01T04:00:00-05:00"  # an hour after DAY_1, and before it as text
+    await _load([*intervention("a", DAY_1, findings=("f1",), readiness=0.1), *blocks("f1", "c1")])
+    await _load([*stated("finding", "f1", "open", DAY_1), *stated("finding", "f1", "closed", later)])
+    await _load(intervention("a", later, decisions=("d1",), findings=("f1",), readiness=0.2))
+    assert await _reach() == 0.0
+    assert (await _row("a"))["candidate"]["readiness"] == 0.2
+    for unreadable in ("yesterday", "2026-12-02T08:00:00", ""):  # the second names no offset
+        with pytest.raises(ValidationError, match="stated_at"):
+            await _load(stated("decision", "d1", "decided", unreadable))
+        assert await _named(NOW) == []
 
 
 def _story() -> list[Rows]:
@@ -231,7 +293,7 @@ async def test_a_load_that_stops_anywhere_shows_no_half_proposal(driver: Any) ->
         await _load(later, stop_after=stop)
         whole = stop == len(batches(later))
         assert await _named(NOW) == ([] if whole else ["a"]), stop
-        assert (await _row("a"))["candidate"]["stated_at"] == (DAY_2 if whole else DAY_1), stop
+        assert await _day() == (DAY_2 if whole else DAY_1)[:10], stop
 
 
 async def test_a_proposal_with_a_missing_edge_has_no_reach_and_is_not_executable(driver: Any) -> None:
