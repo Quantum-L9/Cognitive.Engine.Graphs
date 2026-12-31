@@ -136,7 +136,8 @@ def retired_query(plan: FactPlan) -> str:
     where = f"WHERE {plan.target_filter} " if plan.target_filter else ""
     ended = "fs_live = 0"
     if plan.observer_edge is not None:
-        ended += f" OR NOT EXISTS {{ {_observer_pattern(plan.observer_edge)} WHERE {live_edge('hop')} }}"
+        live = live_edge("hop")
+        ended += f" OR NOT EXISTS {{ {_observer_pattern(plan.observer_edge)} WHERE {live} }}"
     return (
         f"MATCH {_fact_pattern(plan, candidate)} {where}"
         "WITH candidate, max(CASE WHEN coalesce(rel._withdrawn, false) THEN 0 ELSE 1 END) AS fs_live "
