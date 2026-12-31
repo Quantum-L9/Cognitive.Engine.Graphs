@@ -64,8 +64,8 @@ def _committed(entity_type: str) -> list[dict[str, Any]]:
     return rows
 
 
-def test_pack_is_the_proposed_0_8_0() -> None:
-    assert _spec().domain.version == "0.8.0-proposed"
+def test_pack_is_the_proposed_0_9_0() -> None:
+    assert _spec().domain.version == "0.9.0-proposed"
 
 
 def test_repository_governs_exactly_revision_and_packet_id() -> None:
