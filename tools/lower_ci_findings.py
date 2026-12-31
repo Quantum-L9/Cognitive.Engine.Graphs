@@ -38,6 +38,7 @@ Rules, each one tested in ``tests/unit/test_lower_ci_findings.py``. Core means `
 * A remediation item counts only with Core's marker AND an accepted creator: anyone can write a marker.
   The job and the workflow in its body are used only when they reproduce the key in the marker (``remediation_items.run_key``).
   A job name with an ``a/b`` pair that the read does not prove a public repository is withheld and counted.
+* What one read of a run does not prove public, no read of that run names, whatever the order of the reads.
 * Every node is immutable and every read adds its own evidence edges, so load order cannot matter: the newest
   ``CiObservation`` a finding is linked to by ``OPEN_AT``, ``CLOSED_AT`` or ``SET_ASIDE_AT`` is its last stated state.
 * ``CLOSED_AT`` needs the producer's own rule. An alert: state ``fixed``, and the newest analysis of its category
@@ -262,6 +263,9 @@ class _Read:
         self.lists = lists
         self.sources = [source for name, source in SOURCES.items() if name in clean]
         self.public = public_repositories(lists["visibility"])
+        self.denied = {str(_map(a).get("repository", "")).lower() for a in lists["visibility"]} - set(self.public)
+        self.unproven: set[str] = set()  # names that this read was asked for and could not prove
+        self.withheld: frozenset[str] = frozenset()  # names that another read of the run could not prove
         home = self.public.get(str(clean.get("repository", "")).lower())
         if home is None:
             raise LoweringError("an input's repository is not proven public by GitHub's answer in the same read")
@@ -278,7 +282,11 @@ class _Read:
 
     def name_of(self, repository: str) -> str:
         """The repository's full name as GitHub writes it, or ``""`` unless it is proven public."""
-        return str(_map(self.public.get(repository.lower())).get("full_name", ""))
+        name = repository.lower()
+        if name not in self.public or name in self.withheld:
+            self.unproven.add(name)
+            return ""
+        return str(self.public[name]["full_name"])
 
     def names_unproven(self, text: str) -> bool:
         """Whether a text names a repository that this read does not prove public, whoever owns it.
@@ -286,7 +294,7 @@ class _Read:
         Any ``owner/name`` counts: nothing tells a repository from another word pair, and a wrong guess would publish
         the name. The remedy is an answer about that repository, or a name of another form.
         """
-        return any(f"{owner}/{name}".lower() not in self.public for owner, name in _SLUG.findall(text))
+        return "" in {self.name_of(f"{owner}/{name}") for owner, name in _SLUG.findall(text)}  # asks for each one
 
     def run(self, repository: str, run_id: str) -> Mapping[str, Any]:
         """The one recorded run with this id in this repository, or nothing."""
@@ -407,6 +415,7 @@ class _Lowering:
         self.stated: dict[str, dict[str, str]] = {}  # finding -> time -> state
         self.newest: dict[tuple[str, str], str] = {}  # repository and source -> time of the newest read
         self.place: dict[str, tuple[str, str]] = {}  # finding -> repository and source
+        self.unnamed: set[tuple[str, str]] = set()  # items whose job name is withheld
 
     def read(self, read: _Read) -> None:
         if read.assurance:
@@ -560,15 +569,17 @@ class _Lowering:
         stated = "open-at" if state == "open" else ""
         if state == "closed" and by_producer:
             stated = {"completed": "closed-at", "not_planned": "set-aside-at"}.get(str(reason), "")
-        if not stated:
-            self.left_out["item closed outside its producer's rule"] += 1
-            return
         body = str(issue.get("body"))
         job = proven_job(key, body)
         check = job[0] if job and _CHECK.fullmatch(job[0]) else ""
-        if read.names_unproven(check):  # it stays in GitHub's list for good, so it must not stop the run
+        withheld = read.names_unproven(check)  # asked for every item: its answer holds for the whole run
+        if not stated:
+            self.left_out["item closed outside its producer's rule"] += 1
+            return
+        if withheld:  # it stays in GitHub's list for good, so it must not stop the run
             check = ""
-            self.left_out["job name withheld"] += 1
+            self.left_out["job name withheld"] += (read.slug, key) not in self.unnamed  # once per item
+            self.unnamed.add((read.slug, key))
         if not job:
             self.left_out["job name that does not reproduce its item's key"] += 1
         record = f"github:{read.slug}/issues/{issue['number']}"
@@ -682,6 +693,13 @@ class _Lowering:
         ]
 
 
+def _lower(reads: Mapping[str, _Read], creators: Mapping[str, frozenset[str]]) -> _Lowering:
+    work = _Lowering(creators)
+    for _, read in sorted(reads.items()):
+        work.read(read)
+    return work
+
+
 def lower(
     documents: Iterable[Any], creators: Mapping[str, Iterable[str]] | None = None
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -693,9 +711,15 @@ def lower(
     reads = {read.digest: read for read in map(_Read, documents)}
     if not reads:
         raise LoweringError("no input")
-    work = _Lowering({name.lower(): frozenset(logins) for name, logins in (creators or {}).items()})
-    for _, read in sorted(reads.items()):
-        work.read(read)
+    accepted = {name.lower(): frozenset(logins) for name, logins in (creators or {}).items()}
+    work = _lower(reads, accepted)
+    unproven = set().union(*(read.denied | read.unproven for read in reads.values()))
+    if unproven:  # the first pass only asked: one read's missing proof holds for every read of the run
+        if {read.slug for read in reads.values()} & set().union(*(read.denied for read in reads.values())):
+            raise LoweringError("an input's repository is not proven public by every read of this run")
+        for read in reads.values():
+            read.withheld = frozenset(unproven - {read.slug})  # its own answer admitted the read
+        work = _lower(reads, accepted)
     payloads = work.payloads()
     manifest = {
         "schema": MANIFEST_SCHEMA,

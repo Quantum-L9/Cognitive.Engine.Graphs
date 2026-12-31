@@ -101,6 +101,11 @@ and `RAN_FOR` are the same in every read and carry none: they do not say that a 
 - **Rule ids and hidden names.** A rule id of a Semgrep instance may come from a repository's own rulepack, so an
   `owner/name` in it needs proof; without it the run is refused. The rules of Core's other scanners are fixed and
   public, and some of their ids have that form (`actions/code-injection`), so they are kept.
+- **Proof of a public name is decided once per run.** What one read could not prove public, or an answer in it
+  denies, no read of the run names, in any order: not in a job name, a workflow or a run's home. The finding stays,
+  and a withheld job name is counted once per item. A run is refused if one of its reads denies the repository of
+  another. The price: one read without an answer about a shared workflow's repository leaves that workflow out of
+  the whole run, so the feed must ask about every repository it meets. It is counted.
 - **Security items are not lowered.** They regroup alerts, and the alert is the fact.
 - **Status words.** They are those of the fact status contract v1, pinned at
   `docs/campaigns/l9-domain-operationalization-01-12-26-26/lanes/CEG-PACK-CURRENTNESS.md`, commit

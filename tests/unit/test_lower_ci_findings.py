@@ -418,11 +418,12 @@ def test_an_unproven_analysis_between_the_complete_one_and_the_fix_closes_nothin
     assert last(ci.lower([before, earlier])[1]) == ["CLOSED_AT"]
 
 
-def test_an_analysis_that_stands_beside_two_legs_is_proven_by_its_own() -> None:
+@pytest.mark.parametrize("day", [28, 29], ids=["own leg first", "own leg last"])
+def test_an_analysis_that_stands_beside_two_legs_is_proven_by_its_own(day: int) -> None:
     first, second = scan(ALPHA, "python"), scan(ALPHA, "python", day=29)
     every = [*first["analyses"], *second["analyses"]]
     scans = [first | {"analyses": every}, second | {"analyses": every}]
-    document = read(ALPHA, NIGHT_2, alerts=[_fixed(at="2026-12-29T09:06:00Z")], scans=scans)
+    document = read(ALPHA, NIGHT_2, alerts=[_fixed(at=f"2026-12-{day}T09:06:00Z")], scans=scans)
     assert last(ci.lower([document])[1]) == ["CLOSED_AT"]
 
 
@@ -567,6 +568,42 @@ def test_audit_a_name_withheld_in_one_read_is_not_written_from_another(answer: l
     except ci.LoweringError as refusal:
         said = str(refusal)
     assert "hidden" not in said
+
+
+DENIED = visible(HIDDEN, private=True, visibility="private")
+
+
+@pytest.mark.parametrize("later", ["open", "closed", "closed by hand", "another item", "no item"])
+@pytest.mark.parametrize("newest_first", [True, False])
+def test_what_one_read_cannot_prove_public_no_read_of_the_run_names(later: str, newest_first: bool) -> None:
+    called = f"{HIDDEN}/.github/workflows/x.yml@v1"
+    items = [run_item(ALPHA, 1, f"Compare {HIDDEN}"), run_item(ALPHA, 2)]
+    lists: dict[str, Any] = {"items": items, "runs": [a_run(ALPHA, 2, called)]}
+    before, after = read(ALPHA, NIGHT_1, HIDDEN, **lists), read(ALPHA, NIGHT_2, **lists)
+    if later.startswith("closed"):
+        after["items"] = [closed(items[0], "someone" if later == "closed by hand" else APP), items[1]]
+    elif later == "another item":
+        after = read(BETA, NIGHT_2, items=[run_item(BETA, 3, f"Scan {HIDDEN}")], runs=lists["runs"])
+        after["visibility"].append(DENIED)
+    elif later == "no item":
+        after = read(BETA, NIGHT_2, items=[]) | {"visibility": [visible(BETA), DENIED]}
+    assert f"Compare {HIDDEN}" in json.dumps(ci.lower([before]))
+    payloads, manifest = ci.lower([after, before] if newest_first else [before, after])
+    assert "hidden" not in json.dumps([payloads, manifest])
+    assert manifest["left_out"]["job name withheld"] == (2 if later == "another item" else 1)  # once per item
+    kept = {row["item_key"]: row for row in rows(payloads, "job-failures")}
+    assert sum("check" not in row for row in kept.values()) == manifest["left_out"]["job name withheld"]
+    assert len(kept) == (3 if later == "another item" else 2)
+
+
+def test_a_repository_that_another_read_of_the_run_denies_is_refused_without_its_name() -> None:
+    before = read(HIDDEN, NIGHT_1, items=[run_item(HIDDEN, 1)])
+    after = read(ALPHA, NIGHT_2, items=[])
+    ci.lower([before, after])
+    after["visibility"].append(DENIED)
+    with pytest.raises(ci.LoweringError, match="not proven public") as refusal:
+        ci.lower([before, after])
+    assert "hidden" not in str(refusal.value)
 
 
 def test_a_called_workflow_of_a_hidden_repository_is_left_out_without_the_name() -> None:
