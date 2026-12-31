@@ -16,6 +16,19 @@ This pack replaces 0.9.0, which you sent back on 2026-12-31. The question is whe
 bytes as the next L9 domain pack. Until you do, staging and production keep serving 0.8.0, and nothing in this
 change touches them.
 
+## Changed since 2026-12-31, 5:54 PM EST
+
+The pack, its digest and the approval text are the same. Only this page changed:
+
+- **Condition 2 near the end, about the readers.** It said that today's readers refuse a reference with neither a status
+  nor the old score part. It now says that they refuse every answer of this pack that contains a reference. The old
+  sentence was too mild.
+- **The "Readers" line of the proof table.** It pointed to two pull requests. It now says where each one stands and what
+  the auditor tested, because both have passed their audit since.
+- **Two settings that must stay off.** New, below the table of settings: with either one on, both readers can refuse a
+  whole answer.
+- **"In short".** It now explains "packet" and "the status leaves the reference score", which were hard to follow.
+
 ## In short
 
 - **What it is for.** L9 asks this graph who provides a capability and what refers to a repository. 0.9.0 dropped a
