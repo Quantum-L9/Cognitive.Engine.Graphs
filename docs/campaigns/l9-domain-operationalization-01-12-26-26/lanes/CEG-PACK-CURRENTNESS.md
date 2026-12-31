@@ -93,7 +93,7 @@ lowering tests in `tests/unit/test_reconcile_topology_packets.py` (L); `tests/un
 | 8 | PlasticOS is equal with the settings on; 0.8.0 answers as today | I (both writers); `tests/integration/test_l9_ops_second_load.py` against the signed bytes | none: two differences outside answers are listed below |
 | 9 | No constraint and no threshold | `tests/unit/test_l9_ops_value_provenance.py` `test_the_pack_carries_currentness_in_no_threshold...` | |
 | 10 | The contract is written down | this file | |
-| 11 | The review packet | [`PACK-REVIEW-0.10.0.md`](../PACK-REVIEW-0.10.0.md) | |
+| 11 | The review packet | `PACK-REVIEW-0.10.0.md`, one folder up | |
 
 **Criterion 8 is met for answers, scores and order, and with two stated differences elsewhere.** With
 `RELATIONSHIP_WITHDRAWAL_ENABLED` on, the reply to a PlasticOS trade sync gains `relationship_ack_schema` and
