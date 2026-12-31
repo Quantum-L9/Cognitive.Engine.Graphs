@@ -376,10 +376,11 @@ Such a pack gives the edge a traversal gate of its own, so a candidate without i
 - **Response.** `retired_candidates: {rows: [{candidate: {<id>}, fact_status}], truncated}` lists the
   candidates whose asked facts are all retired. They are not ranked.
 - **Not known.** A missing `fact_status` or `retired_candidates` means not known, never `confirmed`.
-  `fact_status_gaps` then names it: `retired_candidates` when that read failed, or the id of a row whose status
-  a sync changed during the read. The key is absent when nothing is missing.
-- **Consistency.** A ranked row's facts are read by the statement that scores it. The retired list is a second
-  statement; a candidate that ranked and is retired in it is named in the gaps and listed in neither state.
+  `fact_status_gaps` then names it: `retired_candidates` when that read failed or may be incomplete, or the id of a
+  candidate that a sync changed during the read. The key is absent when nothing is missing.
+- **Consistency.** A ranked row's facts are read by the statement that scores it. The ids of retired candidates are read
+  before it and the retired list after it. A row that ranked and is retired in the same or the next read, and a
+  candidate that was retired before and is in neither list after, are named in the gaps and get no status.
 - **Bound.** `match_fact_status_limit` facts per row and rows in the list. A cut sets `truncated` and
   never changes a row's own status, because the best facts come first. With `truncated: false` a row's status is
   the status of its best listed fact.

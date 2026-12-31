@@ -63,6 +63,8 @@ class FactPlan:
     prefix_tail: str
     # Most facts and rows reported.
     limit: int
+    # Whether the gate skips withdrawn edges, so that no ranked row is a retired one.
+    live_only: bool = False
 
     @property
     def parameters(self) -> dict[str, Any]:
@@ -143,6 +145,22 @@ def retired_query(plan: FactPlan) -> str:
     )
 
 
+def ended_query(plan: FactPlan) -> str:
+    """The ids that ``retired_query`` would list, read before the ranking; at most ``cap``, in the same order."""
+    candidate = f"candidate:{sanitize_label(plan.candidate_label)}"
+    asked = f"{plan.target_filter} AND " if plan.target_filter else ""
+    where = f" WHERE {plan.target_filter}" if plan.target_filter else ""
+    pattern = _fact_pattern(plan, "candidate")
+    ended = f"NOT EXISTS {{ {pattern} WHERE {asked}coalesce(rel._withdrawn, false) = false }}"
+    if plan.observer_edge is not None:
+        hop = _observer_pattern(plan.observer_edge)
+        ended += f" OR NOT EXISTS {{ {hop} WHERE coalesce(hop._withdrawn, false) = false }}"
+    return (
+        f"MATCH {_fact_pattern(plan, candidate)}{where} WITH DISTINCT candidate WHERE {ended} "
+        f"RETURN candidate.{sanitize_label(plan.candidate_id)} AS candidate_id ORDER BY candidate_id ASC LIMIT $fs_cap"
+    )
+
+
 def fact_status(facts: Any, plan: FactPlan) -> dict[str, Any] | None:
     """The row's ``fact_status``; None when no fact was read, which means the status is not known."""
     if not isinstance(facts, list) or not facts:
@@ -179,24 +197,42 @@ def _retired_rows(ended: dict[str, dict[str, Any]], plan: FactPlan) -> tuple[lis
     return rows, unread
 
 
+def _returned(
+    before: list[dict[str, Any]], retired: list[dict[str, Any]], ranked: set[str], plan: FactPlan
+) -> list[str]:
+    """What was retired before the ranking and is now in neither list: it came back in between."""
+    listed = ranked | {str(row["candidate_id"]) for row in retired}
+    gone = [identity for row in before[: plan.limit] if (identity := str(row["candidate_id"])) not in listed]
+    # The first read was cut and the second was not, so one that came back may be among those cut.
+    return gone + ([RETIRED_KEY] if len(before) > plan.limit >= len(retired) else [])
+
+
 def attach(
-    candidates: list[Any], retired: list[dict[str, Any]] | None, plan: FactPlan
+    candidates: list[Any],
+    retired: list[dict[str, Any]] | None,
+    plan: FactPlan,
+    before: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Put ``fact_status`` on each ranked row; return the response keys to add and what could not be read.
 
-    ``retired`` is the second read, None when it failed. A sync may land between the two reads. A row that ranked on a
-    live fact and is retired in the second read is then named in the gaps and carries no status, and is not listed as
-    retired either: neither read is stated as if it held for both.
+    ``before`` (``ended_query``) is read ahead of the ranking and ``retired`` after it, None when either failed. A sync
+    may land in between, or while the ranking is read. A row that ranked on a live fact and is retired in the same or
+    the next read is then named in the gaps and carries no status, and is not listed as retired either: neither read
+    is stated as if it held for both. A candidate that came back too late to be ranked is named there too.
     """
     gaps: list[str] = [] if retired is not None else [RETIRED_KEY]
     ended = {str(row["candidate_id"]): row for row in (retired or [])[: plan.limit]}
+    ranked: set[str] = set()
     for row in candidates:
         if not isinstance(row, dict):
             continue
         status = fact_status(row.pop(RAW_KEY, None), plan)
         node = row.get("candidate")
         identity = str(node.get(plan.candidate_id)) if isinstance(node, dict) else ""
-        moved = ended.pop(identity, None) is not None and (status is None or status["status"] != RETIRED)
+        ranked.add(identity)
+        late = status is not None and status["status"] == RETIRED
+        moved = plan.live_only if late else identity in ended
+        ended.pop(identity, None)
         if status is None or moved:
             gaps.append(identity)
         else:
@@ -204,5 +240,5 @@ def attach(
     if retired is None:
         return {}, gaps
     rows, unread = _retired_rows(ended, plan)
-    gaps += unread
+    gaps += unread + _returned(before or [], retired, ranked, plan)
     return {RETIRED_KEY: {"rows": rows, "truncated": len(retired) > plan.limit}}, gaps

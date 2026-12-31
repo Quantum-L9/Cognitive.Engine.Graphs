@@ -1297,35 +1297,48 @@ def _fact_plan(
             prefix_head=head,
             prefix_tail=tail,
             limit=int(_fact_settings.match_fact_status_limit),
+            live_only=withdrawn_edges_excluded(),
         )
     return None
 
 
+async def _fact_read(
+    graph_driver: GraphDriver, ctx: dict[str, Any], tenant: str, statement: Callable[[facts.FactPlan], str]
+) -> list[dict[str, Any]] | None:
+    """FACT-STATUS: one read beside the ranking; None when it failed, or when the direction declares no fact."""
+    compiler = GateCompiler(ctx["domain_spec"])
+    plan = _fact_plan(ctx["domain_spec"], compiler, ctx["match_direction"], ctx["candidate_labels"][0])
+    if plan is None:
+        return None
+    try:
+        rows = await graph_driver.execute_query(
+            cypher=statement(plan),
+            parameters={**ctx["resolved_query"], **compiler.last_query_params, **plan.parameters},
+            database=ctx["domain_spec"].domain.id,
+        )
+    except GraphDriver.query_failures():  # a report beside the ranking: its failure is stated, not raised
+        logger.exception("Retired-candidate read failed for tenant=%s", tenant)
+        return None
+    return [dict(row) for row in rows]
+
+
 async def _match_fact_status(
-    graph_driver: GraphDriver, candidates_out: list[Any], ctx: dict[str, Any], tenant: str
+    graph_driver: GraphDriver,
+    candidates_out: list[Any],
+    ctx: dict[str, Any],
+    tenant: str,
+    before: list[dict[str, Any]] | None,
 ) -> dict[str, Any]:
     """FACT-STATUS: attach each ranked row's status and read who is fully retired; the response keys to add.
 
-    The ranked rows' facts were read by the match statement that scored them. The retired read is a second statement;
-    when it fails the answer says so in ``fact_status_gaps`` and the ranking stands.
+    The ranked rows' facts were read by the match statement that scored them. ``before`` was read ahead of it and the
+    retired list is read here; when either fails the answer says so in ``fact_status_gaps`` and the ranking stands.
     """
     plan: facts.FactPlan | None = ctx["fact_plan"]
     if plan is None:
         return {}
-    compiler = GateCompiler(ctx["domain_spec"])
-    again = _fact_plan(ctx["domain_spec"], compiler, ctx["match_direction"], ctx["candidate_labels"][0])
-    retired: list[dict[str, Any]] | None = None
-    if again is not None:
-        try:
-            rows = await graph_driver.execute_query(
-                cypher=facts.retired_query(again),
-                parameters={**ctx["resolved_query"], **compiler.last_query_params, **again.parameters},
-                database=ctx["domain_spec"].domain.id,
-            )
-            retired = [dict(row) for row in rows]
-        except GraphDriver.query_failures():  # a report beside the ranking: its failure is stated, not raised
-            logger.exception("Retired-candidate read failed for tenant=%s", tenant)
-    added, gaps = facts.attach(candidates_out, retired, plan)
+    retired = await _fact_read(graph_driver, ctx, tenant, facts.retired_query) if before is not None else None
+    added, gaps = facts.attach(candidates_out, retired, plan, before)
     return added | ({facts.GAPS_KEY: gaps} if gaps else {})
 
 
@@ -3238,6 +3251,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     )
     ctx = _match_compile_query(ctx)
     cypher, parameters = _match_query_bindings(ctx)
+    ended_before = await _fact_read(graph_driver, ctx, tenant, facts.ended_query)
     try:
         results = await graph_driver.execute_query(
             cypher=cypher,
@@ -3314,7 +3328,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
 
     note_unmeasured_candidates(domain_spec, ctx["parameter_groups"], candidates_out, ctx["match_direction"])
     ranked_count = _match_ranked_count(candidates_out, knownness_on=bool(ctx["knownness_on"]))
-    fact_keys = await _match_fact_status(graph_driver, candidates_out, ctx, tenant)
+    fact_keys = await _match_fact_status(graph_driver, candidates_out, ctx, tenant, ended_before)
     candidates_out = await _match_exclusion_diagnostics(
         graph_driver,
         candidates_out,

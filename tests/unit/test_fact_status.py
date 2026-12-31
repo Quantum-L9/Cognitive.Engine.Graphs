@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import itertools
+import json
 from dataclasses import replace
 from typing import Any
 
@@ -33,6 +34,7 @@ from engine.handlers import _fact_plan
 from engine.sync.generator import SyncGenerator
 from engine.utils import fact_status as facts
 from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
+from tests.fixtures.match_response_contract import _PAYLOADS, draft_response_validator
 
 pytestmark = pytest.mark.unit
 
@@ -196,3 +198,30 @@ def test_a_ranked_row_whose_only_facts_are_withdrawn_is_named_retired_once() -> 
     assert rows[0]["fact_status"]["status"] == "retired"
     assert added["retired_candidates"]["rows"] == []
     assert gaps == []
+
+
+def test_what_changed_while_it_was_read_is_named_and_never_listed_as_settled() -> None:
+    """Retired before the ranking and back after it, or withdrawn while it was ranked: neither list, but a gap."""
+    ranked: list[Any] = [
+        {"candidate": {"id": name}, facts.RAW_KEY: [_fact(level, "x", 3)]} for name, level in (("a", 2), ("b", 0))
+    ]
+    before = [{"candidate_id": name} for name in ("a", "back", "gone")]
+    ended = [{"candidate_id": name, facts.RAW_KEY: [_fact(0, "x", 3)]} for name in ("b", "gone")]
+    added, gaps = facts.attach(ranked, ended, replace(PLAN, live_only=True), before)
+    assert gaps == ["b", "back"]
+    assert [row.get("fact_status", {}).get("status") for row in ranked] == ["confirmed", None]
+    assert [row["candidate"]["id"] for row in added["retired_candidates"]["rows"]] == ["gone"]
+    assert facts.attach([], [], replace(PLAN, limit=2), before)[1] == ["a", "back", facts.RETIRED_KEY]
+
+
+def test_the_response_contract_names_what_is_added_and_nothing_else() -> None:
+    answer = json.loads((_PAYLOADS / "examples" / "match-response.json").read_text(encoding="utf-8"))
+    contract = draft_response_validator()
+    assert contract.is_valid(answer)
+    row = answer["candidates"][0] | {"candidate": {"id": "a"}, facts.RAW_KEY: [_fact(2, "x"), _fact(0, "y", 3)]}
+    ended = [{"candidate_id": "b", facts.RAW_KEY: [_fact(0, "x", 3) | {"hop": _fact(0, "o", 4)}]}]
+    added, gaps = facts.attach([row], ended, TWO_EDGES, [{"candidate_id": "c"}])
+    full = answer | added | {facts.GAPS_KEY: gaps, "candidates": [row]}
+    assert list(contract.iter_errors(full)) == []
+    row["fact_status"]["status"] = "current"
+    assert not contract.is_valid(full)
