@@ -334,6 +334,8 @@ BROKEN: dict[str, tuple[tuple[str | int, ...], Any]] = {  # where in the scan, a
     "no aggregate": (("aggregate",), None),
     "aggregate of another revision": (("aggregate", "revision"), "e" * 40),
     "aggregate of another repository": (("aggregate", "repository"), BETA),
+    "aggregate of another schema": (("aggregate", "schema"), "l9.core-instance-aggregate/v9"),
+    "analysis without a time": (("analyses", 0, "created_at"), None),
 }
 
 
@@ -386,6 +388,34 @@ def test_a_read_that_did_not_ask_a_source_says_nothing_about_its_findings() -> N
     assert [finding["status"] for finding in manifest["findings"]] == ["confirmed"]
 
 
+def test_the_newest_complete_analysis_until_the_fix_is_the_proof() -> None:
+    scans = [scan(ALPHA, "python", revision=letter * 40, day=day) for letter, day in (("b", 28), ("c", 29), ("d", 30))]
+    document = read(ALPHA, "2026-12-31T09:30:00Z", alerts=[_fixed(at="2026-12-29T09:06:00Z")], scans=scans)
+    (row,) = rows(ci.lower([document])[0], "scanner-finding-closed-at")
+    assert row["source_revision"] == "git:" + "c" * 40
+
+
+@pytest.mark.parametrize("change", [{"error": "synthetic"}, {"commit_sha": "e" * 40}], ids=["failed", "incomplete"])
+def test_an_unproven_analysis_between_the_complete_one_and_the_fix_closes_nothing(change: dict[str, str]) -> None:
+    held = scan(ALPHA, "python")
+    between = held["analyses"][0] | {"id": 2801, "created_at": "2026-12-28T09:07:00Z"} | change
+    held["analyses"] = [*held["analyses"], between]
+    before = read(ALPHA, "2026-12-27T09:30:00Z", alerts=[alert(ALPHA)])
+    after = read(ALPHA, alerts=[_fixed(at="2026-12-28T09:08:00Z")], scans=[held])
+    assert last(ci.lower([before, after])[1]) == ["OPEN_AT"]
+    # The same upload after the fix did not turn it to fixed.
+    earlier = read(ALPHA, alerts=[_fixed()], scans=[held])
+    assert last(ci.lower([before, earlier])[1]) == ["CLOSED_AT"]
+
+
+def test_an_analysis_that_stands_beside_two_legs_is_proven_by_its_own() -> None:
+    first, second = scan(ALPHA, "python"), scan(ALPHA, "python", day=29)
+    every = [*first["analyses"], *second["analyses"]]
+    scans = [first | {"analyses": every}, second | {"analyses": every}]
+    document = read(ALPHA, NIGHT_2, alerts=[_fixed(at="2026-12-29T09:06:00Z")], scans=scans)
+    assert last(ci.lower([document])[1]) == ["CLOSED_AT"]
+
+
 def test_what_the_producer_sets_aside_is_neither_open_nor_closed() -> None:
     items = [closed(run_item(ALPHA, 1), reason="not_planned")]
     _, manifest = ci.lower([read(ALPHA, items=items, alerts=[alert(ALPHA, state="dismissed")])])
@@ -413,6 +443,15 @@ def test_an_assurance_verdict_is_accepted_left_out_and_counted() -> None:
     assert payloads == expected
     assert manifest["left_out"] == clean["left_out"] | {"assurance verdict": 4}
     assert "ASSURED-SENTINEL" not in json.dumps([payloads, manifest])
+
+
+def test_an_assurance_document_is_known_by_its_schema_alone() -> None:
+    plain = full_reads()[0]
+    carrying = copy.deepcopy(plain)
+    carrying["receipts"][0]["decision"] = {"schema": "l9.assurance.decision/v1", "verdict": "pass"}
+    payloads, manifest = ci.lower([carrying])
+    assert payloads == ci.lower([plain])[0]
+    assert manifest["left_out"]["assurance verdict"] == 1
 
 
 ALLOWED = {
@@ -514,6 +553,28 @@ def test_the_three_kinds_stay_three_kinds() -> None:
     assert (suite["outcome"], suite["revision"]) == ("pass", f"git:{REV}")
     # A suite that passed says nothing about the job that is failing.
     assert last(manifest) == ["OPEN_AT"] * 3
+
+
+def test_a_receipt_whose_run_is_in_a_hidden_repository_is_left_out_without_the_name() -> None:
+    document = read(ALPHA, receipts=[receipt(ALPHA)], runs=[a_run(HIDDEN, 50)])
+    payloads, manifest = ci.lower([document])
+    assert not payloads
+    assert manifest["left_out"] == {"receipt without its run": 1}
+    assert "hidden" not in json.dumps(manifest)
+
+
+@pytest.mark.parametrize("category", ["codeql-actions", "biome"])
+def test_a_rule_of_a_central_scanner_may_look_like_a_repository(category: str) -> None:
+    rule = {"rule": {"id": "actions/code-injection/medium"}}
+    (finding,) = rows(ci.lower([read(ALPHA, alerts=[alert(ALPHA, category=category, **rule)])])[0], "scanner-findings")
+    assert finding["rule_id"] == "actions/code-injection/medium"
+
+
+def test_a_rule_of_a_repositorys_own_rulepack_names_no_hidden_repository() -> None:
+    document = read(ALPHA, alerts=[alert(ALPHA, category="consumer-own", rule={"id": "other-org/hidden-client"})])
+    with pytest.raises(ci.LoweringError, match="not proven public") as refusal:
+        ci.lower([document])
+    assert "hidden" not in str(refusal.value)
 
 
 def test_a_security_item_is_counted_and_not_lowered_beside_the_alerts_it_groups() -> None:

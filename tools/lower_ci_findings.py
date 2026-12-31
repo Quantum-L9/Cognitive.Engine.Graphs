@@ -39,8 +39,8 @@ Rules, each one tested in ``tests/unit/test_lower_ci_findings.py``. Core means `
   The job and the workflow in its body are used only when they reproduce the key in the marker (``remediation_items.run_key``).
 * Every node is immutable and every read adds its own evidence edges, so load order cannot matter: the newest
   ``CiObservation`` a finding is linked to by ``OPEN_AT``, ``CLOSED_AT`` or ``SET_ASIDE_AT`` is its last stated state.
-* ``CLOSED_AT`` needs the producer's own rule. An alert: state ``fixed``, and a scan of its category that is shown
-  complete at one revision after the fix. An item: closed as completed by an accepted creator.
+* ``CLOSED_AT`` needs the producer's own rule. An alert: state ``fixed``, and the newest analysis of its category
+  until the fix is shown complete at one revision. An item: closed as completed by an accepted creator.
   ``SET_ASIDE_AT``: the producer says that it does not count (dismissed, or closed as not planned), not that it is gone.
 * Absence says nothing. What a read does not carry gets no row, and there are no withdrawal rows. Every read of
   the alerts or the items leaves its ``CiObservation``, with or without findings: a finding that the newest
@@ -60,6 +60,7 @@ import re
 import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -183,26 +184,16 @@ def _is_assurance(value: Any) -> bool:
 
 def without_assurance(value: Any) -> tuple[Any, int]:
     """``value`` with every assurance verdict removed, wherever it is, and how many there were."""
-    removed = 0
     if isinstance(value, Mapping):
-        kept: dict[str, Any] = {}
-        for key, entry in value.items():
-            if "assurance" in str(key).lower() or _is_assurance(entry):
-                removed += len(entry) if isinstance(entry, list) else 1
-                continue
-            kept[key], inner = without_assurance(entry)
-            removed += inner
-        return kept, removed
+        named = [entry for key, entry in value.items() if "assurance" in str(key).lower()]
+        removed = sum(len(entry) if isinstance(entry, list) else 1 for entry in named)
+        rest = {key: entry for key, entry in value.items() if "assurance" not in str(key).lower()}
+        clean = {key: without_assurance(entry) for key, entry in rest.items() if not _is_assurance(entry)}
+        removed += sum(map(_is_assurance, rest.values()))
+        return {key: entry for key, (entry, _) in clean.items()}, removed + sum(n for _, n in clean.values())
     if isinstance(value, list):
-        kept_list = []
-        for entry in value:
-            if _is_assurance(entry):
-                removed += 1
-                continue
-            clean, inner = without_assurance(entry)
-            kept_list.append(clean)
-            removed += inner
-        return kept_list, removed
+        kept = [without_assurance(entry) for entry in value if not _is_assurance(entry)]
+        return [entry for entry, _ in kept], len(value) - len(kept) + sum(n for _, n in kept)
     return value, 0
 
 
@@ -309,9 +300,14 @@ class _Read:
         return found[0] if len(found) == 1 else {}
 
 
-def _shown_complete(instance: str, scan: Mapping[str, Any], revision: str) -> bool:
+def _central_tool(instance: str) -> bool:
+    """Whether the instance is one of Core's own scanners with fixed, public rules, and no Semgrep instance."""
+    return instance in SINGLE_TOOL_CATEGORIES or instance.startswith(CODEQL_PREFIX)
+
+
+def _concluded(instance: str, scan: Mapping[str, Any], revision: str) -> bool:
     """Whether the producer's records say that this instance concluded at this revision."""
-    if instance in SINGLE_TOOL_CATEGORIES or instance.startswith(CODEQL_PREFIX):
+    if _central_tool(instance):
         return True  # the upload step runs only when none of these scanners failed
     kind, name = ("consumer", instance[9:]) if instance.startswith("consumer-") else ("language", instance)
     aggregate = _map(scan.get("aggregate"))
@@ -324,36 +320,72 @@ def _shown_complete(instance: str, scan: Mapping[str, Any], revision: str) -> bo
     )
 
 
-def complete_scans(read: _Read) -> dict[str, list[tuple[str, str, str]]]:
-    """Sink instance -> ``(completed_at, revision, record)`` of each scan this read shows to be complete.
+def _leg_window(read: _Read, scan: Mapping[str, Any]) -> tuple[str, str] | None:
+    """When the sink's leg for this repository ran, if it finished before the read and its upload succeeded."""
+    job, aggregate = _map(scan.get("job")), _map(scan.get("aggregate"))
+    leg = str(job.get("name", "")).rsplit(" / ", 1)[-1]
+    started, ended = _optional_time(job.get("started_at")), _optional_time(job.get("completed_at"))
+    uploads = [s.get("conclusion") for s in map(_map, job.get("steps") or []) if s.get("name") == UPLOAD_STEP]
+    if leg.lower() != (SINK_LEG + read.repository).lower() or uploads != ["success"]:
+        return None
+    if aggregate and str(aggregate.get("repository", "")).lower() != read.slug:
+        return None
+    return (started, ended) if started and ended and ended <= read.at else None
 
-    All of it, or nothing: the leg's upload step succeeded, code scanning holds an analysis of the category on the
-    default branch that this very job sent and that reports no error, and a Semgrep instance has its completed row.
-    """
-    out: dict[str, list[tuple[str, str, str]]] = {}
+
+@dataclass(frozen=True)
+class _Analysis:
+    """One upload of one category to the default branch. ``leg_ended`` is empty unless it is shown complete."""
+
+    sent: str
+    leg_ended: str
+    revision: str
+    record: str
+
+
+def _analysis(read: _Read, scan: Mapping[str, Any], analysis: Mapping[str, Any], instance: str) -> _Analysis:
+    """Complete only if this very leg sent it, it reports no error, and the instance concluded at its revision."""
+    window = _leg_window(read, scan)
+    revision, sent = str(analysis.get("commit_sha", "")), _optional_time(analysis.get("created_at"))
+    shown = (
+        window is not None
+        and window[0] <= sent <= window[1]
+        and analysis.get("error") == ""
+        and bool(_revision(revision))
+        and type(analysis.get("id")) is int
+        and _concluded(instance, scan, revision)
+    )
+    record = f"github:{read.slug}/code-scanning/analyses/{analysis.get('id')}"
+    return _Analysis(sent, window[1] if shown and window else "", revision, record)
+
+
+def scan_history(read: _Read) -> dict[str, list[_Analysis]]:
+    """Sink instance -> every analysis of it that the read holds, the failed and the unproven ones too."""
+    held: dict[str, dict[str, _Analysis]] = {}
     for scan in map(_map, read.lists["scans"]):
-        job = _map(scan.get("job"))
-        leg = str(job.get("name", "")).rsplit(" / ", 1)[-1]
-        started, ended = _optional_time(job.get("started_at")), _optional_time(job.get("completed_at"))
-        uploads = [s for s in map(_map, job.get("steps") or []) if s.get("name") == UPLOAD_STEP]
-        if leg.lower() != (SINK_LEG + read.repository).lower() or not started or not ended or ended > read.at:
-            continue
-        if len(uploads) != 1 or uploads[0].get("conclusion") != "success":
-            continue
-        aggregate = scan.get("aggregate")
-        if aggregate and str(_map(aggregate).get("repository", "")).lower() != read.slug:
-            continue
         for analysis in map(_map, scan.get("analyses") or []):
             instance = _instance(analysis.get("category"))
-            revision, sent = str(analysis.get("commit_sha", "")), _optional_time(analysis.get("created_at"))
-            if not instance or not _revision(revision) or type(analysis.get("id")) is not int:
+            if not instance or analysis.get("ref") != read.default_ref:
                 continue
-            if analysis.get("ref") != read.default_ref or analysis.get("error") != "" or not started <= sent <= ended:
-                continue
-            if _shown_complete(instance, scan, revision):
-                record = f"github:{read.slug}/code-scanning/analyses/{analysis.get('id')}"
-                out.setdefault(instance, []).append((ended, revision, record))
-    return out
+            entry = _analysis(read, scan, analysis, instance)
+            known = held.setdefault(instance, {})
+            if entry.leg_ended or entry.record not in known:  # one analysis may stand beside several legs
+                known[entry.record] = entry
+    return {instance: list(known.values()) for instance, known in held.items()}
+
+
+def closing_analysis(history: Iterable[_Analysis], fixed: str) -> _Analysis | None:
+    """The analysis that closed an alert at ``fixed``: the newest one until then, if it is shown complete.
+
+    A failed or unproven one in between may be what turned the alert to fixed, so then nothing is shown. An analysis
+    without a time could stand anywhere, so it leaves nothing shown either.
+    """
+    until = [entry for entry in history if entry.sent <= fixed]
+    if not fixed or not until or not all(entry.sent for entry in until):
+        return None
+    newest = [entry for entry in until if entry.sent == max(e.sent for e in until)]
+    proof = max(newest, key=lambda entry: entry.record)
+    return proof if all(fixed <= entry.leg_ended for entry in newest) else None
 
 
 def _instance(category: Any) -> str:
@@ -383,7 +415,7 @@ class _Lowering:
         for source in read.sources:
             self.observation(read, source)
             self.newest[read.slug, source] = max(self.newest.get((read.slug, source), ""), read.at)
-        scans = complete_scans(read)
+        scans = scan_history(read)
         for alert in map(_map, read.lists["alerts"]):
             self.alert(read, alert, scans)
         newest: dict[str, Mapping[str, Any]] = {}
@@ -466,7 +498,7 @@ class _Lowering:
 
     # --- the three kinds ----------------------------------------------------------
 
-    def alert(self, read: _Read, alert: Mapping[str, Any], scans: Mapping[str, list[tuple[str, str, str]]]) -> None:
+    def alert(self, read: _Read, alert: Mapping[str, Any], scans: Mapping[str, list[_Analysis]]) -> None:
         latest = _map(alert.get("most_recent_instance"))
         number, instance = alert.get("number"), _instance(latest.get("category"))
         address = f"https://github.com/{read.slug}/security/code-scanning/{number}"
@@ -481,17 +513,17 @@ class _Lowering:
             return
         rule = _map(alert.get("rule")).get("id")
         rule = rule if isinstance(rule, str) and _RULE.fullmatch(rule) else ""
-        read.require_no_unproven_name(rule)
+        if not _central_tool(instance):  # a repository's own rulepack may name anything
+            read.require_no_unproven_name(rule)
         record = f"github:{read.slug}/code-scanning/alerts/{number}"
         state, revision, source_ref = str(alert.get("state")), str(latest.get("commit_sha", "")), record
         stated = {"open": "open-at", "dismissed": "set-aside-at"}.get(state)
         if state == "fixed":
-            fixed = _optional_time(alert.get("fixed_at"))
-            proof = max((s for s in scans.get(instance, []) if fixed and fixed <= s[0]), default=None)
+            proof = closing_analysis(scans.get(instance, []), _optional_time(alert.get("fixed_at")))
             if proof is None:
                 self.left_out["fixed alert without a complete scan"] += 1
                 return
-            stated, (_, revision, source_ref) = "closed-at", proof
+            stated, revision, source_ref = "closed-at", proof.revision, proof.record
         if stated is None:
             self.left_out["alert in an unknown state"] += 1
             return

@@ -185,7 +185,7 @@ async def test_a_scanner_finding_closes_only_on_a_complete_scan(driver: Any) -> 
     assert await still_open() == 1
     await _load([fixed(NIGHT_2)])
     assert await still_open() == 1
-    await _load([fixed(NIGHT_3, scans=[scan(ALPHA, "python", day=30)])])
+    await _load([fixed(NIGHT_3, scans=[scan(ALPHA, "python", day=29)])])
     assert await still_open() == 0
 
 
