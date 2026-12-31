@@ -67,7 +67,7 @@ raised as `ExecutionError`, nothing written.
 
 | Action | Flag | Success return |
 |---|---|---|
-| `subgraph` | `SUBGRAPH_READ_ENABLED` | `status`, `subject`, `nodes`, `edges`, `truncated`, `hops_reached`, `withdrawn_skipped`, `limits` (`contracts/payloads/subgraph-response.schema.yaml`). Off: `FeatureNotEnabled` before any spec load. |
+| `subgraph` | `SUBGRAPH_READ_ENABLED` | `status`, `subject`, `nodes`, `edges`, `truncated`, `hops_reached`, `withdrawn_skipped`, `limits` (`contracts/payloads/subgraph-response.schema.yaml`). With `MATCH_FACT_STATUS_ENABLED` and a pack that declares facts also `retired_skipped`, `hop_bound_cut` and a `status` on each edge. Off: `FeatureNotEnabled` before any spec load. |
 
 ## Error Propagation
 

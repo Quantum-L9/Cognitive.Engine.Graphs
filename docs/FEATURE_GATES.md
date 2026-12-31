@@ -252,7 +252,13 @@ a sync `idproperty`), `subject_id`, `edge_types` (1–16 declared ontology edge 
 - The tenant's database only, and `_tenant` must match on every node and on every edge that carries it.
 - Withdrawn edges (`_withdrawn`, #666) are never traversed; `withdrawn_skipped` counts them.
 - At most `limit` nodes and `limit` edges. A node with no declared identity is not traversed.
-  `truncated` reports a cut: `nodes`, `edges`, or `frontier` (a hop query hit its row cap).
+  `truncated` reports a cut: `nodes`, `edges`, or `frontier` (a hop query hit its row cap). It does not
+  speak of `max_hops`.
+- **Fact status.** With `MATCH_FACT_STATUS_ENABLED` on and a pack that declares `factstatus`, each edge has a
+  `status` (`confirmed`, `unconfirmed`, or null for not known), as `match` gives the same fact. An edge whose fact
+  is retired by its other edge is left out and counted in `retired_skipped`. `hop_bound_cut` says whether
+  `max_hops` left edges unread. Off, or no block: the statements and the answer are byte-identical
+  (`tests/integration/test_subgraph_fact_status.py`).
 - Nodes carry only their label's declared properties. Edges carry `evidence_ref` (null for taxonomy edges).
   Order: hop, then label, id and edge type, so equal requests return equal results.
 - Authorization: `subgraph:read`, which never falls into the public-read default that other `*:read`
@@ -264,7 +270,7 @@ a sync `idproperty`), `subject_id`, `edge_types` (1–16 declared ontology edge 
 `{subject_label: Objective, subject_id: OBJ-1, edge_types: [ADVANCES], direction: in, max_hops: 1}`.
 There is no second action. Per-row scoring context stays with `match` (`match_explanation`, GR-3).
 
-Cost: at most `max_hops` round trips plus one withdrawn count each, each reading at most
+Cost without fact status: at most `max_hops` round trips plus one withdrawn count each, each reading at most
 `2 × limit + 1` rows. Measured p95 on the S2R snapshot (every declared edge type, `both`,
 `max_hops` 3, `limit` 200, 20 calls): about 80 ms, recorded, not asserted
 (`tests/integration/test_subgraph_read.py`). Witnesses: that file and `tests/unit/test_subgraph_read.py`.

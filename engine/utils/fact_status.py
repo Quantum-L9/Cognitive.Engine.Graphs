@@ -129,6 +129,48 @@ def facts_expression(plan: FactPlan) -> str:
     )
 
 
+def edge_level(plan: FactPlan, number: int) -> str:
+    """The level of the fact that the stored edge ``r`` is part of, null when ``r`` is no edge of ``plan``.
+
+    For readers that return edges and not candidates. It is the status ``facts_expression`` gives the same fact: the best
+    evidence of each edge, and the weaker of the two edges where the fact rests on two. The observer edge itself stands
+    for all of the candidate's facts, so it has the best one's. ``number`` keeps the prefix parameters of several plans
+    apart (``edge_parameters``). Expects ``r``, ``candidate`` (its start) and ``fs_end`` (its end).
+    """
+    observed = sanitize_label(plan.observer_property)
+    prefix = f"$fs_head_{number} + {{0}}.{observed} + $fs_tail_{number} AS fs_prefix"
+    start, end = f"candidate:{sanitize_label(plan.candidate_label)}", f"fs_end:{sanitize_label(plan.target_label)}"
+    best = "ORDER BY fs_level DESC LIMIT 1"
+    fact = f"MATCH {_fact_pattern(plan, 'candidate')}"
+    is_fact = f"WHEN r:{sanitize_label(plan.edge_type)} AND {start} AND {end} THEN "
+    if plan.observer_edge is None:
+        read = f"WITH {prefix.format('candidate')} {fact} WHERE t = fs_end WITH {_level('rel')} RETURN fs_level {best}"
+        return f"CASE {is_fact}head(COLLECT {{ {read} }}) END"
+    observer = (
+        f"MATCH {_observer_pattern(plan.observer_edge)}{{0}} WITH hop, fs_o, {prefix.format('fs_o')} "
+        f"WITH hop, fs_o, fs_prefix, {_level('hop')} {_BEST_FIRST.format('hop')} LIMIT 1 "
+        f"WITH fs_prefix, fs_level AS fs_hop {fact}{{1}} WITH fs_hop, {_level('rel')} "
+        f"WITH CASE WHEN fs_hop < fs_level THEN fs_hop ELSE fs_level END AS fs_level RETURN fs_level {best}"
+    )
+    hop_type, hop_label = sanitize_label(plan.observer_edge[0]), sanitize_label(plan.observer_edge[1])
+    is_hop = f"WHEN r:{hop_type} AND {start} AND fs_end:{hop_label} THEN "
+    return (
+        f"CASE {is_fact}head(COLLECT {{ {observer.format('', ' WHERE t = fs_end')} }}) "
+        f"{is_hop}head(COLLECT {{ {observer.format(' WHERE fs_o = fs_end', '')} }}) END"
+    )
+
+
+def edge_parameters(plans: list[FactPlan]) -> dict[str, str]:
+    """The prefix parameters ``edge_level`` reads, for every plan under its own number."""
+    heads = {f"fs_head_{number}": plan.prefix_head for number, plan in enumerate(plans)}
+    return heads | {f"fs_tail_{number}": plan.prefix_tail for number, plan in enumerate(plans)}
+
+
+def status_of(level: int | None) -> str | None:
+    """The contract's word for a level; None when it is not known."""
+    return None if level is None else _BY_LEVEL[level]
+
+
 def retired_query(plan: FactPlan) -> str:
     """Candidates that hold facts the gate asks for, every one of them retired, in id order; at most ``cap``."""
     identity = sanitize_label(plan.candidate_id)
