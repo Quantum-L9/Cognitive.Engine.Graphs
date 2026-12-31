@@ -1,4 +1,15 @@
-"""NUM-N4: Kendall-tau and misranked-pair enumeration equivalence.
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [test]
+tags: [test, unit, calibration, numerics]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+NUM-N4: Kendall-tau and misranked-pair enumeration equivalence.
 
 The O(n log n) kernels in ``engine/scoring/calibration.py`` must reproduce
 the O(n^2) pairwise definitions exactly: tau from integer concordant /
