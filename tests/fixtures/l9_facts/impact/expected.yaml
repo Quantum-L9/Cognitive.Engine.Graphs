@@ -1,0 +1,44 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [test]
+# tags: [test, fixtures, l9-ops, subgraph, l9-domain-intelligence-expansion-01]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# The right answers, written by hand from the statements in loads.yaml and never from what the action returned.
+# Only DEPENDS_ON is asked for. A node is [repository, hop]; an edge is [from, to, hop, evidence_ref].
+
+# Who is reached by a change to core? app uses lib, and lib uses core. viewer, other and the hub group do not.
+after_first_load:
+  request: {subject_id: "repo:example-impact/core", direction: in, max_hops: 2}
+  nodes:
+    - ["repo:example-impact/lib", 1]
+    - ["repo:example-impact/app", 2]
+  edges:
+    - ["repo:example-impact/lib", "repo:example-impact/core", 1, "topology:packet:lib-1/claim:lib-core"]
+    - ["repo:example-impact/app", "repo:example-impact/lib", 2, "topology:packet:app-1/claim:app-lib"]
+
+# What does app itself rest on?
+what_app_rests_on:
+  request: {subject_id: "repo:example-impact/app", direction: out, max_hops: 2}
+  nodes:
+    - ["repo:example-impact/lib", 1]
+    - ["repo:example-impact/core", 2]
+  edges:
+    - ["repo:example-impact/app", "repo:example-impact/lib", 1, "topology:packet:app-1/claim:app-lib"]
+    - ["repo:example-impact/lib", "repo:example-impact/core", 2, "topology:packet:lib-1/claim:lib-core"]
+
+# The first question again, after the second load. The dependency of lib now has two pieces of evidence. The edge of
+# app is still live, and nothing shows that it ended.
+after_second_load:
+  request: {subject_id: "repo:example-impact/core", direction: in, max_hops: 2}
+  nodes:
+    - ["repo:example-impact/lib", 1]
+    - ["repo:example-impact/app", 2]
+  edges:
+    - ["repo:example-impact/lib", "repo:example-impact/core", 1, "topology:packet:lib-1/claim:lib-core"]
+    - ["repo:example-impact/lib", "repo:example-impact/core", 1, "topology:packet:lib-2/claim:lib-core"]
+    - ["repo:example-impact/app", "repo:example-impact/lib", 2, "topology:packet:app-1/claim:app-lib"]
