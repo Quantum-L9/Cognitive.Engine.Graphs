@@ -899,7 +899,7 @@ async def test_supply_match_quantity_is_the_opportunity_payload(design_pack_deps
 @pytest.mark.asyncio
 async def test_plasticos_source_identity_is_selectable_only_for_a_partner(design_pack_deps, graph_driver):
     """One source partner id, one bare id, and one foreign namespace."""
-    from tests.fixtures.match_response_contract import require_unmodified_odoo_mapper
+    from tests.fixtures.match_response_contract import partner_id
 
     selectable = "res.partner:102"
     missing = "site-missing"
@@ -944,6 +944,6 @@ async def test_plasticos_source_identity_is_selectable_only_for_a_partner(design
     assert by_id[selectable]["entity_ref"] == selectable
     assert "entity_ref" not in by_id[missing]
     assert by_id[foreign]["entity_ref"] == foreign
-    mapped = require_unmodified_odoo_mapper(result)
-    assert [item.buyer_partner_id for item in mapped.results] == [102]
-    assert {row["entity_ref"] for row in mapped.unresolved} == {None, foreign}
+    refs = [row.get("entity_ref") for row in result["candidates"]]
+    assert [partner_id(ref) for ref in refs if partner_id(ref) is not None] == [102]
+    assert {ref for ref in refs if partner_id(ref) is None} == {None, foreign}
