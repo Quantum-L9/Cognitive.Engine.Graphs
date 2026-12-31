@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from engine.utils.security import sanitize_label
+from engine.utils.withdrawn_edges import live_edge
 
 CONFIRMED, UNCONFIRMED, RETIRED = "confirmed", "unconfirmed", "retired"
 _BY_LEVEL = {2: CONFIRMED, 1: UNCONFIRMED, 0: RETIRED}
@@ -135,7 +136,7 @@ def retired_query(plan: FactPlan) -> str:
     where = f"WHERE {plan.target_filter} " if plan.target_filter else ""
     ended = "fs_live = 0"
     if plan.observer_edge is not None:
-        live = "coalesce(hop._withdrawn, false) = false"
+        live = live_edge("hop")
         ended += f" OR NOT EXISTS {{ {_observer_pattern(plan.observer_edge)} WHERE {live} }}"
     return (
         f"MATCH {_fact_pattern(plan, candidate)} {where}"
@@ -151,10 +152,10 @@ def ended_query(plan: FactPlan) -> str:
     asked = f"{plan.target_filter} AND " if plan.target_filter else ""
     where = f" WHERE {plan.target_filter}" if plan.target_filter else ""
     pattern = _fact_pattern(plan, "candidate")
-    ended = f"NOT EXISTS {{ {pattern} WHERE {asked}coalesce(rel._withdrawn, false) = false }}"
+    ended = f"NOT EXISTS {{ {pattern} WHERE {asked}{live_edge('rel')} }}"
     if plan.observer_edge is not None:
         hop = _observer_pattern(plan.observer_edge)
-        ended += f" OR NOT EXISTS {{ {hop} WHERE coalesce(hop._withdrawn, false) = false }}"
+        ended += f" OR NOT EXISTS {{ {hop} WHERE {live_edge('hop')} }}"
     return (
         f"MATCH {_fact_pattern(plan, candidate)}{where} WITH DISTINCT candidate WHERE {ended} "
         f"RETURN candidate.{sanitize_label(plan.candidate_id)} AS candidate_id ORDER BY candidate_id ASC LIMIT $fs_cap"

@@ -18,7 +18,7 @@ change touches them.
 
 ## Changed since 2026-12-31, 5:54 PM EST
 
-The pack, its digest and the approval text are the same. Only this page changed:
+The pack, its digest and the approval text are the same. Except for the last item, only this page changed:
 
 - **Condition 2 near the end, about the readers.** It said that today's readers refuse a reference with neither a status
   nor the old score part. It now says that they refuse every answer of this pack that contains a reference. The old
@@ -28,6 +28,8 @@ The pack, its digest and the approval text are the same. Only this page changed:
 - **Two settings that must stay off.** New, below the table of settings: with either one on, both readers can refuse a
   whole answer.
 - **"In short".** It now explains "packet" and "the status leaves the reference score", which were hard to follow.
+- **One engine file.** `engine/utils/fact_status.py` (#944) wrote the check for an ended edge by hand and now calls the
+  shared one. The query it sends is the same, byte for byte.
 
 ## In short
 
