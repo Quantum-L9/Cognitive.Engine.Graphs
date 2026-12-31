@@ -66,28 +66,92 @@ def _forward_ndcg(
     return min(1.0, _dcg(relevances_actual) / idcg) if idcg > 0 else 0.0
 
 
+def _inversion_count(values: list[int]) -> int:
+    """Inversion count of ``values`` by merge sort, O(n log n), exact integer arithmetic.
+
+    NUM-N4: the shared kernel behind the Kendall-tau count below. A pair
+    ``(i, j)`` with ``i < j`` and ``values[i] > values[j]`` is one inversion;
+    equal values are never inversions, matching the scalar pairwise loops
+    this replaces (a tie is neither concordant nor discordant).
+    """
+    n = len(values)
+    if n < 2:
+        return 0
+    arr = list(values)
+    buf = [0] * n
+    inversions = 0
+
+    def merge_sort(lo: int, hi: int) -> None:
+        nonlocal inversions
+        if hi - lo < 2:
+            return
+        mid = (lo + hi) // 2
+        merge_sort(lo, mid)
+        merge_sort(mid, hi)
+        i, j, k = lo, mid, lo
+        while i < mid and j < hi:
+            if arr[i] <= arr[j]:
+                buf[k] = arr[i]
+                i += 1
+            else:
+                buf[k] = arr[j]
+                j += 1
+                inversions += mid - i
+            k += 1
+        while i < mid:
+            buf[k] = arr[i]
+            i += 1
+            k += 1
+        while j < hi:
+            buf[k] = arr[j]
+            j += 1
+            k += 1
+        arr[lo:hi] = buf[lo:hi]
+
+    merge_sort(0, n)
+    return inversions
+
+
 def _kendall_tau(concrete_ranking: list[str], abstract_pos: dict[str, int]) -> float:
-    """Kendall-tau on elements common to both rankings."""
-    common = [cid for cid in concrete_ranking if cid in abstract_pos]
-    concordant = discordant = 0
-    for i in range(len(common)):
-        for j in range(i + 1, len(common)):
-            if abstract_pos[common[i]] < abstract_pos[common[j]]:
-                concordant += 1
-            elif abstract_pos[common[i]] > abstract_pos[common[j]]:
-                discordant += 1
-    total_pairs = concordant + discordant
-    return (concordant - discordant) / total_pairs if total_pairs > 0 else 0.0
+    """Kendall-tau on elements common to both rankings.
+
+    NUM-N4: discordant pairs are the inversions of the abstract positions
+    read in concrete order, counted in O(n log n) instead of the O(n^2)
+    pairwise loop. Abstract positions are distinct (one index per element),
+    so every common pair is concordant or discordant and
+    ``concordant - discordant == total - 2 * inversions`` with the same
+    integer counts, hence the identical float result. Elements absent from
+    the abstract ranking are excluded exactly as before.
+    """
+    seq = [abstract_pos[cid] for cid in concrete_ranking if cid in abstract_pos]
+    total_pairs = len(seq) * (len(seq) - 1) // 2
+    if total_pairs == 0:
+        return 0.0
+    discordant = _inversion_count(seq)
+    concordant = total_pairs - discordant
+    return (concordant - discordant) / total_pairs
 
 
-def _misranked_pairs(abstract_ranking: list[str], concrete_ranking: list[str]) -> list[tuple[str, str]]:
-    """Abstract pairs whose concrete order is reversed."""
+def _misranked_pairs(
+    abstract_ranking: list[str], concrete_ranking: list[str], *, limit: int | None = None
+) -> list[tuple[str, str]]:
+    """Abstract pairs whose concrete order is reversed, in abstract order.
+
+    NUM-N4: ``limit`` stops the enumeration once that many pairs are
+    collected — the caller keeps only the first 20, so collecting the rest
+    was pure waste on long rankings. ``None`` enumerates every pair, as
+    before. The pairs returned are a prefix of the unlimited enumeration.
+    """
     concrete_pos: dict[str, int] = {cid: i for i, cid in enumerate(concrete_ranking)}
     misranked: list[tuple[str, str]] = []
+    if limit is not None and limit <= 0:
+        return misranked
     for i, a in enumerate(abstract_ranking):
         for b in abstract_ranking[i + 1 :]:
             if a in concrete_pos and b in concrete_pos and concrete_pos[a] > concrete_pos[b]:
                 misranked.append((a, b))
+                if limit is not None and len(misranked) >= limit:
+                    return misranked
     return misranked
 
 
@@ -361,14 +425,15 @@ class ScoreCalibrator:
         abstract_pos: dict[str, int] = {cid: i for i, cid in enumerate(abstract_ranking)}
         ndcg = _forward_ndcg(abstract_ranking, concrete_ranking, abstract_pos)
         tau = _kendall_tau(concrete_ranking, abstract_pos)
-        misranked = _misranked_pairs(abstract_ranking, concrete_ranking)
+        # NUM-N4: only the first 20 pairs are reported, so enumeration stops there.
+        misranked = _misranked_pairs(abstract_ranking, concrete_ranking, limit=20)
 
         drift_threshold = 0.05
         return ForwardSimReport(
             ndcg=round(ndcg, 6),
             kendall_tau=round(tau, 6),
             diverged=ndcg < (1.0 - drift_threshold),
-            misranked_pairs=misranked[:20],
+            misranked_pairs=misranked,
         )
 
     def detect_score_drift(
