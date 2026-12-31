@@ -76,7 +76,7 @@ def test_steps_and_error_texts_are_not_lowered(tmp_path: Path) -> None:
     recorder = syn.first_example(tmp_path)
     recorder.artifact(syn.receipt(syn.C110, LATER, status="FAIL", steps=[syn.restored_step(syn.C100)]))
     text = json.dumps(_lower(recorder)[0])
-    for private in ("synthetic failure", "not automatically rolled back"):
+    for private in ("synthetic failure", "invented open question"):
         assert private not in text
 
 

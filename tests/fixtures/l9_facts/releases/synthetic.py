@@ -51,7 +51,7 @@ def receipt(
         "previous_release": None,
         "steps": [],
         "artifacts": [],
-        "unknowns": [] if status == "PASS" else ["database state was not automatically rolled back"],
+        "unknowns": [] if status == "PASS" else ["an invented open question"],
         **changes,
     }
     return {**body, "receipt_digest": sha256(canonical(body))}
@@ -65,7 +65,7 @@ def rollback(to: str, ended: str, completed_at: str, **changes: Any) -> dict[str
 def restored_step(commit: str) -> dict[str, Any]:
     """The last step of a failed deployment whose automatic rollback put ``commit``'s image back."""
     details = {"error": "synthetic failure", "rollback": {"status": "PASS", "restored_image_ref": image(commit)}}
-    return {"step_id": "transaction-failure", "kind": "rollback", "status": "FAIL", "details": details}
+    return {"step_id": "invented-last-step", "kind": "rollback", "status": "FAIL", "details": details}
 
 
 def observation(of: dict[str, Any], outcome: str) -> dict[str, Any]:
