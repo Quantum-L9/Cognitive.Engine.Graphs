@@ -362,6 +362,16 @@ def test_an_alert_that_a_later_incomplete_upload_marked_fixed_is_not_closed() ->
     assert ci.lower([document])[1]["findings"] == []
 
 
+def test_audit_a_later_failed_analysis_of_the_category_leaves_the_fix_unproven() -> None:
+    """The alert turned fixed after an analysis that failed, not after the complete one before it."""
+    held = scan(ALPHA, "python")
+    failed = {"id": 2899, "created_at": "2026-12-28T09:07:00Z", "error": "synthetic"}
+    held["analyses"].append(held["analyses"][0] | failed)
+    document = read(ALPHA, alerts=[_fixed(at="2026-12-28T09:08:00Z")], scans=[held])
+    payloads, _ = ci.lower([document])
+    assert not rows(payloads, "scanner-finding-closed-at")
+
+
 def test_an_alert_or_item_that_a_later_read_does_not_carry_stays_as_last_stated() -> None:
     first = read(ALPHA, items=[run_item(ALPHA, 1)], alerts=[alert(ALPHA)])
     nothing = read(ALPHA, NIGHT_2, items=[], alerts=[], scans=[scan(ALPHA, "python", day=29)])
@@ -544,6 +554,19 @@ def test_audit_a_core_leg_that_does_not_reproduce_the_key_gives_no_name_and_no_w
     payloads, _ = ci.lower([read(ALPHA, NIGHT_1, ci.CORE_REPOSITORY, items=[run_item(ALPHA, 1, f"Nightly {ALPHA}")])])
     assert "check" not in rows(payloads, "job-failures")[0]
     assert not rows(payloads, "job-failure-ran-in")
+
+
+@pytest.mark.parametrize("answer", [[], [visible(HIDDEN, private=True, visibility="private")]], ids=["none", "private"])
+def test_audit_a_name_withheld_in_one_read_is_not_written_from_another(answer: list[dict[str, Any]]) -> None:
+    """The repository was public on the first night. The run that withholds its name must not write it all the same."""
+    items = [run_item(ALPHA, 1, f"Compare {HIDDEN}")]
+    before, after = read(ALPHA, NIGHT_1, HIDDEN, items=items), read(ALPHA, NIGHT_2, items=items)
+    after["visibility"] += answer
+    try:
+        said = json.dumps(ci.lower([before, after]))
+    except ci.LoweringError as refusal:
+        said = str(refusal)
+    assert "hidden" not in said
 
 
 def test_a_called_workflow_of_a_hidden_repository_is_left_out_without_the_name() -> None:
