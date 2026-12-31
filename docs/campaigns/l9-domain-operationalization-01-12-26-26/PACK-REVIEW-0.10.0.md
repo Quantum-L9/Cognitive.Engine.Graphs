@@ -76,10 +76,25 @@ you did not ask to change.
 Today no fact can be retired, only shown as unconfirmed. Three things are missing, and none is in this change:
 
 1. **Coverage in the packets.** Topology must publish packet version 1.4.0, which says how completely each source
-   was read. Published packets do not say it yet.
+   was read. Published packets do not say it yet. Even then it arrives slowly: a commit that already has a packet
+   keeps it, so coverage comes only with new commits, repository by repository. **Each repository needs at least two
+   such packets** before anything of it can be retired: one that states the fact, and a later one that does not.
 2. **A feed that remembers.** The feed must use the new lowering option and keep each run's output for the next one.
    Today it keeps none. If the record is lost, facts stay unconfirmed longer; none is retired wrongly.
 3. **The four settings below**, and a CEG release that has them.
+
+What it would cover, measured by the owner of Topology on 2026-12-31 by compiling all 30 published source packets as
+1.4.0. This lane did not repeat the measurement.
+
+| Links from a repository or its files to a capability | Count |
+|---|---|
+| Measured, each leading to exactly one source family | 112 |
+| In a family that was read completely, so an end could be shown | 73 |
+| Cannot be retired: paths that look like secrets are skipped | 30 |
+| Cannot be retired: files that were not parsed | 9 |
+
+The 30 should become usable with the newer form of coverage, which was not tested. The statements behind references
+and dependencies were not measured.
 
 ## Settings production would need
 
