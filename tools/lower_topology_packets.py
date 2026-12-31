@@ -872,13 +872,18 @@ def _refuse_older(before: dict[str, Any], now: dict[str, _Observation]) -> None:
 
 def _judge(
     fact: tuple[str, str, str], rows: list[dict[str, Any]], work: _Lowering, seen: _Observation, stated: set[str]
-) -> str:
-    """Why a fact the newest packet does not carry stays; "" when every evidence of it is shown to be gone."""
+) -> tuple[str, list[dict[str, Any]]]:
+    """Why a fact the newest packet does not carry stays, "" when every evidence of it is shown to be gone; and its
+    rows as the next run is to know them."""
     if fact in work.refused or any(stated & set(row["seen"].get("statements", ())) for row in rows):
-        return "the newest packet still states it, but not in a form that is lowered"
+        # It is present here, under a coverage this tool did not tie to it. So the older one no longer says when it
+        # was last present, and nothing is compared with it until the fact is lowered again.
+        unknown = {"family": None, "because": "it was last stated in a form that is not lowered"}
+        because = "the newest packet still states it, but not in a form that is lowered"
+        return because, [row | {"seen": row["seen"] | unknown} for row in rows]
     if any(_seconds(row["published_at"]) >= seen.version for row in rows):
-        return "no newer observation"
-    return next(filter(None, (seen.refusal(row["seen"]) for row in rows)), "")
+        return "no newer observation", rows
+    return next(filter(None, (seen.refusal(row["seen"]) for row in rows)), ""), rows
 
 
 def _outcome(
@@ -947,7 +952,8 @@ def reconcile(
 
     Restated under new evidence: the old evidence is withdrawn. Not stated: every evidence of the fact is withdrawn
     when the repository's newest packet is a complete, comparable and later observation of the one family that stated
-    it; otherwise the fact stays live, unconfirmed, and is carried to the next run with what it was last seen under.
+    it; otherwise the fact stays live, unconfirmed, and is carried to the next run with what it was last seen under,
+    or under no known family when the packet states it in a form that is refused.
     A repository without a packet in this run is carried whole. ``unsent`` are the previous run's withdrawals, sent
     again first in case that run stopped before them; the engine ignores one that is not newer.
     """
@@ -978,12 +984,12 @@ def reconcile(
     for fact, rows in sorted(lost.items()):
         repository = rows[0]["repository_id"]
         seen = now[repository]
-        outcome, because = "superseded", ""
+        outcome, because, known = "superseded", "", rows
         if fact not in restated:
-            because = _judge(fact, rows, work, seen, stated[repository])
+            because, known = _judge(fact, rows, work, seen, stated[repository])
             outcome = "unconfirmed" if because else "retired"
         outcomes.append(_outcome(fact, rows, seen, outcome, because))
-        (accepted if because else ended).extend(rows)
+        (accepted if because else ended).extend(known)
     withdrawals = _unsent(unsent or [], kept) + _withdrawals(ended, now)
     observations = head["observations"] | {repository: seen.head() for repository, seen in now.items()}
     vector = {"schema": ACCEPTED_SCHEMA, "observations": dict(sorted(observations.items()))}

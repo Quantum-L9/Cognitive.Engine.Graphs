@@ -58,7 +58,7 @@ def family(name: str, status: str = "complete", *, excluded: int | None = 0, ext
 
 
 def coverage(repository: str, *families: dict[str, Any], policy: str = V2, **extra: Any) -> dict[str, Any]:
-    """One coverage record of ``repository`` (Topology ``domain/coverage.py``), complete in every family by default."""
+    """One coverage record of ``repository``, complete in every family by default."""
     record = {
         "scope_id": repository,
         "source_packet_id": f"packet:model-of-{repository}",
@@ -266,6 +266,36 @@ def test_what_the_packet_still_states_but_the_tool_refuses_is_no_absence(tmp_pat
         outcome, reason = outcomes(run(tmp_path / root, entries, before))[ROUTE_FACT]
         assert outcome == "unconfirmed"
         assert "still states it" in str(reason)
+
+
+@pytest.mark.parametrize("projected", [True, False], ids=["refused-edge", "evidence-only"])
+@pytest.mark.parametrize("change", [{"excluded": 0}, {"policy": "l9.secret-path-policy/v2@2.0.0"}], ids=str)
+def test_a_fact_last_stated_in_a_refused_form_is_not_retired_by_its_older_coverage(
+    change: dict[str, Any], projected: bool, tmp_path: Path
+) -> None:
+    """Stated, stated but refused under another coverage, absent under the first: more was excluded, or otherwise."""
+
+    def refuse(edges: list[dict[str, Any]]) -> None:
+        edges[-1]["confidence"] = {**HIGH, "conflict_status": "confirmed"}
+        if not projected:
+            edges.pop()
+
+    two = coverage(ALPHA, family("route", excluded=2), *FULL)
+    other = coverage(ALPHA, family("route", excluded=change.get("excluded", 2)), *FULL)
+    other["exclusion_policy"] = change.get("policy", SECRETS)
+
+    def then(day: int, provides: list[str], before: Any, **options: Any) -> lowering.Reconciliation:
+        root = tmp_path / str(day)
+        return run(root, [packet(root, ALPHA, provides, day, **{"record": two} | options)], before)
+
+    both = [CAP_CMD, CAP_ROUTE]
+    first = then(10, both, None)
+    kept = json.dumps(first.accepted)
+    refused = then(11, both, first, record=other, edges=refuse)
+    assert json.dumps(first.accepted) == kept  # the previous run's record is read, never written
+    third = then(12, [CAP_CMD], refused)
+    assert outcomes(third)[ROUTE_FACT] == ("unconfirmed", "it was last stated in a form that is not lowered")
+    assert outcomes(then(14, [CAP_CMD], then(13, both, third)))[ROUTE_FACT] == ("retired", None)
 
 
 def test_a_repository_that_a_run_does_not_carry_is_carried_whole(tmp_path: Path) -> None:
