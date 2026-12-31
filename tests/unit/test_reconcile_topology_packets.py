@@ -423,3 +423,49 @@ def test_superseded_reference_edges_are_withdrawn_by_the_older_option_too(tmp_pa
     (row,) = _rows(withdrawn, "reference-to")
     assert row["from_id"] == _rows(old, "references")[0]["reference_id"]
     assert REV_B not in json.dumps(withdrawn)
+
+
+# ── F-938-1: comparable with the reading in which the fact was last present ──
+
+
+@pytest.mark.parametrize(
+    ("ends", "last_present"),
+    [
+        pytest.param(coverage(ALPHA, family("route", excluded=2), *FULL), coverage(ALPHA), id="exclusions-grew-since"),
+        pytest.param(
+            coverage(ALPHA), coverage(ALPHA, exclusion_policy="l9.secret-path-policy/v2@2.0.0"), id="policy-changed-since"
+        ),
+    ],
+)  # fmt: skip
+def test_a_fact_the_last_packet_stated_but_the_tool_refused_was_present_then(
+    ends: dict[str, Any], last_present: dict[str, Any], tmp_path: Path
+) -> None:
+    """The second packet states the route with a conflict: it is present, under that packet's policy and exclusions.
+
+    ADR-0078 compares the absence with the last presence, not with the last row that was lowered.
+    """
+
+    def conflicting(edges: list[dict[str, Any]]) -> None:
+        edges[-1]["confidence"] = {**HIGH, "conflict_status": "confirmed"}
+
+    both = [CAP_CMD, CAP_ROUTE]
+    one, two, three = (tmp_path / name for name in ("one", "two", "three"))
+    first = run(one, [packet(one, ALPHA, both, 10, record=ends)])
+    second = run(two, [packet(two, ALPHA, both, 11, record=last_present, edges=conflicting)], first)
+    assert "still states it" in str(outcomes(second)[ROUTE_FACT][1])
+    third = run(three, [packet(three, ALPHA, [CAP_CMD], 12, record=ends)], second)
+    assert outcomes(third)[ROUTE_FACT][0] == "unconfirmed"
+
+
+def test_every_evidence_of_a_fact_must_be_shown_to_be_gone(tmp_path: Path) -> None:
+    """One fact on two edges of two families: a complete reading of one of them ends nothing."""
+
+    def second_source(records: list[dict[str, Any]]) -> None:
+        records.append(_statement("again", "workflow", ALPHA, ("serves", CAP_ROUTE), (".github/workflows/ci.yml", 1)))
+
+    def second_edge(edges: list[dict[str, Any]]) -> None:
+        edges.append(_edge(99, "EXPOSES", ALPHA, CAP_ROUTE, ["evidence:again"]))
+
+    half = coverage(ALPHA, family("route"), family("manifest"), family("workflow", "partial"))
+    result = _omitted(tmp_path, {"evidence": second_source, "edges": second_edge}, {"record": half})
+    assert outcomes(result)[ROUTE_FACT] == ("unconfirmed", "the family was read partial")
