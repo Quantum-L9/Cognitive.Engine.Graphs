@@ -136,6 +136,8 @@ independently of the code default.
 | Match Gate Exclusion Diagnostics (AG-04R GAP-3) | `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` (`match_gate_exclusion_diagnostics_enabled`) | `False` | unset | inactive; on, one bounded diagnostic query reports candidates every traversal row of which fails a gate, appended to `candidates` after every ranked row with `eligible: false`, `rank: null`, `score: null`, `failed_gates` (`gate_id`, `reason`, `evidence_refs`) and only the candidate's identity (id, `entity_ref`), never its other properties; a candidate already ranked is never re-reported. Ranked rows, their order, rank, score, `top_n` and `total_candidates` are unchanged. Bounded by `MATCH_GATE_EXCLUSION_DIAGNOSTICS_LIMIT` (`match_gate_exclusion_diagnostics_limit`, default `20`, 1–1000; ordered by candidate id). Off: no diagnostic query runs |
 | Match Gate Blocking Nodes (GR-GATEDIAG, F-S4-4) | `MATCH_GATE_BLOCKING_NODES_ENABLED` (`match_gate_blocking_nodes_enabled`) | `False` | unset | inactive; on, together with `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED`, each failed **exclusion** gate on a diagnostic row also carries `blocking_nodes` (`node_id`, `label`, `edge_type` of each node the gate's own predicate found, ordered by `node_id`) and `blocking_nodes_truncated`, computed in the diagnostic Cypher. Bounded by `MATCH_GATE_BLOCKING_NODES_LIMIT` (`match_gate_blocking_nodes_limit`, default `10`, 1–100). A traversal-gate failure is a missing path, so it names no node. Off: failed-gate entries carry neither key — see "Gate blocking nodes" |
 | Match Edge Evidence Refs (GR-EVREF, F-S4-5) | `MATCH_EDGE_EVIDENCE_REFS_ENABLED` (`match_edge_evidence_refs_enabled`) | `False` | unset | inactive; on, each returned match row carries `evidence_refs` (the `evidence_ref` of the traversal-step and traversal-gate edges that admitted the candidate, deduplicated, ordered by value) and `evidence_refs_dropped` (stored values that are not a namespaced ref, dropped and never rewritten), computed in the match Cypher after the ranking `LIMIT`. Bounded by `MATCH_EDGE_EVIDENCE_REFS_LIMIT` (`match_edge_evidence_refs_limit`, default `10`, 1–100). Scored-dimension refs are out of scope. Off: rows carry neither key and the query is unchanged — see "Edge evidence refs" |
+| Match Fact Status (FACT-STATUS) | `MATCH_FACT_STATUS_ENABLED` (`match_fact_status_enabled`; + `MATCH_FACT_STATUS_LIMIT` default `50`, 1–200) | `False` | unset | inactive; on, and only for a pack that declares `factstatus`, each ranked match row carries `fact_status` (`confirmed`, `unconfirmed` or `retired`, per fact and for the row) and the response lists `retired_candidates`. No gate, score or order reads it. Off, or no block: queries and answers byte-identical — see "Fact status" |
+| Stale Row Guard (STALE-ROW-GUARD) | `SYNC_STALE_ROW_GUARD_ENABLED` (`sync_stale_row_guard_enabled`) | `False` | unset | inactive; on, a node sync endpoint that declares `staleguard: true` skips a row whose `sync_version` is lower than the stored one and counts it in `stale_count`. Requires `SYNC_DECLARED_PROJECTION_ENABLED`. Off, or not declared: the endpoint's Cypher is byte-identical — see "Stale row guard" |
 | Match Explanation Catalog (GR-3) | `MATCH_EXPLANATION_CATALOG_ENABLED` (`match_explanation_catalog_enabled`) | `False` | unset | inactive; on, and only for a pack that declares `explanations`, every match row (ranked, abstained, gate-excluded) carries `recommended_actions`: the catalog actions whose trigger matches the row, in catalog order, once each, and its `feature_contributions` follow the catalog's `contribution_ordering`. Off, or no catalog: unchanged — see "Explanation catalog" |
 | Subgraph Read (GR-1, GR-2) | `SUBGRAPH_READ_ENABLED` (`subgraph_read_enabled`; + `SUBGRAPH_MAX_HOPS` default `3`, 1–10, and `SUBGRAPH_RESULT_CAP` default `200`, 1–1000) | `False` | unset | inactive; on, the `subgraph` action reads the bounded neighbourhood of one declared node over ontology-declared edge types, tenant-scoped, skipping withdrawn edges. Needs an explicit `subgraph:read` grant outside dev/local/test. Not advertised to Gate. Off: refused before any spec load; nothing else changes — see "Subgraph read" |
 | Sync Row Type Validation | `SYNC_ROW_TYPE_VALIDATION_ENABLED` (`sync_row_type_validation_enabled`) | `True` | unset | active; every node-sync row is validated against the spec's declared types before compliance logging or Cypher; any defect refuses the batch (`SyncRowRejectedError`, nothing written) listing every `row <i> <field>: expected <declared>, got <actual>` — see §31 |
@@ -344,6 +346,49 @@ byte-identical to before. The keys are optional in
 Witnesses: `tests/integration/test_match_edge_evidence_refs.py` (l9-org pack shape with
 `ADVANCES` by relationship sync; S2 snapshot byte-identity) and
 `tests/unit/test_match_edge_evidence_refs.py`.
+
+### Fact status (FACT-STATUS, `MATCH_FACT_STATUS_ENABLED`, default off)
+
+`match_fact_status_enabled` is `False` by default. It reports the evidence behind the facts a traversal gate
+read and decides nothing: withdrawal stays the relationship-evidence contract's, and no gate, score or
+order reads the status. It applies only to a match direction that the pack's `factstatus` block covers:
+
+```yaml
+factstatus:
+  - gate: <traversal gate>            # gives direction, edge type, target label and request filter
+    observerproperty: <property>      # names the newest observation, on the candidate ...
+    observeredge: {type: ..., to_label: ...}   # ... or, optional, on the node this edge leads to
+    evidencerefprefix: '<text>{observer}<text>'
+```
+
+A fact is every edge of the gate's type from the candidate to one target. With `observeredge` it rests on that
+edge too and has the weaker status of the two; both are then listed, `observeredge`'s first, with that one status.
+Such a pack gives the edge a traversal gate of its own, so a candidate without it is retired and not ranked.
+
+| Status | When |
+|---|---|
+| `confirmed` | a live edge's `evidence_ref` starts with the prefix of the newest observation |
+| `unconfirmed` | a live edge exists and none does. That does not say the fact ended |
+| `retired` | every edge is withdrawn |
+
+- **Row.** `fact_status: {status, facts: [{type, object: {label, id}, status, evidence_ref}], truncated}`. A
+  retired fact also has `withdrawn: {version, reason, at}`. The row's status is that of its best fact.
+- **Response.** `retired_candidates: {rows: [{candidate: {<id>}, fact_status}], truncated}` lists the
+  candidates whose asked facts are all retired. They are not ranked.
+- **Not known.** A missing `fact_status` or `retired_candidates` means not known, never `confirmed`.
+  `fact_status_gaps` then names it: `retired_candidates` when that read failed or may be incomplete, or the id of a
+  candidate that a sync changed during the read. The key is absent when nothing is missing.
+- **Consistency.** A ranked row's facts are read by the statement that scores it. The ids of retired candidates are read
+  before it and the retired list after it. A row that ranked and is retired in the same or the next read, and a
+  candidate that was retired before and is in neither list after, are named in the gaps and get no status.
+- **Bound.** `match_fact_status_limit` facts per row and rows in the list. A cut sets `truncated` and
+  never changes a row's own status, because the best facts come first. With `truncated: false` a row's status is
+  the status of its best listed fact.
+- **With `withdrawn_edges_excluded_enabled` off** the gate still admits a candidate over a withdrawn edge. Its
+  row then says `retired`. Turn both on together.
+
+Witnesses: `tests/unit/test_fact_status.py`, `tests/integration/test_l9_ops_currentness.py` and
+`tests/integration/test_l9_ops_currentness_isolation.py` (a pack without the block: same statements, same answers).
 
 ### Null-pass gate marker (M2-L5A, `MATCH_NULL_PASS_GATE_MARKER_ENABLED`, default off)
 
@@ -5002,6 +5047,22 @@ community and is not in the nodeSimilarity projection until reinstated).
 
 Tests: `tests/unit/test_m2_relationship_withdrawal_contract.py`,
 `tests/integration/m2_relationship_withdrawal/test_withdrawal_real_graph.py`.
+
+## Stale row guard (STALE-ROW-GUARD, `SYNC_STALE_ROW_GUARD_ENABLED`, default off)
+
+A node sync endpoint may declare `staleguard: true` when its node declares an int `sync_version`. With
+`sync_stale_row_guard_enabled` on, a row whose `sync_version` is lower than the stored one changes nothing, an equal
+one replays, and a row without a version is never stale. This is the comparison
+`sync_provenance_precedence_enabled` already applies to every versioned node, taken alone and for that endpoint only:
+no value precedence, and no version is demanded of a row. A skipped row is counted in `stale_count` and not in
+`synced_count`.
+
+A pack may not declare it on a relationship endpoint, whose rows are ordered by `evidence_version`, or on a node with
+`line_provenance`, whose two writers have a guard of their own. Off, or not declared, the Cypher is byte-identical.
+A node that declares `sync_version` falls under the older rule too: with `sync_provenance_precedence_enabled` on, every
+row for it must carry a version.
+
+Witnesses: `tests/unit/test_fact_status.py`, `tests/integration/test_l9_ops_currentness.py`.
 
 ## Match evidence gap fields (WP2.1, `MATCH_EVIDENCE_GAP_FIELDS_ENABLED`, default off)
 
