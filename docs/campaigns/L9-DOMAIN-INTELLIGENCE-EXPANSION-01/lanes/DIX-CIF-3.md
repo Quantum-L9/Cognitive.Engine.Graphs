@@ -65,8 +65,9 @@ with every engine flag at its default.
 
 ## Known limits
 
-- The live shape of alerts and analyses was not seen: this session got HTTP 403. The fields are those that GitHub
-  documents and Core reads, and this part is proven on synthetic data only. It needs one check on a real answer first.
+- No real answer of code scanning was ever read: this session got HTTP 403 and took no other route. The fields are those
+  that GitHub documents and Core reads, and this part is proven on synthetic data only. Before anyone relies on it, it
+  needs one check on a real answer.
 - GitHub does not document what `error` of an analysis can hold. Anything but an empty text counts as not complete.
 - The aggregate names a revision and no run. That it belongs to the leg beside it rests on who recorded the read.
 - Known vulnerabilities of dependencies have no alert and are not covered.
