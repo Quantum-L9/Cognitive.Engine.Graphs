@@ -35,6 +35,7 @@ test ran. Judge the suite only: `tests/`, the tree that `make test` runs.
 | suite file and `docs/` witnesses, `-m unit` | exit code 4 | the suite file runs, every witness is deselected |
 | suite file and `docs/` witnesses, no `-m` | exit code 4 | both run (see below) |
 | unmarked test under `tests/`, with or without `docs/` files | exit code 4 | exit code 4; the message names the test under `tests/` only |
+| unmarked test linked into `tests/` from elsewhere (file or directory) | exit code 4 | exit code 4 |
 | `docs/` witnesses alone | collected; this conftest is not loaded | the same |
 
 The witnesses carry no classifying marker, so `-m unit` deselects them. A run that must execute them
@@ -50,14 +51,19 @@ or must leave the witnesses out.
 
 Measured at `9233c00bf4f60c785df221d02d4499ddbdb4901b` and with this change.
 
-- The guard's test file with the five witness files under `-m unit`: exit code 4 before; 10 passed,
+- The guard's test file with the five witness files under `-m unit`: exit code 4 before; 11 passed,
   83 deselected after.
 - CEG's own collection (`testpaths = tests`) holds 551 files, before and after: 10684 tests before,
-  10689 after. With `-m unit`: 412 files, 9850 before, 9855 after. The five added tests are the ones
+  10690 after. With `-m unit`: 412 files, 9850 before, 9856 after. The six added tests are the ones
   in `tests/unit/test_test_classification_guard.py`; every other file's count is unchanged, and no
   file under `docs/` is collected.
-- With the previous guard, four of the ten tests in that file fail, the two mixed runs among them.
-  With a guard that judges nothing, four fail, both runs with an unmarked suite test among them.
+- With the previous guard, four of the eleven tests in that file fail, the two mixed runs among them.
+  With a guard that judges nothing, five fail, every run with an unmarked suite test among them.
+- Audit finding F-933-1: the first version of this change resolved a path before it compared, so an
+  unmarked test linked into `tests/` was no longer judged and `-m unit` skipped it silently. A path
+  now belongs to the suite when it lies under `tests/` as collected or once resolved. The auditor's
+  test `test_an_unmarked_suite_test_that_is_a_symlink_still_stops_the_run` fails without that repair
+  and passes with it.
 
 ## Limit
 

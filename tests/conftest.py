@@ -133,7 +133,8 @@ SUITE_DIR: Path = Path(__file__).parent
 
 
 def _is_suite_path(path: Path) -> bool:
-    return path.resolve().is_relative_to(SUITE_DIR.resolve())
+    """True when the path lies under tests/ as collected or once resolved: a link in tests/ is part of the suite."""
+    return path.is_relative_to(SUITE_DIR) or path.resolve().is_relative_to(SUITE_DIR.resolve())
 
 
 def unclassified_nodeids(items: list[Any]) -> list[str]:
