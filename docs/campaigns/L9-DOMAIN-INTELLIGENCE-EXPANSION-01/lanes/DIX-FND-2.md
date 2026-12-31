@@ -27,7 +27,7 @@ evidence are lowered too, so that DIX-FND-3 can ask the graph.
 | AC-5 | An answer states what it covers; a product outside is not observed | `an_answer_states…` |
 | AC-6, answer | An older compilation never replaces a newer one | `an_older_compilation…`, `a_late_rebuild…` |
 | AC-7 | The same refusals for closures, receipts and product manifests | `a_document_that_does_not_verify…`, `documents_that_disagree…` |
-| AC-10 | An unmet requirement, an unread layer and the limits are visible | `an_unmet_requirement…`, `a_layer_whose_manifest…`, `what_the_compiler_accepts…` |
+| AC-10 | An unmet requirement, an unread layer and the limits are visible | `an_unmet_requirement…`, `a_layer_whose_manifest…` |
 
 ## The sources this part adds
 
@@ -59,7 +59,9 @@ verified. None of it is committed here.
   provider. `relationships.products` is not read. Without a product manifest, or without its `capabilities`, it is unknown.
 - **A receipt is not a compilation**, though `@4` repeats the records. A late run over an old package would otherwise look
   newer than the current one.
-- Two providers of one contract, and one shared package at two digests, are listed under `irregularities`.
+- **One observation states a fact once.** The key of a statement names no document, so a manifest and a closure of one build
+  and one publication give one statement, in one run or in two. `evidence_refs` names every document that was read for it;
+  the graph has them on the edges.
 
 The digest of a behavior contract is stored as `contract_digest` of the statement that names it.
 
