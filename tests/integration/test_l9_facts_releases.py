@@ -189,11 +189,23 @@ async def test_a_rollback_moves_its_own_environment_only(graph: Any, folder: Cal
 
 
 async def test_a_recovered_first_deployment_makes_nothing_current(graph: Any, folder: Callable[[str], Path]) -> None:
-    """l9-deploy records that recovery as a passing rollback receipt with the failed release's own image."""
+    """The producer records that recovery as a passing rollback receipt with the failed release's own image."""
     recorder = syn.Recorder(folder("run")).artifact(syn.receipt(syn.C100, "2031-01-02T10:00:00Z", status="FAIL"))
     await _load(recorder.artifact(syn.receipt(syn.C100, "2031-01-02T11:00:00Z", kind="rollback")).index())
     row = await _production(graph)
     assert (row["status"], row["commit_sha"]) == ("not_observed", None)
+
+
+async def test_a_load_that_stops_anywhere_confirms_nothing_without_its_commit(
+    graph: Any, folder: Callable[[str], Path]
+) -> None:
+    from engine.handlers import handle_sync
+
+    index = syn.first_example(folder("run")).index()
+    for payload in lowering.lower(index, index.parent)[0]:
+        await handle_sync(syn.TENANT, payload)
+        assert all(row["commit_sha"] for row in await _deployed(graph) if row["status"] == "confirmed")
+    assert (await _production(graph))["status"] == "confirmed"
 
 
 async def test_order_repetition_and_late_loads_change_nothing(graph: Any, folder: Callable[[str], Path]) -> None:
@@ -265,6 +277,20 @@ async def test_late_and_repeated_observations_change_no_release_and_no_target(
         assert sum(result.get("created_count", 0) for result in results) == 0
         assert await _content(graph) == before
         assert await _ask(graph) == answer
+
+
+async def test_a_load_that_stops_anywhere_ends_nothing(graph: Any, folder: Callable[[str], Path]) -> None:
+    from engine.handlers import handle_sync
+
+    recorder = syn.three_facts(folder("run"))
+    await _load(recorder.index())
+    recorder.profile("b" * 40, "2031-01-02T09:00:00Z").listing(NIGHT, syn.V110, syn.V100)
+    index = recorder.index()
+    for payload in lowering.lower(index, index.parent)[0]:
+        await handle_sync(syn.TENANT, payload)
+        answer = await _ask(graph)
+        assert {row["status"] for row in answer["declared"] + answer["released"]} == {"confirmed"}
+        assert [row["release_match"] for row in answer["deployed"]] == ["matched"]
 
 
 async def test_no_receipt_is_not_observed(graph: Any, folder: Callable[[str], Path]) -> None:

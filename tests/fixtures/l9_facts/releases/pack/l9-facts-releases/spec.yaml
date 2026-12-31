@@ -31,14 +31,12 @@ ontology:
         - {name: commit_sha, type: string}
     - label: DeploymentTarget
       managedby: sync
-      candidate: true
       properties:
         - {name: target_id, type: string, required: true, nullable: false}
         - {name: product_id, type: string}
         - {name: environment, type: string}
     - label: DeploymentReceipt
       managedby: sync
-      queryentity: true
       properties:
         - {name: receipt_ref, type: string, required: true, nullable: false}
         - {name: kind, type: enum, values: [deployment, rollback, first_deploy_recovery]}
@@ -47,10 +45,12 @@ ontology:
         - {name: image_ref, type: string}
         - {name: started_at, type: string}
         - {name: observed_at, type: string}
-        - {name: unknowns_stated, type: int}
-        # Only where the receipt itself, or the producer's observation of it, states them.
-        - {name: restored_image_ref, type: string}
-        - {name: stated_outcome, type: string}
+        - {name: restored_image_ref, type: string}  # only where the receipt states it
+    - label: OutcomeObservation  # the producer's own word on what a receipt left behind
+      managedby: sync
+      properties:
+        - {name: observation_id, type: string, required: true, nullable: false}
+        - {name: outcome, type: string}
     - label: DeploymentProfile
       managedby: sync
       properties:
@@ -81,30 +81,19 @@ ontology:
         - {name: prerelease, type: bool}
         - {name: published_at, type: string}
   edges:
-    - {type: RECORDED_FOR, from: DeploymentReceipt, to: DeploymentTarget, direction: DIRECTED, category: context, managedby: sync}
     - {type: MADE_CURRENT, from: DeploymentReceipt, to: SourceCommit, direction: DIRECTED, category: context, managedby: sync}
     - {type: ATTEMPTED, from: DeploymentReceipt, to: SourceCommit, direction: DIRECTED, category: context, managedby: sync}
     - {type: ROLLED_BACK_FROM, from: DeploymentReceipt, to: SourceCommit, direction: DIRECTED, category: context, managedby: sync}
-    - {type: PROFILE_IN, from: DeploymentProfile, to: Repository, direction: DIRECTED, category: context, managedby: sync}
-    - {type: DECLARES, from: DeploymentProfile, to: DeploymentTarget, direction: DIRECTED, category: context, managedby: sync}
-    - {type: LISTING_OF, from: ReleaseListing, to: Repository, direction: DIRECTED, category: context, managedby: sync}
-    - {type: LISTS, from: ReleaseListing, to: ProductRelease, direction: DIRECTED, category: context, managedby: sync}
+    - {type: RECORDED_FOR, from: DeploymentReceipt, to: DeploymentTarget, direction: DIRECTED, category: context, managedby: sync}
+    - {type: OBSERVES, from: OutcomeObservation, to: DeploymentReceipt, direction: DIRECTED, category: context, managedby: sync}
     - {type: TAGS_COMMIT, from: ProductRelease, to: SourceCommit, direction: DIRECTED, category: context, managedby: sync}
-matchentities:
-  candidate:
-    - {label: DeploymentTarget, matchdirection: targets_of_receipt}
-  queryentity:
-    - {label: DeploymentReceipt, matchdirection: targets_of_receipt}
-queryschema:
-  matchdirections: [targets_of_receipt]
-  fields:
-    - {name: receipt_ref, type: string, required: true}
-traversal:
-  steps:
-    - name: recorded_receipt
-      pattern: '(candidate:DeploymentTarget)<-[:RECORDED_FOR]-(receipt:DeploymentReceipt)'
-      required: true
-      matchdirections: [targets_of_receipt]
+    - {type: LISTS, from: ReleaseListing, to: ProductRelease, direction: DIRECTED, category: context, managedby: sync}
+    - {type: LISTING_OF, from: ReleaseListing, to: Repository, direction: DIRECTED, category: context, managedby: sync}
+    - {type: DECLARES, from: DeploymentProfile, to: DeploymentTarget, direction: DIRECTED, category: context, managedby: sync}
+    - {type: PROFILE_IN, from: DeploymentProfile, to: Repository, direction: DIRECTED, category: context, managedby: sync}
+matchentities: {candidate: [], queryentity: []}
+queryschema: {matchdirections: [], fields: []}
+traversal: {steps: []}
 gates: []
 scoring:
   dimensions: []
@@ -114,18 +103,20 @@ sync:
     - {path: /v1/sync/source-commits, targetnode: SourceCommit, idproperty: commit_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/deployment-targets, targetnode: DeploymentTarget, idproperty: target_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/deployment-receipts, targetnode: DeploymentReceipt, idproperty: receipt_ref, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/outcome-observations, targetnode: OutcomeObservation, idproperty: observation_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/deployment-profiles, targetnode: DeploymentProfile, idproperty: profile_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/release-listings, targetnode: ReleaseListing, idproperty: listing_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/product-releases, targetnode: ProductRelease, idproperty: release_id, batchstrategy: UNWINDMERGE}
-    - {path: /v1/sync/recorded-for, targetedge: RECORDED_FOR, fromnode: DeploymentReceipt, tonode: DeploymentTarget, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/made-current, targetedge: MADE_CURRENT, fromnode: DeploymentReceipt, tonode: SourceCommit, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/attempted, targetedge: ATTEMPTED, fromnode: DeploymentReceipt, tonode: SourceCommit, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/rolled-back-from, targetedge: ROLLED_BACK_FROM, fromnode: DeploymentReceipt, tonode: SourceCommit, batchstrategy: UNWINDMERGE}
-    - {path: /v1/sync/profile-in, targetedge: PROFILE_IN, fromnode: DeploymentProfile, tonode: Repository, batchstrategy: UNWINDMERGE}
-    - {path: /v1/sync/declares, targetedge: DECLARES, fromnode: DeploymentProfile, tonode: DeploymentTarget, batchstrategy: UNWINDMERGE}
-    - {path: /v1/sync/listing-of, targetedge: LISTING_OF, fromnode: ReleaseListing, tonode: Repository, batchstrategy: UNWINDMERGE}
-    - {path: /v1/sync/lists, targetedge: LISTS, fromnode: ReleaseListing, tonode: ProductRelease, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/recorded-for, targetedge: RECORDED_FOR, fromnode: DeploymentReceipt, tonode: DeploymentTarget, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/observes, targetedge: OBSERVES, fromnode: OutcomeObservation, tonode: DeploymentReceipt, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/tags-commit, targetedge: TAGS_COMMIT, fromnode: ProductRelease, tonode: SourceCommit, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/lists, targetedge: LISTS, fromnode: ReleaseListing, tonode: ProductRelease, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/listing-of, targetedge: LISTING_OF, fromnode: ReleaseListing, tonode: Repository, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/declares, targetedge: DECLARES, fromnode: DeploymentProfile, tonode: DeploymentTarget, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/profile-in, targetedge: PROFILE_IN, fromnode: DeploymentProfile, tonode: Repository, batchstrategy: UNWINDMERGE}
 capabilities:
   - {name: l9_facts_releases_sync, actions: ['sync:write'], allowed_subjects: [l9-facts-releases]}
 feedbackloop: {enabled: false}

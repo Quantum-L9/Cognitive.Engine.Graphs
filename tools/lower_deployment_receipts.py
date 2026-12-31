@@ -19,7 +19,7 @@ lowered out. It sends nothing.
 
 ``INDEX.jsonl`` holds one JSON object per recorded input; every path is under ``--root``::
 
-    {"kind": "receipt-artifact", "path": "<an unpacked receipts artifact of l9-deploy>"}
+    {"kind": "receipt-artifact", "path": "<an unpacked receipts artifact>"}
     {"kind": "receipt-artifact", "path": "<its name>", "expired": true}
     {"kind": "release-listing", "path": "<file>"}
     {"kind": "profile", "path": "<deployment.yaml>", "release_contract": "<release.json, optional>",
@@ -35,8 +35,9 @@ Rules, each one tested in ``tests/unit/test_lower_deployment_receipts.py``:
   newest observation when the question is asked (``DECLARED``, ``RELEASED``, ``DEPLOYED``), so neither the order nor the
   repetition of the inputs, nor a late load of an older run, can change an answer.
 * Only a passing deployment or a passing rollback makes its own image the deployed one. Any other receipt records an
-  attempt. What it left behind is open, unless the producer's observation of the same receipt states it.
-* l9-deploy also writes a rollback receipt when it recovers a failed first deployment. That one names no
+  attempt. What it left behind is open, unless the producer's observation of the same receipt states it. Observations
+  that disagree are all kept, and leave it open.
+* The deployment producer also writes a rollback receipt when it recovers a failed first deployment. That one names no
   ``previous_release`` and carries the failed release's own image, so it makes nothing current.
 * ``previous_release`` of a deployment receipt is the release to return to, which is not always the one that ran. It is
   not lowered. In a rollback receipt it is the release that the rollback ended.
@@ -79,20 +80,22 @@ NODE_TYPES = {  # entity_type -> (label, id property), sync order
     "source-commits": ("SourceCommit", "commit_id"),
     "deployment-targets": ("DeploymentTarget", "target_id"),
     "deployment-receipts": ("DeploymentReceipt", "receipt_ref"),
+    "outcome-observations": ("OutcomeObservation", "observation_id"),
     "deployment-profiles": ("DeploymentProfile", "profile_id"),
     "release-listings": ("ReleaseListing", "listing_id"),
     "product-releases": ("ProductRelease", "release_id"),
 }
-EDGE_TYPES = {  # entity_type -> relationship type
-    "recorded-for": "RECORDED_FOR",
+EDGE_TYPES = {  # entity_type -> relationship type; what an observation holds is sent before the edge that makes it count
     "made-current": "MADE_CURRENT",
     "attempted": "ATTEMPTED",
     "rolled-back-from": "ROLLED_BACK_FROM",
-    "profile-in": "PROFILE_IN",
-    "declares": "DECLARES",
-    "listing-of": "LISTING_OF",
-    "lists": "LISTS",
+    "recorded-for": "RECORDED_FOR",
+    "observes": "OBSERVES",
     "tags-commit": "TAGS_COMMIT",
+    "lists": "LISTS",
+    "listing-of": "LISTING_OF",
+    "declares": "DECLARES",
+    "profile-in": "PROFILE_IN",
 }
 _COMMIT = re.compile(r"[a-f0-9]{40}")
 _IMAGE = re.compile(r"\S+@sha256:[a-f0-9]{64}")
@@ -105,7 +108,7 @@ _VERSION = re.compile(r"v\d+\.\d")
 # unconfirmed: it was observed, and the newest observation neither states nor ends it. retired: ``ended_by`` ended it.
 
 DECLARED = """
-MATCH (p:DeploymentProfile {product_id: $product_id})
+MATCH (p:DeploymentProfile {product_id: $product_id})-[:PROFILE_IN]->(:Repository)
 WITH p ORDER BY p.observed_at DESC, p.profile_id DESC
 WITH collect(p) AS profiles
 UNWIND profiles AS profile
@@ -140,18 +143,21 @@ ORDER BY published_at DESC, release_ref
 DEPLOYED = """
 MATCH (t:DeploymentTarget {product_id: $product_id})
 OPTIONAL MATCH (t)<-[:RECORDED_FOR]-(r:DeploymentReceipt)
-WITH t, r ORDER BY r.observed_at DESC, r.receipt_ref DESC
-WITH t, collect(DISTINCT r) AS receipts
-WITH t, receipts, [r IN receipts WHERE r.makes_current][0] AS held
-WITH t, receipts, held,
-     [r IN receipts WHERE r.makes_current OR coalesce(r.stated_outcome, 'unknown') <> 'no_effect'][0] AS telling
+OPTIONAL MATCH (r)<-[:OBSERVES]-(o:OutcomeObservation)
+WITH t, r, collect(DISTINCT o.outcome) AS stated
+WITH t, r, CASE size(stated) WHEN 0 THEN 'unknown' WHEN 1 THEN stated[0] ELSE 'disagreed' END AS outcome
+ORDER BY r.observed_at DESC, r.receipt_ref DESC
+WITH t, collect(r) AS receipts, collect({receipt: r, outcome: outcome}) AS told
+WITH t, receipts, [r IN receipts WHERE r.makes_current][0] AS held,
+     [x IN told WHERE x.receipt.makes_current OR x.outcome <> 'no_effect'][0] AS last
+WITH t, receipts, held, last.receipt AS telling, last.outcome AS outcome
 OPTIONAL MATCH (held)-[m:MADE_CURRENT]->(c:SourceCommit)
 OPTIONAL MATCH (c)<-[:TAGS_COMMIT]-(release:ProductRelease)
-WITH t, receipts, held, telling, m, c, collect(DISTINCT release) AS releases
+WITH t, receipts, held, telling, outcome, m, c, collect(DISTINCT release) AS releases
 RETURN t.environment AS environment,
        CASE WHEN held IS NULL THEN 'not_observed'
-            WHEN telling = held THEN 'confirmed'
-            WHEN telling.stated_outcome = 'rolled_back' AND telling.restored_image_ref = held.image_ref THEN 'confirmed'
+            WHEN telling = held AND outcome <> 'disagreed' THEN 'confirmed'
+            WHEN outcome = 'rolled_back' AND telling.restored_image_ref = held.image_ref THEN 'confirmed'
             ELSE 'unconfirmed' END AS status,
        c.commit_sha AS commit_sha, held.image_ref AS image_ref, held.kind AS kind, held.observed_at AS observed_at,
        m.evidence_ref AS evidence_ref,
@@ -239,15 +245,15 @@ def verify_receipt(document: dict[str, Any], where: str) -> str:
     return computed
 
 
-def stated_outcome(observation: dict[str, Any], digests: set[str], where: str) -> tuple[str, str]:
-    """``(receipt digest, outcome)`` as the producer observed it, for a receipt of the same artifact."""
+def observed_receipt(observation: dict[str, Any], digests: set[str], where: str) -> str:
+    """The digest of the receipt, of the same artifact, that a verified observation is about."""
     event = observation.get("event")
     if not isinstance(event, dict) or observation.get("event_digest") != sha256(canonical(event)):
         raise LoweringError(f"{where}: the observation's digest does not verify")
     named = {ref.get("digest") for ref in event.get("evidence_refs", []) if ref.get("kind") == "receipt"}
     if len(named) != 1 or not named <= digests:
         raise LoweringError(f"{where}: the observation names no receipt of its own artifact")
-    return named.pop(), str(event.get("outcome_kind"))
+    return str(named.pop())
 
 
 def _restored_image(receipt: dict[str, Any]) -> str | None:
@@ -266,7 +272,6 @@ class Facts:
 
     nodes: dict[str, dict[str, dict[str, Any]]] = field(default_factory=lambda: {t: {} for t in NODE_TYPES})
     edges: dict[str, dict[str, dict[str, Any]]] = field(default_factory=lambda: {t: {} for t in EDGE_TYPES})
-    outcomes: dict[str, str] = field(default_factory=dict)
     read: Counter[str] = field(default_factory=Counter)
     not_lowered: Counter[str] = field(default_factory=Counter)
 
@@ -330,11 +335,10 @@ class Facts:
             "image_ref": _match(_IMAGE, document.get("image_ref"), f"{where}: image_ref"),
             "started_at": _time(document.get("started_at"), where),
             "observed_at": _time(document.get("completed_at"), where),
-            "unknowns_stated": len(document.get("unknowns") or []),
         }
         restored = None if current else _restored_image(document)
         self.node("deployment-receipts", row | ({"restored_image_ref": restored} if restored else {}))
-        source = f"l9-deploy:{kind if kind == 'deployment' else 'rollback'}-receipt-v1/{digest.removeprefix('sha256:')}"
+        source = f"deployment-producer:{kind if kind == 'deployment' else 'rollback'}-receipt-v1/{digest.removeprefix('sha256:')}"
         self.edge("recorded-for", (ref, target), ref, source)
         self.edge("made-current" if current else "attempted", (ref, commit), ref, source)
         if current and kind == "rollback" and isinstance(previous, dict):
@@ -353,8 +357,12 @@ class Facts:
         if observation.is_file():
             where = f"{directory.name}/latest/observation.json"
             data = resolve_existing_file_under_root(observation, root, option=where).read_bytes()
-            digest, outcome = stated_outcome(_object(data, where), digests, where)
-            self.outcomes[f"receipt:{digest}"] = outcome
+            document = _object(data, where)
+            receipt = f"receipt:{observed_receipt(document, digests, where)}"
+            row = {"observation_id": f"observation:{document['event_digest']}"}
+            observed = self.node("outcome-observations", row | {"outcome": str(document["event"].get("outcome_kind"))})
+            if receipt in self.nodes["deployment-receipts"]:
+                self.edge("observes", (observed, receipt), observed, f"deployment-producer:{observed}")
 
     def release_listing(self, document: dict[str, Any], where: str) -> None:
         repository = self.repository(document.get("repository"), where)
@@ -435,9 +443,6 @@ class Facts:
             self.edge("declares", (profile, target), profile, f"{source}#targets.{environment}", **extra)
 
     def payloads(self) -> list[dict[str, Any]]:
-        for ref, outcome in self.outcomes.items():
-            if ref in self.nodes["deployment-receipts"]:
-                self.nodes["deployment-receipts"][ref]["stated_outcome"] = outcome
         out = []
         for entity_type, by_key in [*self.nodes.items(), *self.edges.items()]:
             rows = [by_key[key] for key in sorted(by_key)]

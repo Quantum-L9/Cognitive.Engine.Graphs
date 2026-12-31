@@ -10,8 +10,8 @@ status: active
 --- /L9_META ---
 
 SYNTHETIC recorded inputs for ``tools/lower_deployment_receipts.py``: an invented owner, product, commits and digests, in
-the shape l9-deploy and GitHub write them. Receipts and observations carry real digests of their own content, so the
-tool's verification runs.
+the shape GitHub and the deployment producer write them. Receipts and observations carry real digests of their own
+content, so the tool's verification runs.
 """
 
 from __future__ import annotations

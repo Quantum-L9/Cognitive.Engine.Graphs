@@ -17,8 +17,8 @@ Brief-SHA256: 0c3bbf89e1bb576635828623ce537010cf35dc53a505dc9ad532dc0aaf3a3cca
 ## Objective
 
 `tools/lower_deployment_receipts.py` also reads recorded GitHub release listings and declared deployment profiles, so
-that the graph answers what is declared, what is released, what is deployed, and where the three differ. It fetches and
-sends nothing. The pack is served nowhere, and no engine code or flag changes.
+that the graph answers what is declared, what is released, what is deployed, and where the three differ. It reads the
+producer's own observation of an outcome, and it adds the command. It fetches and sends nothing. The pack is served nowhere, and no engine code or flag changes.
 
 ## Criteria of this part
 
@@ -28,13 +28,14 @@ sends nothing. The pack is served nowhere, and no engine code or flag changes.
 | # | Criterion | Where it is shown |
 |---|---|---|
 | 1 | Declared yes, released 1.1.0 and deployed 1.0.0 are three separate facts. | `G::test_declared_released_and_deployed_are_three_facts` |
-| 4 | Order, repetition and late loads change no release and no target either. | `U::test_any_order_and_any_repetition_give_identical_facts`, `G::test_late_and_repeated_observations_change_no_release_and_no_target` |
+| 2 | The producer's observation closes the outcome of a receipt that did not pass; observations that disagree leave it open. | `G::test_a_stated_outcome_keeps_the_release_confirmed`, `G::test_a_no_effect_receipt_does_not_close_an_earlier_open_one` |
+| 4 | Order, repetition and late loads change no release and no target either. | `U::test_any_order_and_any_repetition_give_identical_facts`, `G::test_late_and_repeated_observations_change_no_release_and_no_target`, `G::test_a_load_that_stops_anywhere_ends_nothing`, the auditor's two tests on observations that differ |
 | 5 | A declared target without a receipt answers not observed. | `G::test_no_receipt_is_not_observed` |
 | 6 | A draft is never a release, and a deployed commit that matches no release is reported. | `U::test_a_draft_and_an_unresolved_tag_are_counted`, `G::test_a_deployed_commit_without_a_release_is_reported` |
 | 7 | Every new fact names its release coordinate or its profile's commit. | `U::test_the_pack_admits_every_row_and_every_row_names_its_evidence` |
 | 8 | All facts load through `sync` with the lane's own pack, and PlasticOS answers are equal before and after. | `G::test_plasticos_answers_the_same_before_and_after` |
 
-DIX-REL-1 covers 2, 3 and 9, and the parts of 4, 5, 7 and 8 that concern receipts.
+DIX-REL-1 covers 3 and 9, and the parts of 2, 4, 5, 7 and 8 that concern receipts alone.
 
 ## The added facts
 
@@ -43,18 +44,19 @@ DIX-REL-1 covers 2, 3 and 9, and the parts of 4, 5, 7 and 8 that concern receipt
 | `DeploymentProfile` | `profile:<owner>/<name>@<revision>` | an observation of what is declared |
 | `ReleaseListing` | `listing:<owner>/<name>#<content>` | an observation of what is published |
 | `ProductRelease` | `release:<owner>/<name>@<tag>#<content>` | one published release |
+| `OutcomeObservation` | `observation:<digest>` | the producer's own word on what a receipt left behind |
 | `Repository` | `repo:<owner>/<name>` | identity only, the key `l9-ops` uses |
 
 Edges: `PROFILE_IN` and `DECLARES` from a profile, `LISTING_OF` and `LISTS` from a listing, `TAGS_COMMIT` from a release to
-its commit. The names are proposals to the owner of the `l9-ops` pack.
-
-## Seen on real data
-
-On 2026-12-31, for this repository, whose releases and profile are public: declared in production and staging, released
-2.8.0, deployed 2.8.0 in both, no difference. Of its 9 listed releases one is a draft and was left out.
+its commit, `OBSERVES` from an outcome observation to its receipt. The names are proposals to the owner of the `l9-ops` pack.
 
 ## Decisions
 
+- **An outcome belongs to its observation, not to the receipt.** Two observations of one receipt that disagree are both
+  kept, and the answer is unconfirmed whatever the load order.
+- **What an observation holds is sent before the edge that makes it count.** A load that stops halfway therefore ends
+  nothing.
+- **`rolled_back` confirms the earlier release only for the same image,** and `no_effect` says nothing about what runs.
 - **A profile is read whole, so a newer one ends a target it drops.** A listing ends a release only when it was read to
   its last page. The answer is then `retired`, and `ended_by` names that observation.
 - **`no_matching_release` needs a complete listing at least as new as the deployment.** Otherwise the match is
