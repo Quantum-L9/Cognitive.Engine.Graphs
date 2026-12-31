@@ -1,0 +1,128 @@
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [test]
+tags: [test, fixtures, semantic-compiler, contract-impact, l9-domain-intelligence-expansion-01]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+SYNTHETIC compiler outputs for ``tools/lower_contract_impact.py``.
+
+Invented products in the shape that the Semantic Compiler (0.26.0) writes, reduced to the fields the tool reads plus
+one it must ignore, with real digests by the producer's own rule. ``Store`` writes the files and the index a run
+starts from.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from tools import lower_contract_impact as impact
+from tools.lower_topology_packets import canonical, sha256
+
+CONTRACT_V1, CONTRACT_V2 = "example.contract/price@1", "example.contract/price@2"
+OTHER_CONTRACT = "example.contract/weather@1"
+AUTHORITY = "Example-Org/authority@" + "a" * 40
+FIRST, LATER, LAST = (f"2026-12-{day}T00:00:00Z" for day in (28, 29, 30))
+
+
+def surface(contract: str) -> dict[str, Any]:
+    """One exported surface. Its behavior contract shares the contract's name and version, as the compiler's do."""
+    name = contract.split("/")[1]
+    return {
+        "surface": name.split("@")[0],
+        "contract_ref": contract,
+        "behavior_contract_ref": f"example.behavior/{name}",
+        "behavior_contract_digest": sha256(contract.encode()),
+        "exported_as": f"example:{name.split('@')[0]}",
+    }
+
+
+def capability(contract: str) -> str:
+    return "example.capability/" + contract.split("/")[1].split("@", maxsplit=1)[0]
+
+
+def record(package: dict[str, Any], *contracts: str) -> dict[str, Any]:
+    """The ``consumed_packages`` record of *package*, used by *contracts*."""
+    return {
+        "product_ref": package["product_ref"],
+        "manifest_schema": impact.PACKAGE,
+        "manifest_digest": sha256(canonical(package)),
+        "distribution": {"name": package["product_ref"].split("/")[1], "version": "0.1.0"},
+        "import_package": package["product_ref"].split("/")[1],
+        "capabilities": [{"capability_ref": capability(c), "surfaces": [surface(c)]} for c in contracts],
+    }
+
+
+def package(product: str, *consumed: dict[str, Any], offers: Iterable[str] = (), build: str = "1") -> dict[str, Any]:
+    """A package manifest. *build* is anything that changed the product without changing what it uses."""
+    emission: dict[str, Any] = {
+        "product_ref": product,
+        "compiler_version": "0.26.0",
+        "public_programmatic_surfaces": [
+            {
+                "id": surface(c)["surface"],
+                "capability_ref": capability(c),
+                "contract_ref": c,
+                "behavior_contract_ref": surface(c)["behavior_contract_ref"],
+            }
+            for c in offers
+        ],
+    }
+    emission["record_digest"] = sha256(canonical(emission))
+    return {
+        "schema": impact.PACKAGE,
+        "product_ref": product,
+        "target_binding": "example.binding/package@1",
+        "authority_revision": AUTHORITY,
+        "binding_admission": "admitted",
+        "implementation_ir_digest": sha256(build.encode()),
+        "manifest_digest": sha256(product.encode()),
+        "emission": emission,
+        **({"consumed_packages": list(consumed)} if consumed else {}),
+    }
+
+
+class Store:
+    """Writes documents and their index lines under one root."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.entries: list[dict[str, Any]] = []
+
+    def add(self, body: dict[str, Any], at: str = FIRST, run: str = "1", revision: str = "") -> dict[str, Any]:
+        """Write *body* as its producer does and return its index line, whose digest is by the producer's rule."""
+        name = f"{len(self.entries)}.yaml"
+        (self.root / name).write_text(yaml.safe_dump(body), encoding="utf-8")
+        entry = {
+            "schema": body["schema"],
+            "path": name,
+            "digest": sha256(canonical(body)),
+            "publication": {"run_id": run, "published_at": at} | ({"source_revision": revision} if revision else {}),
+        }
+        self.entries.append(entry)
+        return entry
+
+    def index(self) -> Path:
+        path = self.root / "INDEX.jsonl"
+        lines = [{"_l9_meta": {"l9_schema": 1}}, *self.entries]
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        return path
+
+    def documents(self) -> list[impact.Document]:
+        return impact.read_index(self.index(), self.root)
+
+
+PROVIDER = package("example/pricing", offers=[CONTRACT_V1])
+DIRECT = package("example/shop", record(PROVIDER, CONTRACT_V1), offers=["example.contract/order@1"])
+THROUGH = package("example/portal", record(DIRECT, "example.contract/order@1"))
+WEATHER = package("example/weather", offers=[OTHER_CONTRACT])
+UNRELATED = package("example/garden", record(WEATHER, OTHER_CONTRACT))

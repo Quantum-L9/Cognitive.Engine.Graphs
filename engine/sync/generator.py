@@ -196,6 +196,13 @@ def _versioned_write(head: list[str], body: list[str], tail: str) -> list[str]:
     ]
 
 
+def _stale_guarded(spec: SyncEndpointSpec) -> bool:
+    """STALE-ROW-GUARD: the endpoint declares the stale-write comparison for itself and its flag is on."""
+    from engine.config.settings import settings
+
+    return bool(spec.staleguard and settings.sync_stale_row_guard_enabled)
+
+
 def _version_kept(incoming: str) -> tuple[str, str]:
     """``sync_version`` written from the row, never cleared by an absent or null one."""
     version = sanitize_label(SYNC_VERSION)
@@ -550,7 +557,7 @@ class SyncGenerator:
         governed = contract.governed if precedence else frozenset()
         if contract.writer_scoped:
             return self._generate_writer_scoped_merge(spec, contract)
-        if precedence and contract.versioned:
+        if contract.versioned and (precedence or _stale_guarded(spec)):
             entries = [*_provenance_entries("node_row", "n", governed), _version_kept("node_row")]
             body = [
                 _WITH_NODE_ROW,
@@ -972,6 +979,8 @@ class SyncGenerator:
             row_source = _ROW_NODE
             if settings.sync_provenance_precedence_enabled:
                 governed = contract.governed
+                versioned = contract.versioned
+            elif _stale_guarded(spec):
                 versioned = contract.versioned
         return row_source, governed, versioned
 

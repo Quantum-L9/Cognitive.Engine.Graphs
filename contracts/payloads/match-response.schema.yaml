@@ -292,6 +292,8 @@ properties:
             those edges were not a namespaced ref and were dropped (never rewritten).
           type: integer
           minimum: 0
+        fact_status:
+          $ref: '#/$defs/fact_status'
         candidate:
           type: object
           description: Runtime row; the candidate node's stored properties as the match returns them
@@ -456,6 +458,29 @@ properties:
                 description: False when the source is not a plain stored property an outside
                   researcher could find (graph-computed, alias-sourced, undeclared).
                 type: boolean
+  retired_candidates:
+    type: object
+    description: FACT-STATUS (match_fact_status_enabled) - the candidates whose asked facts are all
+      retired. They are not ranked. Absent means not known.
+    additionalProperties: false
+    required: [rows, truncated]
+    properties:
+      rows:
+        type: array
+        items:
+          type: object
+          additionalProperties: false
+          required: [candidate, fact_status]
+          properties:
+            candidate: {type: object, description: The candidate's id property only.}
+            fact_status: {$ref: '#/$defs/fact_status'}
+      truncated: {type: boolean}
+  fact_status_gaps:
+    description: FACT-STATUS - what could not be read, a candidate's id or retired_candidates. Absent
+      when nothing is missing.
+    type: array
+    minItems: 1
+    items: {type: string}
   total_candidates:
     type: integer
     minimum: 0
@@ -605,5 +630,40 @@ properties:
             load_not_increasing, full_score_exceeds_max or max_miles_decreasing - the request's table
             was invalid and the pack's was used. load_weight_absent or origin_absent - no limit applied.
           type: [string, 'null']
+$defs:
+  fact_status:
+    type: object
+    description: FACT-STATUS - whether the newest observation still states what the direction asks about.
+      Absent means not known, never confirmed. A consumer treats an unknown status as not known.
+    additionalProperties: false
+    required: [status, facts, truncated]
+    properties:
+      status: {enum: [confirmed, unconfirmed, retired]}
+      facts:
+        type: array
+        minItems: 1
+        items:
+          type: object
+          additionalProperties: false
+          required: [type, object, status, evidence_ref]
+          properties:
+            type: {type: string}
+            object:
+              type: object
+              additionalProperties: false
+              required: [label, id]
+              properties: {label: {type: string}, id: {type: [string, 'null']}}
+            status: {enum: [confirmed, unconfirmed, retired]}
+            evidence_ref: {type: [string, 'null']}
+            withdrawn:
+              description: On a retired fact only; version is the time of the observation it rests on.
+              type: object
+              additionalProperties: false
+              required: [version, reason, at]
+              properties:
+                version: {type: [integer, 'null']}
+                reason: {type: [string, 'null']}
+                at: {type: [string, 'null']}
+      truncated: {type: boolean}
 x-ceg-cross-field-rules:
 - eligible=false candidates must not receive an eligible rank
