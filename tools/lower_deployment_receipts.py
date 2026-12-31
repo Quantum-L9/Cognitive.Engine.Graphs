@@ -313,7 +313,9 @@ class Facts:
             return
         if status not in STATUSES:
             raise LoweringError(f"{where}: receipt {digest} has the unknown status {status!r}")
-        kind = "deployment" if schema == DEPLOYMENT else "rollback" if previous else "first_deploy_recovery"
+        kind = "deployment"
+        if schema == ROLLBACK:
+            kind = "rollback" if previous else "first_deploy_recovery"
         current = status in SUCCEEDED and kind != "first_deploy_recovery"
         target = self.target(document.get("project_id"), document.get("environment"), where)
         commit = self.commit(document.get("source_commit_sha"), where)
