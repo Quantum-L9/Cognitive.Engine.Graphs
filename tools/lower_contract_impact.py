@@ -1,0 +1,749 @@
+#!/usr/bin/env python3
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [tools]
+tags: [semantic-compiler, conformance, contract-impact, lowering, sync, l9-domain-intelligence-expansion-01]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+Lower the dependency records of the Semantic Compiler, and conformance receipts, into native ``sync`` batches that
+answer: which products does a change to this contract touch, by which path, and how well is each link supported?
+
+L9-DOMAIN-INTELLIGENCE-EXPANSION-01, lane DIX-FND. Offline and deterministic: files in, ordered
+``{entity_type, batch}`` payloads and an account out. It sends nothing.
+
+    python tools/lower_contract_impact.py --index INDEX.jsonl --root DIR --out OUT_DIR [--contract REF ...]
+
+``INDEX.jsonl`` holds one JSON object per document (a line carrying only ``_l9_meta`` is skipped)::
+
+    {"schema": "<one of READERS>", "path": "<file under --root>", "digest": "sha256:...",
+     "publication": {"run_id": "...", "published_at": "2026-12-31T00:00:00Z"}}
+
+Rules, each one tested in ``tests/unit/test_lower_contract_impact.py``:
+
+* The producers decide. A record of ``consumed_packages`` says that one compiled package consumes another by named
+  contracts, at a manifest digest. This file joins such records by that digest and by nothing else: it resolves no
+  requirement, reads no source text and compares no names. A contract is its exact reference, so two versions are two.
+* A document is read only when its schema is known and its digest, taken as its producer takes it, is the one the
+  index states. Anything else is refused by name and nothing is written.
+* The producers state no time. The publication's time orders two compilations of a product.
+* Every stored node is immutable: what can change between two compilations is a new node. Load order therefore
+  cannot matter, and an older compilation cannot replace a newer one. Which statement is current is read from the
+  stored observations of the product.
+* Nothing is retired. A required product whose package was not given leaves no record, so a missing record is unknown.
+* A receipt is evidence about one exact subject. Its grade is kept as stated and it adds no dependency.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from tools.lower_topology_packets import MAX_BATCH, canonical, sha256, write_jsonl
+from tools.path_policy import (
+    PathPolicyError,
+    resolve_existing_file_under_root,
+    resolve_root,
+    resolve_under_root,
+)
+
+TENANT = "l9-contract-impact"
+SCHEMA = "l9-contract-impact.lower/v1"
+EVIDENCE_TAG = "dix-fnd"
+PACKAGE = "l9.semantic-compiler.package-artifact-manifest/v1"
+PRODUCT = "l9.product-manifest/v1"
+CLOSURE = "l9.conformance-closure/v3"
+RECEIPTS = tuple(f"l9-conformance/conformance-receipt@{n}" for n in range(1, 6))
+RECEIPT_IDENTITY = "l9-conformance/receipt:"
+CANONICAL_GRADE = "canonical"
+NODE_TYPES = {  # entity_type -> (label, id property), sync order
+    "compiled-products": ("CompiledProduct", "product_id"),
+    "semantic-contracts": ("SemanticContract", "contract_id"),
+    "compiled-packages": ("CompiledPackage", "manifest_digest"),
+    "compilation-observations": ("CompilationObservation", "observation_id"),
+    "dependence-statements": ("DependenceStatement", "statement_id"),
+    "conformance-receipts": ("ConformanceReceipt", "receipt_id"),
+}
+EDGE_TYPES = {  # entity_type -> relationship type
+    "observation-of": "OBSERVATION_OF",
+    "compiled-to": "COMPILED_TO",
+    "bound-to": "BOUND_TO",
+    "uses-contract": "USES_CONTRACT",
+    "offers-contract": "OFFERS_CONTRACT",
+    "on-contract": "ON_CONTRACT",
+    "stated-by": "STATED_BY",
+    "attests": "ATTESTS",
+}
+BOUND, WITHOUT_RECORD = "bound", "required_without_record"
+# The row contract asks for a number. The digest was checked, so the document says this; it is not a likelihood.
+ATTESTED = 1.0
+LIMITS = (
+    "A record names direct packages only. The next layer is known only where that package's own manifest was supplied.",
+    (
+        "A required product whose package was not given to the compiler has no record. Without its product manifest, "
+        "whether a compilation has such a requirement is unknown."
+    ),
+    (
+        "The compiler accepts two providers of one contract and one shared package at two digests. Both are listed under "
+        "irregularities, not resolved here."
+    ),
+    "node-build, implementation-build and repo-contracts take no consumed packages, so their products state none.",
+    "Compiler records do not cover version pins, workflows, templates or copied files that refer to a contract.",
+)
+OUTSIDE = (
+    "Only the compilations under covers were read. A product outside them is not observed; that does not say that "
+    "the change leaves it unaffected."
+)
+
+
+class ImpactError(ValueError):
+    """The supplied documents cannot be lowered as given."""
+
+
+@dataclass(frozen=True)
+class Document:
+    """One verified input file and the publication that delivered it."""
+
+    schema: str
+    path: str
+    digest: str
+    body: dict[str, Any]
+    run_id: str
+    published_at: str
+
+    @property
+    def ref(self) -> str:
+        return f"{_KIND[self.schema]}:{self.digest}"
+
+
+# ── Reading ──────────────────────────────────────────────────────────────────
+
+
+def _without(body: dict[str, Any], *keys: str) -> dict[str, Any]:
+    return {k: v for k, v in body.items() if k not in keys}
+
+
+def _package_digest(body: dict[str, Any], _raw: bytes) -> list[str]:
+    emission = body["emission"]
+    if emission["record_digest"] != sha256(canonical(_without(emission, "record_digest"))):
+        return ["emission.record_digest does not verify"]
+    return [sha256(canonical(body))]
+
+
+def _product_digest(body: dict[str, Any], _raw: bytes) -> list[str]:
+    return [sha256(canonical(_without(body, "manifest_digest"))), body["manifest_digest"]]
+
+
+def _closure_digest(_body: dict[str, Any], raw: bytes) -> list[str]:
+    return [sha256(raw)]
+
+
+def _receipt_digest(body: dict[str, Any], _raw: bytes) -> list[str]:
+    computed = sha256(canonical(_without(body, "receipt_identity", "receipt_digest")))
+    return [computed, body["receipt_digest"], str(body["receipt_identity"]).removeprefix(RECEIPT_IDENTITY)]
+
+
+# Schema -> (how its text is parsed, every digest that must be the one the index states). Each rule is its producer's.
+READERS: dict[str, tuple[Callable[[bytes], Any], Callable[[dict[str, Any], bytes], list[str]]]] = {
+    PACKAGE: (yaml.safe_load, _package_digest),
+    PRODUCT: (yaml.safe_load, _product_digest),
+    CLOSURE: (json.loads, _closure_digest),
+    **dict.fromkeys(RECEIPTS, (json.loads, _receipt_digest)),
+}
+_KIND = {
+    PACKAGE: "package-manifest",
+    PRODUCT: "product-manifest",
+    CLOSURE: "closure",
+    **dict.fromkeys(RECEIPTS, "conformance-receipt"),
+}
+
+
+def _published(publication: Any, name: str) -> tuple[str, str]:
+    """``(run_id, UTC time)`` of the publication, in one spelling per moment."""
+    if not isinstance(publication, dict) or publication.get("run_id") in (None, ""):
+        raise ImpactError(f"{name}: publication.run_id is required")
+    value = publication.get("published_at")
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except ValueError as exc:
+        raise ImpactError(f"{name}: publication.published_at is not ISO-8601: {value!r}") from exc
+    if moment.tzinfo is None:
+        raise ImpactError(f"{name}: publication.published_at needs a UTC offset: {value!r}")
+    return str(publication["run_id"]), moment.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def load_document(root: Path, entry: dict[str, Any]) -> Document:
+    """Read one file, refusing it unless its schema is known and its digest is the one the index states."""
+    name, schema, stated = str(entry.get("path")), entry.get("schema"), entry.get("digest")
+    if not isinstance(schema, str) or schema not in READERS:
+        raise ImpactError(f"{name}: unknown schema {schema!r}; known are {sorted(READERS)}")
+    raw = resolve_existing_file_under_root(name, root, option="path").read_bytes()
+    parse, digests = READERS[schema]
+    try:
+        body = parse(raw)
+        if not isinstance(body, dict) or body.get("schema") != schema:
+            found = body.get("schema") if isinstance(body, dict) else type(body).__name__
+            raise ImpactError(f"{name}: the index says {schema}, the file says {found!r}")
+        computed = digests(body, raw)
+    except (yaml.YAMLError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, AttributeError) as exc:
+        raise ImpactError(f"{name}: not a readable {schema}: {type(exc).__name__} {exc}") from exc
+    if not isinstance(stated, str) or set(computed) != {stated}:
+        raise ImpactError(f"{name}: digest does not verify: the index states {stated}, the file gives {computed}")
+    run_id, published_at = _published(entry.get("publication"), name)
+    return Document(schema, name, stated, body, run_id, published_at)
+
+
+def read_index(index: Path, root: Path) -> list[Document]:
+    entries = [json.loads(line) for line in index.read_text(encoding="utf-8").splitlines() if line.strip()]
+    documents = [load_document(root, entry) for entry in entries if set(entry) != {"_l9_meta"}]
+    if not documents:
+        raise ImpactError(f"{index} names no document")
+    return documents
+
+
+# ── What the documents state ─────────────────────────────────────────────────
+
+
+@dataclass(frozen=True, order=True)
+class Contract:
+    """A contract by its exact reference. ``digest`` is stated for a behavior contract only."""
+
+    ref: str
+    kind: str  # "surface" or "behavior", as the record names it
+    digest: str = ""
+
+
+@dataclass(frozen=True, order=True)
+class Record:
+    """One ``consumed_packages`` record: a package, at a digest, and the contracts it is used by."""
+
+    product: str
+    manifest_digest: str
+    capabilities: tuple[tuple[str, tuple[Contract, ...]], ...]
+
+    @property
+    def contracts(self) -> list[Contract]:
+        return sorted({c for _, contracts in self.capabilities for c in contracts})
+
+
+@dataclass(frozen=True, order=True)
+class Route:
+    """How a contract is reached: the products from the first binding on, and the digest each was bound at."""
+
+    products: tuple[str, ...]
+    digests: tuple[str, ...]
+
+
+@dataclass
+class Compiled:
+    """What is known of one compiled package. ``records`` is None until a document states them."""
+
+    product: str
+    records: tuple[Record, ...] | None = None
+    offers: tuple[Contract, ...] = ()
+    product_manifest: str = ""
+    properties: dict[str, Any] = field(default_factory=dict)
+    needs: Document | None = None
+
+
+def _contracts(surface: dict[str, Any]) -> tuple[Contract, ...]:
+    behavior = surface.get("behavior_contract_ref")
+    named = [Contract(surface["contract_ref"], "surface")]
+    if behavior:
+        named.append(Contract(behavior, "behavior", surface.get("behavior_contract_digest") or ""))
+    return tuple(named)
+
+
+def _records(stated: list[dict[str, Any]] | None) -> tuple[Record, ...]:
+    return tuple(
+        sorted(
+            Record(
+                record["product_ref"],
+                record["manifest_digest"],
+                tuple(
+                    (c["capability_ref"], tuple(sorted(x for s in c["surfaces"] for x in _contracts(s))))
+                    for c in record["capabilities"]
+                ),
+            )
+            for record in stated or []
+        )
+    )
+
+
+def _set(value: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in value.items() if v not in (None, "")}
+
+
+def _source(document: Document, pointer: str) -> str:
+    return f"{document.schema}@{document.digest}#{pointer}"
+
+
+class _Lowering:
+    """Accumulates rows, and the account of what the documents leave unknown."""
+
+    def __init__(self, documents: list[Document]) -> None:
+        order = {schema: n for n, schema in enumerate(READERS)}
+        self.documents = sorted(documents, key=lambda d: (order[d.schema], d.digest, d.published_at, d.run_id))
+        self.nodes: dict[str, dict[str, dict[str, Any]]] = {t: {} for t in NODE_TYPES}
+        self.edges: dict[str, dict[str, dict[str, Any]]] = {t: {} for t in EDGE_TYPES}
+        self.compiled: dict[str, Compiled] = {}
+        self.reached: dict[str, dict[tuple[Contract, str], Route]] = {}
+        self.unmatched: list[str] = []
+        self.receipts_without_package: list[str] = []
+
+    # rows ---------------------------------------------------------------------
+
+    def node(self, entity_type: str, row: dict[str, Any]) -> str:
+        """Store a node. Its properties follow from its id, so two statements of one never differ, only add."""
+        key = str(row[NODE_TYPES[entity_type][1]])
+        stored = self.nodes[entity_type].setdefault(key, {})
+        differs = sorted(k for k in stored.keys() & row.keys() if stored[k] != row[k])
+        if differs:
+            raise ImpactError(f"{entity_type} {key}: two documents state a different {differs}")
+        stored.update(row)
+        return key
+
+    def edge(
+        self, entity_type: str, ends: tuple[str, str], document: Document, pointer: str, status: str = "observed"
+    ) -> None:
+        identity = sha256(canonical([entity_type, *ends, pointer])).removeprefix("sha256:")
+        row = {
+            "from_id": ends[0],
+            "to_id": ends[1],
+            "evidence_ref": f"{document.ref}/{entity_type}/{identity}",
+            "source_ref": _source(document, pointer),
+            "confidence": ATTESTED,
+            "assertion_status": status,
+            "polarity": "positive",
+        }
+        revision = document.body.get("source_revision")
+        self.edges[entity_type][row["evidence_ref"]] = row | ({"source_revision": revision} if revision else {})
+
+    # reading the documents ----------------------------------------------------
+
+    def _state(self, document: Document, digest: str, product: str, records: tuple[Record, ...]) -> Compiled:
+        """What *document* says of the package at *digest*; two documents must repeat the same records."""
+        known = self.compiled.setdefault(digest, Compiled(product))
+        if known.product != product or known.records not in (None, records):
+            raise ImpactError(f"{document.path}: states other consumed packages for {digest} than its manifest")
+        known.records = records
+        return known
+
+    def collect(self) -> None:
+        for document in self.documents:
+            body = document.body
+            try:
+                if document.schema == PACKAGE:
+                    self._package(document, body)
+                elif document.schema == CLOSURE:
+                    records = _records(body["consumed_packages"])
+                    self._state(document, body["package"]["manifest_digest"], body["product_ref"], records)
+            except (KeyError, TypeError, AttributeError) as exc:
+                raise ImpactError(f"{document.path}: not a complete {document.schema}: {exc!r}") from exc
+        for document in self.documents:
+            if document.schema == PRODUCT:
+                self._requirements(document)
+
+    def _package(self, document: Document, body: dict[str, Any]) -> None:
+        known = self._state(document, document.digest, body["product_ref"], _records(body.get("consumed_packages")))
+        surfaces = body["emission"].get("public_programmatic_surfaces") or []
+        known.offers = tuple(sorted({c for s in surfaces for c in _contracts(s)}))
+        known.product_manifest = body["manifest_digest"]
+        known.properties = _set(
+            {
+                "authority_revision": body["authority_revision"],
+                "target_binding": body["target_binding"],
+                "binding_admission": body["binding_admission"],
+                "compiler_version": body["emission"].get("compiler_version"),
+            }
+        )
+
+    def _requirements(self, document: Document) -> None:
+        """Attach a product manifest to the packages whose own manifest names its digest."""
+        matched = [c for c in self.compiled.values() if c.product_manifest == document.digest]
+        if not matched:
+            self.unmatched.append(document.ref)
+        try:
+            stated = _records((document.body.get("provenance") or {}).get("consumed_packages"))
+            product = document.body["product"]["id"]
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise ImpactError(f"{document.path}: not a complete {document.schema}: {exc!r}") from exc
+        for compiled in matched:
+            if (compiled.product, compiled.records) != (product, stated):
+                raise ImpactError(f"{document.path}: states other consumed packages than the package compiled from it")
+            compiled.needs = document
+
+    # facts of the packages ----------------------------------------------------
+
+    def packages(self) -> None:
+        for digest, compiled in sorted(self.compiled.items()):
+            self._package_node(compiled.product, digest, compiled.properties)
+            for record in compiled.records or ():
+                self._package_node(record.product, record.manifest_digest, {})
+        for document in self.documents:
+            if document.schema not in (PACKAGE, CLOSURE):
+                continue
+            digest = self._subject(document)
+            compiled = self.compiled[digest]
+            for record in compiled.records or ():
+                pointer = f"consumed_packages/{record.product}"
+                self.edge("bound-to", (digest, record.manifest_digest), document, pointer)
+                for contract in record.contracts:
+                    self.node("semantic-contracts", {"contract_id": contract.ref})
+                    self.edge("uses-contract", (digest, contract.ref), document, f"{pointer}/{contract.kind}")
+            for contract in compiled.offers if document.schema == PACKAGE else ():
+                self.node("semantic-contracts", {"contract_id": contract.ref})
+                pointer = f"emission/public_programmatic_surfaces/{contract.kind}"
+                self.edge("offers-contract", (digest, contract.ref), document, pointer)
+
+    def _package_node(self, product: str, digest: str, properties: dict[str, Any]) -> None:
+        self.node("compiled-products", {"product_id": product})
+        self.node("compiled-packages", {"manifest_digest": digest, "product_id": product, **properties})
+
+    @staticmethod
+    def _subject(document: Document) -> str:
+        return document.digest if document.schema == PACKAGE else str(document.body["package"]["manifest_digest"])
+
+    # observations and what they state about contracts --------------------------
+
+    def observations(self) -> None:
+        moments: dict[tuple[str, str], str] = {}
+        for document in self.documents:
+            if document.schema not in (PACKAGE, CLOSURE):
+                continue
+            digest = self._subject(document)
+            compiled = self.compiled[digest]
+            if moments.setdefault((compiled.product, document.published_at), digest) != digest:
+                raise ImpactError(
+                    f"{document.path}: two compilations of {compiled.product} are published at "
+                    f"{document.published_at}, so which is newer is not stated"
+                )
+            stated = [compiled.product, digest, document.run_id, document.published_at]
+            observation = {
+                "observation_id": "observation:" + sha256(canonical(stated)).removeprefix("sha256:"),
+                "product_id": compiled.product,
+                "manifest_digest": digest,
+                "publication_run_id": document.run_id,
+                "observed_at": document.published_at,
+                "observed_epoch": int(datetime.fromisoformat(document.published_at).timestamp()),
+            }
+            identity = self.node("compilation-observations", observation)
+            self.edge("observation-of", (identity, compiled.product), document, "product_ref")
+            self.edge("compiled-to", (identity, digest), document, "manifest_digest")
+            self._statements(observation, compiled, document)
+
+    def _statements(self, observation: dict[str, Any], compiled: Compiled, document: Document) -> None:
+        for (contract, _), route in sorted(self.routes(observation["manifest_digest"]).items()):
+            self._statement(observation, contract, BOUND, route, document)
+        if compiled.needs is None:
+            return
+        for need in self._unrecorded(compiled)[0]:
+            for ref in need["contract_refs"]:
+                self._statement(observation, Contract(ref, "surface"), WITHOUT_RECORD, Route((), ()), compiled.needs)
+
+    def _statement(
+        self, observation: dict[str, Any], contract: Contract, support: str, route: Route, document: Document
+    ) -> None:
+        products = [observation["product_id"], *route.products]
+        digests = [observation["manifest_digest"], *route.digests]
+        fact = [products[0], contract.ref, contract.kind, support, *products[1:2]]
+        body = {
+            "fact_id": "dependence:" + sha256(canonical(fact)).removeprefix("sha256:"),
+            "product_id": products[0],
+            "contract_id": contract.ref,
+            "contract_kind": contract.kind,
+            "support": support,
+            "path": [*products, contract.ref],
+            "path_digests": digests,
+            "bindings": len(route.products),
+            "observed_at": observation["observed_at"],
+            "observed_epoch": observation["observed_epoch"],
+            # The document that states the first step. path_digests names the manifest of every later one.
+            "evidence_ref": document.ref if support == WITHOUT_RECORD else f"{_KIND[PACKAGE]}:{digests[0]}",
+        } | _set({"contract_digest": contract.digest})
+        self.node("semantic-contracts", {"contract_id": contract.ref})
+        identity = "statement:" + sha256(canonical([observation["observation_id"], body])).removeprefix("sha256:")
+        self.node("dependence-statements", {"statement_id": identity, **body})
+        status = {0: "reported", 1: "observed"}.get(len(route.products), "inferred")  # more than one: joined by digest
+        self.edge("on-contract", (identity, contract.ref), document, "contract_ref", status)
+        self.edge("stated-by", (identity, observation["observation_id"]), document, "consumed_packages", status)
+
+    def routes(self, digest: str) -> dict[tuple[Contract, str], Route]:
+        """Every contract the package at *digest* rests on, per direct package it is reached through: the shortest way.
+
+        A digest covers the digests below it, so the walk ends.
+        """
+        if digest in self.reached:
+            return self.reached[digest]
+        found: dict[tuple[Contract, str], Route] = {}
+        known = self.compiled.get(digest)
+        for record in (known.records or ()) if known else ():
+            ways = [(contract, Route((), ())) for contract in record.contracts]
+            ways += [(contract, route) for (contract, _), route in self.routes(record.manifest_digest).items()]
+            for contract, below in ways:
+                route = Route((record.product, *below.products), (record.manifest_digest, *below.digests))
+                held = found.get((contract, record.product))
+                if held is None or (len(route.products), route) < (len(held.products), held):
+                    found[contract, record.product] = route
+        self.reached[digest] = found
+        return found
+
+    # what stays unknown --------------------------------------------------------
+
+    @staticmethod
+    def _unrecorded(compiled: Compiled) -> tuple[list[dict[str, Any]], list[str]]:
+        """Requirements and related products of the product manifest that no record answers."""
+        body = compiled.needs.body if compiled.needs else {}
+        held = {(cap, c.ref) for r in compiled.records or () for cap, contracts in r.capabilities for c in contracts}
+        needs = []
+        for need in (body.get("capabilities") or {}).get("requires") or []:
+            entry = need if isinstance(need, dict) else {"capability_ref": need}
+            capability, named = str(entry.get("capability_ref")), entry.get("contract_refs") or []
+            missing = sorted(str(ref) for ref in named if (capability, ref) not in held)
+            if missing or (not named and capability not in {cap for cap, _ in held}):
+                needs.append({"capability_ref": capability, "contract_refs": missing})
+        related = {str(p.get("product_ref")) for p in (body.get("relationships") or {}).get("products") or []}
+        return needs, sorted(related - {r.product for r in compiled.records or ()})
+
+    def _below(self, digest: str) -> set[tuple[str, str]]:
+        """``(product, digest)`` of every package under *digest* that a supplied document names."""
+        found: set[tuple[str, str]] = set()
+        waiting = [digest]
+        while waiting:
+            known = self.compiled.get(waiting.pop())
+            for record in (known.records or ()) if known else ():
+                if (record.product, record.manifest_digest) not in found:
+                    found.add((record.product, record.manifest_digest))
+                    waiting.append(record.manifest_digest)
+        return found
+
+    def coverage(self) -> list[dict[str, Any]]:
+        """Each compilation that was read, with what its documents leave unknown."""
+        out = []
+        for observation in sorted(
+            self.nodes["compilation-observations"].values(),
+            key=lambda o: (o["product_id"], o["observed_epoch"], o["observation_id"]),
+        ):
+            digest = observation["manifest_digest"]
+            compiled = self.compiled[digest]
+            below = self._below(digest)
+            needs, products = self._unrecorded(compiled)
+            stated = compiled.needs is not None
+            out.append(
+                {k: observation[k] for k in ("product_id", "manifest_digest", "observed_at", "publication_run_id")}
+                | {
+                    "requirements_stated": stated,
+                    "required_without_record": needs if stated else None,
+                    "related_products_without_record": products if stated else None,
+                    "layers_not_read": [
+                        {"product_id": p, "manifest_digest": d} for p, d in sorted(below) if d not in self.compiled
+                    ],
+                    "irregularities": self._irregularities(compiled, below),
+                }
+            )
+        return out
+
+    @staticmethod
+    def _irregularities(compiled: Compiled, below: set[tuple[str, str]]) -> list[dict[str, Any]]:
+        providers: dict[str, set[str]] = {}
+        for record in compiled.records or ():
+            for contract in record.contracts:
+                providers.setdefault(contract.ref, set()).add(record.product)
+        digests: dict[str, set[str]] = {}
+        for product, digest in below:
+            digests.setdefault(product, set()).add(digest)
+        return [
+            {"kind": "one_contract_from_two_providers", "contract_id": ref, "providers": sorted(names)}
+            for ref, names in sorted(providers.items())
+            if len(names) > 1
+        ] + [
+            {"kind": "one_package_at_two_digests", "product_id": product, "manifest_digests": sorted(found)}
+            for product, found in sorted(digests.items())
+            if len(found) > 1
+        ]
+
+    # receipts -----------------------------------------------------------------
+
+    def receipts(self) -> None:
+        for document in self.documents:
+            if document.schema not in RECEIPTS:
+                continue
+            body = document.body
+            try:
+                subject, coordinates = body["exact_subject_ref"], body["governing_coordinates"]
+                authority = coordinates["canonical_authority"]
+                package = (subject.get("package") or {}).get("manifest_digest")
+                row = {
+                    "receipt_id": body["receipt_identity"],
+                    "receipt_schema": document.schema,
+                    "product_id": subject["product_ref"],
+                    "subject_digest": sha256(canonical(subject)),
+                    "package_digest": package,
+                    "source_revision": subject["implementation"]["source_revision"],
+                    "bound_source_digest": subject["implementation"]["bound_source_digest"],
+                    "evidence_grade": body["evidence_grade"],
+                    "overall_verdict": body["observation_or_outcome"]["overall_verdict"],
+                    "authority_revision": f"{authority['repository']}@{authority['revision']}",
+                    "authority_admitted": authority["admitted"],
+                    "closure_digest": (coordinates.get("conformance_closure") or {}).get("digest"),
+                    "emitted_at": body["emitted_at"],
+                }
+            except (KeyError, TypeError, AttributeError) as exc:
+                raise ImpactError(f"{document.path}: not a complete {document.schema}: {exc!r}") from exc
+            self.node("conformance-receipts", _set(row))
+            if not package:  # @1 to @3 name no compiled package, and nothing here guesses which one it was
+                self.receipts_without_package.append(row["receipt_id"])
+                continue
+            self._package_node(row["product_id"], package, {})
+            self.edge("attests", (row["receipt_id"], package), document, "exact_subject_ref/package")
+
+    def payloads(self) -> list[dict[str, Any]]:
+        out = []
+        for entity_type, rows in [*self.nodes.items(), *self.edges.items()]:
+            ordered = [rows[key] for key in sorted(rows)]
+            out += [
+                {"entity_type": entity_type, "batch": ordered[i : i + MAX_BATCH]}
+                for i in range(0, len(ordered), MAX_BATCH)
+            ]
+        return out
+
+
+def lower(documents: list[Document]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Return ``(payloads, account)``: ordered ``{entity_type, batch}`` payloads and what they cover and leave open."""
+    work = _Lowering(documents)
+    work.collect()
+    work.packages()
+    work.observations()
+    work.receipts()
+    payloads = work.payloads()
+    names = {t: label for t, (label, _) in NODE_TYPES.items()} | EDGE_TYPES
+    counts: dict[str, int] = {}
+    for payload in payloads:
+        name = names[payload["entity_type"]]
+        counts[name] = counts.get(name, 0) + len(payload["batch"])
+    inputs = {
+        (d.ref, d.published_at, d.run_id): {
+            "schema": d.schema,
+            "digest": d.digest,
+            "run_id": d.run_id,
+            "published_at": d.published_at,
+        }
+        for d in work.documents
+    }
+    account = {
+        "schema": SCHEMA,
+        "tenant": TENANT,
+        "inputs": [inputs[key] for key in sorted(inputs)],
+        "counts": dict(sorted(counts.items())),
+        "covers": work.coverage(),
+        "product_manifests_of_no_supplied_package": sorted(set(work.unmatched)),
+        "receipts_naming_no_package": sorted(set(work.receipts_without_package)),
+        "limits": list(LIMITS),
+        "outside": OUTSIDE,
+        "retirement": "Nothing is withdrawn. A missing record is unknown, never an end.",
+        "content_sha256": sha256(canonical(payloads)),
+    }
+    return payloads, account
+
+
+# ── The answer ───────────────────────────────────────────────────────────────
+
+
+def _rows(payloads: list[dict[str, Any]], entity_type: str) -> list[dict[str, Any]]:
+    return [row for payload in payloads if payload["entity_type"] == entity_type for row in payload["batch"]]
+
+
+def _conformance(receipts: list[dict[str, Any]], package: str) -> list[dict[str, Any]]:
+    """The receipts about exactly this package, each with its grade as stated."""
+    kept = ("receipt_id", "evidence_grade", "overall_verdict", "authority_admitted", "emitted_at")
+    return [
+        {k: r[k] for k in kept} | {"canonical": r["evidence_grade"] == CANONICAL_GRADE}
+        for r in sorted(receipts, key=lambda r: (r["emitted_at"], r["receipt_id"]))
+        if r.get("package_digest") == package
+    ]
+
+
+def answer(payloads: list[dict[str, Any]], account: dict[str, Any], contract: str) -> dict[str, Any]:
+    """What a change to *contract* touches, as far as the supplied compilations say.
+
+    ``confirmed``: the newest observation of the product states it. ``unconfirmed``: an older one does and the newest
+    does not; nothing shows that it ended.
+    """
+    newest: dict[str, int] = {}
+    for observation in _rows(payloads, "compilation-observations"):
+        product = observation["product_id"]
+        newest[product] = max(newest.get(product, 0), observation["observed_epoch"])
+    stated = [s for s in _rows(payloads, "dependence-statements") if s["contract_id"] == contract]
+    latest: dict[str, int] = {}
+    for statement in stated:
+        latest[statement["fact_id"]] = max(latest.get(statement["fact_id"], 0), statement["observed_epoch"])
+    receipts = _rows(payloads, "conformance-receipts")
+    kept = ("product_id", "support", "contract_kind", "path", "path_digests", "bindings", "observed_at", "evidence_ref")
+    touched = [
+        {k: s[k] for k in kept}
+        | {
+            "status": "confirmed" if s["observed_epoch"] == newest[s["product_id"]] else "unconfirmed",
+            "provider": s["path"][-2] if s["support"] == BOUND else None,  # None: required, and no record says of whom
+            "conformance": _conformance(receipts, s["path_digests"][0]),
+        }
+        for s in stated
+        if s["observed_epoch"] == latest[s["fact_id"]]
+    ]
+    packages = {p["manifest_digest"]: p["product_id"] for p in _rows(payloads, "compiled-packages")}
+    offered = {e["from_id"] for e in _rows(payloads, "offers-contract") if e["to_id"] == contract}
+    return {
+        "contract_id": contract,
+        "touched": sorted(touched, key=lambda t: (t["product_id"], t["bindings"], t["path"], t["path_digests"])),
+        "offered_by": [
+            {"product_id": packages[d], "manifest_digest": d} for d in sorted(offered, key=lambda d: (packages[d], d))
+        ],
+        "contract_observed": any(c["contract_id"] == contract for c in _rows(payloads, "semantic-contracts")),
+        "covers": account["covers"],
+        "outside": account["outside"],
+        "limits": account["limits"],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Lower compiler dependency records and conformance receipts")
+    parser.add_argument("--index", type=Path, required=True, help="JSON Lines: one document per line")
+    parser.add_argument("--out", type=Path, required=True, help="Directory for batches.jsonl, account and answers")
+    parser.add_argument("--contract", action="append", default=[], help="Also answer for this contract (repeatable)")
+    parser.add_argument("--root", default=".", help="Every path must stay under it (default: working directory)")
+    args = parser.parse_args(argv)
+    try:
+        root = resolve_root(args.root)
+        out = resolve_under_root(args.out, root, option="--out")
+        documents = read_index(resolve_existing_file_under_root(args.index, root, option="--index"), root)
+        payloads, account = lower(documents)
+    except (ImpactError, PathPolicyError, OSError, json.JSONDecodeError) as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 1
+    out.mkdir(parents=True, exist_ok=True)
+    write_jsonl(out / "batches.jsonl", payloads, EVIDENCE_TAG)
+    write_jsonl(out / "account.jsonl", [account], EVIDENCE_TAG)
+    if args.contract:
+        answers = [answer(payloads, account, contract) for contract in args.contract]
+        write_jsonl(out / "answers.jsonl", answers, EVIDENCE_TAG)
+    print(json.dumps({"counts": account["counts"], "content_sha256": account["content_sha256"]}, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
