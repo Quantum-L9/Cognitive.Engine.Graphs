@@ -10,8 +10,8 @@ status: active
 --- /L9_META ---
 
 L9-DOMAIN-INTELLIGENCE-EXPANSION-01, lane DIX-FND-3: the rows of ``tools/lower_contract_impact.py`` through the engine's
-own ``sync`` action into Neo4j, under a pack of their own, then ``match`` for what a contract change touches. The
-PlasticOS tenant served beside it answers as before. Every product is invented.
+own ``sync`` action into Neo4j, under a pack of their own, then the ``subgraph`` action for what a contract change
+touches and ``match`` for its direct users. The PlasticOS tenant served beside it answers as before. Every product is invented.
 """
 
 from __future__ import annotations
@@ -65,6 +65,7 @@ async def graph(
         "gds_enabled": False,
         "sdk_participation_enabled": True,
         "init_schema_at_boot_enabled": True,
+        "subgraph_read_enabled": True,
     }.items():
         monkeypatch.setattr(settings, name, value)
     get_state().reset()
@@ -106,24 +107,35 @@ async def _load(payloads: list[dict[str, Any]]) -> int:
     return created
 
 
+KEPT = ("product_id", "path", "path_digests", "observed_at", "evidence_ref", "status")
+
+
+async def _whole(contract: str, max_hops: int = impact.GRAPH_HOPS) -> dict[str, Any]:
+    from engine.handlers import handle_subgraph
+
+    return await impact.ask_graph(contract, lambda request: handle_subgraph(TENANT, request), max_hops)
+
+
 async def _ask(contract: str) -> list[dict[str, Any]]:
-    """The graph's answer in the shape of the tool's: one row per statement, in the same order."""
+    """The graph's answer in the shape of the tool's: one row per path, in the same order."""
+    answer = await _whole(contract)
+    assert (answer["bound_reached"], answer["cut"]) == (False, False)
+    return [{k: row[k] for k in KEPT} for row in answer["touched"]]
+
+
+async def _direct_users(contract: str) -> dict[str, float]:
+    """``match``: each direct user, and whether its newest observation still states the use."""
     from engine.handlers import handle_match
 
-    request = {"query": {"contract_id": contract}, "match_direction": "contract_impact", "top_n": 100}
-    response = await handle_match(TENANT, request)
-    rows = []
-    for row in response["candidates"]:
-        candidate, dimensions = row["candidate"], row["dimension_scores"]
-        kept = ("product_id", "path", "path_digests", "observed_at", "evidence_ref")
-        status = "confirmed" if dimensions["stated_by_newest_observation"] == 1.0 else "unconfirmed"
-        rows.append({k: candidate[k] for k in kept} | {"status": status})
-    return sorted(rows, key=lambda r: (r["product_id"], len(r["path"]), r["path"]))
+    request = {"query": {"contract_id": contract}, "match_direction": "direct_contract_users", "top_n": 100}
+    rows = (await handle_match(TENANT, request))["candidates"]
+    users = {r["candidate"]["product_id"]: r["dimension_scores"]["stated_by_newest_observation"] for r in rows}
+    assert len(users) == len(rows)
+    return users
 
 
 def _expected(run: Lowered, contract: str) -> list[dict[str, Any]]:
-    kept = ("product_id", "path", "path_digests", "observed_at", "evidence_ref", "status")
-    return [{k: row[k] for k in kept} for row in impact.answer(*run, contract)["touched"]]
+    return [{k: row[k] for k in KEPT} for row in impact.answer(*run, contract)["touched"]]
 
 
 async def _content(graph: Any) -> tuple[list[Any], list[Any]]:
@@ -214,6 +226,61 @@ async def test_which_is_newer_is_told_within_one_second_across_loads(graph: Any,
         await _load(payloads)
     rows = {r["product_id"]: (r["status"], r["observed_at"]) for r in await _ask(V1)}
     assert rows == {"example/shop": ("confirmed", late), "example/portal": ("unconfirmed", early)}
+
+
+ORDER = "example.contract/order@1"
+
+
+async def test_a_lower_layer_that_arrives_last_completes_the_answer(graph: Any, lowered: Any) -> None:
+    """Every document in a load of its own, the consumer first: the answer is that of one load of all."""
+    documents = [(body, syn.FIRST) for body in (syn.THROUGH, syn.DIRECT, syn.PROVIDER)]
+    await _load(lowered(documents[0])[0])
+    assert await _ask(V1) == []
+    for document in documents[1:]:
+        await _load(lowered(document)[0])
+    assert await _ask(V1) == _expected(lowered(*documents), V1)
+
+
+async def test_an_answer_says_when_its_bound_was_reached(
+    graph: Any, lowered: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from engine.config.settings import settings
+
+    monkeypatch.setattr(settings, "subgraph_max_hops", 4)
+    kiosk_order = "example.contract/portal@1"
+    portal = syn.package("example/portal", syn.record(syn.DIRECT, ORDER), offers=[kiosk_order])
+    kiosk = syn.package("example/kiosk", syn.record(portal, kiosk_order))
+    for body in (syn.PROVIDER, syn.DIRECT, portal, kiosk):
+        await _load(lowered((body, syn.FIRST))[0])
+    near, whole = await _whole(V1, 2), await _whole(V1, 4)
+    assert [r["product_id"] for r in near["touched"]] == ["example/portal", "example/shop"]
+    assert (near["bound_reached"], near["max_bindings"]) == (True, 2)
+    assert [r["product_id"] for r in whole["touched"]] == ["example/kiosk", "example/portal", "example/shop"]
+    assert whole["bound_reached"] is False
+    assert "not observed" in whole["outside"]
+
+
+async def test_an_answer_says_when_a_read_was_cut(graph: Any, lowered: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.config.settings import settings
+
+    users = [syn.package(f"example/user-{n}", syn.record(syn.PROVIDER, V1)) for n in range(3)]
+    await _load(lowered((syn.PROVIDER, syn.FIRST), *((body, syn.FIRST) for body in users))[0])
+    assert (await _whole(V1))["cut"] is False
+    monkeypatch.setattr(settings, "subgraph_result_cap", 2)
+    assert (await _whole(V1))["cut"] is True
+
+
+async def test_match_names_every_direct_user_whichever_load_brought_it(graph: Any, lowered: Any) -> None:
+    """A newer statement of another product never hides this one, and a consumer two steps away is no direct user."""
+    kiosk = syn.package("example/kiosk", syn.record(syn.PROVIDER, V1))
+    await _load(lowered(*FIRST_LOAD)[0])
+    await _load(lowered((kiosk, syn.LATER))[0])
+    assert await _direct_users(V1) == {"example/kiosk": 1.0, "example/shop": 1.0}
+    await _load(lowered((syn.package("example/shop", build="2"), syn.LATER))[0])
+    assert await _direct_users(V1) == {"example/kiosk": 1.0, "example/shop": 0.0}
+    again = syn.package("example/shop", syn.record(syn.PROVIDER, V1), build="3")
+    await _load(lowered((again, syn.LAST))[0])
+    assert await _direct_users(V1) == {"example/kiosk": 1.0, "example/shop": 1.0}
 
 
 async def test_an_unmet_requirement_adds_nothing_to_the_graphs_answer(graph: Any, lowered: Any) -> None:

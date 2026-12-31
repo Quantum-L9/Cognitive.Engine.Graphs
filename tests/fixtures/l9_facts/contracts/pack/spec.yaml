@@ -15,11 +15,16 @@
 # Every node is immutable: its properties follow from its id. A later compilation adds an observation and its own
 # statements, so load order does not matter and nothing older replaces anything newer.
 #
-# Direction contract_impact: the statements that a product rests on a named contract, one per product and direct
-# package it is reached through. is_latest_statement removes a statement that a newer observation of the same
-# product repeats; stated_by_newest_observation is 0 when the product's newest observation no longer states it. That
-# does not say the dependence ended. A product that is not in the answer was not observed to depend on the contract,
-# which is not a finding that it does not. An unmet requirement is no dependence and is not in the graph; the tool's
+# What a change to a contract touches is asked through the bounded `subgraph` action (ask_graph in the tool). It joins the
+# stored links by digest, so the answer does not depend on which documents one load held, and it says when a bound
+# was reached. A DependenceStatement of more than one binding is what a single load could derive; it is evidence of
+# that load and no answer.
+#
+# Direction direct_contract_users: the products whose own document states that they use a named contract. That statement
+# is complete in every load, so `match` may rank it. is_latest_statement removes a statement that a newer observation of
+# the same product repeats. stated_by_newest_observation is 0 when the newest observation no longer states it, which
+# does not say that the use ended. A product that is not in an answer was not observed to depend on the contract, which
+# is not a finding that it does not. An unmet requirement is no dependence and is not in the graph; the tool's
 # account lists it.
 domain:
   id: l9-contract-impact
@@ -107,11 +112,11 @@ ontology:
     - {type: ATTESTS, from: ConformanceReceipt, to: CompiledPackage, direction: DIRECTED, category: context, managedby: sync}
 matchentities:
   candidate:
-    - {label: DependenceStatement, matchdirection: contract_impact}
+    - {label: DependenceStatement, matchdirection: direct_contract_users}
   queryentity:
-    - {label: SemanticContract, matchdirection: contract_impact}
+    - {label: SemanticContract, matchdirection: direct_contract_users}
 queryschema:
-  matchdirections: [contract_impact]
+  matchdirections: [direct_contract_users]
   fields:
     - {name: contract_id, type: string, required: true}
 traversal:
@@ -119,7 +124,7 @@ traversal:
     - name: changed_contract
       pattern: '(candidate:DependenceStatement)-[:ON_CONTRACT]->(contract:SemanticContract)'
       required: true
-      matchdirections: [contract_impact]
+      matchdirections: [direct_contract_users]
 gates:
   - name: rests_on_named_contract
     type: traversal
@@ -128,7 +133,7 @@ gates:
     candidateprop: contract_id
     queryparam: contract_id
     nullbehavior: fail
-    matchdirections: [contract_impact]
+    matchdirections: [direct_contract_users]
 scoring:
   dimensions:
     - name: is_latest_statement
@@ -140,7 +145,7 @@ scoring:
         WHERE later.fact_id = candidate.fact_id AND later.observed_micros > candidate.observed_micros } THEN 0.0 ELSE 1.0 END
       weightkey: w_latest
       defaultweight: 0.2
-      matchdirections: [contract_impact]
+      matchdirections: [direct_contract_users]
     - name: stated_by_newest_observation
       description: 1 when the newest observation of the product states it. 0 does not say that it ended.
       source: computed
@@ -151,19 +156,20 @@ scoring:
         THEN 0.0 ELSE 1.0 END
       weightkey: w_newest
       defaultweight: 0.4
-      matchdirections: [contract_impact]
+      matchdirections: [direct_contract_users]
     - name: directness
-      description: 1/n for a contract reached through n bindings.
+      description: 1/n for a contract reached through n bindings; only the direct ones, 1, are in the answer.
       source: computed
       computation: customcypher
       expression: "1.0 / toFloat(candidate.bindings)"
       weightkey: w_directness
       defaultweight: 0.4
-      matchdirections: [contract_impact]
+      matchdirections: [direct_contract_users]
 decision_arbitration:
   enabled: true
   constraints:
     - {dimension: is_latest_statement, threshold: 0.5, hard: true}
+    - {dimension: directness, threshold: 0.9, hard: true}
 sync:
   endpoints:
     - {path: /v1/sync/compiled-products, targetnode: CompiledProduct, idproperty: product_id, batchstrategy: UNWINDMERGE}
@@ -182,6 +188,7 @@ sync:
     - {path: /v1/sync/attests, targetedge: ATTESTS, fromnode: ConformanceReceipt, tonode: CompiledPackage, batchstrategy: UNWINDMERGE}
 capabilities:
   - {name: l9_contract_impact_match, actions: ['match:read'], allowed_subjects: [l9-contract-impact]}
+  - {name: l9_contract_impact_subgraph, actions: ['subgraph:read'], allowed_subjects: [l9-contract-impact]}
   - {name: l9_contract_impact_sync, actions: ['sync:write'], allowed_subjects: [l9-contract-impact]}
 feedbackloop: {enabled: false}
 causal: {enabled: false}

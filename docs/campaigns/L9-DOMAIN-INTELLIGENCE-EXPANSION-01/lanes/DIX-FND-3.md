@@ -14,27 +14,36 @@ Campaign: L9-DOMAIN-INTELLIGENCE-EXPANSION-01.
 
 Brief-SHA256: 8b1741191ddd5a1a3451e44139a95f653b39806a8ce6b4db6abf6a9646976fcd
 
-The last of three pull requests, stacked on DIX-FND-2. It adds a test pack, `tests/fixtures/l9_facts/contracts/pack/spec.yaml`,
+The last of three pull requests. It adds a test pack, `tests/fixtures/l9_facts/contracts/pack/spec.yaml`,
 and proves the facts on a real graph. It also lists the pins that no compiler record names.
 
 ## Acceptance criteria covered here
 
 | Id | Criterion | Shown by |
 |---|---|---|
-| AC-1, AC-3, AC-4, AC-6 on the graph | The same answers as the tool, through `sync` and `match`, in any load order | `tests/integration/test_l9_facts_contracts.py` |
+| AC-1, AC-3, AC-4, AC-6 on the graph | The same answers as the tool, through `sync` and the bounded `subgraph` read, in any load order and however the documents are split into loads | `tests/integration/test_l9_facts_contracts.py` |
 | AC-8 | A pack apart from `l9-ops`; PlasticOS answers are equal before and after, and its tenant refuses every batch | the same file, `plasticos_answers…`; `tests/unit/test_contract_impact_pack.py` |
 | AC-9 | What each source emits, where it is published and what it cannot answer; the pin kinds with owners | DIX-FND-1 and DIX-FND-2 for the sources; below for the pins |
 
 ## How the graph answers
 
-Direction `contract_impact` returns one `DependenceStatement` for each product and direct package a contract is reached
-through, with its path, digests, time and evidence. A statement that a newer observation repeats is removed by the pack's
-arbitration. `stated_by_newest_observation` is 1 for `confirmed` and 0 for `unconfirmed`. Both are read from stored
-observations; the ranking score holds no status. The engine's own status field of answer format v1 is not used, because it
-is not merged. These names enter `l9-ops` only through a pack revision of its owner.
+Producers publish each product for itself, so a load usually holds one document. The answer is therefore not stored. It is
+derived when it is asked for, by `ask_graph` in the tool, from links that every document writes about its own product: its
+direct use of a contract, and its bindings. They are joined by digest, as the tool joins them. The reads go through the
+engine's bounded `subgraph` action, which is off by default (`SUBGRAPH_READ_ENABLED`).
 
-What the compilations leave unknown is in the tool's account, not in a `match` answer: a reader of the graph alone sees
-which products were observed (`CompilationObservation`), and not which layers or requirements are open.
+- **The bound:** three bindings unless asked otherwise; the engine allows at most its own `subgraph_max_hops`. When the last
+  hop held a package, `bound_reached` is true and further products may follow. `cut` is true when a read hit its row limit.
+- **`match`** has the direction `direct_contract_users`: products whose own document states the use. That is complete in every
+  load. `stated_by_newest_observation` is 1 for `confirmed` and 0 for `unconfirmed`.
+- A `DependenceStatement` of more than one binding records what one load could derive. It is stored as evidence of that load,
+  and no answer rests on it.
+
+Status is read from stored observations, never from a ranking score. The engine's own status field of answer format v1 is
+not used, because it is off by default. These names enter `l9-ops` only through a pack revision of its owner.
+
+What the compilations leave unknown is in the tool's account, not in the graph: a reader of the graph alone sees which products
+were observed (`CompilationObservation`), and not which layers or requirements are open.
 
 ## Pins that matter for a contract change, and their owners
 

@@ -13,7 +13,7 @@ status: active
 Lower the dependency records of the Semantic Compiler, and conformance receipts, into native ``sync`` batches that
 answer: which products does a change to this contract touch, by which path, and how well is each link supported?
 
-L9-DOMAIN-INTELLIGENCE-EXPANSION-01, lanes DIX-FND-1 and DIX-FND-2. Offline and deterministic: files in, ordered
+L9-DOMAIN-INTELLIGENCE-EXPANSION-01, lanes DIX-FND-1 to DIX-FND-3. Offline and deterministic: files in, ordered
 ``{entity_type, batch}`` payloads and an account out. It sends nothing.
 
     python tools/lower_contract_impact.py --index INDEX.jsonl --root DIR --out OUT_DIR [--contract REF ...]
@@ -46,7 +46,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -95,6 +95,7 @@ EDGE_TYPES = {  # entity_type -> relationship type
 }
 # The row contract asks for a number. The digest was checked, so the document says this; it is not a likelihood.
 ATTESTED = 1.0
+GRAPH_HOPS = 3  # bindings one graph answer follows; the engine's own default bound (subgraph_max_hops)
 MICROSECOND_DIGITS = 6
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 LIMITS = (
@@ -118,6 +119,12 @@ LIMITS = (
 OUTSIDE = (
     "Only the compilations under covers were read. A product outside them is not observed; that does not say that "
     "the change leaves it unaffected."
+)
+
+
+OUTSIDE_GRAPH = (
+    "Only compilations loaded into this graph were read. A product that is not named is not observed; that does not say "
+    "that the change leaves it unaffected. Unmet requirements and unread layers are in the tool's account."
 )
 
 
@@ -781,6 +788,89 @@ def answer(payloads: list[dict[str, Any]], account: dict[str, Any], contract: st
         "covers": account["covers"],
         "outside": account["outside"],
         "limits": account["limits"],
+    }
+
+
+# ── The same question to the graph ───────────────────────────────────────────
+
+Read = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+class _Stored(_Lowering):
+    """The packages above one contract, rebuilt from the links the graph holds, whichever runs loaded them."""
+
+    def __init__(self) -> None:
+        super().__init__([])
+        self.products: dict[str, str] = {}
+        self.evidence: dict[str, set[str]] = {}
+
+    def bind(self, package: str, provider: str, contracts: tuple[Contract, ...] = ()) -> None:
+        known = self.compiled.setdefault(package, Compiled(self.products[package], ()))
+        record = Record(self.products[provider], provider, (("", contracts),))
+        known.records = tuple(sorted({*(known.records or ()), record}))
+
+    def rows(self, contract: str, observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """One row per direct package of one product: the last observation that states it, judged by the newest."""
+        newest = max(o["observed_micros"] for o in observations)
+        found: dict[tuple[str, str], tuple[int, dict[str, Any]]] = {}
+        for seen in sorted(observations, key=lambda o: (o["observed_micros"], o["observation_id"])):
+            digest = seen["manifest_digest"]
+            for (stated, provider), route in self.routes(digest).items():
+                row = {
+                    "product_id": seen["product_id"],
+                    "contract_kind": stated.kind,
+                    "path": [seen["product_id"], *route.products, contract],
+                    "path_digests": [digest, *route.digests],
+                    "bindings": len(route.products),
+                    "observed_at": seen["observed_at"],
+                    # A package manifest before a closure, as the lowering names it.
+                    "evidence_ref": max(self.evidence[digest]),
+                    "status": _status(seen["observed_micros"], newest),
+                }
+                found[stated.kind, provider] = (seen["observed_micros"], row)
+        return [row for _, row in found.values()]
+
+
+async def ask_graph(contract: str, read: Read, max_hops: int = GRAPH_HOPS) -> dict[str, Any]:
+    """What a change to *contract* touches, from the stored links alone. *read* is the engine's ``subgraph`` action.
+
+    A product's own document always writes its direct use of a contract and its bindings. Those links are joined here by
+    digest, so it does not matter which documents one run held. ``bound_reached`` and ``cut`` say when products may be
+    missing: at the last hop more can follow, and a read returns a limited number of rows.
+    """
+    reads = []
+
+    async def links(label: str, key: str, edge_types: list[str], hops: int) -> dict[str, Any]:
+        asked = {"subject_label": label, "subject_id": key, "edge_types": edge_types}
+        reads.append(await read({**asked, "direction": "in", "max_hops": hops}))
+        return reads[-1]
+
+    direct = await links("SemanticContract", contract, ["ON_CONTRACT"], 1)
+    above = await links("SemanticContract", contract, ["BOUND_TO", "USES_CONTRACT"], max_hops)
+    stored = _Stored()
+    stored.products = {n["id"]: n["properties"]["product_id"] for n in above["nodes"]}
+    for statement in (n["properties"] for n in direct["nodes"]):
+        if statement["bindings"] == 1:
+            package, provider = statement["path_digests"]
+            stored.products |= {package: statement["path"][0], provider: statement["path"][1]}
+            stored.evidence.setdefault(package, set()).add(statement["evidence_ref"])
+            stored.bind(package, provider, (Contract(contract, statement["contract_kind"]),))
+    for edge in above["edges"]:
+        if edge["type"] == "BOUND_TO":
+            package = edge["from"]["id"]
+            stored.evidence.setdefault(package, set()).add(edge["evidence_ref"].split("/")[0])
+            stored.bind(package, edge["to"]["id"])
+    touched = []
+    for product in sorted({known.product for known in stored.compiled.values()}):
+        observed = await links("CompiledProduct", product, ["OBSERVATION_OF"], 1)
+        touched += stored.rows(contract, [n["properties"] for n in observed["nodes"]])
+    return {
+        "contract_id": contract,
+        "touched": sorted(touched, key=lambda t: (t["product_id"], t["bindings"], t["path"], t["path_digests"])),
+        "max_bindings": max_hops,
+        "bound_reached": any(n["hop"] == max_hops for n in above["nodes"]),
+        "cut": any(flag for response in reads for flag in response["truncated"].values()),
+        "outside": OUTSIDE_GRAPH,
     }
 
 
