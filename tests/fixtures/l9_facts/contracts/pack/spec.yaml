@@ -1,0 +1,194 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [test]
+# tags: [test, fixtures, design-pack, contract-impact, l9-domain-intelligence-expansion-01]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# L9-DOMAIN-INTELLIGENCE-EXPANSION-01, lane DIX-FND-3: what a change to a contract touches. A test pack of its own, apart
+# from l9-ops; its classes enter l9-ops only through that pack's owner. It holds what
+# tools/lower_contract_impact.py lowers from Semantic Compiler outputs and conformance receipts.
+#
+# Every node is immutable: its properties follow from its id. A later compilation adds an observation and its own
+# statements, so load order does not matter and nothing older replaces anything newer.
+#
+# What a change to a contract touches is asked through the bounded `subgraph` action (ask_graph in the tool). It joins the
+# stored links by digest, so the answer does not depend on which documents one load held, and it says when a bound
+# was reached. A DependenceStatement of more than one binding is what a single load could derive; it is evidence of
+# that load and no answer.
+#
+# Direction direct_contract_users: the products whose own document states that they use a named contract. That statement
+# is complete in every load, so `match` may rank it. is_latest_statement removes a statement that a newer observation of
+# the same product repeats. stated_by_newest_observation is 0 when the newest observation no longer states it, which
+# does not say that the use ended. A product that is not in an answer was not observed to depend on the contract, which
+# is not a finding that it does not. An unmet requirement is no dependence and is not in the graph; the tool's
+# account lists it.
+domain:
+  id: l9-contract-impact
+  name: L9 contract impact
+  version: 0.1.0-proposed
+  description: Compiled products, the contracts they use and the evidence for each link.
+ontology:
+  nodes:
+    - label: CompiledProduct
+      managedby: sync
+      properties:
+        - {name: product_id, type: string, required: true, nullable: false}
+    - label: SemanticContract
+      managedby: sync
+      queryentity: true
+      properties:
+        # The exact reference, version included. Two versions are two contracts.
+        - {name: contract_id, type: string, required: true, nullable: false}
+    - label: CompiledPackage
+      managedby: sync
+      properties:
+        - {name: manifest_digest, type: string, required: true, nullable: false}
+        - {name: product_id, type: string}
+        # Absent for a package that is known only from the record of a package that consumes it.
+        - {name: authority_revision, type: string}
+        - {name: target_binding, type: string}
+        - {name: binding_admission, type: string}
+        - {name: compiler_version, type: string}
+    - label: CompilationObservation
+      managedby: sync
+      properties:
+        - {name: observation_id, type: string, required: true, nullable: false}
+        - {name: product_id, type: string}
+        - {name: manifest_digest, type: string}
+        - {name: publication_run_id, type: string}
+        - {name: observed_at, type: string}
+        - {name: observed_epoch, type: int}
+        # The stated time in full. Which observation is newer goes by this.
+        - {name: observed_micros, type: int}
+    - label: DependenceStatement
+      managedby: sync
+      candidate: true
+      properties:
+        - {name: statement_id, type: string, required: true, nullable: false}
+        # The same fact in every compilation of the product that states it.
+        - {name: fact_id, type: string}
+        - {name: product_id, type: string}
+        - {name: contract_id, type: string}
+        - {name: contract_kind, type: enum, values: [surface, behavior]}
+        - {name: contract_digest, type: string}
+        - {name: path, type: list, items: {type: string}}
+        # The manifest digest of every product of the path, in order.
+        - {name: path_digests, type: list, items: {type: string}}
+        - {name: bindings, type: int}
+        - {name: observed_at, type: string}
+        - {name: observed_epoch, type: int}
+        # The stated time in full. Which observation is newer goes by this.
+        - {name: observed_micros, type: int}
+    - label: ConformanceReceipt
+      managedby: sync
+      properties:
+        - {name: receipt_id, type: string, required: true, nullable: false}
+        - {name: receipt_schema, type: string}
+        - {name: product_id, type: string}
+        - {name: subject_digest, type: string}
+        - {name: package_digest, type: string}
+        - {name: source_revision, type: string}
+        - {name: bound_source_digest, type: string}
+        # As the receipt states it. Only "canonical" is canonical.
+        - {name: evidence_grade, type: enum, values: [canonical, candidate_authority_rehearsal, synthetic_test]}
+        - {name: overall_verdict, type: string}
+        - {name: authority_revision, type: string}
+        - {name: authority_admitted, type: bool}
+        - {name: closure_digest, type: string}
+        - {name: emitted_at, type: string}
+  edges:
+    - {type: OBSERVATION_OF, from: CompilationObservation, to: CompiledProduct, direction: DIRECTED, category: context, managedby: sync}
+    - {type: COMPILED_TO, from: CompilationObservation, to: CompiledPackage, direction: DIRECTED, category: context, managedby: sync}
+    - {type: BOUND_TO, from: CompiledPackage, to: CompiledPackage, direction: DIRECTED, category: context, managedby: sync}
+    - {type: USES_CONTRACT, from: CompiledPackage, to: SemanticContract, direction: DIRECTED, category: capability, managedby: sync}
+    - {type: OFFERS_CONTRACT, from: CompiledPackage, to: SemanticContract, direction: DIRECTED, category: capability, managedby: sync}
+    - {type: ON_CONTRACT, from: DependenceStatement, to: SemanticContract, direction: DIRECTED, category: capability, managedby: sync}
+    - {type: STATED_BY, from: DependenceStatement, to: CompilationObservation, direction: DIRECTED, category: context, managedby: sync}
+    - {type: ATTESTS, from: ConformanceReceipt, to: CompiledPackage, direction: DIRECTED, category: context, managedby: sync}
+matchentities:
+  candidate:
+    - {label: DependenceStatement, matchdirection: direct_contract_users}
+  queryentity:
+    - {label: SemanticContract, matchdirection: direct_contract_users}
+queryschema:
+  matchdirections: [direct_contract_users]
+  fields:
+    - {name: contract_id, type: string, required: true}
+traversal:
+  steps:
+    - name: changed_contract
+      pattern: '(candidate:DependenceStatement)-[:ON_CONTRACT]->(contract:SemanticContract)'
+      required: true
+      matchdirections: [direct_contract_users]
+gates:
+  - name: rests_on_named_contract
+    type: traversal
+    edgetype: ON_CONTRACT
+    tonode: SemanticContract
+    candidateprop: contract_id
+    queryparam: contract_id
+    nullbehavior: fail
+    matchdirections: [direct_contract_users]
+scoring:
+  dimensions:
+    - name: is_latest_statement
+      description: 1 unless a newer observation of the product states the same fact; 0 is removed from the answer.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN EXISTS { (candidate)-[:ON_CONTRACT]->(:SemanticContract)<-[:ON_CONTRACT]-(later:DependenceStatement)
+        WHERE later.fact_id = candidate.fact_id AND later.observed_micros > candidate.observed_micros } THEN 0.0 ELSE 1.0 END
+      weightkey: w_latest
+      defaultweight: 0.2
+      matchdirections: [direct_contract_users]
+    - name: stated_by_newest_observation
+      description: 1 when the newest observation of the product states it. 0 does not say that it ended.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN EXISTS { (candidate)-[:STATED_BY]->(:CompilationObservation)-[:OBSERVATION_OF]->(:CompiledProduct)
+        <-[:OBSERVATION_OF]-(newer:CompilationObservation) WHERE newer.observed_micros > candidate.observed_micros }
+        THEN 0.0 ELSE 1.0 END
+      weightkey: w_newest
+      defaultweight: 0.4
+      matchdirections: [direct_contract_users]
+    - name: directness
+      description: 1/n for a contract reached through n bindings; only the direct ones, 1, are in the answer.
+      source: computed
+      computation: customcypher
+      expression: "1.0 / toFloat(candidate.bindings)"
+      weightkey: w_directness
+      defaultweight: 0.4
+      matchdirections: [direct_contract_users]
+decision_arbitration:
+  enabled: true
+  constraints:
+    - {dimension: is_latest_statement, threshold: 0.5, hard: true}
+    - {dimension: directness, threshold: 0.9, hard: true}
+sync:
+  endpoints:
+    - {path: /v1/sync/compiled-products, targetnode: CompiledProduct, idproperty: product_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/semantic-contracts, targetnode: SemanticContract, idproperty: contract_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/compiled-packages, targetnode: CompiledPackage, idproperty: manifest_digest, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/compilation-observations, targetnode: CompilationObservation, idproperty: observation_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/dependence-statements, targetnode: DependenceStatement, idproperty: statement_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/conformance-receipts, targetnode: ConformanceReceipt, idproperty: receipt_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/observation-of, targetedge: OBSERVATION_OF, fromnode: CompilationObservation, tonode: CompiledProduct, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/compiled-to, targetedge: COMPILED_TO, fromnode: CompilationObservation, tonode: CompiledPackage, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/bound-to, targetedge: BOUND_TO, fromnode: CompiledPackage, tonode: CompiledPackage, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/uses-contract, targetedge: USES_CONTRACT, fromnode: CompiledPackage, tonode: SemanticContract, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/offers-contract, targetedge: OFFERS_CONTRACT, fromnode: CompiledPackage, tonode: SemanticContract, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/on-contract, targetedge: ON_CONTRACT, fromnode: DependenceStatement, tonode: SemanticContract, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/stated-by, targetedge: STATED_BY, fromnode: DependenceStatement, tonode: CompilationObservation, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/attests, targetedge: ATTESTS, fromnode: ConformanceReceipt, tonode: CompiledPackage, batchstrategy: UNWINDMERGE}
+capabilities:
+  - {name: l9_contract_impact_match, actions: ['match:read'], allowed_subjects: [l9-contract-impact]}
+  - {name: l9_contract_impact_subgraph, actions: ['subgraph:read'], allowed_subjects: [l9-contract-impact]}
+  - {name: l9_contract_impact_sync, actions: ['sync:write'], allowed_subjects: [l9-contract-impact]}
+feedbackloop: {enabled: false}
+causal: {enabled: false}
+counterfactual: {enabled: false}
