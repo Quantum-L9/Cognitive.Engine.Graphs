@@ -362,6 +362,25 @@ def test_a_job_name_that_names_a_hidden_repository_is_refused_without_the_name()
     assert "hidden" not in str(refusal.value)
 
 
+@pytest.mark.parametrize("core_leg", [True, False])
+def test_audit_a_leg_of_a_hidden_repository_of_another_owner_keeps_no_name(core_leg: bool) -> None:
+    """Core reads any owner at the end of a leg's name (``LEG``), so no answer about that owner is needed to see it."""
+    leg = f"{'Nightly' if core_leg else 'build'} other-org/hidden-client"
+    where = {"source": ci.CORE_REPOSITORY, "path": ci.CORE_LEGS["Nightly "]} if core_leg else {}
+    document = read(ALPHA, NIGHT_1, ci.CORE_REPOSITORY, items=[run_item(ALPHA, 1, leg, **where)])
+    try:
+        said = json.dumps(ci.lower([document]))
+    except ci.LoweringError as refusal:
+        said = str(refusal)
+    assert "hidden" not in said
+
+
+def test_audit_a_core_leg_that_does_not_reproduce_the_key_gives_no_name_and_no_workflow() -> None:
+    payloads, _ = ci.lower([read(ALPHA, NIGHT_1, ci.CORE_REPOSITORY, items=[run_item(ALPHA, 1, f"Nightly {ALPHA}")])])
+    assert "check" not in rows(payloads, "job-failures")[0]
+    assert not rows(payloads, "job-failure-ran-in")
+
+
 def test_a_called_workflow_of_a_hidden_repository_is_left_out_without_the_name() -> None:
     payloads, manifest = ci.lower([failing(ALPHA, 1, called=f"{HIDDEN}/.github/workflows/x.yml@v1")])
     assert "hidden" not in json.dumps([payloads, manifest])
