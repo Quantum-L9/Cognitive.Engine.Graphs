@@ -102,12 +102,13 @@ def test_the_pack_carries_currentness_in_no_threshold_and_no_dimension() -> None
     assert all(d.defaultweight > 0 for d in spec.scoring.dimensions)
 
 
-def test_the_scores_and_the_status_read_the_same_evidence_prefix() -> None:
+def test_the_breadth_and_the_status_read_the_same_evidence_prefix() -> None:
     spec = _spec()
     assert {entry.evidencerefprefix for entry in spec.factstatus} == {"topology:{observer}/"}
-    for name, holder in (("capability_breadth", "candidate"), ("current_statement", "declaring")):
-        (dimension,) = [d for d in spec.scoring.dimensions if d.name == name]
-        assert f"= 'topology:' + {holder}.packet_id + '/'" in str(dimension.expression)
+    stated = [d.name for d in spec.scoring.dimensions if "'topology:' + " in str(d.expression)]
+    assert stated == ["capability_breadth"]  # the one score that reads what the newest packet states
+    (breadth,) = [d for d in spec.scoring.dimensions if d.name == "capability_breadth"]
+    assert "= 'topology:' + candidate.packet_id + '/'" in str(breadth.expression)
 
 
 def test_every_expression_over_observed_edges_skips_a_withdrawn_one() -> None:

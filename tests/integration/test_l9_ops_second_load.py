@@ -75,10 +75,10 @@ def _load(root: Path, app_lines: list[str] | None, seed: str) -> list[dict[str, 
 
 
 async def _named() -> dict[str, list[tuple[str, int]]]:
-    """Current references to ``beta``: the places by declaring repository."""
+    """Confirmed references to ``beta``: the places by declaring repository."""
     current: dict[str, list[tuple[str, int]]] = {}
     for row in await _references(BETA):
-        if row["dimension_scores"]["current_statement"]:
+        if row["fact_status"]["status"] == "confirmed":
             record = row["candidate"]
             current.setdefault(record["declaring_repository_id"], []).append(
                 (record["source_path"], record["source_line"])
@@ -86,7 +86,14 @@ async def _named() -> dict[str, list[tuple[str, int]]]:
     return {name: sorted(places) for name, places in current.items()}
 
 
-async def test_what_the_newest_packet_no_longer_states_is_not_current(driver: Any, tmp_path: Path) -> None:  # noqa: F811
+async def test_what_the_newest_packet_no_longer_states_is_not_current(
+    driver: Any,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from engine.config.settings import settings
+
+    monkeypatch.setattr(settings, "match_fact_status_enabled", True)
     everywhere = ["evidence:workflow", "evidence:workflow_30", "evidence:workflow_41", "evidence:other_workflow"]
     await _sync(_load(tmp_path / "a", everywhere, "0"))
     assert await _named() == {APP: [(CI, 12), (CI, 30), (CI, 41), (RELEASE, 5)], SITE: [(CI, 12)]}
@@ -98,7 +105,7 @@ async def test_what_the_newest_packet_no_longer_states_is_not_current(driver: An
         r["candidate"]["declaring_repository_id"]: r["candidate"]["observed_at"] for r in await _references(BETA)
     }
     assert read_at[SITE] == "2026-12-26T00:00:00Z"  # and its facts say how old they are
-    assert len(await _references(BETA)) == 5  # what ended is still held, and scored as ended
+    assert len(await _references(BETA)) == 5  # what is not stated is still held and answered
 
     # The dependency itself is gone.
     await _sync(_load(tmp_path / "c", None, "2"))

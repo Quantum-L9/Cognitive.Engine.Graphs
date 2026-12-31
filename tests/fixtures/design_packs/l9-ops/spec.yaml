@@ -55,7 +55,7 @@
 # reusable_workflow, action and executed_checkout (a later step runs its code) state a dependency.
 # checkout_only does not: the repository is checked out and its use is not established, so it makes no
 # DEPENDS_ON edge and scores states_dependency 0. A reference the declaring repository's newest packet no
-# longer states stays, scores current_statement 0 (unconfirmed, see Currentness) and keeps its old time. An answer
+# longer states stays and keeps its old time; it is unconfirmed (see Currentness), which no score says. An answer
 # lists what was observed: a repository that is not in it was not shown to be independent.
 #
 # Currentness (0.10.0): a fact is an edge from a subject to an object, PROVIDES or REFERS_TO here. Its status
@@ -280,21 +280,6 @@ scoring:
       evidence_edges:
         paths:
           - - {type: REFERS_TO, direction: out, to_label: Repository}
-    - name: current_statement
-      description: 1 when the declaring repository's newest packet states the reference, 0 when it is unconfirmed.
-      source: computed
-      computation: customcypher
-      expression: >-
-        CASE WHEN EXISTS { (candidate)-[stated:DECLARED_IN]->(declaring:Repository)
-        WHERE coalesce(stated._withdrawn, false) = false
-        AND left(stated.evidence_ref, size('topology:' + declaring.packet_id + '/')) = 'topology:' + declaring.packet_id + '/'
-        } THEN 1.0 ELSE 0.0 END
-      weightkey: w_current
-      defaultweight: 0.4
-      matchdirections: [repository_references]
-      evidence_edges:
-        paths:
-          - - {type: DECLARED_IN, direction: out, to_label: Repository}
     - name: declaring_reach
       description: Distinct repositories observed to depend on the declaring repository, n/(n+2); unknown when none is observed.
       source: computed

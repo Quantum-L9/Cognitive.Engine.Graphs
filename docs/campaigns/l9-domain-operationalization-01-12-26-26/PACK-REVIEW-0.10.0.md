@@ -16,11 +16,16 @@ This pack replaces 0.9.0, which you sent back on 2026-12-31. The question is whe
 bytes as the next L9 domain pack. Until you do, staging and production keep serving 0.8.0, and nothing in this
 change touches them.
 
+> **Order matters. The CEG release that contains this change must run in an environment before this pack is declared
+> there.** The engine that production serves today, 2.8.0, refuses the pack: `Complete native admission refuses unknown
+> top-level keys: ['factstatus']`. In the other order CEG starts, logs that
+> refusal and leaves the pack out: every L9 question and every load then fails there. PlasticOS is still served.
+
 | | |
 |---|---|
 | Pack | `l9-ops` 0.10.0-reviewed |
-| **sha256 to approve** | **`1210317347a7dda8f70164db8d6323d398e8a3cd3404eb6ceebb4c478c7dc59e`** |
-| Source | `tests/fixtures/design_packs/l9-ops/spec.yaml`, sha256 `144818498a1a1d67255fbfd2f4ff0206ae945aaaf2f5bf509a57c8e07de5ff03`, with two lines changed: the version, and the comment that forbids this relabelling |
+| **sha256 to approve** | **`e9958eb004287cdd8864798b2b19c1a3bc75f958faec65dd5d8894e8d622be18`** |
+| Source | `tests/fixtures/design_packs/l9-ops/spec.yaml`, sha256 `48aac1dafb0da0dcf41be0d85f25d34a7bacff5fd5e00ba2c13a0bc84214c458`, with two lines changed: the version, and the comment that forbids this relabelling |
 | Would replace | 0.8.0-reviewed, sha256 `0b5d5db2b455cb30efee5079b837d00379d5f510356a268a8c7b7017a85731c1`, signed and served by CEG 2.8.0 |
 
 Reproduce the digest from a clone of this repository, at any commit whose source file has the sha256 above:
@@ -45,7 +50,8 @@ refers to a repository. Each answer now says what is known about it, in one of t
 - **Nothing disappears silently.** Confirmed and unconfirmed repositories are ranked. A retired one is not, and is
   listed beside the ranking with the time of the reading that showed the end.
 - **An omission alone removes nothing.** 0.9.0 read "not stated" as "ended". That is gone.
-- **The status is beside the score, not in it.** The threshold of 0.9.0 is gone, and no score carries the status.
+- **The status is beside the score, not in it.** The threshold of 0.9.0 is gone. The part of the reference score that
+  told confirmed from unconfirmed is gone too (your decision 1 below).
 - **The breadth score counts confirmed capabilities only.** It no longer includes every capability a repository
   ever had. When none is confirmed the breadth is not known: the answer shows `0.0` with `dimension_known: false`,
   the engine's usual form. Read that 0.0 as "not known", never as "provides none".
@@ -64,8 +70,28 @@ One graph, answered by the signed 0.8.0 bytes and by this pack:
 | Who provides it | two capabilities ever, one unconfirmed | breadth | 0.5 | 0.3333 | Only the confirmed one counts. |
 | Plan frontier | node relying on the first | capability support | 0.5 | 0.3333 | A withdrawn fact counts nowhere. |
 
-No other score part moved. On two loads shaped like real publications, in which no capability ended, every row, order
-and score equals 0.8.0. References keep their scores: `current_statement` 0 now reads "unconfirmed".
+No other score part of these two questions moved. On two loads shaped like real publications, in which no capability
+ended, every row, order and score of the provider question equals 0.8.0.
+
+### Decision 1: the status leaves the reference score
+
+This is a change of its own, and you can turn it down. In 0.8.0 the score of a reference had a part named
+`current_statement`: 1 when the newest packet still states the reference, 0 when it does not, with weight 0.4. That is
+the status inside a score. 0.10.0 removes the part. No other weight changed.
+
+| Two references that differ in nothing else | 0.8.0 | 0.10.0 |
+|---|---|---|
+| Stated by the newest packet | 0.8 | 0.4, `confirmed` beside it |
+| Not stated by it | 0.4 | 0.4, `unconfirmed` beside it |
+
+- **An unconfirmed reference stays in the answer and in the ranking.** In 0.8.0 it came after a comparable confirmed one.
+  Now they are equal, and equal ones are listed by their id.
+- **While the status setting is off, an answer says nothing about currentness.** 0.8.0 did show it, through this part.
+- **On real data no order changed.** The newest published packets, read on 2026-12-31 (29 units, 30 repositories), were
+  loaded into a local graph and asked with both packs. All 30 reference questions (152 references) and all 3 provider
+  questions gave the same rows in the same order; each reference score was 0.4 lower. That is one load, so every reference
+  was confirmed. The order can change once a later packet leaves a reference out.
+- If you turn it down, the pack gets a new digest and a new packet.
 
 **Shown, not changed:** the Plan's capability support still counts unconfirmed capabilities. For a node relying on the
 second repository it stays 0.5, where confirmed ones alone would give 0.3333. Correcting that would change a score
@@ -107,9 +133,9 @@ All are off. They apply to the whole engine, so PlasticOS gets them too.
 | `SYNC_STALE_ROW_GUARD_ENABLED` | None. It acts only where a pack asks for it, and PlasticOS does not. |
 | `MATCH_FACT_STATUS_ENABLED` | None. It acts only where a pack asks for it, and PlasticOS does not. |
 
-Without them the pack still loads and answers: the breadth correction applies, no status is shown and nothing is
-retired. A reader must then treat the status as not known. An engine older than this change ignores the new parts
-of the pack in the same way.
+Without them the pack still loads and answers on the new release: the breadth correction applies, no status is shown
+and nothing is retired. A reader must then treat the status as not known. A release older than this change does not load
+the pack at all.
 
 ## Checked by machine
 
@@ -129,15 +155,21 @@ None of this is a live result. No deployed CEG has served 0.10.0.
 
 ## What you are asked to approve
 
-The exact bytes above, for staging and then production. Turning on the settings, releasing CEG and changing the feed
-are separate decisions and are not part of this approval.
+The exact bytes above, for staging and then production, with decision 1. Turning on the settings, releasing CEG and
+changing the feed are separate decisions and are not part of this approval.
+
+Before the pack is declared in an environment, two things must be true there:
+
+1. The CEG release that contains this change is running. An older one refuses the pack.
+2. Both readers, the Cursor-Governance tools and the hosted L9 Ops tools, accept answers with and without
+   `current_statement`.
 
 Post this on the pull request that carries this file, from your own GitHub account. The comment's link becomes the
 approval reference in the receipt.
 
 ```text
 I have personally reviewed the L9 operational pack 0.10.0-reviewed, sha256
-1210317347a7dda8f70164db8d6323d398e8a3cd3404eb6ceebb4c478c7dc59e.
+e9958eb004287cdd8864798b2b19c1a3bc75f958faec65dd5d8894e8d622be18.
 I approve these exact bytes for staging, then production.
 Reviewer: <full name>
 ```

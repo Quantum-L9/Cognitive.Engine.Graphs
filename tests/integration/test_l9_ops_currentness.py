@@ -17,11 +17,13 @@ this needs. Lane spec: docs/campaigns/l9-domain-operationalization-01-12-26-26/l
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.fixtures.match_response_contract import schema_messages
 from tests.integration.test_l9_ops_second_load import _deployed_pack
 from tests.integration.test_l9_ops_topology_sync import TENANT, driver  # noqa: F401
 from tests.unit.test_lower_topology_packets import (
@@ -81,7 +83,12 @@ async def _match(direction: str = "capability_providers", **query: str) -> dict[
     from engine.handlers import handle_match
 
     query = query or {"capability_kind": "command"}
-    return await handle_match(TENANT, {"query": query, "match_direction": direction, "top_n": 50})
+    answer = await handle_match(TENANT, {"query": query, "match_direction": direction, "top_n": 50})
+    # The response contract names every key; what it still misses is the envelope, sent on request only.
+    assert all(
+        m.endswith("is a required property") for m in schema_messages(json.loads(json.dumps(answer, default=str)))
+    )
+    return answer
 
 
 def _states(answer: dict[str, Any]) -> dict[str, str]:
@@ -172,11 +179,11 @@ async def test_a_reference_has_the_same_three_states(graph: Any, tmp_path: Path)
     found = {
         (r["candidate"]["declaring_repository_id"], r["candidate"]["source_line"]): (
             r["fact_status"]["status"],
-            r["dimension_scores"]["current_statement"],
+            r["score"],
         )
         for r in answer["candidates"]
     }
-    assert found == {(ALPHA, 3): ("confirmed", 1.0), (GAMMA, 5): ("unconfirmed", 0.0)}
+    assert found == {(ALPHA, 3): ("confirmed", 0.4), (GAMMA, 5): ("unconfirmed", 0.4)}  # no score says which
     (ended,) = answer["retired_candidates"]["rows"]
     second = max(_rows(before.batches, "references"), key=lambda r: r["source_line"])
     assert ended["candidate"] == {"reference_id": second["reference_id"]}
@@ -370,16 +377,29 @@ async def test_a_stop_between_the_two_edges_of_a_reference_never_loses_it(
 
 
 async def test_the_next_run_alone_settles_what_a_stopped_run_left(graph: Any, tmp_path: Path) -> None:
-    first = _lower(tmp_path, 10, {ALPHA: {"provides": [CAP_CMD, CAP_ROUTE]}})
-    second = _lower(tmp_path, 11, {ALPHA: {"provides": [CAP_CMD]}}, first)
-    third = _lower(tmp_path, 12, {ALPHA: {"provides": [CAP_CMD]}}, second, complete=False)
-    for stop in (0, 3, len(second.batches)):
+    """Also when it stopped between the two withdrawals of a reference."""
+    beta: Load = {BETA: {"provides": []}}
+    first = _lower(tmp_path, 10, {ALPHA: {"provides": [CAP_CMD, CAP_ROUTE], "refers_to_beta_at": (3,)}} | beta)
+    second = _lower(tmp_path, 11, {ALPHA: {"provides": [CAP_CMD]}} | beta, first)
+    third = _lower(tmp_path, 12, {ALPHA: {"provides": [CAP_CMD]}} | beta, second, complete=False)
+    steps = [*second.batches, *second.withdrawals]
+    ends = [p["entity_type"] for p in second.withdrawals]
+    between = len(second.batches) + ends.index("reference-declared-in") + 1
+    assert steps[between]["entity_type"] == "reference-to"
+    finals = []
+    for stop in (0, 3, len(second.batches), between, len(steps)):
         await _empty(graph)
         await _apply(first)
-        await _send(*second.batches[:stop])
+        await _send(*steps[:stop])
         await _apply(third)
         assert _states(await _match(capability_kind="http-route")) == {ALPHA: "retired"}
         assert _states(await _match()) == {ALPHA: "confirmed"}
+        lines = await _match("repository_references", repository_id=BETA)
+        assert (lines["candidates"], len(lines["retired_candidates"]["rows"])) == ([], 1)
+        finals.append({k: v.get("_withdrawn") for k, v in (await _stored(graph)).items() if k.startswith("topology:")})
+    # A stop before an edge was sent leaves that edge out; every edge of the first packet ends withdrawn either way.
+    old = [k for k, withdrawn in finals[0].items() if withdrawn]
+    assert all(final[k] for final in finals for k in old)
 
 
 # ── The accepted vector is kept outside the graph ────────────────────────────
@@ -500,6 +520,10 @@ async def test_every_score_that_moves_against_the_deployed_pack(
         # The retired one is no longer counted for the Plan either.
         ("plan", ALPHA, "capability_support"): (0.5, 0.3333),
     }
+    # The score part of references that said whether the newest packet states them is gone; nothing replaces it.
+    assert {name for row in then["references"].values() for name in row} - {
+        name for row in now["references"].values() for name in row
+    } == {"current_statement"}
     # Shown, not changed: capability_support still counts the unconfirmed capability of beta.
     assert now["plan"][BETA]["capability_support"] == 0.5
 
