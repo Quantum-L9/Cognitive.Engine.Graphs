@@ -287,8 +287,9 @@ def test_nodes_of_separate_runs_never_contradict_each_other(store: syn.Store, tm
 
 def test_two_compilations_of_one_product_at_one_time_are_refused(store: syn.Store) -> None:
     _add_all(store, syn.DIRECT, syn.package("example/shop", build="2"))
+    documents = store.documents()
     with pytest.raises(impact.ImpactError, match="which is newer is not stated"):
-        impact.lower(store.documents())
+        impact.lower(documents)
 
 
 def test_one_moment_in_two_spellings_is_one_observation(store: syn.Store) -> None:
@@ -354,15 +355,17 @@ def test_a_publication_without_a_time_is_refused(store: syn.Store, published_at:
 def test_documents_that_disagree_about_one_package_are_refused(store: syn.Store) -> None:
     stated = syn.closure(syn.DIRECT) | {"consumed_packages": []}
     _add_all(store, syn.DIRECT, stated)
+    documents = store.documents()
     with pytest.raises(impact.ImpactError, match="states other consumed packages"):
-        impact.lower(store.documents())
+        impact.lower(documents)
 
 
 def test_a_verified_document_without_its_fields_is_refused_by_name(store: syn.Store) -> None:
     body = {k: v for k, v in syn.closure(syn.DIRECT).items() if k != "package"}
     entry = store.add(body)
+    documents = store.documents()
     with pytest.raises(impact.ImpactError, match=f"^{entry['path']}: not a complete"):
-        impact.lower(store.documents())
+        impact.lower(documents)
 
 
 def test_the_command_writes_nothing_when_it_refuses(store: syn.Store, capsys: pytest.CaptureFixture[str]) -> None:

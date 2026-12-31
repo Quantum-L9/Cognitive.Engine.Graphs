@@ -286,6 +286,11 @@ def _records(stated: list[dict[str, Any]] | None) -> tuple[Record, ...]:
     )
 
 
+def _identity(value: Any) -> str:
+    """A key that follows from *value*: its digest without the algorithm's name."""
+    return sha256(canonical(value)).partition(":")[2]
+
+
 def _set(value: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in value.items() if v not in (None, "")}
 
@@ -322,7 +327,7 @@ class _Lowering:
     def edge(
         self, entity_type: str, ends: tuple[str, str], document: Document, pointer: str, status: str = "observed"
     ) -> None:
-        identity = sha256(canonical([entity_type, *ends, pointer])).removeprefix("sha256:")
+        identity = _identity([entity_type, *ends, pointer])
         row = {
             "from_id": ends[0],
             "to_id": ends[1],
@@ -401,16 +406,23 @@ class _Lowering:
                 continue
             digest = self._subject(document)
             compiled = self.compiled[digest]
-            for record in compiled.records or ():
-                pointer = f"consumed_packages/{record.product}"
-                self.edge("bound-to", (digest, record.manifest_digest), document, pointer)
-                for contract in record.contracts:
-                    self.node("semantic-contracts", {"contract_id": contract.ref})
-                    self.edge("uses-contract", (digest, contract.ref), document, f"{pointer}/{contract.kind}")
-            for contract in compiled.offers if document.schema == PACKAGE else ():
+            self._bindings(document, digest, compiled)
+            if document.schema == PACKAGE:
+                self._offers(document, digest, compiled)
+
+    def _bindings(self, document: Document, digest: str, compiled: Compiled) -> None:
+        for record in compiled.records or ():
+            pointer = f"consumed_packages/{record.product}"
+            self.edge("bound-to", (digest, record.manifest_digest), document, pointer)
+            for contract in record.contracts:
                 self.node("semantic-contracts", {"contract_id": contract.ref})
-                pointer = f"emission/public_programmatic_surfaces/{contract.kind}"
-                self.edge("offers-contract", (digest, contract.ref), document, pointer)
+                self.edge("uses-contract", (digest, contract.ref), document, f"{pointer}/{contract.kind}")
+
+    def _offers(self, document: Document, digest: str, compiled: Compiled) -> None:
+        for contract in compiled.offers:
+            self.node("semantic-contracts", {"contract_id": contract.ref})
+            pointer = f"emission/public_programmatic_surfaces/{contract.kind}"
+            self.edge("offers-contract", (digest, contract.ref), document, pointer)
 
     def _package_node(self, product: str, digest: str, properties: dict[str, Any]) -> None:
         self.node("compiled-products", {"product_id": product})
@@ -436,7 +448,7 @@ class _Lowering:
                 )
             stated = [compiled.product, digest, document.run_id, document.published_at]
             observation = {
-                "observation_id": "observation:" + sha256(canonical(stated)).removeprefix("sha256:"),
+                "observation_id": "observation:" + _identity(stated),
                 "product_id": compiled.product,
                 "manifest_digest": digest,
                 "publication_run_id": document.run_id,
@@ -464,7 +476,7 @@ class _Lowering:
         digests = [observation["manifest_digest"], *route.digests]
         fact = [products[0], contract.ref, contract.kind, support, *products[1:2]]
         body = {
-            "fact_id": "dependence:" + sha256(canonical(fact)).removeprefix("sha256:"),
+            "fact_id": "dependence:" + _identity(fact),
             "product_id": products[0],
             "contract_id": contract.ref,
             "contract_kind": contract.kind,
@@ -478,7 +490,7 @@ class _Lowering:
             "evidence_ref": document.ref if support == WITHOUT_RECORD else f"{_KIND[PACKAGE]}:{digests[0]}",
         } | _set({"contract_digest": contract.digest})
         self.node("semantic-contracts", {"contract_id": contract.ref})
-        identity = "statement:" + sha256(canonical([observation["observation_id"], body])).removeprefix("sha256:")
+        identity = "statement:" + _identity([observation["observation_id"], body])
         self.node("dependence-statements", {"statement_id": identity, **body})
         status = {0: "reported", 1: "observed"}.get(len(route.products), "inferred")  # more than one: joined by digest
         self.edge("on-contract", (identity, contract.ref), document, "contract_ref", status)
