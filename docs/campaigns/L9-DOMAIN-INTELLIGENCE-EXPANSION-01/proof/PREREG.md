@@ -22,10 +22,13 @@ After the freeze only the status line may change. Any other change makes a new p
 earlier result, "no demonstrated leverage"
 ([S4R-RESULT](../../ceg-domain-neutral-dogfood-12-04-26/lanes/VERIFY/S4R-RESULT.md)), stands. It is not rescored.
 
-Beside this text: 20 public repositories at fixed commits ([CORPUS](CORPUS.jsonl)), 12 [questions](QUESTIONS.jsonl), the
-exact [prompts](PROMPTS.jsonl), a [key](KEY.jsonl) of 57 items with its [check against source](key_check.py), and the
-[scoring and decision rule](score.py), [tried on invented data](trial/). Where this text and a program differ, the
-program wins.
+What is written later is kept outside this folder, in `docs/campaigns/L9-DOMAIN-INTELLIGENCE-EXPANSION-01/proof-runs/`:
+`BUILD.jsonl`, the file whose commit names the model, and the runs, where a missing answer is an empty text because null
+stops `score.py`.
+
+Beside this text: 20 repositories at fixed commits ([CORPUS](CORPUS.jsonl)), 12 [questions](QUESTIONS.jsonl), the exact
+[prompts](PROMPTS.jsonl), a [key](KEY.jsonl) of 57 items with its [check](key_check.py), and the [scoring and decision
+rule](score.py), [tried on invented data](trial/). Where this text and a program differ, the program wins.
 
 ## 1. Hypothesis
 
@@ -84,8 +87,9 @@ semantic compiler, a birth template or `.github`, or who provides a kind of capa
 - **The graph cannot answer: 6 of 12.** Four are the controls, which test the cause and never count towards the claim.
   Two (J6, J7) are among the eight that count: they are common decisions that cross repositories, and leaving them out
   would pick the questions to suit the graph.
-- **Limits.** The questions say "literally" because a checkout that computes its target cannot be read from the file.
-  `.github` and `l9-graphiti-memory` are public but outside the corpus: this lane may use neither.
+- **Limits.** The key names public repositories only. The questions say "literally" because a checkout that computes its target
+  cannot be read from the file. `.github` and `l9-graphiti-memory` are public but outside the corpus: this lane may use neither.
+
 ## 4. Arms and runs
 
 - **Arm A** reads and searches the 20 checkouts.
@@ -94,11 +98,11 @@ semantic compiler, a birth template or `.github`, or who provides a kind of capa
 - **Arm C** is A, with the graph built from the same packets as B.
 - **Runs.** 3 arms, 12 questions, 3 runs each: 108. An arm has 24 runs on the questions that count. In the earlier trial it
   had three in all, and one arm moved by 0.041 between two trials with nothing changed.
-  id of a run is `<arm>-<question>-<round>`, for example `C-J4-2`. Round 1 runs in ascending order of the sha256, in hex,
-  of the UTF-8 string `dix-prf-v1-order:<item id>`. Rounds 2 and 3 follow by the same rule.
+- **Order.** Three rounds, each with every arm and question once, so that a slow hour does not fall on one arm. The item id
+  of a run is `<arm>-<question>-<round>`, for example `C-J4-2`. It is not the field `item` of the key. Each round runs in
+  ascending order of the sha256, in hex, of the UTF-8 string `dix-prf-v1-order:<item id>`.
 - **Same for every arm.** The model and its settings, named in a commit before the first run; the prompt, whose sha256 is
-  recorded for each run; at most 25 tool calls. At the limit the harness asks for the answer. A run with no readable answer
-  scores 0.
+  recorded for each run; at most 25 tool calls, after which the harness asks for the answer. An unreadable answer scores 0.
 - **Repeats.** A run is repeated once, and only for a recorded fault of the harness: a tool that did not start, a wrong
   prompt, a lost connection, or a compacted context. If it still has no result, the outcome is `not measured`.
 
@@ -119,8 +123,7 @@ the cited line. Every other row is unsupported, one with a path that cannot exis
 median of the three runs is used. An arm's correctness is the mean of those medians.
 
 **Tokens of a run.** Input and output of its last model request, less arm A's input at the first request of the same
-question. This is what the run added to its context. It charges B and C for their longer prompts and leaves out the fixed
-start that hid differences before.
+question. This is what the run added to its context, with the longer prompts of B and C charged and the fixed start left out.
 
 **Claim rule.** C must beat A, and C must beat B, on the eight J questions. The conditions and bands are those of H-X.
 
@@ -157,8 +160,7 @@ below does not rely on that. The arms never see it:
   packets and the graph describe the same 20 commits and nothing later.
 - An arm runs in a container with the corpus read-only, no credentials, no memory connector, and no network except the
   model service.
-- The first line of the key holds a marker word. Each transcript is searched for it and for the name of this folder. A hit
-  voids the whole trial, not just the run.
+- The key's first line holds a marker word. A transcript with that word or this folder's path in it voids the whole trial.
 
 **How the graph is kept from being fitted to the key.** Before the runs, `key_check.py --diff` reads every change made
 since the freeze to the pack, the lowering, the packet tooling and the two wrappers, and names each key path, key value or
@@ -176,8 +178,7 @@ someone who looks it up. Transcripts, costs and rows that did not pass stay clos
 
 I expect `no demonstrated leverage`, and put the chance of `leverage` at about one in ten.
 
-- One `rg` over local checkouts finds most of these answers in one or two calls. The arms have what a real session often
-  lacks: every repository already cloned at the right commit.
+- One or two `rg` calls over local checkouts find most of these answers. A real session often lacks such checkouts.
 - The graph gives a place to look. The value still has to be read from the file, which is a second step.
 - On two of the eight questions the graph has nothing, and asking it costs tokens. If C loses both, it must save on every
   one of the other six. J2 and J4 are its best chances, because their answers join several references.
