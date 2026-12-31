@@ -118,3 +118,13 @@ def test_an_unmarked_suite_test_still_stops_the_run(suite_copy: Path, extra: tup
     assert "1 collected test(s) carry no classifying marker" in result.stderr
     assert "tests/test_bare.py::test_bare" in result.stderr
     assert "test_witness" not in result.stderr
+
+
+def test_an_unmarked_suite_test_that_is_a_symlink_still_stops_the_run(suite_copy: Path) -> None:
+    """F-933-1: ``tests/test_linked.py`` is a suite test, wherever the link points."""
+    (suite_copy / "tests" / "test_linked.py").symlink_to("../docs/test_witness.py")
+
+    result = _pytest(suite_copy, "-m", "unit", "tests")
+
+    assert result.returncode == USAGE_ERROR, result.stdout + result.stderr
+    assert "tests/test_linked.py::test_witness" in result.stderr
