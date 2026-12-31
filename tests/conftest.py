@@ -122,20 +122,34 @@ def pytest_make_collect_report(
 # ── Test classification guard ─────────────────────────────────────────────────
 # `make test` (the required `Analyze (central Core)` check) runs `pytest -m unit`,
 # so a test with no classifying marker is silently deselected there. 107 such
-# files accumulated before #449-#452 classified them. Every collected test must
-# carry one of these markers, so what the required check runs stays deliberate.
+# files accumulated before #449-#452 classified them. Every collected test under
+# tests/ must carry one of these markers, so what the required check runs stays
+# deliberate. The guard judges tests/ only, the tree `make test` runs: a run that
+# is also given test files from elsewhere (the audit witnesses under docs/) loads
+# this conftest too, and those files are not part of the suite.
 
 CLASSIFYING_MARKERS: frozenset[str] = frozenset({"unit", "integration", "performance"})
+SUITE_DIR: Path = Path(__file__).parent
+
+
+def _is_suite_path(path: Path) -> bool:
+    """True when the path lies under tests/ as collected or once resolved: a link in tests/ is part of the suite."""
+    return path.is_relative_to(SUITE_DIR) or path.resolve().is_relative_to(SUITE_DIR.resolve())
 
 
 def unclassified_nodeids(items: list[Any]) -> list[str]:
-    """Node ids of collected tests that carry none of CLASSIFYING_MARKERS."""
-    return [item.nodeid for item in items if not any(item.get_closest_marker(name) for name in CLASSIFYING_MARKERS)]
+    """Node ids of collected tests under tests/ that carry none of CLASSIFYING_MARKERS."""
+    return [
+        item.nodeid
+        for item in items
+        if _is_suite_path(Path(str(item.path)))
+        and not any(item.get_closest_marker(name) for name in CLASSIFYING_MARKERS)
+    ]
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """Refuse the run when a test is unclassified.
+    """Refuse the run when a test under tests/ is unclassified.
 
     ``tryfirst`` so it sees the full collection before ``-m`` deselects the very
     tests it exists to catch.
