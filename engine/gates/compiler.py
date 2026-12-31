@@ -158,8 +158,8 @@ _NUMERIC_OPERATORS = frozenset({">=", "<=", ">", "<"})
 # bool is ordering-compatible by design (CEG-COR-005): Cypher orders
 # false < true, so `certified >= required` is an implication — admits every
 # facility when the requirement is false/null, only certified ones when true.
-# The founder-approved PlasticOS pack relies on this idiom (food_grade_check,
-# active_supply_check); warning on it was a false positive on every match.
+# Founder-approved packs rely on this idiom for requirement flags; warning on it was
+# a false positive on every match.
 _NUMERIC_TYPES = frozenset({"int", "float", "datetime", "date", "duration", "bool"})
 
 
