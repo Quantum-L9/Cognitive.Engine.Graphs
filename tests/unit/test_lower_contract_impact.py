@@ -73,7 +73,7 @@ def test_a_record_links_two_packages_by_digest_and_names_the_contracts_used(stor
 
 
 def test_every_edge_names_the_digest_of_a_supplied_document(store: syn.Store) -> None:
-    _add_all(store, syn.PROVIDER, syn.DIRECT, syn.THROUGH)
+    _add_all(store, syn.PROVIDER, syn.DIRECT, syn.THROUGH, syn.closure(syn.DIRECT), syn.receipt(syn.DIRECT))
     payloads, _ = impact.lower(store.documents())
     supplied = {entry["digest"] for entry in store.entries}
     edges = [row for t in impact.EDGE_TYPES for row in _rows(payloads, t)]
@@ -119,14 +119,14 @@ def test_the_account_states_what_it_covers_and_a_product_outside_is_not_observed
     assert [c["product_id"] for c in account["covers"]] == ["example/pricing", "example/shop"]
     assert "not observed" in account["outside"]
     assert "unaffected" in account["outside"]
-    assert "Whether a compilation has such a requirement is unknown" in " ".join(account["limits"])
+    assert "null means that no product manifest says" in " ".join(account["limits"])
 
 
 # ── Order and repetition ─────────────────────────────────────────────────────
 
 
 def test_any_order_and_any_repeat_give_the_same_facts(store: syn.Store) -> None:
-    _add_all(store, syn.PROVIDER, syn.DIRECT, syn.THROUGH)
+    _add_all(store, syn.PROVIDER, syn.DIRECT, syn.THROUGH, syn.closure(syn.DIRECT), syn.receipt(syn.DIRECT))
     store.add(syn.DIRECT, syn.LATER)
     first = impact.lower(store.documents())
     store.entries = [*reversed(store.entries), *store.entries]
@@ -270,7 +270,7 @@ def test_the_command_writes_nothing_when_it_refuses(store: syn.Store, capsys: py
 
 
 def test_every_row_fits_the_engines_contract(store: syn.Store) -> None:
-    _add_all(store, syn.PROVIDER, syn.DIRECT, syn.THROUGH)
+    _add_all(store, syn.PROVIDER, syn.DIRECT, syn.THROUGH, syn.closure(syn.DIRECT), syn.receipt(syn.DIRECT))
     payloads, _ = impact.lower(store.documents())
     assert {p["entity_type"] for p in payloads} == {*impact.NODE_TYPES, *impact.EDGE_TYPES}
     for payload in payloads:
