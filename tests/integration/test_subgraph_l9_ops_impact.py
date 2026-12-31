@@ -205,7 +205,7 @@ async def test_each_bound_cuts_and_is_reported(driver: Any, tmp_path: Path) -> N
 
 @pytest.mark.usefixtures("subgraph_on")
 async def test_no_answer_is_cut_in_silence(driver: Any, tmp_path: Path) -> None:  # noqa: F811
-    """Every subject, direction, hop bound and limit up to the whole graph, against the reading of the fixture."""
+    """Four subjects, every direction and hop bound, limits up to the whole answer, against the reading of the fixture."""
     for load in ("first", "second"):
         await _materialize(_payloads(tmp_path, load))
     facts = _facts("first", "second")

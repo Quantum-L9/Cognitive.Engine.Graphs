@@ -88,7 +88,7 @@ cannot do this for the subject's own edges, because `subject` returns no propert
 
 **F2. `truncated` does not speak of the hop bound.** With one hop from `core` the answer is `lib`, all three values
 are false, and `app` is one hop further. The sign is a node whose `hop` equals `limits.max_hops`: more may follow.
-The sweep over every subject, direction, bound and limit in the test never found that sign missing.
+The sweep in the test (four subjects, every direction and hop bound, limits 1 to 6) never found that sign missing.
 
 **F3. A reference whose withdrawal stopped half way is still shown.** A reference is one fact on two edges, and
 contract v1 calls it retired as soon as either is withdrawn. The action reads each edge alone: with only
@@ -103,7 +103,7 @@ Every repeated statement under a new packet adds an edge until the older one is 
 
 1. A decision on F1: a status per edge, or at least the subject's properties. F3 belongs to the same decision.
 2. A decision on F2: the engine says that the hop bound may have cut, or the contract states the rule above.
-3. A `subgraph:read` grant in the `l9-ops` pack, by its owner. Neither the pack nor any default grants it.
+3. A `subgraph:read` grant in the `l9-ops` pack, by its owner. Outside dev, local and test nothing grants it today.
 4. The two approvals that `docs/FEATURE_GATES.md` "Subgraph read" names, the deployed action allowlist and Gate, and
    published payload contracts; both are marked draft.
 5. The cost on the real graph. This fixture is small and measures nothing.
