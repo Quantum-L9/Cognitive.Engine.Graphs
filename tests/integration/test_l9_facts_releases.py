@@ -368,12 +368,22 @@ async def test_only_a_whole_newer_observation_ends_a_release_or_a_target(
 
 
 @pytest.mark.parametrize(
-    ("listed", "complete"),
-    [((), True), ((syn.release("v1.0.0", syn.C120, "2031-01-01T10:00:00Z"),), False)],
+    ("listed", "complete", "match", "difference"),
+    [
+        ((), True, "no_matching_release", "deployed_commit_matches_no_release"),
+        # The pages that were not read may hold another release of the commit.
+        ((syn.release("v1.0.0", syn.C120, "2031-01-01T10:00:00Z"),), False, "not_known", "release_match_not_known"),
+    ],
     ids=["removed", "tag moved, seen on a page"],
 )
 async def test_a_deployed_commit_is_not_matched_to_a_release_that_ended(
-    graph: Any, folder: Callable[[str], Path], listed: tuple[dict[str, Any], ...], *, complete: bool
+    graph: Any,
+    folder: Callable[[str], Path],
+    listed: tuple[dict[str, Any], ...],
+    *,
+    complete: bool,
+    match: str,
+    difference: str,
 ) -> None:
     recorder = syn.three_facts(folder("run"))
     await _load(recorder.index())
@@ -381,12 +391,11 @@ async def test_a_deployed_commit_is_not_matched_to_a_release_that_ended(
     await _load(recorder.listing(NIGHT, *listed, complete=complete).index())
     answer = await _ask(graph)
     row = answer["deployed"][0]
-    assert (row["release_match"], row["versions"]) == ("no_matching_release", [])
+    assert (row["release_match"], row["versions"]) == (match, [])
     assert row["ended_release_refs"] == [f"{syn.OWNER_REPO}@v1.0.0"]
     ended = next(x for x in answer["released"] if x["commit_sha"] == syn.C100)
     assert (ended["status"], ended["ended_by"] is None) == ("retired", False)
-    expected = {"environment": "production", "difference": "deployed_commit_matches_no_release"}
-    assert lowering.differences(**answer) == [expected]
+    assert lowering.differences(**answer) == [{"environment": "production", "difference": difference}]
     # A release that is listed again is matched again.
     await _load(recorder.listing("2031-01-10T00:00:00Z", syn.V110, syn.V100).index())
     assert (await _production(graph))["release_match"] == "matched"

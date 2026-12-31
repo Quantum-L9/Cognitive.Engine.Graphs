@@ -45,6 +45,8 @@ Rules, each one tested in ``tests/unit/test_lower_deployment_receipts.py``:
 * A newer profile of a repository ends every target it no longer declares, also those of a product it no longer names,
   because a profile is read whole. A newer listing ends a release it no longer lists only when it was read to its last
   page, or when it shows the same tag with other content. A deployed commit is matched to live releases only.
+* That no release matches needs a complete listing, at least as new as the deployment and newer than every listing that
+  showed a release of the commit. Otherwise the match is not known.
 * A profile's hosts, addresses, keys and commands, and a receipt's steps and error texts, are not lowered.
 """
 
@@ -171,10 +173,11 @@ RETURN t.environment AS environment,
        [x IN releases | x.version] AS versions, [x IN releases | x.release_ref] AS release_refs, ended_release_refs,
        CASE WHEN held IS NULL THEN null
             WHEN size(releases) > 0 THEN 'matched'
-            WHEN size(ended_release_refs) > 0 THEN 'no_matching_release'
             WHEN EXISTS { (:DeploymentProfile {product_id: $product_id})-[:PROFILE_IN]->(:Repository)
                           <-[:LISTING_OF]-(l:ReleaseListing)
-                          WHERE l.coverage = 'complete' AND l.observed_at >= held.observed_at } THEN 'no_matching_release'
+                          WHERE l.coverage = 'complete' AND l.observed_at >= held.observed_at AND NOT EXISTS {
+                            (c)<-[:TAGS_COMMIT]-(:ProductRelease)<-[:LISTS]-(later:ReleaseListing)
+                            WHERE later.observed_at >= l.observed_at } } THEN 'no_matching_release'
             ELSE 'not_known' END AS release_match,
        receipts[0].receipt_ref AS newest_receipt, receipts[0].status AS newest_receipt_status
 ORDER BY environment
@@ -195,7 +198,11 @@ def _differences_of(row: dict[str, Any], stated: dict[str, str], newest: dict[st
     declared = stated.get(row["environment"]) == "confirmed"
     if row["status"] == "not_observed":
         return ["declared_and_no_deployment_observed"] if declared else []
-    found = [] if declared else ["deployed_and_not_declared" if stated else "declaration_not_known"]
+    found = []
+    if not stated:
+        found.append("declaration_not_known")
+    elif not declared:
+        found.append("deployed_and_not_declared")
     if row["release_match"] == "no_matching_release":
         found.append("deployed_commit_matches_no_release")
     elif row["release_match"] == "not_known":
