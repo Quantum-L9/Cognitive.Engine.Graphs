@@ -14,7 +14,8 @@ Deep-plan release measure job (lane l-eval-ci; decisions D6 and D34).
 The workflow half parses .github/workflows/deep-plan.yml: the `measure` job sits
 behind the admission job in apply mode only, has no continue-on-error, runs the
 benchmark and the evaluation in measure mode, uploads both receipts, and leaves
-the run-name and concurrency that l9-ci-core reads untouched.
+the run-name and concurrency that l9-ci-core reads untouched. No job of the
+workflow checks out a revision taken from an input (lane CEG-DEEP-CHECKOUT).
 
 The exit-code half proves the distinction D34 rests on, using the runners' own
 exit-code contracts: a measured value, however poor, exits 0 in measure mode;
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -49,6 +51,10 @@ WORKFLOW = ROOT / ".github" / "workflows" / "deep-plan.yml"
 RUN_NAME = "deep ${{ inputs.mode }} ${{ inputs.utc_slot }} ${{ inputs.deep_contract }} ${{ inputs.dispatch_key }}"
 GENERATED_PASSWORD = "ceg-measure-${{ github.run_id }}-${{ github.run_attempt }}"
 APPLY_GATE = "needs.admit.result == 'success' && needs.admit.outputs.mode == 'apply'"
+# A revision or repository that a script fetches would go around the checkout step.
+SCRIPT_CHECKOUT = re.compile(
+    r"\b(?:git\s+(?:clone|checkout|switch|fetch|pull|reset|worktree)|gh\s+(?:pr\s+checkout|repo\s+clone))\b"
+)
 
 
 @pytest.fixture(scope="module")
@@ -79,16 +85,50 @@ def test_measure_needs_admission_and_runs_in_apply_mode_only(measure: dict[str, 
     assert measure["if"] == APPLY_GATE
 
 
-def test_measure_proves_the_admitted_sha_before_any_heavy_step(measure: dict[str, Any]) -> None:
-    names = _names(measure)
-    checkout = _step(measure, "Checkout admitted SHA")
+@pytest.mark.parametrize("job_id", ["deep", "measure"])
+def test_a_heavy_job_proves_the_admitted_sha_before_any_heavy_step(workflow: dict[str, Any], job_id: str) -> None:
+    job = workflow["jobs"][job_id]
+    names = _names(job)
+    checkout = _step(job, "Checkout admitted SHA")
     # No dispatch-input ref: the job checks out github.sha, which `admit` proved equals expected_sha.
     assert "ref" not in checkout["with"]
     assert checkout["with"]["persist-credentials"] is False
-    prove = _step(measure, "Prove the checkout is the admitted SHA")
+    prove = _step(job, "Prove the checkout is the admitted SHA")
     assert prove["env"] == {"EXPECTED_SHA": "${{ inputs.expected_sha }}"}
     assert '[[ "${head}" == "${EXPECTED_SHA}" ]]' in prove["run"]
+    assert names.index("Prove the checkout is the admitted SHA") == names.index("Checkout admitted SHA") + 1
     assert names.index("Prove the checkout is the admitted SHA") < names.index("Install dependencies")
+
+
+def _chosen_revisions(document: dict[str, Any]) -> list[str]:
+    """Steps of any job that check out anything but the run's own commit, as ``job: step``."""
+    return [
+        f"{job_id}: {step.get('name')}"
+        for job_id, job in document["jobs"].items()
+        for step in job.get("steps", [])
+        if (
+            str(step.get("uses")).startswith("actions/checkout@")
+            and {"ref", "repository"} & set(step.get("with") or {})
+        )
+        or SCRIPT_CHECKOUT.search(str(step.get("run")))
+    ]
+
+
+def test_no_job_checks_out_a_chosen_revision(workflow: dict[str, Any]) -> None:
+    assert _chosen_revisions(workflow) == []
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"uses": "actions/checkout@v4", "with": {"ref": "${{ inputs.expected_sha }}"}},
+        {"uses": "actions/checkout@v4", "with": {"ref": "${{ github.event.inputs.expected_sha }}"}},
+        {"uses": "actions/checkout@v4", "with": {"repository": "${{ inputs.repository }}"}},
+        {"run": 'git fetch origin "${EXPECTED_SHA}"\ngit checkout FETCH_HEAD'},
+    ],
+)
+def test_a_chosen_revision_is_found(step: dict[str, Any]) -> None:
+    assert _chosen_revisions({"jobs": {"j": {"steps": [{"name": "s", **step}]}}}) == ["j: s"]
 
 
 # ── (2) no continue-on-error anywhere in the job ────────────────────────────
