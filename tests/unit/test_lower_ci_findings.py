@@ -107,6 +107,38 @@ def world(at: str = NIGHT_1) -> list[dict[str, Any]]:
     return [failing(ALPHA, 1, at), failing(BETA, 2, at), elsewhere]
 
 
+def alert(
+    repository: str, number: int = 7, state: str = "open", category: str = "python", **change: Any
+) -> dict[str, Any]:
+    latest: dict[str, Any] = {"ref": "refs/heads/main", "category": f"l9-central/{category}", "commit_sha": REV}
+    latest |= {"message": {"text": SENTINEL}, "location": {"path": f"{SENTINEL}.py", "start_line": 3}}
+    answer = {"number": number, "state": state, "created_at": "2026-12-21T08:00:00Z", "most_recent_instance": latest}
+    answer |= {"rule": {"id": "synthetic.rule.one", "description": SENTINEL}, "fixed_at": None}
+    return answer | {"html_url": f"https://github.com/{repository}/security/code-scanning/{number}"} | change
+
+
+def scan(repository: str, *categories: str, revision: str = REV, day: int = 28) -> dict[str, Any]:
+    """What one sink leg that published ``categories`` leaves behind."""
+    job: dict[str, Any] = {"name": f"Nightly {repository}", "conclusion": "failure"}
+    job |= {"started_at": f"2026-12-{day}T08:47:00Z", "completed_at": f"2026-12-{day}T09:10:00Z"}
+    job |= {"steps": [{"name": ci.UPLOAD_STEP, "conclusion": "success"}]}
+    analyses = [
+        {"id": n, "ref": "refs/heads/main", "commit_sha": revision, "category": f"l9-central/{name}", "error": ""}
+        | {"created_at": f"2026-12-{day}T09:05:00Z"}
+        for n, name in enumerate(categories, day * 100)
+    ]
+    rows = [{"id": "semgrep:language:python", "completed": True}, {"id": "semgrep:consumer:own", "completed": True}]
+    aggregate = {"schema": ci.AGGREGATE_SCHEMA, "repository": repository, "revision": revision, "instances": rows}
+    return {"job": job, "analyses": analyses, "aggregate": aggregate}
+
+
+def receipt(repository: str, run_id: int = 50, **change: Any) -> dict[str, Any]:
+    document: dict[str, Any] = {"schema": ci.RECEIPT_SCHEMA, "repository": repository, "run_id": run_id}
+    document |= {"run_attempt": 1, "job": "suite", "matrix_id": "nightly-full-suite-x", "tested_revision": REV}
+    document |= {"workflow_path": ".github/workflows/nightly-full-suite.yml", "verdict": {"result": "pass"}}
+    return document | {"phases": [{"phase": "test", "output": SENTINEL}], "errors": [SENTINEL]} | change
+
+
 def rows(payloads: list[dict[str, Any]], entity_type: str) -> list[dict[str, Any]]:
     return [row for payload in payloads if payload["entity_type"] == entity_type for row in payload["batch"]]
 
@@ -197,7 +229,12 @@ def test_one_failure_on_two_nights_is_one_finding_with_its_first_and_last_observ
 
 
 def full_reads() -> list[dict[str, Any]]:
-    first = failing(ALPHA, 1)
+    first = failing(ALPHA, 1) | {
+        "alerts": [alert(ALPHA), alert(ALPHA, 8, category="gitleaks")],
+        "scans": [scan(ALPHA, "python", "gitleaks")],
+        "receipts": [receipt(ALPHA)],
+    }
+    first["runs"] = [*first["runs"], a_run(ALPHA, 50)]
     second = read(ALPHA, NIGHT_2, items=[closed(run_item(ALPHA, 1)), run_item(ALPHA, 5, "lint")])
     return [first, second, *world(NIGHT_2)[1:]]
 
@@ -245,15 +282,73 @@ def test_two_reads_that_contradict_each_other_at_one_time_are_refused() -> None:
 # ── AC-3 ────────────────────────────────────────────────────────────────────
 
 
-def test_an_item_that_a_later_read_does_not_carry_stays_as_last_stated() -> None:
-    first = read(ALPHA, items=[run_item(ALPHA, 1)])
-    nothing = read(ALPHA, NIGHT_2, items=[])
-    payloads, manifest = ci.lower([first, nothing])
+def _fixed(category: str = "python", at: str = "2026-12-28T09:06:00Z") -> dict[str, Any]:
+    return alert(ALPHA, state="fixed", category=category, fixed_at=at)
+
+
+@pytest.mark.parametrize("category", ["python", "python/", "consumer-own", "gitleaks", "codeql-python"])
+def test_a_fixed_alert_closes_on_a_complete_scan_and_names_its_revision(category: str) -> None:
+    document = read(ALPHA, alerts=[_fixed(category)], scans=[scan(ALPHA, category, revision="b" * 40)])
+    payloads, manifest = ci.lower([document])
+    assert last(manifest) == ["CLOSED_AT"]
+    (row,) = rows(payloads, "scanner-finding-closed-at")
+    assert row["source_revision"] == "git:" + "b" * 40
+    assert row["source_ref"] == f"github:{ALPHA}/code-scanning/analyses/2800"
+
+
+BROKEN: dict[str, tuple[tuple[str | int, ...], Any]] = {  # where in the scan, and what stands there instead
+    "another category": (("analyses", 0, "category"), "l9-central/gitleaks"),
+    "upload failed": (("job", "steps", 0, "conclusion"), "failure"),
+    "upload skipped": (("job", "steps", 0, "conclusion"), "skipped"),
+    "upload step absent": (("job", "steps"), []),
+    "leg of another repository": (("job", "name"), f"Nightly {BETA}"),
+    "job not finished": (("job", "completed_at"), None),
+    "job ended after the read": (("job", "completed_at"), "2026-12-28T10:00:00Z"),
+    "analysis with an error": (("analyses", 0, "error"), "synthetic"),
+    "analysis that says nothing about errors": (("analyses", 0, "error"), None),
+    "analysis of another branch": (("analyses", 0, "ref"), "refs/pull/3/merge"),
+    "analysis of another job": (("analyses", 0, "created_at"), "2026-12-28T07:00:00Z"),
+    "instance did not conclude": (("aggregate", "instances", 0, "completed"), False),
+    "instance not accounted for": (("aggregate", "instances"), []),
+    "no aggregate": (("aggregate",), None),
+    "aggregate of another revision": (("aggregate", "revision"), "e" * 40),
+    "aggregate of another repository": (("aggregate", "repository"), BETA),
+}
+
+
+@pytest.mark.parametrize("change", ["missing", *BROKEN])
+def test_an_incomplete_failed_or_missing_scan_closes_nothing(change: str) -> None:
+    scans = []
+    if change != "missing":
+        scans = [scan(ALPHA, "python")]
+        (*path, end), value = BROKEN[change]
+        place: Any = scans[0]
+        for step in path:
+            place = place[step]
+        place[end] = value
+    before = read(ALPHA, "2026-12-27T09:30:00Z", alerts=[alert(ALPHA)])
+    payloads, manifest = ci.lower([before, read(ALPHA, alerts=[_fixed()], scans=scans)])
     assert last(manifest) == ["OPEN_AT"]
+    assert not rows(payloads, "scanner-finding-closed-at")
+    assert manifest["left_out"] == {"fixed alert without a complete scan": 1}
+
+
+def test_an_alert_that_a_later_incomplete_upload_marked_fixed_is_not_closed() -> None:
+    """The complete scan ended before the fix, so it is not what says that the finding is gone."""
+    document = read(ALPHA, NIGHT_2, alerts=[_fixed(at="2026-12-29T09:06:00Z")], scans=[scan(ALPHA, "python")])
+    assert ci.lower([document])[1]["findings"] == []
+
+
+def test_an_alert_or_item_that_a_later_read_does_not_carry_stays_as_last_stated() -> None:
+    first = read(ALPHA, items=[run_item(ALPHA, 1)], alerts=[alert(ALPHA)])
+    nothing = read(ALPHA, NIGHT_2, items=[], alerts=[], scans=[scan(ALPHA, "python", day=29)])
+    payloads, manifest = ci.lower([first, nothing])
+    assert last(manifest) == ["OPEN_AT", "OPEN_AT"]
     assert {finding["last_observed_at"] for finding in manifest["findings"]} == {NIGHT_1}
     assert {finding["status"] for finding in manifest["findings"]} == {"unconfirmed"}
-    # Both reads left an observation, so the graph can tell the same.
-    assert sorted(row["observed_at"] for row in rows(payloads, "ci-observations")) == [NIGHT_1, NIGHT_2]
+    # Both reads left an observation per source, so the graph can tell the same.
+    seen = sorted((row["source"], row["observed_at"]) for row in rows(payloads, "ci-observations"))
+    assert seen == [(source, at) for source in ("code-scanning", "remediation-items") for at in (NIGHT_1, NIGHT_2)]
     assert not [row for payload in payloads for row in payload["batch"] if "op" in row]
 
 
@@ -265,10 +360,15 @@ def test_an_item_closed_outside_its_producers_rule_is_not_closed(by: str, why: s
     assert manifest["left_out"]["item closed outside its producer's rule"] == 1
 
 
+def test_a_read_that_did_not_ask_a_source_says_nothing_about_its_findings() -> None:
+    _, manifest = ci.lower([failing(ALPHA, 1), read(ALPHA, NIGHT_2, alerts=[])])
+    assert [finding["status"] for finding in manifest["findings"]] == ["confirmed"]
+
+
 def test_what_the_producer_sets_aside_is_neither_open_nor_closed() -> None:
     items = [closed(run_item(ALPHA, 1), reason="not_planned")]
-    _, manifest = ci.lower([read(ALPHA, items=items)])
-    assert last(manifest) == ["SET_ASIDE_AT"]
+    _, manifest = ci.lower([read(ALPHA, items=items, alerts=[alert(ALPHA, state="dismissed")])])
+    assert last(manifest) == ["SET_ASIDE_AT", "SET_ASIDE_AT"]
 
 
 def test_a_finding_that_comes_back_is_the_same_finding_and_open() -> None:
@@ -281,9 +381,23 @@ def test_a_finding_that_comes_back_is_the_same_finding_and_open() -> None:
 # ── AC-5, AC-6 ──────────────────────────────────────────────────────────────
 
 
+def test_an_assurance_verdict_is_accepted_left_out_and_counted() -> None:
+    plain = full_reads()[0]
+    carrying = copy.deepcopy(plain)
+    carrying["assurance"] = [{"verdict": "indeterminate"}, {"verdict": "fail"}]
+    carrying["receipts"][0]["assurance_decision"] = {"verdict": "ASSURED-SENTINEL"}
+    carrying["runs"].append({"schema": "l9.core-nightly-shadow/v1", "verdict": "ASSURED-SENTINEL"})
+    expected, clean = ci.lower([plain])
+    payloads, manifest = ci.lower([carrying])
+    assert payloads == expected
+    assert manifest["left_out"] == clean["left_out"] | {"assurance verdict": 4}
+    assert "ASSURED-SENTINEL" not in json.dumps([payloads, manifest])
+
+
 ALLOWED = {
     "repository_id", "observation_id", "observed_at", "source", "workflow_id", "kind", "path", "record_ref",
-    "opened_at", "finding_id", "producer", "item_key", "check",
+    "opened_at", "finding_id", "producer", "instance", "rule_id", "item_key", "check", "suite_run_id", "revision",
+    "outcome", "started_at",
 }  # fmt: skip
 
 
@@ -365,6 +479,22 @@ def test_another_creator_is_accepted_only_where_the_caller_names_it() -> None:
     assert manifest["refused"] == {"remediation item of another creator": 1}
 
 
+def test_the_three_kinds_stay_three_kinds() -> None:
+    payloads, manifest = ci.lower([full_reads()[0]])
+    kinds = {
+        name: {r["kind"] for r in rows(payloads, name)} for name in ("scanner-findings", "job-failures", "suite-runs")
+    }
+    assert kinds == {
+        "scanner-findings": {"scanner_finding"},
+        "job-failures": {"failing_job"},
+        "suite-runs": {"suite_run"},
+    }
+    (suite,) = rows(payloads, "suite-runs")
+    assert (suite["outcome"], suite["revision"]) == ("pass", f"git:{REV}")
+    # A suite that passed says nothing about the job that is failing.
+    assert last(manifest) == ["OPEN_AT"] * 3
+
+
 def test_a_security_item_is_counted_and_not_lowered_beside_the_alerts_it_groups() -> None:
     issue = run_item(ALPHA, 1)
     issue["body"] = issue["body"].replace("kind=run", "kind=security")
@@ -385,6 +515,44 @@ def test_a_second_issue_of_one_key_on_a_later_night_is_a_second_record_of_one_fi
     assert last(manifest) == ["OPEN_AT"]
     assert len(rows(payloads, "ci-records")) == 2
     assert len(rows(payloads, "job-failure-found-in")) == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ({"schema": "l9.core-analyze-receipt/v9"}, "receipt of another schema"),
+        ({"repository": BETA}, "receipt of another repository"),
+        ({"run_attempt": 2}, "receipt without its run"),
+        ({"tested_revision": None}, "receipt without a revision, result or leg"),
+        ({"verdict": {"result": "splendid"}}, "receipt without a revision, result or leg"),
+    ],
+)
+def test_a_receipt_that_binds_no_run_and_revision_is_left_out(change: dict[str, Any], why: str) -> None:
+    document = read(ALPHA, receipts=[receipt(ALPHA) | change], runs=[a_run(ALPHA, 50)])
+    payloads, manifest = ci.lower([document])
+    assert not payloads
+    assert manifest["left_out"] == {why: 1}
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        (
+            {"most_recent_instance": {"ref": "refs/heads/main", "category": "/language:python"}},
+            "alert outside the sink's categories",
+        ),
+        (
+            {"most_recent_instance": {"ref": "refs/heads/topic", "category": "l9-central/python"}},
+            "alert outside the default branch",
+        ),
+        ({"html_url": f"https://github.com/{BETA}/security/code-scanning/7"}, "alert of no known place"),
+        ({"state": None}, "alert in an unknown state"),
+    ],
+)
+def test_an_alert_that_is_not_the_sinks_statement_is_left_out(change: dict[str, Any], why: str) -> None:
+    payloads, manifest = ci.lower([read(ALPHA, alerts=[alert(ALPHA) | change])])
+    assert not findings(payloads)
+    assert manifest["left_out"] == {why: 1}
 
 
 # ── the contract with the engine, and the command line ──────────────────────
@@ -411,7 +579,7 @@ def test_every_batch_has_an_endpoint_of_the_pack_and_every_edge_row_is_admitted(
 
 def test_the_longest_names_github_allows_fit_the_row_contract() -> None:
     long = "o" * 39 + "/" + "r" * 100
-    document = failing(long, 1)
+    document = failing(long, 1) | {"alerts": [alert(long)], "receipts": [receipt(long, 1)]}
     payloads, _ = ci.lower([document])
     for payload in payloads:
         if payload["entity_type"] in ci.EDGE_TYPES:

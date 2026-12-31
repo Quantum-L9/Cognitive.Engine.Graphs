@@ -21,27 +21,34 @@ ordered ``{entity_type, batch}`` payloads and a manifest out. It reads no networ
 
     {"schema": "ceg.ci-findings-read/v1", "repository": "<owner>/<name>", "read_at": "2026-12-31T09:30:00Z",
      "visibility": [{"repository": "<owner>/<name>", "status": 200, "body": {...}}],   GET /repos/{r}
+     "alerts":     [...],                                   GET /repos/{r}/code-scanning/alerts
+     "scans":      [{"job": {...}, "analyses": [...], "aggregate": {...}}],            what one sink leg left
      "items":      [...],                                   GET /repos/{r}/issues?state=all
-     "runs":       [...]}                                   GET /repos/{r}/actions/runs/{id}
+     "receipts":   [...],                                   l9-core-analyze-receipt.json files
+     "runs":       [...],                                   GET /repos/{r}/actions/runs/{id}
+     "assurance":  [...]}                                   counted, never read
 
 Rules, each one tested in ``tests/unit/test_lower_ci_findings.py``. Core means ``Quantum-L9/l9-ci-core``.
 
-* ``JobFailure``: a remediation item of kind ``run``. No other kind of finding is read: a key that this reader does
-  not know is refused, never skipped.
+* Three kinds of fact stay three labels. ``ScannerFinding``: a code scanning alert in one of the sink's
+  ``l9-central/`` categories. ``JobFailure``: a remediation item of kind ``run``. ``SuiteRun``: an Analyze receipt,
+  which is evidence of one run at one revision and never a current state.
 * An input is refused unless GitHub's own answer in the same read proves its repository public (Core AGENTS.md
   section 111, ``target_visibility.classify``). The refusal names nothing.
 * A remediation item counts only with Core's marker AND an accepted creator: anyone can write a marker.
   The job and the workflow in its body are used only when they reproduce the key in the marker (``remediation_items.run_key``).
 * Every node is immutable and every read adds its own evidence edges, so load order cannot matter: the newest
   ``CiObservation`` a finding is linked to by ``OPEN_AT``, ``CLOSED_AT`` or ``SET_ASIDE_AT`` is its last stated state.
-* ``CLOSED_AT`` needs the producer's own rule: closed as completed by an accepted creator.
-  ``SET_ASIDE_AT``: closed by it as not planned. It does not count, which does not say that it is gone.
+* ``CLOSED_AT`` needs the producer's own rule. An alert: state ``fixed``, and a scan of its category that is shown
+  complete at one revision after the fix. An item: closed as completed by an accepted creator.
+  ``SET_ASIDE_AT``: the producer says that it does not count (dismissed, or closed as not planned), not that it is gone.
 * Absence says nothing. What a read does not carry gets no row, and there are no withdrawal rows. Every read of
-  the items leaves its ``CiObservation``, with or without findings: a finding that the newest
+  the alerts or the items leaves its ``CiObservation``, with or without findings: a finding that the newest
   one of its repository and source does not state is ``unconfirmed``, never ended.
 * ``RAN_IN`` names the workflow a failing job belongs to. It is ``observed`` when the item's key proves it, and
   ``inferred`` when the job is a called workflow's and its run names exactly one. A shared workflow is a shared
   surface: it does not say why anything failed.
+* No assurance verdict is read. One is removed before anything else looks at the input, and counted.
 * Titles, bodies, messages, paths of findings, logs and test names are never copied into a row.
 """
 
@@ -74,7 +81,7 @@ from tools.path_policy import PathPolicyError, resolve_existing_file_under_root,
 READ_SCHEMA = "ceg.ci-findings-read/v1"
 MANIFEST_SCHEMA = "ceg.ci-findings-lower/v1"
 PRODUCER = "l9-ci-core"
-LISTS = ("visibility", "items", "runs")
+LISTS = ("visibility", "alerts", "scans", "items", "receipts", "runs", "assurance")
 
 # Restated from Core at 9c9f77a7624fdfd614c871ba917fc9096d6a95a2; each names its owner there.
 CORE_REPOSITORY = "Quantum-L9/l9-ci-core"  # tools/remediation_items.py CORE_REPOSITORY
@@ -86,23 +93,35 @@ CORE_LEGS = {  # tools/remediation_items.py CORE_LEGS, LEG: a leg keeps Core's k
     "Nightly ": ".github/workflows/nightly-sink.yml",
 }
 LEG = re.compile(r"(?:^|\s)([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)$")
-SOURCES = {"items": "remediation-items"}  # list -> what it is a read of
+SINK_LEG = "Nightly "
+CATEGORY_PREFIX = "l9-central/"  # tools/nightly_sink.py CATEGORY_PREFIX
+CODEQL_PREFIX = "codeql-"
+SINGLE_TOOL_CATEGORIES = frozenset({"biome", "bandit", "gitleaks", "no-bytecode", "sha-pins", "actionlint"})
+UPLOAD_STEP = "Upload SARIF to code scanning"  # .github/workflows/nightly-sink.yml, runs only if no scanner failed
+AGGREGATE_SCHEMA = "l9.core-instance-aggregate/v1"  # .github/actions/aggregate-required-instances/aggregate.py
+RECEIPT_SCHEMA = "l9.core-analyze-receipt/v4"  # tools/analyze_receipt.py SCHEMA
+OUTCOMES = frozenset({"pass", "fail", "incomplete", "cancelled", "unknown"})  # analyze_receipt.py final_result
+SOURCES = {"alerts": "code-scanning", "items": "remediation-items"}  # list -> what it is a read of
 ITEM_CREATOR = "l9-nightly-dispatch[bot]"  # the identity Core's nightlies publish with
+ASSURANCE_SCHEMAS = ("l9.assurance", "l9.core-nightly-shadow/")
 
 NODE_TYPES = {  # entity_type -> (label, id property), sync order
     "ci-repositories": ("Repository", "repository_id"),
     "ci-observations": ("CiObservation", "observation_id"),
     "ci-workflows": ("CiWorkflow", "workflow_id"),
     "ci-records": ("CiRecord", "record_ref"),
+    "scanner-findings": ("ScannerFinding", "finding_id"),
     "job-failures": ("JobFailure", "finding_id"),
+    "suite-runs": ("SuiteRun", "suite_run_id"),
 }
 _STATES = {"open-at": "OPEN_AT", "closed-at": "CLOSED_AT", "set-aside-at": "SET_ASIDE_AT"}
-_FINDINGS = {"job-failure": "JobFailure"}
+_FINDINGS = {"scanner-finding": "ScannerFinding", "job-failure": "JobFailure"}
 EDGE_TYPES = {  # entity_type -> (from label, relationship type, to label)
     **{f"{k}-{s}": (label, t, "CiObservation") for k, label in _FINDINGS.items() for s, t in _STATES.items()},
     **{f"{k}-found-in": (label, "FOUND_IN", "Repository") for k, label in _FINDINGS.items()},
     **{f"{k}-recorded-as": (label, "RECORDED_AS", "CiRecord") for k, label in _FINDINGS.items()},
     "job-failure-ran-in": ("JobFailure", "RAN_IN", "CiWorkflow"),
+    "suite-run-ran-for": ("SuiteRun", "RAN_FOR", "Repository"),
 }
 NO_RETIREMENT = "Absence is not an end: what a read does not carry gets no row, and this run emits no withdrawal rows."
 
@@ -110,6 +129,9 @@ _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
 _SLUG = re.compile(r"(?<![A-Za-z0-9._-])([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)")
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _CHECK = re.compile(r"[\w .,:/()\[\]+@#=-]{1,200}")
+_RULE = re.compile(r"[\w./:@+-]{1,200}")
+_INSTANCE = re.compile(r"[A-Za-z0-9._-]{1,64}")
+_LEG_ID = re.compile(r"[A-Za-z0-9._-]{1,200}")
 _WORKFLOW_PATH = re.compile(r"[\w./-]{1,200}")
 _CALLED = re.compile(r"([^/\s]+/[^/\s]+)/(\.github/workflows/[^@\s]+)@\S+")
 _BODY_WORKFLOW = re.compile(r"^- Workflow: `([^`\n]+)` `([^`\n]+)`$", re.MULTILINE)
@@ -153,6 +175,35 @@ def _ordered(value: Any) -> Any:
     if isinstance(value, list):
         return sorted(map(_ordered, value), key=canonical)
     return value
+
+
+def _is_assurance(value: Any) -> bool:
+    return isinstance(value, Mapping) and str(value.get("schema", "")).startswith(ASSURANCE_SCHEMAS)
+
+
+def without_assurance(value: Any) -> tuple[Any, int]:
+    """``value`` with every assurance verdict removed, wherever it is, and how many there were."""
+    removed = 0
+    if isinstance(value, Mapping):
+        kept: dict[str, Any] = {}
+        for key, entry in value.items():
+            if "assurance" in str(key).lower() or _is_assurance(entry):
+                removed += len(entry) if isinstance(entry, list) else 1
+                continue
+            kept[key], inner = without_assurance(entry)
+            removed += inner
+        return kept, removed
+    if isinstance(value, list):
+        kept_list = []
+        for entry in value:
+            if _is_assurance(entry):
+                removed += 1
+                continue
+            clean, inner = without_assurance(entry)
+            kept_list.append(clean)
+            removed += inner
+        return kept_list, removed
+    return value, 0
 
 
 def public_repositories(answers: Iterable[Any]) -> dict[str, Mapping[str, Any]]:
@@ -206,7 +257,7 @@ class _Read:
     def __init__(self, document: Any) -> None:
         if not isinstance(document, Mapping) or document.get("schema") != READ_SCHEMA:
             raise LoweringError(f"an input is not a {READ_SCHEMA} document")
-        clean = dict(document)
+        clean, self.assurance = without_assurance(dict(document))
         if set(clean) - {"schema", "repository", "read_at", *LISTS}:
             raise LoweringError("an input has a key that this reader does not know")
         lists: dict[str, list[Any]] = {}
@@ -224,6 +275,7 @@ class _Read:
         if home is None:
             raise LoweringError("an input's repository is not proven public by GitHub's answer in the same read")
         self.repository = str(home["full_name"])
+        self.default_ref = f"refs/heads/{home.get('default_branch')}"
         self.at = _time(clean.get("read_at"), "read_at of an input")
         head = {"schema": READ_SCHEMA, "repository": self.repository, "read_at": self.at, "sources": self.sources}
         self.digest = sha256(canonical({**head, **{name: held for name, held in lists.items() if held}}))
@@ -254,6 +306,61 @@ class _Read:
         return found[0] if len(found) == 1 else {}
 
 
+def _shown_complete(instance: str, scan: Mapping[str, Any], revision: str) -> bool:
+    """Whether the producer's records say that this instance concluded at this revision."""
+    if instance in SINGLE_TOOL_CATEGORIES or instance.startswith(CODEQL_PREFIX):
+        return True  # the upload step runs only when none of these scanners failed
+    kind, name = ("consumer", instance[9:]) if instance.startswith("consumer-") else ("language", instance)
+    aggregate = _map(scan.get("aggregate"))
+    rows = [r for r in aggregate.get("instances") or [] if _map(r).get("id") == f"semgrep:{kind}:{name}"]
+    return (
+        aggregate.get("schema") == AGGREGATE_SCHEMA
+        and aggregate.get("revision") == revision
+        and len(rows) == 1
+        and rows[0].get("completed") is True
+    )
+
+
+def complete_scans(read: _Read) -> dict[str, list[tuple[str, str, str]]]:
+    """Sink instance -> ``(completed_at, revision, record)`` of each scan this read shows to be complete.
+
+    All of it, or nothing: the leg's upload step succeeded, code scanning holds an analysis of the category on the
+    default branch that this very job sent and that reports no error, and a Semgrep instance has its completed row.
+    """
+    out: dict[str, list[tuple[str, str, str]]] = {}
+    for scan in map(_map, read.lists["scans"]):
+        job = _map(scan.get("job"))
+        leg = str(job.get("name", "")).rsplit(" / ", 1)[-1]
+        started, ended = _optional_time(job.get("started_at")), _optional_time(job.get("completed_at"))
+        uploads = [s for s in map(_map, job.get("steps") or []) if s.get("name") == UPLOAD_STEP]
+        if leg.lower() != (SINK_LEG + read.repository).lower() or not started or not ended or ended > read.at:
+            continue
+        if len(uploads) != 1 or uploads[0].get("conclusion") != "success":
+            continue
+        aggregate = scan.get("aggregate")
+        if aggregate and str(_map(aggregate).get("repository", "")).lower() != read.slug:
+            continue
+        for analysis in map(_map, scan.get("analyses") or []):
+            instance = _instance(analysis.get("category"))
+            revision, sent = str(analysis.get("commit_sha", "")), _optional_time(analysis.get("created_at"))
+            if not instance or not _revision(revision) or type(analysis.get("id")) is not int:
+                continue
+            if analysis.get("ref") != read.default_ref or analysis.get("error") != "" or not started <= sent <= ended:
+                continue
+            if _shown_complete(instance, scan, revision):
+                record = f"github:{read.slug}/code-scanning/analyses/{analysis.get('id')}"
+                out.setdefault(instance, []).append((ended, revision, record))
+    return out
+
+
+def _instance(category: Any) -> str:
+    """The sink's instance name of a category, with or without the trailing slash, or ``""``."""
+    if not isinstance(category, str) or not category.startswith(CATEGORY_PREFIX):
+        return ""
+    name = category.removeprefix(CATEGORY_PREFIX).removesuffix("/")
+    return name if _INSTANCE.fullmatch(name) else ""
+
+
 class _Lowering:
     """Accumulates rows over every read, and the account of what was left out."""
 
@@ -268,9 +375,14 @@ class _Lowering:
         self.place: dict[str, tuple[str, str]] = {}  # finding -> repository and source
 
     def read(self, read: _Read) -> None:
+        if read.assurance:
+            self.left_out["assurance verdict"] += read.assurance
         for source in read.sources:
             self.observation(read, source)
             self.newest[read.slug, source] = max(self.newest.get((read.slug, source), ""), read.at)
+        scans = complete_scans(read)
+        for alert in map(_map, read.lists["alerts"]):
+            self.alert(read, alert, scans)
         newest: dict[str, Mapping[str, Any]] = {}
         for issue in map(_map, read.lists["items"]):
             key = self.accepted_item(read, issue)
@@ -283,6 +395,8 @@ class _Lowering:
                 newest[key] = issue
         for key, issue in sorted(newest.items()):
             self.item(read, key, issue)
+        for receipt in map(_map, read.lists["receipts"]):
+            self.receipt(read, receipt)
 
     # --- rows ---------------------------------------------------------------------
 
@@ -348,6 +462,42 @@ class _Lowering:
         return f"{read.reference}/{statement}@{read.at}"
 
     # --- the three kinds ----------------------------------------------------------
+
+    def alert(self, read: _Read, alert: Mapping[str, Any], scans: Mapping[str, list[tuple[str, str, str]]]) -> None:
+        latest = _map(alert.get("most_recent_instance"))
+        number, instance = alert.get("number"), _instance(latest.get("category"))
+        address = f"https://github.com/{read.slug}/security/code-scanning/{number}"
+        if type(number) is not int or str(alert.get("html_url", "")).lower() != address:
+            self.left_out["alert of no known place"] += 1
+            return
+        if not instance:
+            self.left_out["alert outside the sink's categories"] += 1
+            return
+        if latest.get("ref") != read.default_ref:
+            self.left_out["alert outside the default branch"] += 1
+            return
+        rule = _map(alert.get("rule")).get("id")
+        rule = rule if isinstance(rule, str) and _RULE.fullmatch(rule) else ""
+        read.require_no_unproven_name(rule)
+        record = f"github:{read.slug}/code-scanning/alerts/{number}"
+        state, revision, source_ref = str(alert.get("state")), str(latest.get("commit_sha", "")), record
+        stated = {"open": "open-at", "dismissed": "set-aside-at"}.get(state)
+        if state == "fixed":
+            fixed = _optional_time(alert.get("fixed_at"))
+            proof = max((s for s in scans.get(instance, []) if fixed and fixed <= s[0]), default=None)
+            if proof is None:
+                self.left_out["fixed alert without a complete scan"] += 1
+                return
+            stated, (_, revision, source_ref) = "closed-at", proof
+        if stated is None:
+            self.left_out["alert in an unknown state"] += 1
+            return
+        row = {"finding_id": f"ci-finding:{record}", "kind": "scanner_finding", "instance": instance, "rule_id": rule}
+        finding_id = self.finding(read, "scanner-finding", row, record, alert.get("created_at"))
+        source = SOURCES["alerts"]
+        self.state(
+            read, "scanner-finding", finding_id, stated, source_ref, source=source, source_revision=_revision(revision)
+        )
 
     def accepted_item(self, read: _Read, issue: Mapping[str, Any]) -> str:
         """The item's key when the issue is a run item that an accepted creator wrote here, else ``""``."""
@@ -431,6 +581,42 @@ class _Lowering:
             confidence=LEVEL_CONFIDENCE["medium"],
             source_revision=_revision(called[0].get("sha")),
         )
+
+    def receipt(self, read: _Read, receipt: Mapping[str, Any]) -> None:
+        """One Analyze receipt: what ran at one exact revision, and how the receipt says it ended."""
+        if receipt.get("schema") != RECEIPT_SCHEMA:
+            self.left_out["receipt of another schema"] += 1
+            return
+        if str(receipt.get("repository", "")).lower() != read.slug:
+            self.left_out["receipt of another repository"] += 1
+            return
+        run_id, attempt = str(receipt.get("run_id")), receipt.get("run_attempt")
+        runs = [r for r in map(_map, read.lists["runs"]) if str(r.get("id")) == run_id]
+        run = runs[0] if len(runs) == 1 else {}
+        home = read.name_of(str(_map(run.get("repository")).get("full_name", "")))
+        started = _optional_time(run.get("run_started_at"))
+        if not home or not started or type(attempt) is not int or run.get("run_attempt") != attempt:
+            self.left_out["receipt without its run"] += 1  # a receipt carries no time of its own
+            return
+        revision, outcome = _revision(receipt.get("tested_revision")), _map(receipt.get("verdict")).get("result")
+        leg, path = str(receipt.get("matrix_id") or receipt.get("job")), str(receipt.get("workflow_path"))
+        if not revision or outcome not in OUTCOMES or not _LEG_ID.fullmatch(leg):
+            self.left_out["receipt without a revision, result or leg"] += 1
+            return
+        record = f"github:{home.lower()}/actions/runs/{run_id}/attempts/{attempt}"
+        row = {
+            "suite_run_id": f"ci-suite-run:{sha256(canonical([record, leg, read.slug]))}",
+            "kind": "suite_run",
+            "producer": PRODUCER,
+            "repository_id": f"repo:{read.repository}",
+            "revision": revision,
+            "check": path if _WORKFLOW_PATH.fullmatch(path) else "",
+            "outcome": outcome,
+            "started_at": started,
+            "record_ref": record,
+        }
+        node = self.node("suite-runs", {name: value for name, value in row.items() if value})
+        self.lasting_edge("suite-run-ran-for", (node, self.repository(read)), record, source_revision=revision)
 
     # --- output -------------------------------------------------------------------
 
