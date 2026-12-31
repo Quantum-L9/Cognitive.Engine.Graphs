@@ -228,6 +228,21 @@ async def test_which_is_newer_is_told_within_one_second_across_loads(graph: Any,
     assert rows == {"example/shop": ("confirmed", late), "example/portal": ("unconfirmed", early)}
 
 
+async def test_of_two_builds_at_one_time_only_what_both_state_has_a_status(graph: Any, lowered: Any) -> None:
+    using = [syn.package("example/shop", syn.record(syn.PROVIDER, V1), build=build) for build in "23"]
+    without = syn.package("example/shop", build="4")
+    documents = [(syn.PROVIDER, syn.FIRST), *((body, syn.LATER) for body in using)]
+    for document in documents:
+        await _load(lowered(document)[0])
+    assert [r["status"] for r in await _ask(V1)] == ["confirmed", "confirmed"]
+    assert await _ask(V1) == _expected(lowered(*documents), V1)
+    assert await _direct_users(V1) == {"example/shop": 1.0}
+    await _load(lowered((without, syn.LATER))[0])
+    assert [r["status"] for r in await _ask(V1)] == [None, None]
+    assert await _ask(V1) == _expected(lowered(*documents, (without, syn.LATER)), V1)
+    assert await _direct_users(V1) == {"example/shop": 0.5}
+
+
 ORDER = "example.contract/order@1"
 
 
@@ -267,6 +282,7 @@ async def test_an_answer_says_when_its_bound_was_reached(
     near, whole = await _whole(V1, 2), await _whole(V1, 4)
     assert [r["product_id"] for r in near["touched"]] == ["example/portal", "example/shop"]
     assert (near["bound_reached"], near["max_bindings"]) == (True, 2)
+    assert [r["status"] for r in near["touched"]] == ["confirmed", "confirmed"]  # their own links were read
     assert [r["product_id"] for r in whole["touched"]] == ["example/kiosk", "example/portal", "example/shop"]
     assert whole["bound_reached"] is False
     assert "not observed" in whole["outside"]

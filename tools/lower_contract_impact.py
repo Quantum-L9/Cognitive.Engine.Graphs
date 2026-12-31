@@ -483,17 +483,11 @@ class _Lowering:
     # observations and what they state about contracts --------------------------
 
     def observations(self) -> None:
-        moments: dict[tuple[str, str], str] = {}
         for document in self.documents:
             if document.schema not in (PACKAGE, CLOSURE):
                 continue
             digest = self._subject(document)
             compiled = self.compiled[digest]
-            if moments.setdefault((compiled.product, document.published_at), digest) != digest:
-                raise ImpactError(
-                    f"{document.path}: two compilations of {compiled.product} are published at "
-                    f"{document.published_at}, so which is newer is not stated"
-                )
             stated = [compiled.product, digest, document.run_id, document.published_at]
             micros = (datetime.fromisoformat(document.published_at) - EPOCH) // timedelta(microseconds=1)
             observation = {
@@ -734,18 +728,34 @@ def _conformance(receipts: list[dict[str, Any]], package: str) -> list[dict[str,
     ]
 
 
-def _status(micros: int, newest: int) -> str:
-    return "confirmed" if micros == newest else "unconfirmed"
+Newest = tuple[int, set[str]]  # a time, and the packages published at it
 
 
-def _offers(payloads: list[dict[str, Any]], contract: str, newest: dict[str, int]) -> list[dict[str, Any]]:
+def _newest(observations: list[dict[str, Any]]) -> dict[str, Newest]:
+    """The newest packages of each product: more than one when two builds state the same time."""
+    found: dict[str, Newest] = {}
+    for seen in sorted(observations, key=lambda o: o["observed_micros"]):
+        micros, packages = found.get(seen["product_id"], (seen["observed_micros"], set()))
+        same = packages if micros == seen["observed_micros"] else set()
+        found[seen["product_id"]] = (seen["observed_micros"], same | {seen["manifest_digest"]})
+    return found
+
+
+def _status(micros: int, stating: set[str], newest: Newest) -> str | None:
+    """None, not known: of builds published at one time only some are *stating* it, and none is known as the newer."""
+    if micros < newest[0]:
+        return "unconfirmed"
+    return "confirmed" if newest[1] <= stating else None
+
+
+def _offers(payloads: list[dict[str, Any]], contract: str, newest: dict[str, Newest]) -> list[dict[str, Any]]:
     """The last observation of each product whose package offers *contract*, in the words of ``touched``."""
     offering = {e["from_id"] for e in _rows(payloads, "offers-contract") if e["to_id"] == contract}
     seen = [o for o in _rows(payloads, "compilation-observations") if o["manifest_digest"] in offering]
     last = {o["product_id"]: o for o in sorted(seen, key=lambda o: (o["observed_micros"], o["observation_id"]))}
     return [
         {k: o[k] for k in ("product_id", "manifest_digest", "observed_at")}
-        | {"status": _status(o["observed_micros"], newest[product])}
+        | {"status": _status(o["observed_micros"], offering, newest[product])}
         for product, o in sorted(last.items())
     ]
 
@@ -754,16 +764,16 @@ def answer(payloads: list[dict[str, Any]], account: dict[str, Any], contract: st
     """What a change to *contract* touches, as far as the supplied compilations say.
 
     ``confirmed``: the newest observation of the product states it. ``unconfirmed``: an older one does and the newest
-    does not; nothing shows that it ended.
+    does not; nothing shows that it ended. None: not known, because two builds are published at the newest time and only
+    one of them states it.
     """
-    newest: dict[str, int] = {}
-    for observation in _rows(payloads, "compilation-observations"):
-        product = observation["product_id"]
-        newest[product] = max(newest.get(product, 0), observation["observed_micros"])
+    newest = _newest(_rows(payloads, "compilation-observations"))
     stated = [s for s in _rows(payloads, "dependence-statements") if s["contract_id"] == contract]
     latest: dict[str, int] = {}
+    stating: dict[str, set[str]] = {}
     for statement in stated:
         latest[statement["fact_id"]] = max(latest.get(statement["fact_id"], 0), statement["observed_micros"])
+        stating.setdefault(statement["fact_id"], set()).add(statement["path_digests"][0])
     receipts = _rows(payloads, "conformance-receipts")
     revisions = _revisions(_rows(payloads, "stated-by"))
     evidence = _evidence(_rows(payloads, "bound-to"))
@@ -773,7 +783,7 @@ def answer(payloads: list[dict[str, Any]], account: dict[str, Any], contract: st
         | {
             "evidence_refs": sorted(evidence[s["path_digests"][0]]),
             "source_revisions": revisions[s["statement_id"]],
-            "status": _status(s["observed_micros"], newest[s["product_id"]]),
+            "status": _status(s["observed_micros"], stating[s["fact_id"]], newest[s["product_id"]]),
             "provider": s["path"][-2],
             "conformance": _conformance(receipts, s["path_digests"][0]),
         }
@@ -819,21 +829,22 @@ class _Stored(_Lowering):
     def rows(
         self, contract: str, observations: list[dict[str, Any]], *, whole: bool, linked: bool
     ) -> list[dict[str, Any]]:
-        """One row per direct package of one product: the last observation that states it, judged by the newest.
+        """Per direct package of one product, the last observations that state it, judged by the newest.
 
         The status is None, not known, where a partial read may hide the answer. Of observations that are not *whole* the
         newest may be missing. Without every link (*linked*) the newest may state it by a way that was not read.
         """
-        newest = max(o["observed_micros"] for o in observations)
-        found: dict[tuple[str, str], dict[str, Any]] = {}
+        (newest,) = _newest(observations).values()
+        ways = {o["manifest_digest"]: self.routes(o["manifest_digest"]) for o in observations}
+        found: dict[tuple[Contract, str], list[dict[str, Any]]] = {}
         for seen in sorted(observations, key=lambda o: (o["observed_micros"], o["observation_id"])):
             digest = seen["manifest_digest"]
-            status = _status(seen["observed_micros"], newest)
-            known = whole and (linked or status == "confirmed")
-            for (stated, provider), route in self.routes(digest).items():
+            for fact, route in ways[digest].items():
+                status = _status(seen["observed_micros"], {d for d, way in ways.items() if fact in way}, newest)
+                known = whole and (linked or status == "confirmed")
                 row = {
                     "product_id": seen["product_id"],
-                    "contract_kind": stated.kind,
+                    "contract_kind": fact[0].kind,
                     "path": [seen["product_id"], *route.products, contract],
                     "path_digests": [digest, *route.digests],
                     "bindings": len(route.products),
@@ -841,8 +852,9 @@ class _Stored(_Lowering):
                     "evidence_refs": sorted(self.evidence.get(digest, ())),
                     "status": status if known else None,
                 }
-                found[stated.kind, provider] = row
-        return list(found.values())
+                same = [r for r in found.get(fact, []) if r["observed_at"] == seen["observed_at"]]
+                found[fact] = [*same, row]
+        return [row for rows in found.values() for row in rows]
 
 
 async def ask_graph(contract: str, read: Read, max_hops: int = GRAPH_HOPS) -> dict[str, Any]:

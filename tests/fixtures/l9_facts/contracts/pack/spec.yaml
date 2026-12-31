@@ -141,18 +141,22 @@ scoring:
       computation: customcypher
       expression: >-
         CASE WHEN EXISTS { (candidate)-[:ON_CONTRACT]->(:SemanticContract)<-[:ON_CONTRACT]-(later:DependenceStatement)
-        WHERE later.fact_id = candidate.fact_id AND later.observed_micros > candidate.observed_micros } THEN 0.0 ELSE 1.0 END
+        WHERE later.fact_id = candidate.fact_id AND (later.observed_micros > candidate.observed_micros
+        OR later.observed_micros = candidate.observed_micros AND later.statement_id > candidate.statement_id) } THEN 0.0 ELSE 1.0 END
       weightkey: w_latest
       defaultweight: 0.2
       matchdirections: [direct_contract_users]
     - name: stated_by_newest_observation
-      description: 1 when the newest observation of the product states it. 0 does not say that it ended.
+      description: 1 when the newest observation of the product states it. 0 does not say that it ended. 0.5 is not known.
       source: computed
       computation: customcypher
       expression: >-
         CASE WHEN EXISTS { (candidate)-[:STATED_BY]->(:CompilationObservation)-[:OBSERVATION_OF]->(:CompiledProduct)
         <-[:OBSERVATION_OF]-(newer:CompilationObservation) WHERE newer.observed_micros > candidate.observed_micros }
-        THEN 0.0 ELSE 1.0 END
+        THEN 0.0 WHEN EXISTS { (candidate)-[:STATED_BY]->(:CompilationObservation)-[:OBSERVATION_OF]->(:CompiledProduct)
+        <-[:OBSERVATION_OF]-(other:CompilationObservation) WHERE other.observed_micros = candidate.observed_micros
+        AND NOT EXISTS { (other)<-[:STATED_BY]-(same:DependenceStatement) WHERE same.fact_id = candidate.fact_id } }
+        THEN 0.5 ELSE 1.0 END
       weightkey: w_newest
       defaultweight: 0.4
       matchdirections: [direct_contract_users]

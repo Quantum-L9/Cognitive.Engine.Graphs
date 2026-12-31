@@ -38,14 +38,16 @@ engine's bounded `subgraph` action, which is off by default (`SUBGRAPH_READ_ENAB
   products may follow, and that a status may be unknown: the newest package may state the dependence by a way that was not
   read. Such a row has a null status, never `unconfirmed`.
 - **`match`** has the direction `direct_contract_users`: products whose own document states the use. That is complete in every
-  load. `stated_by_newest_observation` is 1 for `confirmed` and 0 for `unconfirmed`.
+  load. `stated_by_newest_observation` is 1 for `confirmed`, 0 for `unconfirmed` and 0.5 for not known.
 - A `DependenceStatement` of more than one binding records what one load could derive. It is stored as evidence of that load,
   and no answer rests on it.
 
 Status is read from stored observations, never from a ranking score. The words are those of the fact status contract v1,
 `docs/campaigns/l9-domain-operationalization-01-12-26-26/lanes/CEG-PACK-CURRENTNESS.md` at commit
 `b86f8b6dacb71304a0d737bfec92ed1bfb7e8580`. As there, a status that is absent means not known: when the read of a product's
-observations was cut, the newest may be missing and `status` is null; so it is after a partial read of the links, above. A product none of whose publications is loaded is
+observations was cut, the newest may be missing and `status` is null; so it is after a partial read of the links, above.
+When two builds of one product state the same time, nobody can tell which is newer: what only one of them states has a null
+status, in the tool and in the graph. A product none of whose publications is loaded is
 listed under `without_observation`. The engine's own status field is not used; it is off by default. These names enter `l9-ops` only through a pack revision of its owner.
 
 What the compilations leave unknown is in the tool's account, not in the graph: a reader of the graph alone sees which products
