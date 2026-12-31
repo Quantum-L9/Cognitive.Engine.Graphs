@@ -16,14 +16,28 @@ This pack replaces 0.9.0, which you sent back on 2026-12-31. The question is whe
 bytes as the next L9 domain pack. Until you do, staging and production keep serving 0.8.0, and nothing in this
 change touches them.
 
+## Changed since 2026-12-31, 5:54 PM EST
+
+The pack, its digest and the approval text are the same. Only this page changed:
+
+- **Condition 2 near the end, about the readers.** It said that today's readers refuse a reference with neither a status
+  nor the old score part. It now says that they refuse every answer of this pack that contains a reference. The old
+  sentence was too mild.
+- **The "Readers" line of the proof table.** It pointed to two pull requests. It now says where each one stands and what
+  the auditor tested, because both have passed their audit since.
+- **Two settings that must stay off.** New, below the table of settings: with either one on, both readers can refuse a
+  whole answer.
+- **"In short".** It now explains "packet" and "the status leaves the reference score", which were hard to follow.
+
 ## In short
 
 - **What it is for.** L9 asks this graph who provides a capability and what refers to a repository. 0.9.0 dropped a
-  repository as soon as one newer packet did not mention the fact. You sent that back.
+  repository as soon as one newer packet did not mention the fact. You sent that back. (A packet is the published record
+  of what was found in one repository's source at one commit.)
 - **What you get.** Every answer says of each fact whether it is confirmed, not confirmed, or ended. Nothing disappears
   without a word, and only a full, comparable, newer reading of the source can end a fact.
-- **What you decide.** Whether these bytes are the next pack, and whether the status leaves the reference score
-  (decision 1 below).
+- **What you decide.** Whether these bytes are the next pack, and whether the status leaves the reference score:
+  whether "confirmed or not" is only written beside a reference and no longer raises its score (decision 1 below).
 - **What does not happen yet.** Nothing is deployed or switched on by your approval. No real fact can end today, because
   the packets do not yet say how completely a source was read.
 - **What must come first.** The new CEG release and both changed readers. Then this pack.
@@ -147,8 +161,12 @@ them too.
 | `MATCH_FACT_STATUS_ENABLED` | None. It acts only where a pack asks for it, and PlasticOS does not. |
 
 Without them the pack still loads and answers on the new release: the breadth correction applies, no status is shown
-and nothing is retired. With `MATCH_FACT_STATUS_ENABLED` off a reader sees no status and must say "not known". A release older than this change does not load
-the pack at all.
+and nothing is retired. With `MATCH_FACT_STATUS_ENABLED` off a reader sees no status and must say "not known".
+A release older than this change does not load the pack at all.
+
+**Two other settings must stay off** until the readers accept rows marked not eligible:
+`MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` and `MATCH_KNOWNNESS_ABSTAIN_ENABLED`. With either one on, CEG can send such
+rows, and both readers then refuse the whole answer. Both are off today.
 
 ## Checked by machine
 
@@ -164,7 +182,7 @@ review of 0.9.0, and what proves it. Tests without a file are in `tests/integrat
 | Existing machinery, no second one | `test_the_stale_guard_is_the_endpoints_own` in `tests/unit/test_fact_status.py`; withdrawal itself is the existing contract's |
 | Order, interruption, repeat, return | `test_an_older_run_sent_late_and_the_same_run_sent_again_change_nothing`, `test_a_run_that_stops_after_any_batch_leaves_no_wrong_state_and_the_next_repairs_it`, `test_a_fact_that_returns_is_confirmed_again` |
 | PlasticOS is not changed | `tests/integration/test_l9_ops_currentness_isolation.py`: equal answers and an equal stored graph, except for the two points in the table above |
-| Readers | The response contract names the new keys (`tests/integration/test_fact_status_between_reads.py`). Each reader is proved in its own pull request, named below. |
+| Readers | The response contract names the new keys (`tests/integration/test_fact_status_between_reads.py`). Cursor-Governance #2502 is merged. L9-Ops-MCP #69 passed its audit and waits for you. The auditor had both read 635 recorded answers, and each was read with the right status. |
 
 **Not provable yet: a real retirement.** `test_a_qualified_omission_retires_that_fact_only_and_keeps_its_history` shows it
 with made-up packets. No published packet can show it before Topology publishes version 1.4.0.
@@ -182,8 +200,9 @@ changing the feed are separate decisions and are not part of this approval.
 Before the pack is declared in an environment, two things must be true there:
 
 1. The CEG release that contains this change is running. An older one refuses the pack.
-2. Both readers are merged and in use: L9-Ops-MCP #69 and Cursor-Governance #2502. Today's readers refuse an answer
-   in which a reference has neither a status nor the score part `current_statement`.
+2. Both readers are merged and in use: L9-Ops-MCP #69 and Cursor-Governance #2502. The readers in use
+   before them read the score part `current_statement` directly. They refuse every answer of this pack that contains a
+   reference, also with the status setting on.
 
 Post this on the pull request that carries this file, from your own GitHub account. The comment's link becomes the
 approval reference in the receipt.
