@@ -17,6 +17,21 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-30 — Production serves the L9 domain
+
+Minor release. The engine's code and image base are those of 2.7.0. Production gets the reviewed `l9-ops`
+pack that staging was qualified with, byte for byte. PlasticOS keeps its pack.
+
+### Before deploying this release
+
+- Production's Gate needs its own `l9-ops` keys before a caller can ask, and the feed sends to it only
+  then. Until both exist the domain is served and empty.
+
+### Added
+
+- Production declares the `l9-ops` pack. The deployment creates the tenant's database there. Evidence:
+  `docs/campaigns/l9-domain-operationalization-01-12-26-26/STAGING-QUALIFICATION.md`.
+
 ### Fixed
 
 - **`tools/lower_topology_packets.py` keeps every line that names a repository.** It kept one line per

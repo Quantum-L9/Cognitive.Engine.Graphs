@@ -176,7 +176,7 @@ def test_a_second_tenant_joins_one_target_and_the_other_does_not_get_it(
     assert main(arguments) == 0
     before, after = _prerequisites(CONTRACT, target), _prerequisites(contract, target)
     for key in ("directories", "files"):
-        # Staging already carries the reviewed pack; declaring the tenant again replaces it.
+        # The contract already carries the reviewed pack; declaring the tenant again replaces it.
         others = [item for item in before[key] if "/l9-ops" not in item["path"]]
         assert [item for item in after[key] if "/l9-ops" not in item["path"]] == others
         assert len([item for item in after[key] if "/l9-ops" in item["path"]]) == 3
