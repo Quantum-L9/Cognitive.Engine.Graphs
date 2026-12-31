@@ -12,7 +12,7 @@ status: active
 
 Campaign: L9-DOMAIN-INTELLIGENCE-EXPANSION-01.
 
-Brief-SHA256: PENDING
+Brief-SHA256: 8b1741191ddd5a1a3451e44139a95f653b39806a8ce6b4db6abf6a9646976fcd
 
 ## Objective
 
