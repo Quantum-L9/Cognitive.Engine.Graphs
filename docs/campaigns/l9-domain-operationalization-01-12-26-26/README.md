@@ -192,6 +192,22 @@ Limits:
   packet.
 - Both flags are per process, so they also change PlasticOS. Nothing was sent to a deployed CEG.
 
+## Currentness (pack `0.10.0-proposed`)
+
+A fact in the graph is `confirmed`, `unconfirmed` or `retired`, and an answer says which beside the score. An
+omission retires a fact only when a newer packet is a complete and comparable reading of the source that stated it,
+by Topology's rule (ADR-0041, ADR-0078) and per extractor family. Everything else that a packet does not state is
+unconfirmed.
+
+- **Contract for readers, decisions and evidence:** [`lanes/CEG-PACK-CURRENTNESS.md`](lanes/CEG-PACK-CURRENTNESS.md).
+- **For the approver:** [`PACK-REVIEW-0.10.0.md`](PACK-REVIEW-0.10.0.md). 0.9.0 was sent back and must not be approved.
+- **Lowering:** `--reconcile`, with the previous run's output as `--previous`, writes the batches in sending order,
+  `withdrawals.jsonl`, `accepted.jsonl` (what the next run needs) and `reconciliation.jsonl` (each outcome and the
+  observation it rests on). Send the batches in order, then the withdrawals in order.
+- **Slice 3's limits, now:** the lowered assertions carry `evidence_version` in this mode, so a real return to an
+  earlier packet is confirmed again, and every pack expression over observed edges skips a withdrawn one.
+- Published packets carry no coverage yet, so nothing real can be retired today.
+
 ## Reproduce
 
 ```bash
