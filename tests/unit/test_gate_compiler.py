@@ -39,6 +39,66 @@ def test_exact_gate_generates_equality_clause():
     assert "$status" in result or "status" in result
 
 
+def _bool_threshold_spec(prop_type: str):
+    """One candidate Widget with a `certified` property; threshold gate `>=`."""
+    from engine.config.schema import DomainSpec
+
+    raw = yaml.safe_load(
+        f"""
+domain: {{id: bool-gate-check, name: Bool gate check, version: 0.1.0}}
+ontology:
+  nodes:
+    - label: Widget
+      managedby: sync
+      candidate: true
+      properties:
+        - {{name: widget_id, type: string, required: true}}
+        - {{name: certified, type: {prop_type}}}
+    - label: Ask
+      managedby: api
+      queryentity: true
+      properties: [{{name: ask_id, type: string, required: true}}]
+  edges: []
+matchentities:
+  candidate: [{{label: Widget, matchdirection: d1}}]
+  queryentity: [{{label: Ask, matchdirection: d1}}]
+queryschema:
+  matchdirections: [d1]
+  fields: [{{name: required_flag, type: bool}}]
+gates:
+  - name: cert_check
+    type: threshold
+    candidateprop: certified
+    queryparam: required_flag
+    operator: '>='
+    nullbehavior: pass
+    matchdirections: [d1]
+scoring: {{dimensions: []}}
+"""
+    )
+    return DomainSpec.model_validate(raw)
+
+
+def test_bool_threshold_gate_is_not_an_operator_type_warning() -> None:
+    """CEG-COR-005: `certified >= required` on a bool property is an implication
+    (Cypher orders false < true), the idiom the approved PlasticOS pack uses.
+    validate_gates must not warn 'incompatible' for it."""
+    from engine.gates.compiler import GateCompiler
+
+    compiler = GateCompiler(_bool_threshold_spec("bool"))
+    warnings = compiler.validate_gates({"required_flag": True}, match_direction="d1")
+    assert not any("incompatible" in w for w in warnings)
+
+
+def test_string_threshold_gate_still_warns_on_operator_type() -> None:
+    """The compatibility check keeps its teeth: `>=` on a string property warns."""
+    from engine.gates.compiler import GateCompiler
+
+    compiler = GateCompiler(_bool_threshold_spec("string"))
+    warnings = compiler.validate_gates({"required_flag": True}, match_direction="d1")
+    assert any("incompatible" in w and "string" in w for w in warnings)
+
+
 def test_direction_filter_skips_non_matching():
     """A gate scoped to buyer_to_seller must not compile for seller_to_buyer."""
     from unittest.mock import MagicMock
