@@ -16,6 +16,18 @@ This pack replaces 0.9.0, which you sent back on 2026-12-31. The question is whe
 bytes as the next L9 domain pack. Until you do, staging and production keep serving 0.8.0, and nothing in this
 change touches them.
 
+## In short
+
+- **What it is for.** L9 asks this graph who provides a capability and what refers to a repository. 0.9.0 dropped a
+  repository as soon as one newer packet did not mention the fact. You sent that back.
+- **What you get.** Every answer says of each fact whether it is confirmed, not confirmed, or ended. Nothing disappears
+  without a word, and only a full, comparable, newer reading of the source can end a fact.
+- **What you decide.** Whether these bytes are the next pack, and whether the status leaves the reference score
+  (decision 1 below).
+- **What does not happen yet.** Nothing is deployed or switched on by your approval. No real fact can end today, because
+  the packets do not yet say how completely a source was read.
+- **What must come first.** The new CEG release and both changed readers. Then this pack.
+
 > **Order matters. The CEG release that contains this change must run in an environment before this pack is declared
 > there.** The engine that production serves today, 2.8.0, refuses the pack: `Complete native admission refuses unknown
 > top-level keys: ['factstatus']`. In the other order CEG starts, logs that
@@ -124,7 +136,8 @@ and dependencies were not measured.
 
 ## Settings production would need
 
-All are off. They apply to the whole engine, so PlasticOS gets them too.
+All are off, and all four must be on for this pack to do what it says. They apply to the whole engine, so PlasticOS gets
+them too.
 
 | Setting | Effect on PlasticOS |
 |---|---|
@@ -134,23 +147,30 @@ All are off. They apply to the whole engine, so PlasticOS gets them too.
 | `MATCH_FACT_STATUS_ENABLED` | None. It acts only where a pack asks for it, and PlasticOS does not. |
 
 Without them the pack still loads and answers on the new release: the breadth correction applies, no status is shown
-and nothing is retired. A reader must then treat the status as not known. A release older than this change does not load
+and nothing is retired. With `MATCH_FACT_STATUS_ENABLED` off a reader sees no status and must say "not known". A release older than this change does not load
 the pack at all.
 
 ## Checked by machine
 
-On a Neo4j Enterprise container, with made-up packets sent through the real lowering, sync and match:
+On a Neo4j Enterprise container, with made-up packets sent through the real lowering, sync and match. Each line of your
+review of 0.9.0, and what proves it. Tests without a file are in `tests/integration/test_l9_ops_currentness.py`.
 
-- All three states in one answer, for providers and for references, with the score equal when the status is off.
-- Seven kinds of unqualified omission retire nothing: an older packet, a source read in part or not at all, another
-  policy, another exclusion policy, more excluded files, and an unknown source family.
-- A qualified omission retires exactly that fact and keeps its history.
-- A run stopped after every single batch leaves no wrong state, and the next run repairs it.
-- PlasticOS from empty, in both directions, with the settings off and on: equal answers and an equal stored graph,
-  except for the two points in the table. The test is `tests/integration/test_l9_ops_currentness_isolation.py`. Its
-  existing match and sync tests also pass with the settings on.
-- Eight deliberately broken copies, 0.9.0's rule among them, each fail the tests meant to catch them.
-- The deployed 0.8.0 pack in `.l9/deployment.yaml` is unchanged, in staging and in production.
+| Your line | Proved by |
+|---|---|
+| Three states, and all reach the caller | `test_one_answer_tells_the_three_states_apart_and_the_score_holds_none`, `test_a_reference_has_the_same_three_states`; a change during the read: `tests/integration/test_fact_status_between_reads.py` |
+| An omission alone removes nothing | `test_no_unqualified_omission_retires_and_the_repository_is_still_answered`; `test_an_unqualified_absence_retires_nothing` in `tests/unit/test_reconcile_topology_packets.py` |
+| Status apart from the score, no threshold | `test_the_pack_carries_currentness_in_no_threshold_and_no_dimension` in `tests/unit/test_l9_ops_value_provenance.py` |
+| Breadth counts confirmed capabilities | `test_breadth_counts_the_distinct_confirmed_capabilities`, `test_every_score_that_moves_against_the_deployed_pack` |
+| Existing machinery, no second one | `test_the_stale_guard_is_the_endpoints_own` in `tests/unit/test_fact_status.py`; withdrawal itself is the existing contract's |
+| Order, interruption, repeat, return | `test_an_older_run_sent_late_and_the_same_run_sent_again_change_nothing`, `test_a_run_that_stops_after_any_batch_leaves_no_wrong_state_and_the_next_repairs_it`, `test_a_fact_that_returns_is_confirmed_again` |
+| PlasticOS is not changed | `tests/integration/test_l9_ops_currentness_isolation.py`: equal answers and an equal stored graph, except for the two points in the table above |
+| Readers | The response contract names the new keys (`tests/integration/test_fact_status_between_reads.py`). Each reader is proved in its own pull request, named below. |
+
+**Not provable yet: a real retirement.** `test_a_qualified_omission_retires_that_fact_only_and_keeps_its_history` shows it
+with made-up packets. No published packet can show it before Topology publishes version 1.4.0.
+
+Eight deliberately broken copies, 0.9.0's rule among them, each failed the tests meant to catch them. The deployed 0.8.0
+pack in `.l9/deployment.yaml` is unchanged, in staging and in production.
 
 None of this is a live result. No deployed CEG has served 0.10.0.
 
@@ -162,8 +182,8 @@ changing the feed are separate decisions and are not part of this approval.
 Before the pack is declared in an environment, two things must be true there:
 
 1. The CEG release that contains this change is running. An older one refuses the pack.
-2. Both readers, the Cursor-Governance tools and the hosted L9 Ops tools, accept answers with and without
-   `current_statement`.
+2. Both readers are merged and in use: L9-Ops-MCP #69 and Cursor-Governance #2502. Today's readers refuse an answer
+   in which a reference has neither a status nor the score part `current_statement`.
 
 Post this on the pull request that carries this file, from your own GitHub account. The comment's link becomes the
 approval reference in the receipt.
