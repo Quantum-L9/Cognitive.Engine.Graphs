@@ -26,6 +26,9 @@ Move every image this repository builds to the `python:3.12-slim` of 2026-12-19 
    same result without it.
 4. Merging starts no release and no deployment, shown from the workflows that run on a push to
    `main`.
+5. Dependabot #903 (uvicorn below 0.59, added to this lane by the CTO on 2026-12-31): the required
+   check is green on a head that has #928 in its base, and uvicorn 0.58.0 selects the same HTTP
+   protocol and event loop as 0.57.0 in the locked environment.
 
 ## Evidence
 
@@ -65,3 +68,24 @@ from `l9-release.yml`.
 
 The new base therefore reaches staging and production only with a later release that is asked for
 separately.
+
+**5. Dependabot #903.** `main` with #928 (`5c85ec97`) was merged into its branch, which gives head
+`1cc5e411bab5c4e7c4199678c4b67b97ea82a98a`. Against `main` it changes only the uvicorn range in
+`pyproject.toml` and uvicorn's entries in `uv.lock` (0.57.0 to 0.58.0).
+
+Apart from the version string, the two released wheels differ in two files: `loops/auto.py` and
+`protocols/http/auto.py`. With `--loop auto` and `--http auto`, 0.58.0 prefers `zuvloop` and `zttp`
+when they are installed, then `uvloop` and `httptools` as before. Its release notes say the same, and
+that `uvicorn[standard]` includes neither package.
+
+CEG passes neither `--loop` nor `--http` (`scripts/entrypoint.sh`, `Dockerfile.prod`), so `auto`
+applies. `uv.lock` holds `httptools` and `uvloop`, and neither `zttp` nor `zuvloop`. Measured in both
+locked environments:
+
+| uvicorn | HTTP protocol | Event loop | WebSocket protocol |
+|---|---|---|---|
+| 0.57.0 (`main`) | `HttpToolsProtocol` | `uvloop.Loop` | `WebSocketsSansIOProtocol` |
+| 0.58.0 (#903) | `HttpToolsProtocol` | `uvloop.Loop` | `WebSocketsSansIOProtocol` |
+
+The selection would change only if a later dependency brought `zttp` or `zuvloop` into the lock. The
+result of the required check is on #903 itself.
