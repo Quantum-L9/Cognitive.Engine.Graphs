@@ -2438,6 +2438,23 @@ class FactStatusSpec(BaseModel):
         return value
 
 
+def _validate_fact_edges(spec: DomainSpec, entry: FactStatusSpec, gate: GateSpec, candidate: str) -> None:
+    """The edges the fact rests on are declared from ``candidate``, and so is the property naming the observation."""
+    hop = entry.observeredge
+    needed = [(gate.edgetype, candidate, gate.tonode)]
+    if hop is not None:
+        needed.append((hop.type, candidate, hop.to_label))
+    declared = {(edge.type, edge.from_, edge.to) for edge in spec.ontology.edges}
+    if missing := [edge for edge in needed if edge not in declared]:
+        msg = f"factstatus {entry.gate!r}: undeclared edge(s) {missing}"
+        raise ValueError(msg)
+    holder = hop.to_label if hop is not None else candidate
+    properties = {p.name for node in spec.ontology.nodes if node.label == holder for p in node.properties}
+    if entry.observerproperty not in properties:
+        msg = f"factstatus {entry.gate!r}: {holder} declares no property {entry.observerproperty!r}"
+        raise ValueError(msg)
+
+
 def _validate_fact_status(spec: DomainSpec) -> None:
     """Each entry names a traversal gate the engine can read back, once per match direction."""
     from engine.utils.fact_status import RESERVED_PARAMETERS
@@ -2447,8 +2464,6 @@ def _validate_fact_status(spec: DomainSpec) -> None:
         msg = f"factstatus reserves the parameter name(s) {taken}"
         raise ValueError(msg)
     gates = {gate.name: gate for gate in spec.gates}
-    properties = {node.label: {p.name for p in node.properties} for node in spec.ontology.nodes}
-    edges = {(edge.type, edge.from_, edge.to) for edge in spec.ontology.edges}
     seen: set[str] = set()
     for entry in spec.factstatus:
         gate = gates.get(entry.gate)
@@ -2460,19 +2475,9 @@ def _validate_fact_status(spec: DomainSpec) -> None:
             msg = f"factstatus gives match direction(s) {repeated} more than one fact"
             raise ValueError(msg)
         seen |= set(directions)
-        for candidate in spec.matchentities.candidate:
-            if candidate.matchdirection not in directions:
-                continue
-            hop = entry.observeredge
-            needed = [(gate.edgetype, candidate.label, gate.tonode)]
-            needed += [(hop.type, candidate.label, hop.to_label)] if hop else []
-            if missing := [edge for edge in needed if edge not in edges]:
-                msg = f"factstatus {entry.gate!r}: undeclared edge(s) {missing}"
-                raise ValueError(msg)
-            holder = hop.to_label if hop else candidate.label
-            if entry.observerproperty not in properties.get(holder, set()):
-                msg = f"factstatus {entry.gate!r}: {holder} declares no property {entry.observerproperty!r}"
-                raise ValueError(msg)
+        labels = [c.label for c in spec.matchentities.candidate if c.matchdirection in directions]
+        for label in labels:
+            _validate_fact_edges(spec, entry, gate, label)
 
 
 def _validate_stale_guards(spec: DomainSpec) -> None:

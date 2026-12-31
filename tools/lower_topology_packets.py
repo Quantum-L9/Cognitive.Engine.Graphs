@@ -881,6 +881,65 @@ def _judge(
     return next(filter(None, (seen.refusal(row["seen"]) for row in rows)), "")
 
 
+def _outcome(
+    fact: tuple[str, str, str], rows: list[dict[str, Any]], seen: _Observation, outcome: str, because: str
+) -> dict[str, Any]:
+    """One line of ``reconciliation.jsonl``: what became of a fact and the observation that rests on."""
+    out: dict[str, Any] = {
+        "outcome": outcome,
+        "relationship_type": EDGE_TYPES[fact[0]],
+        "from_id": fact[1],
+        "to_id": fact[2],
+        "evidence_refs": sorted(row["evidence_ref"] for row in rows),
+        "observation": seen.head() | {"evidence_version": seen.version},
+    }
+    if because:
+        out["because"] = because
+    if outcome == "retired":
+        out["families"] = [row["seen"]["family"] for row in rows]
+    return out
+
+
+def _unsent(payloads: list[dict[str, Any]], kept: set[str]) -> list[dict[str, Any]]:
+    """The previous run's withdrawals, without evidence that this run states again."""
+    out = []
+    for payload in payloads:
+        batch = [row for row in payload["batch"] if row["evidence_ref"] not in kept]
+        if batch:
+            out.append({"entity_type": payload["entity_type"], "batch": batch})
+    return out
+
+
+def _withdrawals(ended: list[dict[str, Any]], now: dict[str, _Observation]) -> list[dict[str, Any]]:
+    """Withdrawal batches, one repository after the other and each in ``WITHDRAWAL_ORDER``."""
+    by_place: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for row in sorted(ended, key=lambda r: r["evidence_ref"]):
+        place = (row["repository_id"], WITHDRAWAL_ORDER.index(row["entity_type"]))
+        by_place.setdefault(place, []).append(
+            {
+                "relationship_type": EDGE_TYPES[row["entity_type"]],
+                **{key: row[key] for key in ("evidence_ref", "from_id", "to_id")},
+                "evidence_version": now[row["repository_id"]].version,
+                "op": "withdraw",
+                "reason": WITHDRAWAL_REASON,
+            }
+        )
+    out: list[dict[str, Any]] = []
+    for (_, kind), rows in sorted(by_place.items()):
+        out += _chunks(WITHDRAWAL_ORDER[kind], rows)
+    return out
+
+
+def _still_stated(now: dict[str, _Observation], accepted: list[dict[str, Any]]) -> dict[str, set[str]]:
+    """Per repository, what its packet states and this tool does not lower (a conflict, a target nobody describes)."""
+    lowered = {s for row in accepted for s in row["seen"].get("statements", ())}
+    out = {}
+    for repository, seen in now.items():
+        found = {_statement(record) for record in seen.evidence.values()}
+        out[repository] = {statement for statement in found if statement is not None} - lowered
+    return out
+
+
 def reconcile(
     bundles: list[Bundle], previous: list[dict[str, Any]] | None = None, unsent: list[dict[str, Any]] | None = None
 ) -> tuple[Reconciliation, dict[str, Any]]:
@@ -905,12 +964,7 @@ def reconcile(
     ]
     kept = {row["evidence_ref"] for row in accepted}
     restated = {(row["entity_type"], row["from_id"], row["to_id"]) for row in accepted}
-    lowered = {s for row in accepted for s in row["seen"].get("statements", ())}
-    # A packet can state what this tool does not lower (a conflict, a target nobody describes): that is no absence.
-    stated = {
-        repository: {s for e in seen.evidence.values() if (s := _statement(e)) is not None} - lowered
-        for repository, seen in now.items()
-    }
+    stated = _still_stated(now, accepted)  # read but not lowered: that is no absence
     lost: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
     for row in earlier:
         if row["evidence_ref"] in kept:
@@ -924,40 +978,13 @@ def reconcile(
     for fact, rows in sorted(lost.items()):
         repository = rows[0]["repository_id"]
         seen = now[repository]
-        because = "" if fact in restated else _judge(fact, rows, work, seen, stated[repository])
-        outcome = "superseded" if fact in restated else ("unconfirmed" if because else "retired")
-        outcomes.append(
-            {
-                "outcome": outcome,
-                "relationship_type": EDGE_TYPES[fact[0]],
-                "from_id": fact[1],
-                "to_id": fact[2],
-                "evidence_refs": sorted(row["evidence_ref"] for row in rows),
-                "observation": seen.head() | {"evidence_version": seen.version},
-                **({"because": because} if because else {}),
-                **({"families": [row["seen"]["family"] for row in rows]} if outcome == "retired" else {}),
-            }
-        )
+        outcome, because = "superseded", ""
+        if fact not in restated:
+            because = _judge(fact, rows, work, seen, stated[repository])
+            outcome = "unconfirmed" if because else "retired"
+        outcomes.append(_outcome(fact, rows, seen, outcome, because))
         (accepted if because else ended).extend(rows)
-    withdrawals = [
-        {"entity_type": p["entity_type"], "batch": batch}
-        for p in unsent or []
-        if (batch := [row for row in p["batch"] if row["evidence_ref"] not in kept])
-    ]
-    for repository in sorted({row["repository_id"] for row in ended}):
-        for entity_type in WITHDRAWAL_ORDER:
-            rows = [r for r in ended if (r["repository_id"], r["entity_type"]) == (repository, entity_type)]
-            batch = [
-                {
-                    "relationship_type": EDGE_TYPES[entity_type],
-                    **{key: r[key] for key in ("evidence_ref", "from_id", "to_id")},
-                    "evidence_version": now[repository].version,
-                    "op": "withdraw",
-                    "reason": WITHDRAWAL_REASON,
-                }
-                for r in sorted(rows, key=lambda r: r["evidence_ref"])
-            ]
-            withdrawals += _chunks(entity_type, batch)
+    withdrawals = _unsent(unsent or [], kept) + _withdrawals(ended, now)
     observations = head["observations"] | {repository: seen.head() for repository, seen in now.items()}
     vector = {"schema": ACCEPTED_SCHEMA, "observations": dict(sorted(observations.items()))}
     accepted.sort(key=lambda row: (row["entity_type"], row["evidence_ref"]))

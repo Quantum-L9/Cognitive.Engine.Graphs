@@ -313,8 +313,9 @@ def test_a_publication_older_than_the_previous_run_is_refused(tmp_path: Path) ->
     after = run(tmp_path / "a", [packet(tmp_path / "a", ALPHA, [CAP_CMD], 11)])
     for day, seed in ((10, "x"), (11, "other")):
         root = tmp_path / seed
+        older = [packet(root, ALPHA, [CAP_CMD], day, seed=seed)]
         with pytest.raises(lowering.LoweringError, match="not newer than the previous one"):
-            run(root, [packet(root, ALPHA, [CAP_CMD], day, seed=seed)], after)
+            run(root, older, after)
     same = tmp_path / "same"  # the same packet of the same publication: nothing to settle
     assert run(same, [packet(same, ALPHA, [CAP_CMD], 11)], after).outcomes == []
 

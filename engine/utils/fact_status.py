@@ -166,6 +166,19 @@ def fact_status(facts: Any, plan: FactPlan) -> dict[str, Any] | None:
     return {"status": entries[0]["status"], "facts": entries[: plan.limit], "truncated": len(entries) > plan.limit}
 
 
+def _retired_rows(ended: dict[str, dict[str, Any]], plan: FactPlan) -> tuple[list[dict[str, Any]], list[str]]:
+    """The retired list's rows, and the ids of those that cite nothing or returned during the read."""
+    rows: list[dict[str, Any]] = []
+    unread: list[str] = []
+    for identity, row in ended.items():
+        status = fact_status(row[RAW_KEY], plan)
+        if status is None or status["status"] != RETIRED:
+            unread.append(identity)
+        else:
+            rows.append({"candidate": {plan.candidate_id: row["candidate_id"]}, STATUS_KEY: status})
+    return rows, unread
+
+
 def attach(
     candidates: list[Any], retired: list[dict[str, Any]] | None, plan: FactPlan
 ) -> tuple[dict[str, Any], list[str]]:
@@ -190,11 +203,6 @@ def attach(
             row[STATUS_KEY] = status
     if retired is None:
         return {}, gaps
-    rows = []
-    for identity, row in ended.items():
-        status = fact_status(row[RAW_KEY], plan)
-        if status is None or status["status"] != RETIRED:  # nothing to cite, or it returned during this read
-            gaps.append(identity)
-            continue
-        rows.append({"candidate": {plan.candidate_id: row["candidate_id"]}, STATUS_KEY: status})
+    rows, unread = _retired_rows(ended, plan)
+    gaps += unread
     return {RETIRED_KEY: {"rows": rows, "truncated": len(retired) > plan.limit}}, gaps
