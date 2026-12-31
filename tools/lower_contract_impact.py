@@ -13,7 +13,7 @@ status: active
 Lower the dependency records of the Semantic Compiler, and conformance receipts, into native ``sync`` batches that
 answer: which products does a change to this contract touch, by which path, and how well is each link supported?
 
-L9-DOMAIN-INTELLIGENCE-EXPANSION-01, lanes DIX-FND-1 and DIX-FND-2. Offline and deterministic: files in, ordered
+L9-DOMAIN-INTELLIGENCE-EXPANSION-01, lanes DIX-FND-1 to DIX-FND-3. Offline and deterministic: files in, ordered
 ``{entity_type, batch}`` payloads and an account out. It sends nothing.
 
     python tools/lower_contract_impact.py --index INDEX.jsonl --root DIR --out OUT_DIR [--contract REF ...]
@@ -46,7 +46,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -95,6 +95,7 @@ EDGE_TYPES = {  # entity_type -> relationship type
 }
 # The row contract asks for a number. The digest was checked, so the document says this; it is not a likelihood.
 ATTESTED = 1.0
+GRAPH_HOPS = 3  # bindings one graph answer follows; the engine's own default bound (subgraph_max_hops)
 MICROSECOND_DIGITS = 6
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 LIMITS = (
@@ -108,12 +109,22 @@ LIMITS = (
         "product manifest; null means that no product manifest says. No package seen holds for that build only: it does "
         "not say that the product is broken or that no package exists."
     ),
+    (
+        "The compiler accepts two providers of one contract and one shared package at two digests. Both are listed under "
+        "irregularities, not resolved here."
+    ),
     "node-build, implementation-build and repo-contracts take no consumed packages, so their products state none.",
     "Compiler records do not cover version pins, workflows, templates or copied files that refer to a contract.",
 )
 OUTSIDE = (
     "Only the compilations under covers were read. A product outside them is not observed; that does not say that "
     "the change leaves it unaffected."
+)
+
+
+OUTSIDE_GRAPH = (
+    "Only compilations loaded into this graph were read. A product that is not named is not observed; that does not say "
+    "that the change leaves it unaffected. Unmet requirements and unread layers are in the tool's account."
 )
 
 
@@ -598,9 +609,29 @@ class _Lowering:
                     "layers_not_read": [
                         {"product_id": p, "manifest_digest": d} for p, d in sorted(below) if d not in self.compiled
                     ],
+                    "irregularities": self._irregularities(compiled, below),
                 }
             )
         return out
+
+    @staticmethod
+    def _irregularities(compiled: Compiled, below: set[tuple[str, str]]) -> list[dict[str, Any]]:
+        providers: dict[str, set[str]] = {}
+        for record in compiled.records or ():
+            for contract in record.contracts:
+                providers.setdefault(contract.ref, set()).add(record.product)
+        digests: dict[str, set[str]] = {}
+        for product, digest in below:
+            digests.setdefault(product, set()).add(digest)
+        return [
+            {"kind": "one_contract_from_two_providers", "contract_id": ref, "providers": sorted(names)}
+            for ref, names in sorted(providers.items())
+            if len(names) > 1
+        ] + [
+            {"kind": "one_package_at_two_digests", "product_id": product, "manifest_digests": sorted(found)}
+            for product, found in sorted(digests.items())
+            if len(found) > 1
+        ]
 
     # receipts -----------------------------------------------------------------
 
@@ -764,6 +795,106 @@ def answer(payloads: list[dict[str, Any]], account: dict[str, Any], contract: st
         "covers": account["covers"],
         "outside": account["outside"],
         "limits": account["limits"],
+    }
+
+
+# ── The same question to the graph ───────────────────────────────────────────
+
+Read = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+class _Stored(_Lowering):
+    """The packages above one contract, rebuilt from the links the graph holds, whichever runs loaded them."""
+
+    def __init__(self) -> None:
+        super().__init__([])
+        self.products: dict[str, str] = {}
+        self.evidence: dict[str, set[str]] = {}
+
+    def bind(self, package: str, provider: str, contracts: tuple[Contract, ...] = ()) -> None:
+        known = self.compiled.setdefault(package, Compiled(self.products[package], ()))
+        record = Record(self.products[provider], provider, (("", contracts),))
+        known.records = tuple(sorted({*(known.records or ()), record}))
+
+    def rows(
+        self, contract: str, observations: list[dict[str, Any]], *, whole: bool, linked: bool
+    ) -> list[dict[str, Any]]:
+        """One row per direct package of one product: the last observation that states it, judged by the newest.
+
+        The status is None, not known, where a partial read may hide the answer. Of observations that are not *whole* the
+        newest may be missing. Without every link (*linked*) the newest may state it by a way that was not read.
+        """
+        newest = max(o["observed_micros"] for o in observations)
+        found: dict[tuple[str, str], dict[str, Any]] = {}
+        for seen in sorted(observations, key=lambda o: (o["observed_micros"], o["observation_id"])):
+            digest = seen["manifest_digest"]
+            status = _status(seen["observed_micros"], newest)
+            known = whole and (linked or status == "confirmed")
+            for (stated, provider), route in self.routes(digest).items():
+                row = {
+                    "product_id": seen["product_id"],
+                    "contract_kind": stated.kind,
+                    "path": [seen["product_id"], *route.products, contract],
+                    "path_digests": [digest, *route.digests],
+                    "bindings": len(route.products),
+                    "observed_at": seen["observed_at"],
+                    "evidence_refs": sorted(self.evidence.get(digest, ())),
+                    "status": status if known else None,
+                }
+                found[stated.kind, provider] = row
+        return list(found.values())
+
+
+async def ask_graph(contract: str, read: Read, max_hops: int = GRAPH_HOPS) -> dict[str, Any]:
+    """What a change to *contract* touches, from the stored links alone. *read* is the engine's ``subgraph`` action.
+
+    A product's own document always writes its direct use of a contract and its bindings. Those links are joined here by
+    digest, so it does not matter which documents one run held. ``bound_reached`` and ``cut`` say when the reading is
+    partial: at the last hop more can follow, and a read returns a limited number of rows. Then products may be missing,
+    and a status that is not ``confirmed`` is not known.
+    """
+    reads = []
+
+    async def links(label: str, key: str, edge_types: list[str], hops: int) -> dict[str, Any]:
+        asked = {"subject_label": label, "subject_id": key, "edge_types": edge_types}
+        reads.append(await read({**asked, "direction": "in", "max_hops": hops}))
+        return reads[-1]
+
+    direct = await links("SemanticContract", contract, ["ON_CONTRACT"], 1)
+    above = await links("SemanticContract", contract, ["BOUND_TO", "USES_CONTRACT"], max_hops)
+    stored = _Stored()
+    stored.products = {n["id"]: n["properties"]["product_id"] for n in above["nodes"]}
+    stored.evidence = _evidence(
+        [{"from_id": e["from"]["id"], "evidence_ref": e["evidence_ref"]} for e in above["edges"]]
+    )
+    for statement in (n["properties"] for n in direct["nodes"]):
+        if statement["bindings"] == 1:
+            package, provider = statement["path_digests"]
+            stored.products |= {package: statement["path"][0], provider: statement["path"][1]}
+            stored.bind(package, provider, (Contract(contract, statement["contract_kind"]),))
+    for edge in above["edges"]:
+        if edge["type"] == "BOUND_TO":
+            stored.bind(edge["from"]["id"], edge["to"]["id"])
+    bound_reached = any(n["hop"] == max_hops for n in above["nodes"])
+    linked = not (bound_reached or any(flag for r in (direct, above) for flag in r["truncated"].values()))
+    touched: list[dict[str, Any]] = []
+    without: list[str] = []
+    for product in sorted({known.product for known in stored.compiled.values()}):
+        observed = await links("CompiledProduct", product, ["OBSERVATION_OF"], 1)
+        if observed["nodes"]:
+            whole = not any(observed["truncated"].values())
+            seen = [n["properties"] for n in observed["nodes"]]
+            touched += stored.rows(contract, seen, whole=whole, linked=linked)
+        else:
+            without.append(product)
+    return {
+        "contract_id": contract,
+        "touched": sorted(touched, key=lambda t: (t["product_id"], t["bindings"], t["path"], t["path_digests"])),
+        "max_bindings": max_hops,
+        "bound_reached": bound_reached,
+        "cut": any(flag for response in reads for flag in response["truncated"].values()),
+        "without_observation": without,  # linked to the contract, and no publication of them is loaded
+        "outside": OUTSIDE_GRAPH,
     }
 
 
