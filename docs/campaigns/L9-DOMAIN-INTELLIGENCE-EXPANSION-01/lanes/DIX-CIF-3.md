@@ -59,6 +59,39 @@ with every engine flag at its default.
 | AC-10 | Three kinds stay three; a suite that passed closes no failing job | U `test_the_three_kinds...`, G `test_three_kinds_of_fact...` |
 | AC-4, AC-8 | As in the earlier parts, now with all three kinds in the input | U `test_the_same_reads_in_any_order...`, G `test_plasticos_answers_are_equal...` |
 
+## Evidence and complete readings, per edge type
+
+This covers the edges of all three parts. A family is the one published source whose rows state the edge; the rule that
+only a complete reading of a family can say anything about an absence is that of `CEG-PACK-CURRENTNESS`.
+
+| Family | Read from | A complete reading would be |
+|---|---|---|
+| `remediation-items` | `GET /repos/{r}/issues?state=all` | every page answered 200 in one read |
+| `code-scanning` | `GET /repos/{r}/code-scanning/alerts` | every page answered 200 in one read, for all states, on the default branch |
+| Analyze receipts | `l9-core-analyze-receipt.json` in a run's artifacts | none exists: artifacts expire, and a receipt speaks for its own run only |
+
+**No reading is shown complete today.** A read document does not say how many pages there were, and the reader does not
+check it. So a missing row makes a finding `unconfirmed` at most, and nothing is ever withdrawn. To retire anything, the
+read format would first have to state that a list was read to its end, and how. An absence in a complete list would then
+show only that the producer's list no longer holds the record, not that the failure ended.
+
+| Edge | From | Family | What must be read for the row | What a missing row says |
+|---|---|---|---|---|
+| `OPEN_AT` | `JobFailure` | `remediation-items` | the item, open, with Core's marker and an accepted creator | this read did not state it open |
+| `OPEN_AT` | `ScannerFinding` | `code-scanning` | the alert, open, in an `l9-central/` category on the default branch | the same |
+| `CLOSED_AT` | `JobFailure` | `remediation-items` | the item, closed as completed by an accepted creator | not shown closed |
+| `CLOSED_AT` | `ScannerFinding` | `code-scanning` | the alert, `fixed`, and the complete scan described above: leg, analysis and, for Semgrep, the aggregate | not shown closed; a `fixed` alert without that proof is counted |
+| `SET_ASIDE_AT` | `JobFailure` | `remediation-items` | the item, closed as not planned by an accepted creator | not shown set aside |
+| `SET_ASIDE_AT` | `ScannerFinding` | `code-scanning` | the alert, dismissed | not shown set aside |
+| `FOUND_IN`, `RECORDED_AS` | `JobFailure` | `remediation-items` | any item that gives one of its three rows above | nothing: no finding is lowered without both |
+| `FOUND_IN`, `RECORDED_AS` | `ScannerFinding` | `code-scanning` | any alert that gives one of its three rows above | nothing, as above |
+| `RAN_IN`, observed | `JobFailure` | `remediation-items` | the open item, whose job and workflow reproduce its key | workflow not known: not proven, or of a repository not proven public |
+| `RAN_IN`, inferred | `JobFailure` | `remediation-items`, with the recorded run | the same item, and its run naming exactly one called workflow | workflow not known: the run is missing, or names none or several |
+| `RAN_FOR` | `SuiteRun` | Analyze receipts, with the recorded run | the receipt, with revision, result and leg, and the run of the same attempt | nothing about the suite: not run, not published and expired look alike |
+
+`OPEN_AT`, `CLOSED_AT`, `SET_ASIDE_AT` and `RAN_IN` belong to one read and carry its time. `FOUND_IN`, `RECORDED_AS`
+and `RAN_FOR` are the same in every read and carry none: they do not say that a finding is current.
+
 ## Decisions
 
 - **An assurance verdict is removed before anything else reads the input,** wherever it stands in it. The facts and
