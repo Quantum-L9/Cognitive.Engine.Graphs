@@ -274,6 +274,7 @@ class Compiled:
     records: tuple[Record, ...] | None = None
     offers: tuple[Contract, ...] = ()
     product_manifest: str = ""
+    evidence_ref: str = ""  # the document that stated the records: the package manifest if it was read, else a closure
     properties: dict[str, Any] = field(default_factory=dict)
     needs: Document | None = None
 
@@ -381,6 +382,7 @@ class _Lowering:
         if known.product != product or known.records not in (None, records):
             raise ImpactError(f"{document.path}: states other consumed packages for {digest} than its manifest")
         known.records = records
+        known.evidence_ref = known.evidence_ref or document.ref  # package manifests are read first
         return known
 
     def collect(self) -> None:
@@ -516,7 +518,7 @@ class _Lowering:
             "observed_epoch": observation["observed_epoch"],
             "observed_micros": observation["observed_micros"],
             # The document that states the first step. path_digests names the manifest of every later one.
-            "evidence_ref": f"{_KIND[PACKAGE]}:{digests[0]}",
+            "evidence_ref": self.compiled[digests[0]].evidence_ref,
         } | _set({"contract_digest": contract.digest})
         self.node("semantic-contracts", {"contract_id": contract.ref})
         identity = "statement:" + _identity([observation["observation_id"], body])
@@ -720,6 +722,22 @@ def _conformance(receipts: list[dict[str, Any]], package: str) -> list[dict[str,
     ]
 
 
+def _status(micros: int, newest: int) -> str:
+    return "confirmed" if micros == newest else "unconfirmed"
+
+
+def _offers(payloads: list[dict[str, Any]], contract: str, newest: dict[str, int]) -> list[dict[str, Any]]:
+    """The last observation of each product whose package offers *contract*, in the words of ``touched``."""
+    offering = {e["from_id"] for e in _rows(payloads, "offers-contract") if e["to_id"] == contract}
+    seen = [o for o in _rows(payloads, "compilation-observations") if o["manifest_digest"] in offering]
+    last = {o["product_id"]: o for o in sorted(seen, key=lambda o: (o["observed_micros"], o["observation_id"]))}
+    return [
+        {k: o[k] for k in ("product_id", "manifest_digest", "observed_at")}
+        | {"status": _status(o["observed_micros"], newest[product])}
+        for product, o in sorted(last.items())
+    ]
+
+
 def answer(payloads: list[dict[str, Any]], account: dict[str, Any], contract: str) -> dict[str, Any]:
     """What a change to *contract* touches, as far as the supplied compilations say.
 
@@ -741,21 +759,17 @@ def answer(payloads: list[dict[str, Any]], account: dict[str, Any], contract: st
         {k: s[k] for k in kept}
         | {
             "source_revisions": revisions[s["statement_id"]],
-            "status": "confirmed" if s["observed_micros"] == newest[s["product_id"]] else "unconfirmed",
+            "status": _status(s["observed_micros"], newest[s["product_id"]]),
             "provider": s["path"][-2],
             "conformance": _conformance(receipts, s["path_digests"][0]),
         }
         for s in stated
         if s["observed_micros"] == latest[s["fact_id"]]
     ]
-    packages = {p["manifest_digest"]: p["product_id"] for p in _rows(payloads, "compiled-packages")}
-    offered = {e["from_id"] for e in _rows(payloads, "offers-contract") if e["to_id"] == contract}
     return {
         "contract_id": contract,
         "touched": sorted(touched, key=lambda t: (t["product_id"], t["bindings"], t["path"], t["path_digests"])),
-        "offered_by": [
-            {"product_id": packages[d], "manifest_digest": d} for d in sorted(offered, key=lambda d: (packages[d], d))
-        ],
+        "offered_by": _offers(payloads, contract, newest),
         "required_with_no_package_seen": [
             {k: c[k] for k in ("product_id", "manifest_digest", "observed_at")}
             | {"capability_ref": need["capability_ref"]}

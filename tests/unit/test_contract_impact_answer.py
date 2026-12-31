@@ -71,7 +71,8 @@ def test_a_change_names_the_direct_and_the_bound_product_with_their_paths_and_no
     assert (portal["bindings"], shop["bindings"]) == (2, 1)
     assert portal["path_digests"] == digests
     assert shop["path_digests"] == digests[1:]
-    assert [o["product_id"] for o in answer["offered_by"]] == ["example/pricing"]
+    (offer,) = answer["offered_by"]
+    assert (offer["product_id"], offer["status"], offer["observed_at"]) == ("example/pricing", "confirmed", syn.FIRST)
 
 
 def test_a_behavior_contract_is_a_contract_of_its_own(store: syn.Store) -> None:
@@ -272,6 +273,13 @@ def test_an_older_compilation_does_not_replace_a_newer_one(store: syn.Store) -> 
     store.add(again, syn.LAST)
     (row,) = _answer(store)["touched"]
     assert (row["status"], row["observed_at"]) == ("confirmed", syn.LAST)
+
+
+def test_evidence_names_the_document_that_was_read(store: syn.Store) -> None:
+    closed = store.add(syn.closure(syn.DIRECT))
+    assert _answer(store)["touched"][0]["evidence_ref"] == "closure:" + closed["digest"]
+    read = store.add(syn.DIRECT)
+    assert _answer(store)["touched"][0]["evidence_ref"] == "package-manifest:" + read["digest"]
 
 
 def test_which_is_newer_is_told_within_one_second(store: syn.Store) -> None:
