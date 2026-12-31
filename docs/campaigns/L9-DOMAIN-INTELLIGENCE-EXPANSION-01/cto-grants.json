@@ -1,0 +1,19 @@
+{
+  "schema": "l9.cto-grants/v1",
+  "campaign": "L9-DOMAIN-INTELLIGENCE-EXPANSION-01",
+  "grants": [],
+  "auditors": [
+    {
+      "session": "session_01X2K62HFj2bUEXzS4wPzaQE",
+      "cto_session": "session_01X2K62JtcqZC7UMbuju7jiS",
+      "author": "Claude <noreply@anthropic.com>",
+      "brief_sha256": "f224330a36118b9159a4337be5f6d1eb1a305958e2d2c011de1e571805f907a6"
+    },
+    {
+      "session": "session_01X2K62Ju3P4KyN7bRdP6NAB",
+      "cto_session": "session_01X2K62JtcqZC7UMbuju7jiS",
+      "author": "Claude <noreply@anthropic.com>",
+      "brief_sha256": "32af84e112ffa61f3a1b444a378af8be6deb5a0306d48afc1dfb2938cb7da167"
+    }
+  ]
+}
