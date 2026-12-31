@@ -98,7 +98,7 @@ _COMMIT = re.compile(r"[a-f0-9]{40}")
 _IMAGE = re.compile(r"\S+@sha256:[a-f0-9]{64}")
 _NAME = re.compile(r"[a-z][a-z0-9-]{1,63}")
 _SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
-_VERSION = re.compile(r"v?(\d+\.\d+\.\d+\S*)")
+_VERSION = re.compile(r"v\d+\.\d")
 
 # ── The three questions, for one $product_id ─────────────────────────────
 # ``status`` is read from the stored observations. confirmed: the newest observation of the subject states the fact.
@@ -177,27 +177,29 @@ def newest_release(released: list[dict[str, Any]]) -> dict[str, Any] | None:
     return max(live, key=lambda row: (row["published_at"], row["release_ref"]), default=None)
 
 
+def _differences_of(row: dict[str, Any], stated: dict[str, str], newest: dict[str, Any] | None) -> list[str]:
+    declared = stated.get(row["environment"]) == "confirmed"
+    if row["status"] == "not_observed":
+        return ["declared_and_no_deployment_observed"] if declared else []
+    found = ["deployed_and_not_declared"] if stated and not declared else []
+    if row["release_match"] == "no_matching_release":
+        found.append("deployed_commit_matches_no_release")
+    elif newest and row["versions"] and newest["release_ref"] not in row["release_refs"]:
+        found.append("deployed_is_not_the_newest_release")
+    return found
+
+
 def differences(
     declared: list[dict[str, Any]], released: list[dict[str, Any]], deployed: list[dict[str, Any]]
 ) -> list[dict[str, str]]:
     """Where the three answers differ, per environment. It names what differs and never why."""
     stated = {row["environment"]: row["status"] for row in declared}
     newest = newest_release(released)
-    out = []
-    for row in deployed:
-        found = []
-        if row["status"] == "not_observed":
-            if stated.get(row["environment"]) == "confirmed":
-                found.append("declared_and_no_deployment_observed")
-        else:
-            if stated and stated.get(row["environment"]) != "confirmed":
-                found.append("deployed_and_not_declared")
-            if row["release_match"] == "no_matching_release":
-                found.append("deployed_commit_matches_no_release")
-            elif newest and row["versions"] and newest["release_ref"] not in row["release_refs"]:
-                found.append("deployed_is_not_the_newest_release")
-        out += [{"environment": row["environment"], "difference": name} for name in found]
-    return out
+    return [
+        {"environment": row["environment"], "difference": name}
+        for row in deployed
+        for name in _differences_of(row, stated, newest)
+    ]
 
 
 def _time(value: Any, where: str) -> str:
@@ -367,10 +369,9 @@ class Facts:
                 self.not_lowered["draft release"] += 1
                 continue
             tag = str(item["tag_name"])
-            version = _VERSION.fullmatch(tag)
-            row = {
+            row: dict[str, Any] = {
                 "release_ref": f"{slug}@{tag}",
-                "version": version[1] if version else tag,
+                "version": tag[1:] if _VERSION.match(tag) else tag,
                 "tag": tag,
                 "prerelease": bool(item.get("prerelease")),
                 "published_at": _time(item["published_at"], f"{where}: {tag}"),
@@ -446,33 +447,36 @@ class Facts:
         return out
 
 
+def _read_entry(facts: Facts, entry: dict[str, Any], line: str, root: Path) -> None:
+    kind, where = entry.get("kind"), str(entry.get("path", ""))
+    if not where:
+        raise LoweringError(f"{line} names no path")
+    if kind == "receipt-artifact" and entry.get("expired") is True:
+        facts.not_lowered["expired artifact"] += 1
+    elif kind == "receipt-artifact":
+        directory = resolve_under_root(where, root, option=line)
+        if not directory.is_dir():
+            raise LoweringError(f"{line}: {where} is not a directory")
+        facts.receipt_artifact(directory, root)
+    elif kind == "release-listing":
+        path = resolve_existing_file_under_root(where, root, option=line)
+        facts.release_listing(_object(path.read_bytes(), where), where)
+    elif kind == "profile":
+        path = resolve_existing_file_under_root(where, root, option=line)
+        contract = entry.get("release_contract")
+        if contract is not None:
+            contract = resolve_existing_file_under_root(contract, root, option="release_contract").read_bytes()
+        facts.profile(path.read_bytes(), contract, entry, where)
+    else:
+        raise LoweringError(f"{line}: unknown kind {kind!r}")
+
+
 def read_index(index: Path, root: Path) -> Facts:
     facts = Facts()
-    for number, line in enumerate(index.read_text(encoding="utf-8").splitlines(), start=1):
-        if not line.strip():
-            continue
-        entry = _object(line.encode(), f"index line {number}")
-        kind, where = entry.get("kind"), str(entry.get("path", ""))
-        if not where:
-            raise LoweringError(f"index line {number} names no path")
-        if kind == "receipt-artifact" and entry.get("expired") is True:
-            facts.not_lowered["expired artifact"] += 1
-        elif kind == "receipt-artifact":
-            directory = resolve_under_root(where, root, option=f"index line {number}")
-            if not directory.is_dir():
-                raise LoweringError(f"index line {number}: {where} is not a directory")
-            facts.receipt_artifact(directory, root)
-        elif kind == "release-listing":
-            path = resolve_existing_file_under_root(where, root, option=f"index line {number}")
-            facts.release_listing(_object(path.read_bytes(), where), where)
-        elif kind == "profile":
-            path = resolve_existing_file_under_root(where, root, option=f"index line {number}")
-            contract = entry.get("release_contract")
-            if contract is not None:
-                contract = resolve_existing_file_under_root(contract, root, option="release_contract").read_bytes()
-            facts.profile(path.read_bytes(), contract, entry, where)
-        else:
-            raise LoweringError(f"index line {number}: unknown kind {kind!r}")
+    for number, text in enumerate(index.read_text(encoding="utf-8").splitlines(), start=1):
+        if text.strip():
+            line = f"index line {number}"
+            _read_entry(facts, _object(text.encode(), line), line, root)
     return facts
 
 
