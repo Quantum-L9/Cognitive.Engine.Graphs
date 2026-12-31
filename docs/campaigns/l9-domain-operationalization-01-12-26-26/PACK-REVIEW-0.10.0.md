@@ -147,7 +147,8 @@ On a Neo4j Enterprise container, with made-up packets sent through the real lowe
 - A qualified omission retires exactly that fact and keeps its history.
 - A run stopped after every single batch leaves no wrong state, and the next run repairs it.
 - PlasticOS from empty, in both directions, with the settings off and on: equal answers and an equal stored graph,
-  except for the two points in the table. Its existing match and sync tests also pass with the settings on.
+  except for the two points in the table. The test is `tests/integration/test_l9_ops_currentness_isolation.py`. Its
+  existing match and sync tests also pass with the settings on.
 - Eight deliberately broken copies, 0.9.0's rule among them, each fail the tests meant to catch them.
 - The deployed 0.8.0 pack in `.l9/deployment.yaml` is unchanged, in staging and in production.
 
