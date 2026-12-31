@@ -294,9 +294,11 @@ Each file ran alone with no Neo4j, PostgreSQL or Odoo mapper reachable
 | Neo4j Enterprise (testcontainer, or `NEO4J_TEST_URI`) | 72 `tests/integration` files, listed below, and the 5 remaining tests of `test_sync_handler.py` | `deep-plan.yml` `make test-deep` (`CEG_REQUIRE_INTEGRATION=1`) |
 | Neo4j Enterprise, performance | `tests/performance/test_query_latency.py`, `test_sync_throughput.py` | `deep-plan.yml` `make test-deep` |
 | PostgreSQL (`PACKET_STORE_TEST_DSN`) | `test_packet_store_pg.py` (15 tests skip without it) | `deep-plan.yml` `make test-deep` |
-| Pinned Odoo mapper checkout (`L9_ODOO_CONSUMER`), no Neo4j: it records the driver | `test_plasticos_buyer_identity.py` (fails NOT_RUN without it) | `deep-plan.yml` `make test-deep` |
+| None since 2026-12-31: it records the driver | `test_plasticos_buyer_identity.py` | `deep-plan.yml` `make test-deep` |
 
-`test_match_odoo_response.py` needs both Neo4j and the Odoo mapper.
+**2026-12-31 (CEG-PUBLIC-TESTS).** No test reads another repository's checkout any more:
+`test_match_odoo_response.py` needs only Neo4j, and `test_plasticos_buyer_identity.py` needs no
+service. The results below are the earlier run.
 
 **Results with no services.** 435 tests errored at the Neo4j fixture
 (`DockerException`), 15 skipped (PostgreSQL), 1 failed NOT_RUN (Odoo mapper),

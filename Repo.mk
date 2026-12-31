@@ -27,8 +27,8 @@
 #                                 C-009 cypher-lint (non-mutating)
 #   make test-fast repo-test-fast PR pytest owner: the literal PR_FAST_TESTS folder list
 #   make test      repo-test      whole unit suite: pytest tests/ -m unit (local, nightly)
-#   make test-deep                one full plan, not a make-v2 phase. Missing
-#                                 pinned Odoo mapper is NOT_RUN.
+#   make test-deep                one full plan, not a make-v2 phase. A missing
+#                                 Neo4j or Postgres fails it.
 #
 # On a pull request, merge group or push Core runs setup -> validate -> check ->
 # test-fast; on any other event it runs test in place of test-fast. All of them
@@ -114,8 +114,8 @@ repo-check:	## Non-mutating static gate: ruff check, ruff format --check, mypy e
 # Whole unit suite (make-v2 `test`): every `-m unit` test, including the unit
 # scoring, match, identity, API, and Gate modules. Core runs it on events other
 # than pull requests, merge groups and pushes; pull requests run repo-test-fast.
-# An empty collection is pytest exit 5 and fails this leaf. Integration,
-# performance, and the pinned-Odoo proof run only under test-deep.
+# An empty collection is pytest exit 5 and fails this leaf. Integration
+# and performance run only under test-deep.
 repo-test:	## Unit suite (pytest -m unit): no Docker, no Neo4j
 	@PYTHONPATH="$${PYTHONPATH:-}:." $(REPO_PY) -m pytest tests/ -m unit --tb=short -q
 
@@ -198,15 +198,10 @@ test-integration:	## Integration tests (needs Neo4j)
 	docker compose exec api python -m pytest tests/integration/ -v --tb=short
 
 # One deep plan. Not a make-v1 phase and not a pull-request path.
-# The deep workflow provides Neo4j, Postgres, and L9_ODOO_CONSUMER.
-# A missing pinned Odoo mapper fails here as NOT_RUN before pytest.
+# The deep workflow provides Neo4j and Postgres. CEG_REQUIRE_INTEGRATION=1 turns a
+# missing service into a failed test (tests/conftest.py), never a skip.
 # coverage.xml is the artifact. Codecov upload is deferred.
-test-deep:	## Full plan once; missing Odoo mapper is NOT_RUN
-	@root="$${L9_ODOO_CONSUMER:-}"; \
-	if [ -z "$$root" ] || [ ! -f "$$root/plasticos_gate/services/gate_mappers.py" ]; then \
-		echo "NOT_RUN: pinned Odoo mapper checkout is absent" >&2; \
-		exit 1; \
-	fi
+test-deep:	## Full plan once (needs Neo4j and Postgres; a missing service fails)
 	@echo "deep plan: one pytest catalog; Codecov upload is deferred"
 	@PYTHONPATH="$${PYTHONPATH:-}:." CEG_REQUIRE_INTEGRATION=1 $(REPO_PY) -m pytest tests/ -p no:xdist --cov=engine --cov=tools --cov-report=xml:coverage.xml --cov-report=term-missing --timeout=300 --tb=short -v
 
