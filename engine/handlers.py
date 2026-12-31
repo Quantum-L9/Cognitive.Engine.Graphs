@@ -8285,26 +8285,101 @@ def _subgraph_identities(domain_spec: DomainSpec) -> list[list[str]]:
     return pairs
 
 
-def _subgraph_hop_cypher(edge_types: list[str], direction: str, withdrawn: bool) -> str:
-    """One breadth-first hop from ``$frontier`` (element ids). Only sanitized, ontology-declared edge
-    types are interpolated; every value is a parameter. ``withdrawn`` counts the skipped edges instead."""
+def _subgraph_fact_plans(domain_spec: DomainSpec) -> list[facts.FactPlan]:
+    """FACT-STATUS: every fact the pack declares, without a request; empty with the flag off or no block."""
+    from engine.config.settings import settings as _sg
+
+    if not _sg.match_fact_status_enabled or not domain_spec.factstatus:
+        return []
+    gates = {gate.name: gate for gate in domain_spec.gates}
+    plans: dict[tuple[str, str, str], facts.FactPlan] = {}
+    for entry in domain_spec.factstatus:
+        gate, hop = gates[entry.gate], entry.observeredge
+        directions = gate.matchdirections or domain_spec.queryschema.matchdirections
+        head, _, tail = entry.evidencerefprefix.partition(facts.OBSERVER)
+        for label in sorted({c.label for c in domain_spec.matchentities.candidate if c.matchdirection in directions}):
+            plan = facts.FactPlan(
+                candidate_label=label,
+                candidate_id=_candidate_id_property(domain_spec, label),
+                edge_type=str(gate.edgetype),
+                target_label=str(gate.tonode),
+                target_id=_candidate_id_property(domain_spec, str(gate.tonode)),
+                target_filter="",  # an edge is read as it is stored: no request narrows it
+                observer_property=entry.observerproperty,
+                observer_edge=(
+                    (hop.type, hop.to_label, _candidate_id_property(domain_spec, hop.to_label)) if hop else None
+                ),
+                prefix_head=head,
+                prefix_tail=tail,
+                limit=1,
+                live_only=True,
+            )
+            plans.setdefault((label, plan.edge_type, plan.target_label), plan)
+    return list(plans.values())
+
+
+def _subgraph_level(plans: list[facts.FactPlan]) -> str:
+    """The fact level of ``r`` over all plans; an edge belongs to one fact at most, so the first that knows it."""
+    levels = ", ".join(facts.edge_level(plan, number) for number, plan in enumerate(plans))
+    return f"coalesce({levels}, null) AS fs_edge"
+
+
+def _subgraph_count_cypher(edge_types: list[str], direction: str, plans: list[facts.FactPlan]) -> str:
+    """The live edges of one hop that are skipped because the fact they belong to is retired by its other edge."""
+    return (
+        f"{_subgraph_head(edge_types, direction)}AND coalesce(r._withdrawn, false) = false "
+        "WITH DISTINCT r, startNode(r) AS candidate, endNode(r) AS fs_end "
+        f"WITH r, {_subgraph_level(plans)} WHERE fs_edge = 0 RETURN collect(elementId(r)) AS retired"
+    )
+
+
+def _subgraph_beyond_cypher(edge_types: list[str], direction: str, plans: list[facts.FactPlan]) -> str:
+    """Whether one more hop from ``$frontier`` would add an edge: one that no hop read and that would be returned."""
+    return (
+        f"{_subgraph_head(edge_types, direction)}AND coalesce(r._withdrawn, false) = false "
+        "AND NOT elementId(r) IN $read "
+        "AND any(p IN $ids WHERE p[0] IN labels(b) AND b[p[1]] IS NOT NULL) "
+        "WITH DISTINCT r, startNode(r) AS candidate, endNode(r) AS fs_end "
+        f"WITH r, {_subgraph_level(plans)} WHERE coalesce(fs_edge, 1) > 0 RETURN elementId(r) AS rid LIMIT 1"
+    )
+
+
+def _subgraph_head(edge_types: list[str], direction: str) -> str:
+    """The edges of one hop from ``$frontier``, inside the tenant."""
     left, right = _SUBGRAPH_ARROWS[direction]
     types = "|".join(sanitize_label(edge_type) for edge_type in edge_types)
-    head = (
+    return (
         "UNWIND $frontier AS fid MATCH (a) WHERE elementId(a) = fid "
         f"MATCH (a){left}[r:{types}]{right}(b) "
         "WHERE b._tenant = $tenant AND coalesce(r._tenant, $tenant) = $tenant "
     )
+
+
+def _subgraph_hop_cypher(
+    edge_types: list[str], direction: str, withdrawn: bool, plans: list[facts.FactPlan] | None = None
+) -> str:
+    """One breadth-first hop from ``$frontier`` (element ids). Only sanitized, ontology-declared edge
+    types are interpolated; every value is a parameter. ``withdrawn`` counts the skipped edges instead.
+    With ``plans`` each edge has the level of its fact, and an edge of a retired fact is left out before the cap."""
+    head = _subgraph_head(edge_types, direction)
     if withdrawn:
         return head + "AND r._withdrawn = true RETURN collect(DISTINCT elementId(r)) AS withdrawn"
+    level = reported = ""
+    if plans:
+        level = (
+            "WITH a, r, b, aid, bid, startNode(r) AS candidate, endNode(r) AS fs_end "
+            f"WITH a, r, b, aid, bid, {_subgraph_level(plans)} WHERE coalesce(fs_edge, 1) > 0 "
+        )
+        reported = ", fs_edge"
     return head + (
         "AND coalesce(r._withdrawn, false) = false "
         "WITH a, r, b, "
         "head([p IN $ids WHERE p[0] IN labels(a) | [p[0], toString(a[p[1]])]]) AS aid, "
         "head([p IN $ids WHERE p[0] IN labels(b) | [p[0], toString(b[p[1]])]]) AS bid "
         "WHERE aid IS NOT NULL AND aid[1] IS NOT NULL AND bid IS NOT NULL AND bid[1] IS NOT NULL "
+        f"{level}"
         "RETURN elementId(r) AS rid, type(r) AS type, startNode(r) = a AS forward, r.evidence_ref AS evidence_ref, "
-        "elementId(b) AS bid_element, aid, bid, properties(b) AS props "
+        f"elementId(b) AS bid_element, aid, bid, properties(b) AS props{reported} "
         "ORDER BY bid[0], bid[1], type, aid[0], aid[1], coalesce(evidence_ref, ''), forward DESC, rid "
         "LIMIT $row_cap"
     )
@@ -8323,6 +8398,7 @@ def _subgraph_merge(
     seen: set[str],
     edges_seen: set[str],
     domain_spec: DomainSpec,
+    with_status: bool = False,
 ) -> list[str]:
     """GR-1: add one hop's rows to ``result`` under the node and edge caps; return the next frontier."""
     limit = result["limits"]["limit"]
@@ -8346,9 +8422,9 @@ def _subgraph_merge(
         a = {"label": row["aid"][0], "id": row["aid"][1]}
         b = {"label": row["bid"][0], "id": row["bid"][1]}
         start, end = (a, b) if row["forward"] else (b, a)
-        result["edges"].append(
-            {"type": row["type"], "from": start, "to": end, "hop": hop, "evidence_ref": row["evidence_ref"]}
-        )
+        edge = {"type": row["type"], "from": start, "to": end, "hop": hop, "evidence_ref": row["evidence_ref"]}
+        # Null says "not known" in words: the pack declares no fact for this edge, or the fact is not complete.
+        result["edges"].append(edge | ({"status": facts.status_of(row["fs_edge"])} if with_status else {}))
     return next_frontier
 
 
@@ -8359,6 +8435,10 @@ async def handle_subgraph(tenant: str, payload: dict[str, Any]) -> dict[str, Any
     types only, in the tenant's database and filtered on ``_tenant``. Withdrawn edges (#666) are
     never traversed and are counted. At most ``limit`` nodes and ``limit`` edges are returned; a cut
     is reported in ``truncated``. Results are ordered by hop, then label, id and edge type.
+
+    With ``match_fact_status_enabled`` and a pack that declares facts, each edge has the status of its fact, an edge
+    whose fact is retired by its other edge is skipped and counted, and ``hop_bound_cut`` says whether ``max_hops``
+    left edges unread. Without either, the statements and the answer are unchanged.
     """
     from engine.config.settings import settings as _sg
 
@@ -8390,6 +8470,9 @@ async def handle_subgraph(tenant: str, payload: dict[str, Any]) -> dict[str, Any
         "withdrawn_skipped": 0,
         "limits": {"max_hops": request["max_hops"], "limit": limit},
     }
+    plans = _subgraph_fact_plans(domain_spec)
+    if plans:
+        result |= {"retired_skipped": 0, "hop_bound_cut": False}
     if not anchor:
         return result
     seen = {anchor[0]["eid"]}
@@ -8397,23 +8480,49 @@ async def handle_subgraph(tenant: str, payload: dict[str, Any]) -> dict[str, Any
     withdrawn: set[str] = set()
     frontier = [anchor[0]["eid"]]
     ids = _subgraph_identities(domain_spec)
-    cypher = _subgraph_hop_cypher(request["edge_types"], request["direction"], withdrawn=False)
-    count_cypher = _subgraph_hop_cypher(request["edge_types"], request["direction"], withdrawn=True)
+    asked = (request["edge_types"], request["direction"])
+    cypher = _subgraph_hop_cypher(*asked, withdrawn=False, plans=plans)
+    count_cypher = _subgraph_hop_cypher(*asked, withdrawn=True)
+    read: set[str] = set()
+    retired: set[str] = set()
     for hop in range(1, request["max_hops"] + 1):
         if not frontier:
             break
         result["hops_reached"] = hop
-        params = {"frontier": frontier, "tenant": tenant, "ids": ids}
+        params = {"frontier": frontier, "tenant": tenant, "ids": ids} | facts.edge_parameters(plans)
         skipped = await graph_driver.execute_query(cypher=count_cypher, parameters=params, database=database)
         withdrawn.update(skipped[0]["withdrawn"] if skipped else [])  # counted once across hops (SG1)
         result["withdrawn_skipped"] = len(withdrawn)
+        if any(plan.observer_edge for plan in plans):  # a live edge is retired only where a fact rests on two
+            ended = await graph_driver.execute_query(
+                cypher=_subgraph_count_cypher(*asked, plans), parameters=params, database=database
+            )
+            retired.update(ended[0]["retired"] if ended else [])
+            result["retired_skipped"] = len(retired)
         row_cap = 2 * limit - len(result["nodes"]) - len(result["edges"]) + 1
         rows = await graph_driver.execute_query(
             cypher=cypher, parameters={**params, "row_cap": row_cap}, database=database
         )
         # The extra row is merged too: the caps decide what it adds, and say what was cut.
         result["truncated"]["frontier"] = result["truncated"]["frontier"] or len(rows) == row_cap
-        frontier = _subgraph_merge(result, rows, hop=hop, seen=seen, edges_seen=edges_seen, domain_spec=domain_spec)
+        read.update(row["rid"] for row in rows)
+        frontier = _subgraph_merge(
+            result,
+            rows,
+            hop=hop,
+            seen=seen,
+            edges_seen=edges_seen,
+            domain_spec=domain_spec,
+            with_status=bool(plans),
+        )
+    if plans and frontier:
+        params = {"frontier": frontier, "tenant": tenant, "ids": ids, "read": sorted(read)}
+        beyond = await graph_driver.execute_query(
+            cypher=_subgraph_beyond_cypher(*asked, plans),
+            parameters=params | facts.edge_parameters(plans),
+            database=database,
+        )
+        result["hop_bound_cut"] = bool(beyond)
     return result
 
 
