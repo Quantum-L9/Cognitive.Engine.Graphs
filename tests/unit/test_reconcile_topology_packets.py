@@ -303,7 +303,8 @@ def test_an_earlier_run_without_coverage_is_superseded_but_never_retired(tmp_pat
         lowering.accepted_from_batches(plain),
     )  # fmt: skip
     found = outcomes(after)
-    assert found.pop(("PROVIDES", ALPHA, CAP_CMD)) == ("superseded", None)
+    command = found.pop(("PROVIDES", ALPHA, CAP_CMD))
+    assert command == ("superseded", None)
     assert {o for o, _ in found.values()} == {"unconfirmed"}
     assert len(found) == 4  # the route, and the dependency with the two edges of its reference
 
