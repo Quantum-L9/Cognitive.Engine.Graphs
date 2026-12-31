@@ -247,7 +247,7 @@ def test_docker_run_and_e2e_sdk_installs_are_immutable_and_hash_checked() -> Non
     e2e = (ROOT / "tests" / "e2e" / "constellation_odoo" / "scripts" / "build_images_odoo.sh").read_text()
     assert "dynamic E2E installs are forbidden" in e2e
     assert "archive --format=tar.gz" in e2e
-    assert "FROM python:3.12-slim@sha256:aa943ce411423c7582288f18707ff66eddcbaeb510502d747a72aeb34f30d159" in e2e
+    assert "FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76" in e2e
     assert "--require-hashes" in e2e
     assert "uv export" in e2e
     assert "--no-emit-package constellation-node-sdk" in e2e

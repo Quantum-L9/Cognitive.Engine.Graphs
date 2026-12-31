@@ -49,7 +49,7 @@ Consumer CI is the org `l9-ci-pack` (missing-only seed):
 
 | Gate | When it runs |
 | --- | --- |
-| Biome | In Core's required `Analyze (central Core)`: the JS/TS/JSON files a pull request into `main` changes. |
+| Biome | In Core's blocking `Scanners (central Core)`: the JS/TS/JSON files a pull request into `main` changes. |
 | Python lint + `Python Test Suite` | Only when `pyproject.toml` exists. |
 | L9 Analysis | Semgrep + SDK publish. Fails with `governance-pack-missing` if `.github/governance/` is absent. |
 | Governance caller | PR body / issue triage via `governance.yml@v1`. |
