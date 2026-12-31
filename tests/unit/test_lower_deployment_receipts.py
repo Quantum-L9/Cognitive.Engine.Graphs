@@ -26,6 +26,7 @@ from engine.config.loader import validate_native_bytes
 from engine.sync.generator import normalize_relationship_rows
 from tests.fixtures.l9_facts.releases import synthetic as syn
 from tools import lower_deployment_receipts as lowering
+from tools.path_policy import PathPolicyError
 
 pytestmark = pytest.mark.unit
 
@@ -52,25 +53,10 @@ def test_any_order_and_any_repetition_give_identical_facts(tmp_path: Path) -> No
         assert other["content_sha256"] == account["content_sha256"]
 
 
-def test_a_receipt_whose_digest_does_not_verify_is_refused_by_name(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_a_receipt_whose_digest_does_not_verify_is_refused_by_name(tmp_path: Path) -> None:
     changed = {**syn.receipt(syn.C110, LATER, status="FAIL"), "status": "PASS"}
     recorder = syn.first_example(tmp_path).artifact(changed)
-    argv = ["--index", str(recorder.index()), "--out", "out", "--root", str(tmp_path)]
-    assert lowering.main(argv) == 1
-    assert changed["receipt_digest"] in capsys.readouterr().err
-    assert not (tmp_path / "out").exists()  # the run is refused whole
-
-
-@pytest.mark.parametrize("fault", ["content", "other receipt"])
-def test_an_observation_that_does_not_verify_is_refused(tmp_path: Path, fault: str) -> None:
-    failed = syn.receipt(syn.C110, LATER, status="FAIL")
-    observed = syn.observation(syn.receipt(syn.C100, LATER) if fault == "other receipt" else failed, "rolled_back")
-    if fault == "content":
-        observed["event"]["outcome_kind"] = "no_effect"
-    recorder = syn.Recorder(tmp_path).artifact(failed, observed=observed)
-    with pytest.raises(lowering.LoweringError, match="observation"):
+    with pytest.raises(lowering.LoweringError, match=changed["receipt_digest"]):  # the run is refused whole
         _lower(recorder)
 
 
@@ -131,13 +117,13 @@ def test_an_index_line_that_names_no_input_refuses_the_run(tmp_path: Path, entry
     root.mkdir()
     (tmp_path / "outside").mkdir()
     index = syn.Recorder(root).index(entry)
-    assert lowering.main(["--index", str(index), "--out", "out", "--root", str(root)]) == 1
-    assert not (root / "out").exists()
+    with pytest.raises((lowering.LoweringError, PathPolicyError)):
+        lowering.lower(index, root)
 
 
 def test_the_pack_admits_every_row_and_every_row_names_its_evidence(tmp_path: Path) -> None:
     recorder = syn.first_example(tmp_path)
-    recorder.artifact(syn.receipt(syn.C110, LATER, status="FAIL", steps=[syn.restored_step(syn.C100)]))
+    recorder.artifact(syn.receipt(syn.C110, LATER, status="FAIL"))
     recorder.artifact(syn.rollback(syn.C100, syn.C110, "2031-01-08T10:00:00Z"))
     payloads, account = _lower(recorder)
     spec = validate_native_bytes(PACK.read_bytes(), syn.TENANT)
@@ -162,13 +148,3 @@ def test_the_pack_admits_every_row_and_every_row_names_its_evidence(tmp_path: Pa
             references.append(row["evidence_ref"])
     assert len(references) == len(set(references))
     assert sum(account["counts"].values()) == sum(len(payload["batch"]) for payload in payloads)
-
-
-def test_the_command_writes_the_batches_and_the_account(tmp_path: Path) -> None:
-    recorder = syn.first_example(tmp_path)
-    index = recorder.index()
-    assert lowering.main(["--index", str(index), "--out", "out", "--root", str(tmp_path)]) == 0
-    lines = (tmp_path / "out" / "batches.jsonl").read_text(encoding="utf-8").splitlines()
-    payloads, account = lowering.lower(index, tmp_path)
-    assert [json.loads(line) for line in lines] == payloads
-    assert json.loads((tmp_path / "out" / "account.json").read_text(encoding="utf-8")) == account

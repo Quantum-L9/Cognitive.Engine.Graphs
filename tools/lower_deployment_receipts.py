@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 --- L9_META ---
 l9_schema: 1
@@ -15,22 +14,20 @@ Lower deployment receipts into ``sync`` batches: what was deployed, and what run
 Offline and deterministic: recorded files in, ordered ``{entity_type, batch}`` payloads and an account of what was not
 lowered out. It sends nothing.
 
-    python tools/lower_deployment_receipts.py --index INDEX.jsonl --out OUT_DIR [--root DIR]
+``lower(index, root)`` reads an index of JSON lines, one recorded input each; every path is under ``root``::
 
-``INDEX.jsonl`` holds one JSON object per recorded input; every path is under ``--root``::
-
-    {"kind": "receipt-artifact", "path": "<an unpacked receipts artifact of l9-deploy>"}
+    {"kind": "receipt-artifact", "path": "<an unpacked receipts artifact>"}
     {"kind": "receipt-artifact", "path": "<its name>", "expired": true}
 
 Rules, each one tested in ``tests/unit/test_lower_deployment_receipts.py``:
 
 * A receipt is read only when its own digest verifies; one that does not is refused by name, and so is the whole run.
 * Every node is immutable under its key and every edge under its ``evidence_ref``. What is current is read from the
-  newest observation when the question is asked (``DEPLOYED``), so neither the order nor the
-  repetition of the inputs, nor a late load of an older run, can change an answer.
+  newest observation when the question is asked (``DEPLOYED``), so neither the order nor the repetition of the inputs,
+  nor a late load of an older run, can change an answer.
 * Only a passing deployment or a passing rollback makes its own image the deployed one. Any other receipt records an
-  attempt. What it left behind is open, unless the producer's observation of the same receipt states it.
-* l9-deploy also writes a rollback receipt when it recovers a failed first deployment. That one names no
+  attempt, and what it left behind is open. The producer's own observation of an outcome is counted and not read here.
+* The deployment producer also writes a rollback receipt when it recovers a failed first deployment. That one names no
   ``previous_release`` and carries the failed release's own image, so it makes nothing current.
 * ``previous_release`` of a deployment receipt is the release to return to, which is not always the one that ran. It is
   not lowered. In a rollback receipt it is the release that the rollback ended.
@@ -40,22 +37,16 @@ Rules, each one tested in ``tests/unit/test_lower_deployment_receipts.py``:
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
-import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
-if str(REPOSITORY_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPOSITORY_ROOT))
-
 from tools.lower_topology_packets import MAX_BATCH, canonical, sha256
-from tools.path_policy import PathPolicyError, resolve_existing_file_under_root, resolve_root, resolve_under_root
+from tools.path_policy import resolve_existing_file_under_root, resolve_under_root
 
 SCHEMA = "l9-facts.release-lower/v1"
 DEPLOYMENT, ROLLBACK = "l9.deployment-receipt/v1", "l9.rollback-receipt/v1"
@@ -66,11 +57,11 @@ NODE_TYPES = {  # entity_type -> (label, id property), sync order
     "deployment-targets": ("DeploymentTarget", "target_id"),
     "deployment-receipts": ("DeploymentReceipt", "receipt_ref"),
 }
-EDGE_TYPES = {  # entity_type -> relationship type
-    "recorded-for": "RECORDED_FOR",
+EDGE_TYPES = {  # entity_type -> relationship type; a receipt counts for its target only once its commit is there
     "made-current": "MADE_CURRENT",
     "attempted": "ATTEMPTED",
     "rolled-back-from": "ROLLED_BACK_FROM",
+    "recorded-for": "RECORDED_FOR",
 }
 _COMMIT = re.compile(r"[a-f0-9]{40}")
 _IMAGE = re.compile(r"\S+@sha256:[a-f0-9]{64}")
@@ -84,15 +75,12 @@ DEPLOYED = """
 MATCH (t:DeploymentTarget {product_id: $product_id})
 OPTIONAL MATCH (t)<-[:RECORDED_FOR]-(r:DeploymentReceipt)
 WITH t, r ORDER BY r.observed_at DESC, r.receipt_ref DESC
-WITH t, collect(DISTINCT r) AS receipts
+WITH t, collect(r) AS receipts
 WITH t, receipts, [r IN receipts WHERE r.makes_current][0] AS held
-WITH t, receipts, held,
-     [r IN receipts WHERE r.makes_current OR coalesce(r.stated_outcome, 'unknown') <> 'no_effect'][0] AS telling
 OPTIONAL MATCH (held)-[m:MADE_CURRENT]->(c:SourceCommit)
 RETURN t.environment AS environment,
        CASE WHEN held IS NULL THEN 'not_observed'
-            WHEN telling = held THEN 'confirmed'
-            WHEN telling.stated_outcome = 'rolled_back' AND telling.restored_image_ref = held.image_ref THEN 'confirmed'
+            WHEN held = receipts[0] THEN 'confirmed'
             ELSE 'unconfirmed' END AS status,
        c.commit_sha AS commit_sha, held.image_ref AS image_ref, held.kind AS kind, held.observed_at AS observed_at,
        m.evidence_ref AS evidence_ref,
@@ -142,34 +130,12 @@ def verify_receipt(document: dict[str, Any], where: str) -> str:
     return computed
 
 
-def stated_outcome(observation: dict[str, Any], digests: set[str], where: str) -> tuple[str, str]:
-    """``(receipt digest, outcome)`` as the producer observed it, for a receipt of the same artifact."""
-    event = observation.get("event")
-    if not isinstance(event, dict) or observation.get("event_digest") != sha256(canonical(event)):
-        raise LoweringError(f"{where}: the observation's digest does not verify")
-    named = {ref.get("digest") for ref in event.get("evidence_refs", []) if ref.get("kind") == "receipt"}
-    if len(named) != 1 or not named <= digests:
-        raise LoweringError(f"{where}: the observation names no receipt of its own artifact")
-    return named.pop(), str(event.get("outcome_kind"))
-
-
-def _restored_image(receipt: dict[str, Any]) -> str | None:
-    """The image that a failed deployment's automatic rollback states it restored."""
-    for step in receipt.get("steps") or []:
-        restored = (step.get("details") or {}).get("rollback")
-        if step.get("kind") == "rollback" and isinstance(restored, dict) and restored.get("status") == "PASS":
-            image = restored.get("restored_image_ref")
-            return image if isinstance(image, str) else None
-    return None
-
-
 @dataclass
 class Facts:
     """Rows by key, and the account of what gave none."""
 
     nodes: dict[str, dict[str, dict[str, Any]]] = field(default_factory=lambda: {t: {} for t in NODE_TYPES})
     edges: dict[str, dict[str, dict[str, Any]]] = field(default_factory=lambda: {t: {} for t in EDGE_TYPES})
-    outcomes: dict[str, str] = field(default_factory=dict)
     read: Counter[str] = field(default_factory=Counter)
     not_lowered: Counter[str] = field(default_factory=Counter)
 
@@ -226,11 +192,9 @@ class Facts:
             "image_ref": _match(_IMAGE, document.get("image_ref"), f"{where}: image_ref"),
             "started_at": _time(document.get("started_at"), where),
             "observed_at": _time(document.get("completed_at"), where),
-            "unknowns_stated": len(document.get("unknowns") or []),
         }
-        restored = None if current else _restored_image(document)
-        self.node("deployment-receipts", row | ({"restored_image_ref": restored} if restored else {}))
-        source = f"l9-deploy:{kind if kind == 'deployment' else 'rollback'}-receipt-v1/{digest.removeprefix('sha256:')}"
+        self.node("deployment-receipts", row)
+        source = f"deployment-producer:{kind if kind == 'deployment' else 'rollback'}-receipt-v1/{digest.removeprefix('sha256:')}"
         self.edge("recorded-for", (ref, target), ref, source)
         self.edge("made-current" if current else "attempted", (ref, commit), ref, source)
         if current and kind == "rollback" and isinstance(previous, dict):
@@ -245,17 +209,9 @@ class Facts:
             self.receipt(document, where)
             digests.add(str(document["receipt_digest"]))
         self.not_lowered["artifact without a receipt"] += not digests
-        observation = directory / "latest" / "observation.json"
-        if observation.is_file():
-            where = f"{directory.name}/latest/observation.json"
-            data = resolve_existing_file_under_root(observation, root, option=where).read_bytes()
-            digest, outcome = stated_outcome(_object(data, where), digests, where)
-            self.outcomes[f"receipt:{digest}"] = outcome
+        self.not_lowered["outcome observation"] += (directory / "latest" / "observation.json").is_file()
 
     def payloads(self) -> list[dict[str, Any]]:
-        for ref, outcome in self.outcomes.items():
-            if ref in self.nodes["deployment-receipts"]:
-                self.nodes["deployment-receipts"][ref]["stated_outcome"] = outcome
         out = []
         for entity_type, by_key in [*self.nodes.items(), *self.edges.items()]:
             rows = [by_key[key] for key in sorted(by_key)]
@@ -300,27 +256,3 @@ def lower(index: Path, root: Path) -> tuple[list[dict[str, Any]], dict[str, Any]
         "content_sha256": sha256(canonical(payloads)),
     }
     return payloads, account
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Lower deployment receipts into sync batches")
-    parser.add_argument("--index", type=Path, required=True, help="JSON Lines: one recorded input per line")
-    parser.add_argument("--out", type=Path, required=True, help="Directory for batches.jsonl and account.json")
-    parser.add_argument("--root", default=".", help="Every path must stay under it (default: working directory)")
-    args = parser.parse_args(argv)
-    try:
-        root = resolve_root(args.root)
-        out = resolve_under_root(args.out, root, option="--out")
-        payloads, account = lower(resolve_existing_file_under_root(args.index, root, option="--index"), root)
-    except (LoweringError, PathPolicyError, OSError, KeyError) as exc:
-        print(f"refused: {exc}", file=sys.stderr)
-        return 1
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "batches.jsonl").write_bytes(b"".join(canonical(payload) + b"\n" for payload in payloads))
-    (out / "account.json").write_bytes(canonical(account) + b"\n")
-    print(canonical(account).decode())
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

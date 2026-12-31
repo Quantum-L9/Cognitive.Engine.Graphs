@@ -133,32 +133,6 @@ async def test_a_receipt_that_did_not_pass_leaves_what_ran_before(
     assert (row["commit_sha"], row["status"], row["newest_receipt_status"]) == (syn.C100, "unconfirmed", status)
 
 
-async def test_a_stated_outcome_keeps_the_release_confirmed(graph: Any, folder: Callable[[str], Path]) -> None:
-    """The producer's own observation closes the outcome; a restored image has to be the one that ran."""
-    recorder = syn.first_example(folder("run"))
-    blocked = syn.receipt(syn.C110, "2031-01-07T10:00:00Z", status="BLOCKED")
-    await _load(recorder.artifact(blocked, observed=syn.observation(blocked, "no_effect")).index())
-    assert (await _production(graph))["status"] == "confirmed"
-
-    other = syn.receipt(syn.C110, "2031-01-07T11:00:00Z", status="FAIL", steps=[syn.restored_step(syn.C120)])
-    await _load(recorder.artifact(other, observed=syn.observation(other, "rolled_back")).index())
-    assert (await _production(graph))["status"] == "unconfirmed"
-
-    failed = syn.receipt(syn.C110, "2031-01-07T12:00:00Z", status="FAIL", steps=[syn.restored_step(syn.C100)])
-    await _load(recorder.artifact(failed, observed=syn.observation(failed, "rolled_back")).index())
-    row = await _production(graph)
-    assert (row["commit_sha"], row["status"]) == (syn.C100, "confirmed")
-
-
-async def test_a_no_effect_receipt_does_not_close_an_earlier_open_one(
-    graph: Any, folder: Callable[[str], Path]
-) -> None:
-    recorder = syn.first_example(folder("run")).artifact(syn.receipt(syn.C110, "2031-01-07T10:00:00Z", status="FAIL"))
-    blocked = syn.receipt(syn.C110, "2031-01-07T11:00:00Z", status="BLOCKED")
-    await _load(recorder.artifact(blocked, observed=syn.observation(blocked, "no_effect")).index())
-    assert (await _production(graph))["status"] == "unconfirmed"
-
-
 async def test_a_rollback_moves_its_own_environment_only(graph: Any, folder: Callable[[str], Path]) -> None:
     recorder = syn.first_example(folder("run"))
     recorder.artifact(syn.receipt(syn.C110, "2031-01-06T10:00:00Z"))
@@ -179,27 +153,36 @@ async def test_a_rollback_moves_its_own_environment_only(graph: Any, folder: Cal
 
 
 async def test_a_recovered_first_deployment_makes_nothing_current(graph: Any, folder: Callable[[str], Path]) -> None:
-    """l9-deploy records that recovery as a passing rollback receipt with the failed release's own image."""
+    """The producer records that recovery as a passing rollback receipt with the failed release's own image."""
     recorder = syn.Recorder(folder("run")).artifact(syn.receipt(syn.C100, "2031-01-02T10:00:00Z", status="FAIL"))
     await _load(recorder.artifact(syn.receipt(syn.C100, "2031-01-02T11:00:00Z", kind="rollback")).index())
     row = await _production(graph)
     assert (row["status"], row["commit_sha"]) == ("not_observed", None)
 
 
+async def test_a_load_that_stops_anywhere_confirms_nothing_without_its_commit(
+    graph: Any, folder: Callable[[str], Path]
+) -> None:
+    from engine.handlers import handle_sync
+
+    index = syn.first_example(folder("run")).index()
+    for payload in lowering.lower(index, index.parent)[0]:
+        await handle_sync(syn.TENANT, payload)
+        assert all(row["commit_sha"] for row in await _deployed(graph) if row["status"] == "confirmed")
+    assert (await _production(graph))["status"] == "confirmed"
+
+
 async def test_order_repetition_and_late_loads_change_nothing(graph: Any, folder: Callable[[str], Path]) -> None:
     old = syn.first_example(folder("old"))
     new = syn.first_example(folder("new"))
-    blocked = syn.receipt(syn.C120, "2031-01-08T10:00:00Z", status="BLOCKED")
     new.artifact(syn.receipt(syn.C110, "2031-01-07T10:00:00.25Z")).artifact(
         syn.receipt(syn.C100, "2031-01-07T10:00:00Z")
     )
-    new.artifact(blocked, observed=syn.observation(blocked, "no_effect"))
     await _load(new.index())
     before, answer = await _content(graph), await _deployed(graph)
     assert (await _production(graph))["commit_sha"] == syn.C110  # a quarter of a second later, not text order
     assert (await _production(graph))["status"] == "confirmed"
 
-    old.artifact(blocked)  # an earlier recording of the same receipt, without the producer's observation
     for index in (old.index(), new.index(backwards=True), new.index(twice=True)):
         results = await _load(index)
         assert sum(result.get("created_count", 0) for result in results) == 0
