@@ -1,0 +1,68 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [test]
+# tags: [test, fixtures, l9-facts, releases, l9-domain-intelligence-expansion-01]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# Fact definitions for deployed state, as tools/lower_deployment_receipts.py lowers it. A test
+# pack of its own, separate from l9-ops: the names below are proposals to that pack's owner and are served nowhere.
+#
+# Every node is immutable under its key, so nothing here holds a "current" value. The newest observation of a subject
+# (a DeploymentReceipt) says what is current when the question is asked.
+domain:
+  id: l9-facts-releases
+  name: Deployment facts (test pack)
+  version: 0.1.0-proposed
+  description: What runs in which environment, from deployment receipts.
+ontology:
+  nodes:
+    - label: SourceCommit
+      managedby: sync
+      properties:
+        - {name: commit_id, type: string, required: true, nullable: false}
+        - {name: commit_sha, type: string}
+    - label: DeploymentTarget
+      managedby: sync
+      properties:
+        - {name: target_id, type: string, required: true, nullable: false}
+        - {name: product_id, type: string}
+        - {name: environment, type: string}
+    - label: DeploymentReceipt
+      managedby: sync
+      properties:
+        - {name: receipt_ref, type: string, required: true, nullable: false}
+        - {name: kind, type: enum, values: [deployment, rollback, first_deploy_recovery]}
+        - {name: status, type: enum, values: [PASS, PASS_WITH_FINDINGS, BLOCKED, FAIL, UNKNOWN]}
+        - {name: makes_current, type: bool}
+        - {name: image_ref, type: string}
+        - {name: started_at, type: string}
+        - {name: observed_at, type: string}
+  edges:
+    - {type: MADE_CURRENT, from: DeploymentReceipt, to: SourceCommit, direction: DIRECTED, category: context, managedby: sync}
+    - {type: ATTEMPTED, from: DeploymentReceipt, to: SourceCommit, direction: DIRECTED, category: context, managedby: sync}
+    - {type: ROLLED_BACK_FROM, from: DeploymentReceipt, to: SourceCommit, direction: DIRECTED, category: context, managedby: sync}
+    - {type: RECORDED_FOR, from: DeploymentReceipt, to: DeploymentTarget, direction: DIRECTED, category: context, managedby: sync}
+matchentities: {candidate: [], queryentity: []}
+queryschema: {matchdirections: [], fields: []}
+traversal: {steps: []}
+gates: []
+scoring:
+  dimensions: []
+sync:
+  endpoints:
+    - {path: /v1/sync/source-commits, targetnode: SourceCommit, idproperty: commit_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/deployment-targets, targetnode: DeploymentTarget, idproperty: target_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/deployment-receipts, targetnode: DeploymentReceipt, idproperty: receipt_ref, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/made-current, targetedge: MADE_CURRENT, fromnode: DeploymentReceipt, tonode: SourceCommit, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/attempted, targetedge: ATTEMPTED, fromnode: DeploymentReceipt, tonode: SourceCommit, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/rolled-back-from, targetedge: ROLLED_BACK_FROM, fromnode: DeploymentReceipt, tonode: SourceCommit, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/recorded-for, targetedge: RECORDED_FOR, fromnode: DeploymentReceipt, tonode: DeploymentTarget, batchstrategy: UNWINDMERGE}
+capabilities:
+  - {name: l9_facts_releases_sync, actions: ['sync:write'], allowed_subjects: [l9-facts-releases]}
+feedbackloop: {enabled: false}
+causal: {enabled: false}
+counterfactual: {enabled: false}

@@ -2143,7 +2143,6 @@ HEADERLESS_BASELINE: frozenset[str] = frozenset(
         "tests/unit/test_arbitration.py",
         "tests/unit/test_audit_engine_cache.py",
         "tests/unit/test_audit_harness_parallel.py",
-        "tests/unit/test_belief_propagation.py",
         "tests/unit/test_compliance_checker.py",
         "tests/unit/test_cypher_lint.py",
         "tests/unit/test_cypher_utils.py",
