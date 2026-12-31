@@ -83,7 +83,6 @@ ontology:
         - {name: observed_epoch, type: int}
         # The stated time in full. Which observation is newer goes by this.
         - {name: observed_micros, type: int}
-        - {name: evidence_ref, type: string}
     - label: ConformanceReceipt
       managedby: sync
       properties:

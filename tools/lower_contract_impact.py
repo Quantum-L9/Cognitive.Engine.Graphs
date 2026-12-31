@@ -109,6 +109,10 @@ LIMITS = (
         "product manifest; null means that no product manifest says. No package seen holds for that build only: it does "
         "not say that the product is broken or that no package exists."
     ),
+    (
+        "The compiler accepts two providers of one contract and one shared package at two digests. Both are listed under "
+        "irregularities, not resolved here."
+    ),
     "node-build, implementation-build and repo-contracts take no consumed packages, so their products state none.",
     "Compiler records do not cover version pins, workflows, templates or copied files that refer to a contract.",
 )
@@ -605,9 +609,29 @@ class _Lowering:
                     "layers_not_read": [
                         {"product_id": p, "manifest_digest": d} for p, d in sorted(below) if d not in self.compiled
                     ],
+                    "irregularities": self._irregularities(compiled, below),
                 }
             )
         return out
+
+    @staticmethod
+    def _irregularities(compiled: Compiled, below: set[tuple[str, str]]) -> list[dict[str, Any]]:
+        providers: dict[str, set[str]] = {}
+        for record in compiled.records or ():
+            for contract in record.contracts:
+                providers.setdefault(contract.ref, set()).add(record.product)
+        digests: dict[str, set[str]] = {}
+        for product, digest in below:
+            digests.setdefault(product, set()).add(digest)
+        return [
+            {"kind": "one_contract_from_two_providers", "contract_id": ref, "providers": sorted(names)}
+            for ref, names in sorted(providers.items())
+            if len(names) > 1
+        ] + [
+            {"kind": "one_package_at_two_digests", "product_id": product, "manifest_digests": sorted(found)}
+            for product, found in sorted(digests.items())
+            if len(found) > 1
+        ]
 
     # receipts -----------------------------------------------------------------
 
@@ -809,8 +833,7 @@ class _Stored(_Lowering):
                     "path_digests": [digest, *route.digests],
                     "bindings": len(route.products),
                     "observed_at": seen["observed_at"],
-                    # A package manifest before a closure, as the lowering names it.
-                    "evidence_ref": max(self.evidence[digest]),
+                    "evidence_refs": sorted(self.evidence.get(digest, ())),
                     "status": _status(seen["observed_micros"], newest) if whole else None,
                 }
                 found[stated.kind, provider] = row
@@ -835,17 +858,17 @@ async def ask_graph(contract: str, read: Read, max_hops: int = GRAPH_HOPS) -> di
     above = await links("SemanticContract", contract, ["BOUND_TO", "USES_CONTRACT"], max_hops)
     stored = _Stored()
     stored.products = {n["id"]: n["properties"]["product_id"] for n in above["nodes"]}
+    stored.evidence = _evidence(
+        [{"from_id": e["from"]["id"], "evidence_ref": e["evidence_ref"]} for e in above["edges"]]
+    )
     for statement in (n["properties"] for n in direct["nodes"]):
         if statement["bindings"] == 1:
             package, provider = statement["path_digests"]
             stored.products |= {package: statement["path"][0], provider: statement["path"][1]}
-            stored.evidence.setdefault(package, set()).add(statement["evidence_ref"])
             stored.bind(package, provider, (Contract(contract, statement["contract_kind"]),))
     for edge in above["edges"]:
         if edge["type"] == "BOUND_TO":
-            package = edge["from"]["id"]
-            stored.evidence.setdefault(package, set()).add(edge["evidence_ref"].split("/")[0])
-            stored.bind(package, edge["to"]["id"])
+            stored.bind(edge["from"]["id"], edge["to"]["id"])
     touched: list[dict[str, Any]] = []
     without: list[str] = []
     for product in sorted({known.product for known in stored.compiled.values()}):

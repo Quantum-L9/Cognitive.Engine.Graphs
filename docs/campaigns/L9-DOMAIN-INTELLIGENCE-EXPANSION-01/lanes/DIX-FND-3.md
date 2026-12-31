@@ -23,6 +23,7 @@ and proves the facts on a real graph. It also lists the pins that no compiler re
 |---|---|---|
 | AC-1, AC-3, AC-4, AC-6 on the graph | The same answers as the tool, through `sync` and the bounded `subgraph` read, in any load order and however the documents are split into loads | `tests/integration/test_l9_facts_contracts.py` |
 | AC-8 | A pack apart from `l9-ops`; PlasticOS answers are equal before and after, and its tenant refuses every batch | the same file, `plasticos_answers…`; `tests/unit/test_contract_impact_pack.py` |
+| AC-10, rest | Two providers of one contract, and one shared package at two digests, are listed under `irregularities` | `what_the_compiler_accepts…` in `tests/unit/test_contract_impact_answer.py` |
 | AC-9 | What each source emits, where it is published and what it cannot answer; the pin kinds with owners | DIX-FND-1 and DIX-FND-2 for the sources; below for the pins |
 
 ## How the graph answers
@@ -47,6 +48,19 @@ listed under `without_observation`. The engine's own status field is not used; i
 
 What the compilations leave unknown is in the tool's account, not in the graph: a reader of the graph alone sees which products
 were observed (`CompilationObservation`), and not which layers or requirements are open.
+
+## Which evidence covers each link, and when a reading is complete
+
+Where a reading is not complete, a missing link means not known. It never means that the link does not exist.
+
+| Link | Evidence that states it | A complete reading |
+|---|---|---|
+| `OBSERVATION_OF`, `COMPILED_TO` | Package manifest or conformance closure, with the publication in the index | One document, for that one publication. Never for all publications of a product: no source lists them |
+| `BOUND_TO`, `USES_CONTRACT` | Package manifest or conformance closure; both carry the same records | One document of that package, for the packages the compiler was given. A requirement without its package is not among them, and three commands take no packages at all (`limits` in the account) |
+| `OFFERS_CONTRACT` | Package manifest only | The manifest of that package. After a closure alone, the offers are not known |
+| `ON_CONTRACT`, `STATED_BY`, one binding | As `USES_CONTRACT` | One document of that observation |
+| `ON_CONTRACT`, `STATED_BY`, more bindings | Derived from the records of several packages | None in one load: it holds what that load could join. `ask_graph` joins the stored links instead, up to its bound |
+| `ATTESTS` | Conformance receipt `@4` or `@5`; `@1` to `@3` name no package | None: no source lists all receipts of a package |
 
 ## Pins that matter for a contract change, and their owners
 

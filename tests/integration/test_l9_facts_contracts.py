@@ -107,7 +107,7 @@ async def _load(payloads: list[dict[str, Any]]) -> int:
     return created
 
 
-KEPT = ("product_id", "path", "path_digests", "observed_at", "evidence_ref", "status")
+KEPT = ("product_id", "path", "path_digests", "observed_at", "evidence_refs", "status")
 
 
 async def _whole(contract: str, max_hops: int = impact.GRAPH_HOPS) -> dict[str, Any]:
@@ -239,6 +239,18 @@ async def test_a_lower_layer_that_arrives_last_completes_the_answer(graph: Any, 
     for document in documents[1:]:
         await _load(lowered(document)[0])
     assert await _ask(V1) == _expected(lowered(*documents), V1)
+
+
+async def test_one_observation_is_stored_once_when_its_documents_arrive_in_two_loads(graph: Any, lowered: Any) -> None:
+    documents = [(syn.DIRECT, syn.FIRST), (syn.closure(syn.DIRECT), syn.FIRST)]
+    for document in documents:
+        await _load(lowered(document)[0])
+    split = await _content(graph)
+    (row,) = await _ask(V1)
+    assert [ref.split(":")[0] for ref in row["evidence_refs"]] == ["closure", "package-manifest"]
+    await graph.execute_query(cypher="MATCH (n) DETACH DELETE n", parameters={}, database=TENANT)
+    await _load(lowered(*documents)[0])
+    assert await _content(graph) == split
 
 
 async def test_an_answer_says_when_its_bound_was_reached(
