@@ -809,10 +809,13 @@ class _Stored(_Lowering):
         record = Record(self.products[provider], provider, (("", contracts),))
         known.records = tuple(sorted({*(known.records or ()), record}))
 
-    def rows(self, contract: str, observations: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """One row per direct package of one product: the last observation that states it, judged by the newest."""
+    def rows(self, contract: str, observations: list[dict[str, Any]], *, whole: bool) -> list[dict[str, Any]]:
+        """One row per direct package of one product: the last observation that states it, judged by the newest.
+
+        Of observations that are not *whole* the newest may be missing, so the status is None: not known.
+        """
         newest = max(o["observed_micros"] for o in observations)
-        found: dict[tuple[str, str], tuple[int, dict[str, Any]]] = {}
+        found: dict[tuple[str, str], dict[str, Any]] = {}
         for seen in sorted(observations, key=lambda o: (o["observed_micros"], o["observation_id"])):
             digest = seen["manifest_digest"]
             for (stated, provider), route in self.routes(digest).items():
@@ -825,10 +828,10 @@ class _Stored(_Lowering):
                     "observed_at": seen["observed_at"],
                     # A package manifest before a closure, as the lowering names it.
                     "evidence_ref": max(self.evidence[digest]),
-                    "status": _status(seen["observed_micros"], newest),
+                    "status": _status(seen["observed_micros"], newest) if whole else None,
                 }
-                found[stated.kind, provider] = (seen["observed_micros"], row)
-        return [row for _, row in found.values()]
+                found[stated.kind, provider] = row
+        return list(found.values())
 
 
 async def ask_graph(contract: str, read: Read, max_hops: int = GRAPH_HOPS) -> dict[str, Any]:
@@ -860,16 +863,22 @@ async def ask_graph(contract: str, read: Read, max_hops: int = GRAPH_HOPS) -> di
             package = edge["from"]["id"]
             stored.evidence.setdefault(package, set()).add(edge["evidence_ref"].split("/")[0])
             stored.bind(package, edge["to"]["id"])
-    touched = []
+    touched: list[dict[str, Any]] = []
+    without: list[str] = []
     for product in sorted({known.product for known in stored.compiled.values()}):
         observed = await links("CompiledProduct", product, ["OBSERVATION_OF"], 1)
-        touched += stored.rows(contract, [n["properties"] for n in observed["nodes"]])
+        if observed["nodes"]:
+            whole = not any(observed["truncated"].values())
+            touched += stored.rows(contract, [n["properties"] for n in observed["nodes"]], whole=whole)
+        else:
+            without.append(product)
     return {
         "contract_id": contract,
         "touched": sorted(touched, key=lambda t: (t["product_id"], t["bindings"], t["path"], t["path_digests"])),
         "max_bindings": max_hops,
         "bound_reached": any(n["hop"] == max_hops for n in above["nodes"]),
         "cut": any(flag for response in reads for flag in response["truncated"].values()),
+        "without_observation": without,  # linked to the contract, and no publication of them is loaded
         "outside": OUTSIDE_GRAPH,
     }
 

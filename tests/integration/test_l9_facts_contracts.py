@@ -270,6 +270,28 @@ async def test_an_answer_says_when_a_read_was_cut(graph: Any, lowered: Any, monk
     assert (await _whole(V1))["cut"] is True
 
 
+async def test_a_status_that_cannot_be_known_is_not_given(
+    graph: Any, lowered: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The newest observation may be the one a cut read left out, or may not be loaded yet."""
+    from engine.config.settings import settings
+
+    builds = [(syn.package("example/shop", build=str(n)), f"2026-12-30T00:00:0{n}Z") for n in range(3)]
+    payloads, _ = lowered((syn.PROVIDER, syn.FIRST), (syn.DIRECT, syn.FIRST), *builds)
+    await _load([p for p in payloads if p["entity_type"] != "observation-of"])
+    unread = await _whole(V1)
+    assert (unread["touched"], unread["without_observation"]) == ([], ["example/shop"])
+
+    await _load(payloads)
+    whole = await _whole(V1)
+    assert [r["status"] for r in whole["touched"]] == ["unconfirmed"]
+    assert whole["without_observation"] == []
+    monkeypatch.setattr(settings, "subgraph_result_cap", 3)
+    cut = await _whole(V1)
+    assert cut["cut"] is True
+    assert [r["status"] for r in cut["touched"]] == [None]
+
+
 async def test_match_names_every_direct_user_whichever_load_brought_it(graph: Any, lowered: Any) -> None:
     """A newer statement of another product never hides this one, and a consumer two steps away is no direct user."""
     kiosk = syn.package("example/kiosk", syn.record(syn.PROVIDER, V1))
