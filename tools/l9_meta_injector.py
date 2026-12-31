@@ -314,6 +314,13 @@ FILE_REGISTRY: list[FileMeta] = [
     FileMeta(
         "tests/unit/test_api_error_handling.py", "engine-specific", ["test"], ["test", "unit", "api"], "engine-team"
     ),
+    FileMeta(
+        "tests/unit/test_calibration_tau_numerics.py",
+        "engine-specific",
+        ["test"],
+        ["test", "unit", "calibration", "numerics"],
+        "engine-team",
+    ),
     FileMeta("tests/unit/test_chassis_app.py", "engine-specific", ["test"], ["test", "unit", "chassis"], "engine-team"),
     FileMeta(
         "tests/unit/test_ruff_print_and_banned_api_scope.py",
