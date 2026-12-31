@@ -44,7 +44,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
-DOMAIN_SPEC_SCHEMA_VERSION = "2.3.0"
+DOMAIN_SPEC_SCHEMA_VERSION = "2.2.0"
 
 # Append-only: version -> sha256 of the contract that version published.
 # The ledger starts at 1.7.0; earlier versions predate it.
@@ -57,7 +57,5 @@ DOMAIN_SPEC_SCHEMA_LEDGER: Mapping[str, str] = MappingProxyType(
         "2.1.0": "sha256:ed717d2bb2b93e1e844c08c4f81c44d7cdabf2267bca85f811cdfad065aa5a36",
         # 2.2.0 (ADR-115): parametergroups, the georadius gate and geodecay's parametergroup (minor: optional fields).
         "2.2.0": "sha256:26aa78a5ce51832e7eecf831b743279c0bebfd585210e4e1a9fc9a83a0624c3f",
-        # 2.3.0: factstatus and a sync endpoint's staleguard (minor: optional fields).
-        "2.3.0": "sha256:c4196798b1c9585dd53e0dd4687999cff04b0ee906efecbd02dfd78a0a37aa69",
     }
 )

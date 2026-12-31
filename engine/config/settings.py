@@ -586,12 +586,6 @@ class Settings(BaseSettings):
     # refuses a malformed companion. Requires sync_declared_projection_enabled.
     # Off: last write wins, as before. Ships off; the rail enables it per run.
     sync_provenance_precedence_enabled: bool = False
-    # STALE-ROW-GUARD: a node sync endpoint that declares `staleguard: true` skips a row whose
-    # `sync_version` is lower than the stored one, by the stale-write comparison provenance precedence
-    # already uses, and nothing else of precedence. The skipped row is counted in `stale_count`, not in
-    # `synced_count`; a row without a version is never stale. Requires sync_declared_projection_enabled.
-    # Off, or not declared: the endpoint's Cypher is byte-identical. FEATURE_GATES "Stale row guard".
-    sync_stale_row_guard_enabled: bool = False
     # Unlive two-writer contract refusal (operator decision M16 = BOTH, 2026-12-01).
     # On, while sync_provenance_precedence_enabled is off: handle_sync refuses a
     # whole batch, before anything is recorded or written, when any row carries
@@ -690,14 +684,6 @@ class Settings(BaseSettings):
     match_edge_evidence_refs_enabled: bool = False
     # Most evidence refs one match row reports (bounded).
     match_edge_evidence_refs_limit: int = Field(default=10, ge=1, le=100)
-    # FACT-STATUS: for a direction the pack's `factstatus` block names, each ranked match row carries
-    # `fact_status` (confirmed / unconfirmed / retired, per fact and for the row), read in the match
-    # statement itself, and the response lists `retired_candidates`: the ones whose asked facts are all
-    # withdrawn. It reports stored evidence and decides nothing: no gate, score or order reads it.
-    # Off, or no block: every query and answer is byte-identical. FEATURE_GATES "Fact status".
-    match_fact_status_enabled: bool = False
-    # Most facts one row, and most rows `retired_candidates`, reports (bounded; a cut is stated).
-    match_fact_status_limit: int = Field(default=50, ge=1, le=200)
     # M2-L5A (M2-P04 gap 3): each ranked match row lists, in `null_passed_gates`,
     # the gates with null behaviour PASS that it passed because a candidate
     # property the gate tests is null. Off: no such key; which candidates pass,
@@ -1697,14 +1683,6 @@ class Settings(BaseSettings):
             if self.api_secret_key in _DEFAULT_SECRETS:
                 msg = "api_secret_key must be changed from default in production"
                 raise ValueError(msg)
-        return self
-
-    @model_validator(mode="after")
-    def _validate_stale_row_guard(self) -> "Settings":
-        """STALE-ROW-GUARD: the comparison is written over declared rows only."""
-        if self.sync_stale_row_guard_enabled and not self.sync_declared_projection_enabled:
-            msg = "sync_stale_row_guard_enabled requires sync_declared_projection_enabled"
-            raise ValueError(msg)
         return self
 
     @model_validator(mode="after")

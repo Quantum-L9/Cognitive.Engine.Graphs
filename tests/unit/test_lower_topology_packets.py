@@ -160,7 +160,6 @@ def make_bundle(
     compact: bool = False,
     coverage: list[dict[str, Any]] | None = None,
     claims: list[dict[str, Any]] | None = None,
-    evidence: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Write a synthetic bundle under ``root`` and return its index entry."""
     art = "artifact:" + "a1" * 32
@@ -173,8 +172,7 @@ def make_bundle(
         ],
         "artifact_records": [{"artifact_id": art, "repository_id": first, "source_path": "src/app.py"}],
         "edge_records": edges,
-        "evidence": evidence
-        or [
+        "evidence": [
             _evidence("manifest", "pyproject.toml", 19),
             _evidence("route", "src/app.py", 7),
             _evidence("test", "tests/unit/test_app.py"),
