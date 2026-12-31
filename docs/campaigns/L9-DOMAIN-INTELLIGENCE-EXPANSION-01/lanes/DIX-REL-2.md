@@ -28,7 +28,7 @@ producer's own observation of an outcome, and it adds the command. It fetches an
 | # | Criterion | Where it is shown |
 |---|---|---|
 | 1 | Declared yes, released 1.1.0 and deployed 1.0.0 are three separate facts. | `G::test_declared_released_and_deployed_are_three_facts` |
-| 2 | The producer's observation closes the outcome of a receipt that did not pass; observations that disagree leave it open. | `G::test_a_stated_outcome_keeps_the_release_confirmed`, `G::test_a_no_effect_receipt_does_not_close_an_earlier_open_one` |
+| 2 | The producer's observation closes the outcome of a receipt that did not pass; observations that disagree leave it open. | `G::test_a_stated_outcome_keeps_the_release_confirmed`, `G::test_a_no_effect_receipt_does_not_close_an_earlier_open_one`, `G::test_observations_that_disagree_are_both_kept_and_confirm_nothing` |
 | 4 | Order, repetition and late loads change no release and no target either. | `U::test_any_order_and_any_repetition_give_identical_facts`, `G::test_late_and_repeated_observations_change_no_release_and_no_target`, `G::test_a_load_that_stops_anywhere_ends_nothing`, the auditor's two tests on observations that differ |
 | 5 | A declared target without a receipt answers not observed. | `G::test_no_receipt_is_not_observed` |
 | 6 | A draft is never a release, and a deployed commit that matches no release is reported. | `U::test_a_draft_and_an_unresolved_tag_are_counted`, `G::test_a_deployed_commit_without_a_release_is_reported` |
