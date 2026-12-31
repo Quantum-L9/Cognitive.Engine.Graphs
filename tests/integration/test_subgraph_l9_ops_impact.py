@@ -179,6 +179,7 @@ async def test_each_bound_cuts_and_is_reported(driver: Any, tmp_path: Path) -> N
         await _materialize(_payloads(tmp_path, load))
 
     # Hops. `truncated` does not speak of them: a repository at the last hop is the sign that more may follow.
+    # With MATCH_FACT_STATUS_ENABLED `hop_bound_cut` says it (test_subgraph_fact_status.py); it is off here.
     near = await _impact(CORE, max_hops=1)
     assert _nodes(near) == [[LIB, 1]]
     assert near["truncated"] == WHOLE
@@ -272,7 +273,8 @@ async def test_a_dependency_the_newest_packet_does_not_state_can_be_told_from_on
     driver: Any,  # noqa: F811
     tmp_path: Path,
 ) -> None:
-    """The action gives no status. Asked inwards, its answer holds what a reader needs to find it.
+    """With MATCH_FACT_STATUS_ENABLED off, as here, the action gives no status. With it on, a dependency says "not
+    known", because the pack declares no fact for it. Asked inwards, the answer holds what a reader needs to find it.
 
     ``app``'s newest packet does not state the dependency on ``lib``. Nothing shows that it ended, so the edge is
     returned; it is unconfirmed, and a reader who takes every edge for a confirmed one is wrong.

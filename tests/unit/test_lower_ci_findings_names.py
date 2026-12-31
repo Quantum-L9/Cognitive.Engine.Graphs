@@ -1,0 +1,171 @@
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [test]
+tags: [test, unit, ci-findings, l9-domain-intelligence-expansion-01]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+L9-DOMAIN-INTELLIGENCE-EXPANSION-01, lane DIX-CIF: no output of ``tools/lower_ci_findings.py`` names a repository
+that is not proven public. The hidden name is put into every field that the reader reads, one at a time.
+
+Everything here is SYNTHETIC: invented owners, repositories, revisions and people.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.unit.test_lower_ci_findings import (
+    ALPHA,
+    BETA,
+    NIGHT_2,
+    SHARED,
+    _fixed,
+    a_run,
+    alert,
+    closed,
+    failing,
+    read,
+    receipt,
+    rows,
+    run_item,
+    scan,
+    visible,
+)
+from tools import lower_ci_findings as ci
+
+pytestmark = pytest.mark.unit
+
+HIDDEN = "other-org/hidden-client"
+CALLED = f"{SHARED}/.github/workflows/build.yml@v1"
+DENIED = visible(HIDDEN, private=True, visibility="private")
+
+
+def every_field() -> dict[str, Any]:
+    """One read in which every field that the reader reads holds a value that it accepts."""
+    items = [run_item(ALPHA, 1), closed(run_item(ALPHA, 2, "lint")), run_item(ALPHA, 3, f"Compare {SHARED}")]
+    alerts = [alert(ALPHA), _fixed() | {"number": 8}, alert(ALPHA, 9, category="biome")]
+    alerts[1]["html_url"] = f"https://github.com/{ALPHA}/security/code-scanning/8"
+    lists = {"items": items, "alerts": alerts, "scans": [scan(ALPHA, "python")], "receipts": [receipt(ALPHA)]}
+    lists |= {"runs": [a_run(ALPHA, 1, CALLED), a_run(ALPHA, 50)], "assurance": [{"schema": "l9.assurance/v1"}]}
+    return read(ALPHA, **lists)
+
+
+def leaves(value: Any, at: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+    inner = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else []
+    return [leaf for key, entry in inner for leaf in leaves(entry, (*at, key))] if inner else [at]
+
+
+def with_hidden_name() -> list[tuple[str, dict[str, Any]]]:
+    """The hidden name in one field at a time: alone, after the value, or in place of a public name."""
+    cases = []
+    for path in leaves(every_field()):
+        for form in ("{hidden}", "{value} {hidden}", "{value}/{hidden}", "{renamed}"):
+            document = every_field()
+            place: Any = document
+            for step in path[:-1]:
+                place = place[step]
+            value = str(place[path[-1]])
+            renamed = value.replace(ALPHA, HIDDEN).replace(SHARED, HIDDEN)
+            place[path[-1]] = form.format(hidden=HIDDEN.upper(), value=value, renamed=renamed)
+            cases.append((f"{path} {form}", document))
+    for text in (HIDDEN, f"build / {HIDDEN}", f".github/workflows/{HIDDEN}", f"{ALPHA}/{HIDDEN}", f"Nightly {HIDDEN}"):
+        for field in ("job", "source", "path"):  # the texts of a body, each with a key that it reproduces
+            runs = [a_run(name, 1, CALLED) for name in (ALPHA, HIDDEN)]
+            cases.append(
+                (f"{field} of a body: {text}", read(ALPHA, items=[run_item(ALPHA, 1, **{field: text})], runs=runs))
+            )
+    for text in (
+        HIDDEN,
+        f"js/{HIDDEN}",
+        f"lint/{HIDDEN}/x",
+    ):  # in each scanner category that names its rules differently
+        for category in ("codeql-go", "biome", "python"):
+            one = alert(ALPHA, category=category, rule={"id": text})
+            cases.append((f"rule id of {category}: {text}", read(ALPHA, alerts=[one])))
+    return cases
+
+
+def test_every_field_that_the_reader_reads_has_a_case() -> None:
+    """The fields come from the code: a new one that ``every_field`` does not hold fails here."""
+    asked: set[Any] = set(ci.LISTS)
+    for node in ast.walk(ast.parse(Path(ci.__file__).read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get":
+            asked |= {arg.value for arg in node.args[:1] if isinstance(arg, ast.Constant)}
+        elif (
+            isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Constant) and isinstance(node.ctx, ast.Load)
+        ):
+            asked.add(node.slice.value)
+    fields = {name for name in asked if isinstance(name, str)} - set(ci.LEVEL_CONFIDENCE)
+    assert fields <= {step for path in leaves(every_field()) for step in path}
+    assert {name for name in vars(ci) if name.startswith("_BODY_")} == {"_BODY_RUN", "_BODY_WORKFLOW"}
+    payloads, manifest = ci.lower([every_field()])
+    assert {finding["last_stated"] for finding in manifest["findings"]} == {"OPEN_AT", "CLOSED_AT"}
+    assert {row["assertion_status"] for row in rows(payloads, "job-failure-ran-in")} == {"observed", "inferred"}
+    assert {"suite-runs", "scanner-finding-open-at", "scanner-finding-closed-at"} <= set(manifest["counts"])
+
+
+def test_a_hidden_name_in_any_one_field_is_in_no_output(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    written = 0
+    for number, (case, document) in enumerate(with_hidden_name()):
+        (tmp_path / "reads.jsonl").write_text(json.dumps(document) + "\n", encoding="utf-8")
+        code = ci.main(["--root", str(tmp_path), "--reads", "reads.jsonl", "--out", f"out-{number}"])
+        written += code == 0
+        said = "".join(capsys.readouterr())
+        said += "".join(path.read_text(encoding="utf-8") for path in tmp_path.glob(f"out-{number}/*"))
+        assert "hidden" not in said.lower(), case
+        assert "a text to be written" not in said, case  # each field has a rule of its own
+    assert written > 100
+
+
+@pytest.mark.parametrize("answer", [[], [DENIED]], ids=["none", "private"])
+def test_the_address_of_a_run_in_a_hidden_repository_is_no_source_reference(answer: list[dict[str, Any]]) -> None:
+    document = read(ALPHA, items=[run_item(ALPHA, 1, source=HIDDEN)], runs=[a_run(HIDDEN, 1, CALLED)])
+    document["visibility"] += answer
+    payloads, manifest = ci.lower([document])
+    assert "hidden" not in json.dumps([payloads, manifest])
+    assert len(rows(payloads, "job-failures")) == 1
+    assert manifest["left_out"] == {
+        "called workflow of a run in a repository not proven public": 1,
+        "workflow of a repository not proven public": 1,
+    }
+
+
+@pytest.mark.parametrize("answer", [[], [DENIED]], ids=["none", "private"])
+def test_a_workflow_that_another_read_of_the_run_cannot_prove_public_is_not_written(answer: list[Any]) -> None:
+    before = failing(ALPHA, 1, called=f"{HIDDEN}/.github/workflows/x.yml@v1")
+    after = before | {"read_at": NIGHT_2, "visibility": [*before["visibility"], *answer]}
+    before = before | {"visibility": [*before["visibility"], visible(HIDDEN)]}
+    assert "hidden" in json.dumps(ci.lower([before]))
+    for reads in ([before, after], [after, before]):
+        payloads, manifest = ci.lower(reads)
+        assert "hidden" not in json.dumps([payloads, manifest])
+        assert manifest["left_out"] == {"workflow of a repository not proven public": 2}
+
+
+def test_a_repository_is_proven_by_its_own_read_unless_another_answer_denies_it() -> None:
+    own, other = read(ALPHA, items=[run_item(ALPHA, 1)]), read(BETA, items=[run_item(BETA, 2, source=ALPHA)])
+    ci.lower([own, other])
+    other["visibility"].append(visible(ALPHA, private=True))
+    with pytest.raises(ci.LoweringError, match="not proven public by every read"):
+        ci.lower([own, other])
+
+
+@pytest.mark.parametrize("rule", ["name_of", "names_unproven"])
+def test_the_last_look_refuses_what_a_field_rule_lets_through(rule: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    wrong: Any = (lambda self, name: name) if rule == "name_of" else (lambda self, *text: False)
+    monkeypatch.setattr(ci._Read, rule, wrong)
+    document = failing(ALPHA, 1, called=f"{HIDDEN if rule == 'name_of' else SHARED}/.github/workflows/x.yml@v1")
+    document["items"].append(run_item(ALPHA, 2, f"Compare {SHARED if rule == 'name_of' else HIDDEN}"))
+    with pytest.raises(ci.LoweringError, match="a text to be written") as refusal:
+        ci.lower([document])
+    assert "hidden" not in str(refusal.value)

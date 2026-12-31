@@ -236,6 +236,22 @@ def test_a_product_manifest_of_no_supplied_package_is_listed(store: syn.Store) -
     assert account["product_manifests_of_no_supplied_package"] == ["product-manifest:" + stated["manifest_digest"]]
 
 
+def test_what_the_compiler_accepts_and_should_not_is_shown(store: syn.Store) -> None:
+    rival = syn.package("example/rates", offers=[V1])
+    other = syn.package("example/pricing", offers=[V1], build="2")
+    left = syn.package("example/left", syn.record(other, V1), offers=["example.contract/left@1"])
+    top = syn.package(
+        "example/top", syn.record(left, "example.contract/left@1"), syn.record(syn.PROVIDER, V1), syn.record(rival, V1)
+    )
+    _add_all(store, syn.PROVIDER, rival, left, top)
+    (covered,) = [c for c in _answer(store)["covers"] if c["product_id"] == "example/top"]
+    assert {i["kind"] for i in covered["irregularities"]} == {
+        "one_contract_from_two_providers",
+        "one_package_at_two_digests",
+    }
+    assert covered["irregularities"][0]["providers"] == ["example/pricing", "example/rates"]
+
+
 # ── AC-6 ─────────────────────────────────────────────────────────────────────
 
 
@@ -275,6 +291,17 @@ def test_which_is_newer_is_told_within_one_second(store: syn.Store) -> None:
     store.add(syn.package("example/shop", syn.record(syn.PROVIDER, V1), build="3"), "2026-12-28T00:00:00.900001Z")
     (row,) = _answer(store)["touched"]
     assert (row["status"], row["observed_at"]) == ("confirmed", "2026-12-28T00:00:00.900001Z")
+
+
+def test_of_two_builds_at_one_time_only_what_both_state_has_a_status(store: syn.Store) -> None:
+    """Nobody can tell which build is newer, so a use or an offer that one of them states is not known."""
+    _add_all(store, syn.PROVIDER, syn.package("example/pricing", build="2"))
+    _add_all(store, syn.DIRECT, syn.package("example/shop", build="2"))
+    answer = _answer(store)
+    assert [row["status"] for row in [*answer["touched"], *answer["offered_by"]]] == [None, None]
+    both = [syn.package("example/shop", syn.record(syn.PROVIDER, V1), build=build) for build in "34"]
+    _add_all(store, *both, at=syn.LATER)
+    assert [row["status"] for row in _answer(store)["touched"]] == ["confirmed", "confirmed"]
 
 
 def test_a_late_rebuild_of_old_source_counts_as_newer_and_the_answer_says_so(store: syn.Store) -> None:

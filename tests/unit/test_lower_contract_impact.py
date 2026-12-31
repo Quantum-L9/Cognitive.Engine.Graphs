@@ -185,13 +185,6 @@ def test_nodes_of_separate_runs_never_contradict_each_other(store: syn.Store, tm
     assert shared
 
 
-def test_two_compilations_of_one_product_at_one_time_are_refused(store: syn.Store) -> None:
-    _add_all(store, syn.DIRECT, syn.package("example/shop", build="2"))
-    documents = store.documents()
-    with pytest.raises(impact.ImpactError, match="which is newer is not stated"):
-        impact.lower(documents)
-
-
 def test_one_moment_in_two_spellings_is_one_observation(store: syn.Store) -> None:
     store.add(syn.DIRECT, "2026-12-28T00:00:00Z")
     store.add(syn.DIRECT, "2026-12-28T02:00:00+02:00")

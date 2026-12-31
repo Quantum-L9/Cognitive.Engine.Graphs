@@ -11,7 +11,9 @@ $schema: https://json-schema.org/draft/2020-12/schema
 $id: urn:l9:ceg:contracts:payload:subgraph-response:1.0.0-draft
 title: CEG Subgraph Response
 description: Success return of the `subgraph` action (GR-1). Nodes and edges are ordered by hop,
-  then label, id and edge type. Withdrawn edges are never returned; they are counted.
+  then label, id and edge type. Withdrawn edges are never returned; they are counted. Edge
+  `status`, `retired_skipped` and `hop_bound_cut` are present only with
+  MATCH_FACT_STATUS_ENABLED and a pack that declares facts (FACT-STATUS). Absent means not known.
 x-publication-status: draft-unpublished
 type: object
 additionalProperties: false
@@ -64,6 +66,12 @@ properties:
           type:
           - string
           - 'null'
+        status:
+          enum: [confirmed, unconfirmed, null]
+          description: The status of the fact this edge belongs to, as `match` gives it; best evidence
+            of the fact, so an older edge of a confirmed fact is confirmed too. Null means not known;
+            the pack declares no fact for the edge, or one of the two edges a fact rests on is missing.
+            A retired fact is never returned.
   truncated:
     type: object
     additionalProperties: false
@@ -76,6 +84,15 @@ properties:
         description: A hop query returned more rows than the remaining caps, so rows were cut.
   hops_reached: {type: integer, minimum: 0}
   withdrawn_skipped: {type: integer, minimum: 0}
+  retired_skipped:
+    type: integer
+    minimum: 0
+    description: Live edges left out because the other edge of their fact is withdrawn. Not in
+      `withdrawn_skipped`.
+  hop_bound_cut:
+    type: boolean
+    description: Edges beyond `max_hops` were left unread. Separate from `truncated`, which speaks of
+      `limit`; when `truncated` says so, more may be missing than this shows.
   limits:
     type: object
     additionalProperties: false

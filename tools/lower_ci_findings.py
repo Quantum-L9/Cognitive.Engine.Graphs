@@ -38,7 +38,10 @@ Rules, each one tested in ``tests/unit/test_lower_ci_findings.py``. Core means `
 * A remediation item counts only with Core's marker AND an accepted creator: anyone can write a marker.
   The job and the workflow in its body are used only when they reproduce the key in the marker (``remediation_items.run_key``).
   A job name with an ``a/b`` pair that the read does not prove a public repository is withheld and counted.
-* What one read of a run does not prove public, no read of that run names, whatever the order of the reads.
+* What one read of a run was asked for and does not prove public, no read of that run names, in any order. A read's
+  own repository is proven by that read, and an answer that denies it refuses the run.
+* Before anything leaves ``lower``, every text in it is searched for a repository that the run does not prove
+  public (``require_public_names``). It is the last look: each field has its own rule before it.
 * Every node is immutable and every read adds its own evidence edges, so load order cannot matter: the newest
   ``CiObservation`` a finding is linked to by ``OPEN_AT``, ``CLOSED_AT`` or ``SET_ASIDE_AT`` is its last stated state.
 * ``CLOSED_AT`` needs the producer's own rule. An alert: state ``fixed``, and the newest analysis of its category
@@ -64,6 +67,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -129,16 +133,30 @@ EDGE_TYPES = {  # entity_type -> (from label, relationship type, to label)
 NO_RETIREMENT = "Absence is not an end: what a read does not carry gets no row, and this run emits no withdrawal rows."
 
 _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
-_SLUG = re.compile(r"([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)")
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _CHECK = re.compile(r"[\w .,:/()\[\]+@#=-]{1,200}")
 _RULE = re.compile(r"[\w./:@+-]{1,200}")
 _INSTANCE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _LEG_ID = re.compile(r"[A-Za-z0-9._-]{1,200}")
-_WORKFLOW_PATH = re.compile(r"[\w./-]{1,200}")
+_WORKFLOW_PATH = re.compile(r"\.github/workflows/[\w.-]{1,180}")  # GitHub reads no folder below it
 _CALLED = re.compile(r"([^/\s]+/[^/\s]+)/(\.github/workflows/[^@\s]+)@\S+")
 _BODY_WORKFLOW = re.compile(r"^- Workflow: `([^`\n]+)` `([^`\n]+)`$", re.MULTILINE)
 _BODY_RUN = re.compile(r"^- Run: https://github\.com/([^/\s]+/[^/\s]+)/actions/runs/(\d{1,20})\b", re.MULTILINE)
+
+# The only word pairs a/b that are written and name no repository. Everything else of that form needs proof.
+_FORMS = re.compile(  # whole texts that this reader builds; a group is the repository in one
+    rf"""{re.escape(MANIFEST_SCHEMA)}
+    | {_WORKFLOW_PATH.pattern}
+    | ci-read:sha256:[0-9a-f]{{64}}/(?:code-scanning|remediation-items|[0-9a-f]{{64}}@[0-9TZ:-]{{20}})
+    | workflow:({_REPOSITORY.pattern})/{_WORKFLOW_PATH.pattern}
+    | (?:ci-finding:)?github:({_REPOSITORY.pattern})/(?:issues|code-scanning/alerts|code-scanning/analyses|actions/runs)
+      /[0-9]+(?:/attempts/[0-9]+)?""",
+    re.VERBOSE,
+)
+RULE_WORDS = re.compile(  # rule ids of Core's own scanners are paths of fixed, public words: js/xss, lint/style/useConst
+    "actions|cpp|cs|go|java|js|py|rb|rust|swift|android|angular|diagnostics|summary|web|critical|high|medium"  # CodeQL
+    "|assist|lint|a11y|complexity|correctness|nursery|performance|security|source|style|suspicious"  # Biome
+)
 
 
 class LoweringError(ValueError):
@@ -222,6 +240,36 @@ def public_repositories(answers: Iterable[Any]) -> dict[str, Mapping[str, Any]]:
     return {name: body for name, body in proven.items() if name not in refused}
 
 
+def word_pairs(text: str) -> list[tuple[str, str]]:
+    """Every ``a/b`` in a text that could be ``owner/name``, also inside an address or a longer path."""
+    parts = text.split("/")
+    ends = [(re.search(r"[A-Za-z0-9-]*$", a), re.match(r"[A-Za-z0-9._-]*", b)) for a, b in pairwise(parts)]
+    return [(a[0].lstrip("-"), b[0]) for a, b in ends if a and b and a[0].lstrip("-") and b[0]]
+
+
+def _rule_word(owner: str, name: str) -> bool:
+    return bool(RULE_WORDS.fullmatch(owner) or RULE_WORDS.fullmatch(name))
+
+
+def require_public_names(value: Any, public: frozenset[str], field: str = "") -> None:
+    """Refuse to write a text that names a repository outside ``public``, whatever field it is in."""
+    if isinstance(value, Mapping):
+        for key, entry in value.items():
+            require_public_names(str(key), public)
+            require_public_names(entry, public, str(key))
+    elif isinstance(value, list):
+        for entry in value:
+            require_public_names(entry, public, field)
+    elif isinstance(value, str) and "/" in value:
+        form = _FORMS.fullmatch(value)
+        pairs = word_pairs(value if form is None else form[1] or form[2] or "")
+        if any(
+            f"{owner}/{name}".lower() not in public and not (field == "rule_id" and _rule_word(owner, name))
+            for owner, name in pairs
+        ):
+            raise LoweringError("a text to be written names a repository that is not proven public")
+
+
 def item_key(*parts: str) -> str:
     """Core's identity of an item: SHA-256 over its schema, kind and fixed fields."""
     return sha256("\n".join((ITEM_SCHEMA, *parts)).encode()).removeprefix("sha256:")
@@ -288,13 +336,14 @@ class _Read:
             return ""
         return str(self.public[name]["full_name"])
 
-    def names_unproven(self, text: str) -> bool:
+    def names_unproven(self, text: str, central_rule: bool = False) -> bool:
         """Whether a text names a repository that this read does not prove public, whoever owns it.
 
         Any ``owner/name`` counts: nothing tells a repository from another word pair, and a wrong guess would publish
         the name. The remedy is an answer about that repository, or a name of another form.
         """
-        return "" in {self.name_of(f"{owner}/{name}") for owner, name in _SLUG.findall(text)}  # asks for each one
+        pairs = [pair for pair in word_pairs(text) if not (central_rule and _rule_word(*pair))]
+        return "" in {self.name_of(f"{owner}/{name}") for owner, name in pairs}  # asks for each one
 
     def run(self, repository: str, run_id: str) -> Mapping[str, Any]:
         """The one recorded run with this id in this repository, or nothing."""
@@ -415,7 +464,7 @@ class _Lowering:
         self.stated: dict[str, dict[str, str]] = {}  # finding -> time -> state
         self.newest: dict[tuple[str, str], str] = {}  # repository and source -> time of the newest read
         self.place: dict[str, tuple[str, str]] = {}  # finding -> repository and source
-        self.unnamed: set[tuple[str, str]] = set()  # items whose job name is withheld
+        self.kept_back: set[tuple[str, str]] = set()  # what was withheld, and of which finding
 
     def read(self, read: _Read) -> None:
         if read.assurance:
@@ -440,6 +489,12 @@ class _Lowering:
             self.item(read, key, issue)
         for receipt in map(_map, read.lists["receipts"]):
             self.receipt(read, receipt)
+
+    def withhold(self, what: str, finding_id: str) -> str:
+        """The empty text to write instead; counted once per finding, however many reads hold it."""
+        self.left_out[f"{what} withheld"] += (what, finding_id) not in self.kept_back
+        self.kept_back.add((what, finding_id))
+        return ""
 
     # --- rows ---------------------------------------------------------------------
 
@@ -521,7 +576,9 @@ class _Lowering:
             return
         rule = _map(alert.get("rule")).get("id")
         rule = rule if isinstance(rule, str) and _RULE.fullmatch(rule) else ""
-        if not _central_tool(instance) and read.names_unproven(rule):  # its own rulepack may name anything
+        central = _central_tool(instance)
+        withheld = read.names_unproven(rule, central)
+        if withheld and not central:  # a repository's own rulepack may name anything
             raise LoweringError("an input names a repository that is not proven public")
         record = f"github:{read.slug}/code-scanning/alerts/{number}"
         state, revision, source_ref = str(alert.get("state")), str(latest.get("commit_sha", "")), record
@@ -535,6 +592,8 @@ class _Lowering:
         if stated is None:
             self.left_out["alert in an unknown state"] += 1
             return
+        if withheld:
+            rule = self.withhold("rule id", record)
         row = {"finding_id": f"ci-finding:{record}", "kind": "scanner_finding", "instance": instance, "rule_id": rule}
         finding_id = self.finding(read, "scanner-finding", row, record, alert.get("created_at"))
         source = SOURCES["alerts"]
@@ -572,27 +631,30 @@ class _Lowering:
         body = str(issue.get("body"))
         job = proven_job(key, body)
         check = job[0] if job and _CHECK.fullmatch(job[0]) else ""
-        withheld = read.names_unproven(check)  # asked for every item: its answer holds for the whole run
+        record = f"github:{read.slug}/issues/{issue['number']}"
+        finding_id = f"ci-finding:{read.slug}:{key}"
+        withheld = read.names_unproven(check)
+        if job:  # a closed item only asks, like the line above: what it cannot prove holds for the whole run
+            for repository, path in job[1]:
+                self.workflow(read, finding_id, repository, path, record, keep=stated == "open-at")
+            self.called_workflow(read, finding_id, job, body, keep=stated == "open-at")
         if not stated:
             self.left_out["item closed outside its producer's rule"] += 1
             return
         if withheld:  # it stays in GitHub's list for good, so it must not stop the run
-            check = ""
-            self.left_out["job name withheld"] += (read.slug, key) not in self.unnamed  # once per item
-            self.unnamed.add((read.slug, key))
+            check = self.withhold("job name", finding_id)
         if not job:
             self.left_out["job name that does not reproduce its item's key"] += 1
-        record = f"github:{read.slug}/issues/{issue['number']}"
-        row = {"finding_id": f"ci-finding:{read.slug}:{key}", "kind": "failing_job", "item_key": key, "check": check}
-        finding_id = self.finding(read, "job-failure", row, record, issue.get("created_at"))
+        row = {"finding_id": finding_id, "kind": "failing_job", "item_key": key, "check": check}
+        self.finding(read, "job-failure", row, record, issue.get("created_at"))
         self.state(read, "job-failure", finding_id, stated, record, source=SOURCES["items"])
-        if job and stated == "open-at":
-            for repository, path in job[1]:
-                self.workflow(read, finding_id, repository, path, record)
-            self.called_workflow(read, finding_id, job, body)
 
-    def workflow(self, read: _Read, finding_id: str, repository: str, path: str, ref: str, **extra: Any) -> None:
+    def workflow(
+        self, read: _Read, finding_id: str, repository: str, path: str, ref: str, *, keep: bool, **extra: Any
+    ) -> None:
         name, path = read.name_of(repository), path.partition("@")[0]
+        if not keep:
+            return
         if not name:
             self.left_out["workflow of a repository not proven public"] += 1
             return
@@ -603,7 +665,9 @@ class _Lowering:
         ends = (finding_id, self.node("ci-workflows", row | {"path": path}))
         self.edge("job-failure-ran-in", ends, self.evidence(read, finding_id, ends[1]), ref, **extra)
 
-    def called_workflow(self, read: _Read, finding_id: str, job: tuple[str, list[tuple[str, str]]], body: str) -> None:
+    def called_workflow(
+        self, read: _Read, finding_id: str, job: tuple[str, list[tuple[str, str]]], body: str, *, keep: bool
+    ) -> None:
         """The reusable workflow the job belongs to, when its run names exactly one.
 
         GitHub puts the calling job's name before a called workflow's job. A run that names several leaves open which
@@ -612,11 +676,14 @@ class _Lowering:
         stated = _BODY_RUN.search(body)
         if " / " not in job[0] or stated is None:
             return
+        if not read.name_of(stated[1]):  # the run's address is the evidence, and it names the repository
+            self.left_out["called workflow of a run in a repository not proven public"] += keep
+            return
         run = read.run(*stated.groups())
         called = list(map(_map, run.get("referenced_workflows") or []))
         found = _CALLED.fullmatch(str(called[0].get("path"))) if len(called) == 1 else None
         if found is None or found.groups() in job[1]:
-            self.left_out["called workflow not named by the run alone"] += 1
+            self.left_out["called workflow not named by the run alone"] += keep
             return
         self.workflow(
             read,
@@ -624,6 +691,7 @@ class _Lowering:
             found[1],
             found[2],
             f"github:{stated[1].lower()}/actions/runs/{stated[2]}",
+            keep=keep,
             assertion_status="inferred",
             confidence=LEVEL_CONFIDENCE["medium"],
             source_revision=_revision(called[0].get("sha")),
@@ -729,12 +797,14 @@ def lower(
             for r in sorted(reads.values(), key=lambda r: (r.slug, r.at, r.digest))
         ],
         "counts": {name: len(rows) for name, rows in [*work.nodes.items(), *work.edges.items()] if rows},
-        "left_out": dict(sorted(work.left_out.items())),
+        "left_out": {what: count for what, count in sorted(work.left_out.items()) if count},
         "refused": dict(sorted(work.refused.items())),
         "findings": work.findings(),
         "retirement": NO_RETIREMENT,
         "content_sha256": sha256(canonical(payloads)),
     }
+    proven = set().union(*(read.public for read in reads.values())) - unproven
+    require_public_names([payloads, manifest], frozenset(proven | {read.slug for read in reads.values()}))
     return payloads, manifest
 
 
