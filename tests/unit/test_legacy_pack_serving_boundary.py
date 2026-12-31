@@ -53,7 +53,16 @@ RETIRED_LEGACY_PACKS = (
 # l9-org: admitted by CEG-DOMAIN-NEUTRAL-DOGFOOD S1 (tests/fixtures/design_packs/l9-org), a proposed test pack.
 # l9-org-r: its S2R / S4R-PREREG R2 revision (tests/fixtures/design_packs/l9-org-r), also a proposed test pack.
 # l9-ops: L9-DOMAIN-OPERATIONALIZATION-01 slice 1 (tests/fixtures/design_packs/l9-ops), a proposed test pack.
-SERVED_PACKS = ("freight-matching", "l9-ops", "l9-org", "l9-org-r", "mortgage-brokerage", "plasticos")
+# l9-interventions: L9-DOMAIN-INTELLIGENCE-EXPANSION-01 DIX-ITV, a proposed test pack.
+SERVED_PACKS = (
+    "freight-matching",
+    "l9-interventions",
+    "l9-ops",
+    "l9-org",
+    "l9-org-r",
+    "mortgage-brokerage",
+    "plasticos",
+)
 # Active packs that are not retired legacy packs and that their owner may declare
 # dormant until an open product decision lands. Each names the decision. The pack
 # must compile cleanly (admission_defects == []) so that, once declared dormant

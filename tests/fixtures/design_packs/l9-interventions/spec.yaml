@@ -1,0 +1,245 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [test]
+# tags: [test, fixtures, design-pack, l9-interventions, l9-domain-intelligence-expansion-01]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# Possible interventions for one objective, and what is stated about them. Harvested from
+# tests/fixtures/design_packs/l9-org-r, which stays byte for byte as it is. Lane record, with every part of
+# that pack and what became of it: docs/campaigns/L9-DOMAIN-INTELLIGENCE-EXPANSION-01/lanes/DIX-ITV.md
+#
+# The trial of l9-org-r found no demonstrated leverage
+# (docs/campaigns/ceg-domain-neutral-dogfood-12-04-26/lanes/VERIFY/S4R-RESULT.md). That result stands and this pack
+# changes nothing about it. Whether the order this pack calculates is of use to anyone is unproven. The weights are
+# proposals. A test and design pack, separate from l9-ops; nothing registers or serves it.
+#
+# Every statement is an immutable node or edge, and the newest one counts, so the order in which statements arrive
+# cannot matter. stated_at is UTC in one fixed width, so text order is time order.
+#
+# InterventionStatement is the candidate: one dated proposal, complete in itself. A later one replaces it as a whole,
+# and what the later one leaves out is not carried over. decisions_needed and reach_links say how many edges belong to
+# it. While the graph holds another number, the decisions count as undecided and the reach as missing.
+#
+# A finding is open or closed, and a decision decided or undecided, by its newest statement. With no statement, or
+# two contradicting ones of the same time, that is not known: a reach over the finding is missing, and an
+# intervention that needs the decision is not in executable_now.
+#
+# DecisionReference holds an opaque key. The decision itself belongs to L9 Memory.
+domain:
+  id: l9-interventions
+  name: Possible interventions for an objective
+  version: 0.1.0-proposed
+  description: Stated interventions for an objective, the decisions they need and the findings they address.
+ontology:
+  nodes:
+    - label: InterventionStatement
+      managedby: sync
+      candidate: true
+      properties:
+        - {name: statement_id, type: string, required: true, nullable: false}
+        - {name: intervention_id, type: string, required: true, nullable: false}
+        - {name: intervention_kind, type: enum, values: [no_intervention, change], required: true, nullable: false}
+        - {name: stated_at, type: string, required: true, nullable: false}
+        # The record the values below were read from, as a namespaced reference.
+        - {name: record_evidence_ref, type: string, required: true, nullable: false}
+        - {name: decisions_needed, type: int, required: true, nullable: false}
+        # Findings addressed plus capabilities proposed; absent when nobody stated the reach.
+        - {name: reach_links, type: int}
+        - {name: readiness, type: float}
+        - {name: estimated_effort, type: float}
+    - label: Intervention
+      managedby: sync
+      properties:
+        - {name: intervention_id, type: string, required: true, nullable: false}
+    - label: Objective
+      managedby: sync
+      queryentity: true
+      properties:
+        - {name: objective_id, type: string, required: true, nullable: false}
+    - label: Finding
+      managedby: sync
+      properties:
+        - {name: finding_id, type: string, required: true, nullable: false}
+    - label: DecisionReference
+      managedby: sync
+      properties:
+        - {name: decision_id, type: string, required: true, nullable: false}
+    - label: Capability
+      managedby: sync
+      properties:
+        - {name: capability_id, type: string, required: true, nullable: false}
+    - label: StatementRecord
+      managedby: sync
+      properties:
+        - {name: record_id, type: string, required: true, nullable: false}
+        - {name: stated_at, type: string, required: true, nullable: false}
+  edges:
+    - {type: INTERVENTION_STATEMENT_OF, from: InterventionStatement, to: Intervention, direction: DIRECTED, category: context, managedby: sync}
+    - {type: INTERVENTION_SERVES_OBJECTIVE, from: InterventionStatement, to: Objective, direction: DIRECTED, category: intent, managedby: sync}
+    - {type: INTERVENTION_NEEDS_DECISION, from: InterventionStatement, to: DecisionReference, direction: DIRECTED, category: context, managedby: sync}
+    - {type: INTERVENTION_ADDRESSES_FINDING, from: InterventionStatement, to: Finding, direction: DIRECTED, category: intent, managedby: sync}
+    - {type: INTERVENTION_PROPOSES_CAPABILITY, from: InterventionStatement, to: Capability, direction: DIRECTED, category: intent, managedby: sync}
+    - {type: FINDING_BLOCKS_CAPABILITY, from: Finding, to: Capability, direction: DIRECTED, category: context, managedby: sync}
+    - {type: FINDING_STATED_OPEN, from: Finding, to: StatementRecord, direction: DIRECTED, category: context, managedby: sync}
+    - {type: FINDING_STATED_CLOSED, from: Finding, to: StatementRecord, direction: DIRECTED, category: context, managedby: sync}
+    - {type: DECISION_STATED_DECIDED, from: DecisionReference, to: StatementRecord, direction: DIRECTED, category: context, managedby: sync}
+    - {type: DECISION_STATED_UNDECIDED, from: DecisionReference, to: StatementRecord, direction: DIRECTED, category: context, managedby: sync}
+    - {type: CAPABILITY_NEEDS_CAPABILITY, from: Capability, to: Capability, direction: DIRECTED, category: context, managedby: sync}
+matchentities:
+  candidate:
+    - {label: InterventionStatement, matchdirection: executable_now}
+    - {label: InterventionStatement, matchdirection: strategic_unblock}
+  queryentity:
+    - {label: Objective, matchdirection: executable_now}
+    - {label: Objective, matchdirection: strategic_unblock}
+queryschema:
+  matchdirections: [executable_now, strategic_unblock]
+  fields:
+    - {name: objective_id, type: string, required: true}
+traversal:
+  steps:
+    - name: intervention_objective
+      pattern: '(candidate:InterventionStatement)-[:INTERVENTION_SERVES_OBJECTIVE]->(objective:Objective)'
+      required: true
+      matchdirections: [executable_now, strategic_unblock]
+gates:
+  - name: serves_objective
+    type: traversal
+    edgetype: INTERVENTION_SERVES_OBJECTIVE
+    tonode: Objective
+    candidateprop: objective_id
+    queryparam: objective_id
+    nullbehavior: fail
+    matchdirections: [executable_now, strategic_unblock]
+scoring:
+  dimensions:
+    - name: newest_statement
+      description: 1 when no later statement of the same intervention is stored, else 0. Weight 0, it only admits.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN EXISTS { (candidate)-[:INTERVENTION_STATEMENT_OF]->(subject:Intervention) WHERE NOT EXISTS {
+        (subject)<-[:INTERVENTION_STATEMENT_OF]-(later:InterventionStatement) WHERE later.stated_at > candidate.stated_at } }
+        THEN 1.0 ELSE 0.0 END
+      weightkey: w_newest
+      defaultweight: 0.0
+    - name: decisions_decided
+      description: >-
+        1 when every needed decision was last stated decided and no other statement of the intervention has the same
+        time, else 0. Weight 0, it only admits.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN candidate.decisions_needed = size(reduce(held = [], did IN
+        [(candidate)-[:INTERVENTION_NEEDS_DECISION]->(needed:DecisionReference) | needed.decision_id]
+        | CASE WHEN did IN held THEN held ELSE held + did END))
+        AND NOT EXISTS { (candidate)-[:INTERVENTION_NEEDS_DECISION]->(pending:DecisionReference) WHERE NOT EXISTS {
+        (pending)-[:DECISION_STATED_DECIDED]->(yes:StatementRecord) WHERE NOT EXISTS {
+        (pending)-[:DECISION_STATED_UNDECIDED]->(no:StatementRecord) WHERE no.stated_at >= yes.stated_at } } }
+        AND NOT EXISTS { (candidate)-[:INTERVENTION_STATEMENT_OF]->(:Intervention)<-[:INTERVENTION_STATEMENT_OF]-(rival:InterventionStatement)
+        WHERE rival.stated_at = candidate.stated_at AND rival.statement_id <> candidate.statement_id }
+        THEN 1.0 ELSE 0.0 END
+      weightkey: w_decided
+      defaultweight: 0.0
+      matchdirections: [executable_now]
+    - name: downstream_reach
+      description: >-
+        Distinct capabilities the statement proposes, or that an open finding it addresses blocks, with those that need
+        them within 3 steps; n/(n+2). Missing when the reach was not stated, is not loaded in full, or a finding's
+        state is not known.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN candidate.reach_links IS NULL OR candidate.reach_links <> size(reduce(held = [], link IN
+        [(candidate)-[:INTERVENTION_ADDRESSES_FINDING]->(addressed:Finding) | 'finding ' + addressed.finding_id]
+        + [(candidate)-[:INTERVENTION_PROPOSES_CAPABILITY]->(proposed:Capability) | 'capability ' + proposed.capability_id]
+        | CASE WHEN link IN held THEN held ELSE held + link END))
+        OR EXISTS { (candidate)-[:INTERVENTION_ADDRESSES_FINDING]->(unclear:Finding) WHERE NOT EXISTS {
+        (unclear)-[:FINDING_STATED_CLOSED]->(shut:StatementRecord) WHERE NOT EXISTS {
+        (unclear)-[:FINDING_STATED_OPEN]->(again:StatementRecord) WHERE again.stated_at >= shut.stated_at } }
+        AND NOT EXISTS { (unclear)-[:FINDING_STATED_OPEN]->(open:StatementRecord) WHERE
+        EXISTS { (unclear)-[:FINDING_BLOCKS_CAPABILITY]->(:Capability) } AND NOT EXISTS {
+        (unclear)-[:FINDING_STATED_CLOSED]->(ended:StatementRecord) WHERE ended.stated_at >= open.stated_at } } }
+        THEN null ELSE 1.0 - 1.0 / (1.0 + 0.5 * toFloat(size(reduce(seen = [], cid IN
+        [(candidate)-[:INTERVENTION_ADDRESSES_FINDING]->(blocker:Finding)-[:FINDING_BLOCKS_CAPABILITY]->(:Capability)<-[:CAPABILITY_NEEDS_CAPABILITY*0..3]-(down:Capability)
+        WHERE EXISTS { (blocker)-[:FINDING_STATED_OPEN]->(open:StatementRecord) WHERE NOT EXISTS {
+        (blocker)-[:FINDING_STATED_CLOSED]->(ended:StatementRecord) WHERE ended.stated_at >= open.stated_at } }
+        | down.capability_id]
+        + [(candidate)-[:INTERVENTION_PROPOSES_CAPABILITY]->(:Capability)<-[:CAPABILITY_NEEDS_CAPABILITY*0..3]-(down:Capability) | down.capability_id]
+        | CASE WHEN cid IN seen THEN seen ELSE seen + cid END)))) END
+      weightkey: w_reach
+      defaultweight: 0.5
+      # Every statement the calculation read, also an older one or one that says a finding is closed.
+      evidence_edges:
+        paths:
+          - [{type: INTERVENTION_ADDRESSES_FINDING, direction: out, to_label: Finding}, {type: FINDING_BLOCKS_CAPABILITY, direction: out, to_label: Capability}, {type: CAPABILITY_NEEDS_CAPABILITY, direction: in, to_label: Capability, min_hops: 0, max_hops: 3}]
+          - [{type: INTERVENTION_ADDRESSES_FINDING, direction: out, to_label: Finding}, {type: FINDING_STATED_OPEN, direction: out, to_label: StatementRecord}]
+          - [{type: INTERVENTION_ADDRESSES_FINDING, direction: out, to_label: Finding}, {type: FINDING_STATED_CLOSED, direction: out, to_label: StatementRecord}]
+          - [{type: INTERVENTION_PROPOSES_CAPABILITY, direction: out, to_label: Capability}, {type: CAPABILITY_NEEDS_CAPABILITY, direction: in, to_label: Capability, min_hops: 0, max_hops: 3}]
+        properties: [record_evidence_ref]
+    - name: readiness
+      description: Stated readiness in [0, 1]; missing when absent, out of range or a needed decision is not decided.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN candidate.readiness < 0.0 OR candidate.readiness > 1.0
+        OR candidate.decisions_needed <> size(reduce(held = [], did IN
+        [(candidate)-[:INTERVENTION_NEEDS_DECISION]->(needed:DecisionReference) | needed.decision_id]
+        | CASE WHEN did IN held THEN held ELSE held + did END))
+        OR EXISTS { (candidate)-[:INTERVENTION_NEEDS_DECISION]->(pending:DecisionReference) WHERE NOT EXISTS {
+        (pending)-[:DECISION_STATED_DECIDED]->(yes:StatementRecord) WHERE NOT EXISTS {
+        (pending)-[:DECISION_STATED_UNDECIDED]->(no:StatementRecord) WHERE no.stated_at >= yes.stated_at } } }
+        THEN null ELSE candidate.readiness END
+      weightkey: w_readiness
+      defaultweight: 0.25
+      evidence_edges:
+        paths:
+          - [{type: INTERVENTION_NEEDS_DECISION, direction: out, to_label: DecisionReference}, {type: DECISION_STATED_DECIDED, direction: out, to_label: StatementRecord}]
+          - [{type: INTERVENTION_NEEDS_DECISION, direction: out, to_label: DecisionReference}, {type: DECISION_STATED_UNDECIDED, direction: out, to_label: StatementRecord}]
+        properties: [record_evidence_ref]
+    - name: effort_efficiency
+      description: One minus the stated effort on 0-100; a stated zero is a value, an absent or out-of-range one is missing.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN candidate.estimated_effort < 0.0 OR candidate.estimated_effort > 100.0 THEN null
+        ELSE 1.0 - candidate.estimated_effort / 100.0 END
+      weightkey: w_effort
+      defaultweight: 0.25
+      evidence_edges: {properties: [record_evidence_ref]}
+# Only a 0 is below the threshold: a statement that a later one replaced, or a decision not known to be decided.
+decision_arbitration:
+  enabled: true
+  constraints:
+    - {dimension: newest_statement, threshold: 0.01, hard: true}
+    - {dimension: decisions_decided, threshold: 0.01, hard: true}
+sync:
+  endpoints:
+    - {path: /v1/sync/interventions, targetnode: Intervention, idproperty: intervention_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/intervention-objectives, targetnode: Objective, idproperty: objective_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/intervention-findings, targetnode: Finding, idproperty: finding_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/intervention-decisions, targetnode: DecisionReference, idproperty: decision_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/intervention-capabilities, targetnode: Capability, idproperty: capability_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/statement-records, targetnode: StatementRecord, idproperty: record_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/intervention-statements, targetnode: InterventionStatement, idproperty: statement_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/finding-blocks-capability, targetedge: FINDING_BLOCKS_CAPABILITY, fromnode: Finding, tonode: Capability, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/finding-stated-open, targetedge: FINDING_STATED_OPEN, fromnode: Finding, tonode: StatementRecord, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/finding-stated-closed, targetedge: FINDING_STATED_CLOSED, fromnode: Finding, tonode: StatementRecord, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/decision-stated-decided, targetedge: DECISION_STATED_DECIDED, fromnode: DecisionReference, tonode: StatementRecord, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/decision-stated-undecided, targetedge: DECISION_STATED_UNDECIDED, fromnode: DecisionReference, tonode: StatementRecord, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/capability-needs-capability, targetedge: CAPABILITY_NEEDS_CAPABILITY, fromnode: Capability, tonode: Capability, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/intervention-needs-decision, targetedge: INTERVENTION_NEEDS_DECISION, fromnode: InterventionStatement, tonode: DecisionReference, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/intervention-addresses-finding, targetedge: INTERVENTION_ADDRESSES_FINDING, fromnode: InterventionStatement, tonode: Finding, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/intervention-proposes-capability, targetedge: INTERVENTION_PROPOSES_CAPABILITY, fromnode: InterventionStatement, tonode: Capability, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/intervention-serves-objective, targetedge: INTERVENTION_SERVES_OBJECTIVE, fromnode: InterventionStatement, tonode: Objective, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/intervention-statement-of, targetedge: INTERVENTION_STATEMENT_OF, fromnode: InterventionStatement, tonode: Intervention, batchstrategy: UNWINDMERGE}
+capabilities:
+  - {name: l9_interventions_match, actions: ['match:read'], allowed_subjects: [l9-interventions]}
+  - {name: l9_interventions_sync, actions: ['sync:write'], allowed_subjects: [l9-interventions]}
+feedbackloop: {enabled: false}
+causal: {enabled: false}
+counterfactual: {enabled: false}

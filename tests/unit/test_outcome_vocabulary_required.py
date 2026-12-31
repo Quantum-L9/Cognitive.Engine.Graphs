@@ -78,6 +78,8 @@ def test_every_served_pack_declares_its_outcome_label() -> None:
         "freight-matching": "TransactionOutcome",
         # L9-DOMAIN-OPERATIONALIZATION-01 slice 1: feedback loop off, so it declares no outcome label.
         "l9-ops": None,
+        # L9-DOMAIN-INTELLIGENCE-EXPANSION-01 DIX-ITV: feedback loop off, so it declares no outcome label.
+        "l9-interventions": None,
         # CEG-DOMAIN-NEUTRAL-DOGFOOD S1: feedback loop off, so it declares no outcome label.
         "l9-org": None,
         # CEG-DOMAIN-NEUTRAL-DOGFOOD S2R / S4R-PREREG R2: the l9-org revision, same feedback loop (off).
