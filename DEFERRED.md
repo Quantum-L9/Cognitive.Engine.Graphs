@@ -100,7 +100,11 @@ Fixing this requires a deliberate, per-contract mapping decision (which of the 2
 
 **Title:** Multi-signal composite scoring semantics for `engine/scoring/belief_propagation.py`
 
-**File:** `engine/scoring/belief_propagation.py`
+**File:** `engine/scoring/belief_propagation.py` — **removed 2026-12-31** (dead-code cleanup:
+zero production callers; `tests/unit/test_score_numeric_lifecycle.py::test_removed_dead_modules_stay_removed`
+pins its absence). The fusion-semantics decision below is **still open** and is a precondition
+for any revival: a future `belief_propagation` module must first record one semantics here.
+Git history retains the deleted `propagate_chain` implementation.
 
 **Owner:** engine-team
 

@@ -1257,6 +1257,9 @@ class SyncEndpointSpec(BaseModel):
     refnamespace: str | None = Field(default=None, pattern=REF_NAMESPACE_PATTERN)
     # Relationship endpoints only: provider associations this edge accepts as observations.
     observedfrom: list[ObservedAssociationSourceSpec] | None = None
+    # Node endpoints only, with sync_stale_row_guard_enabled: a row older than the stored one
+    # (``sync_version``, which the node must declare as int) changes nothing.
+    staleguard: bool = False
 
 
 class SyncSpec(BaseModel):
@@ -2384,6 +2387,114 @@ def _warn_uniform_gds_aggregation(spec: DomainSpec) -> None:
         )
 
 
+class FactObserverEdgeSpec(BaseModel):
+    """FACT-STATUS: the edge from the candidate to the node that names its newest observation.
+
+    The fact rests on it as well: it is confirmed only when both edges are, and retired when either is.
+    The pack gives it a traversal gate of its own, so that a match ranks no candidate without it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: str = Field(pattern=_IDENTIFIER_PATTERN)
+    to_label: str = Field(pattern=_IDENTIFIER_PATTERN)
+
+    @field_validator("type", "to_label")
+    @classmethod
+    def validate_identifiers(cls, value: str) -> str:
+        """Interpolated into Cypher after ``sanitize_label``: ASCII identifiers only."""
+        return str(_ascii_identifier(value))
+
+
+class FactStatusSpec(BaseModel):
+    """FACT-STATUS: the facts of one traversal gate, and how an edge names the observation that states it.
+
+    An edge is stated by the newest observation when its ``evidence_ref`` starts with ``evidencerefprefix``, with
+    ``{observer}`` replaced by ``observerproperty`` of the candidate or of the node ``observeredge`` leads to. The gate
+    gives the direction, the edge type, the target label and the request filter, so status and gate read one question.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    gate: str = Field(min_length=1)
+    observerproperty: str = Field(pattern=_IDENTIFIER_PATTERN)
+    observeredge: FactObserverEdgeSpec | None = None
+    evidencerefprefix: str = Field(min_length=1, max_length=128)
+
+    @field_validator("observerproperty")
+    @classmethod
+    def validate_property(cls, value: str) -> str:
+        """Interpolated into Cypher after ``sanitize_label``: an ASCII identifier only."""
+        return str(_ascii_identifier(value))
+
+    @field_validator("evidencerefprefix")
+    @classmethod
+    def validate_prefix(cls, value: str) -> str:
+        """Text on both sides of the observation, so one observation's name never starts another's."""
+        head, found, tail = value.partition("{observer}")
+        if not found or not head or not tail or "{" in head + tail or "}" in head + tail:
+            msg = "evidencerefprefix must be text, one {observer}, then text"
+            raise ValueError(msg)
+        return value
+
+
+def _validate_fact_edges(spec: DomainSpec, entry: FactStatusSpec, gate: GateSpec, candidate: str) -> None:
+    """The edges the fact rests on are declared from ``candidate``, and so is the property naming the observation."""
+    hop = entry.observeredge
+    needed = [(gate.edgetype, candidate, gate.tonode)]
+    if hop is not None:
+        needed.append((hop.type, candidate, hop.to_label))
+    declared = {(edge.type, edge.from_, edge.to) for edge in spec.ontology.edges}
+    if missing := [edge for edge in needed if edge not in declared]:
+        msg = f"factstatus {entry.gate!r}: undeclared edge(s) {missing}"
+        raise ValueError(msg)
+    holder = hop.to_label if hop is not None else candidate
+    properties = {p.name for node in spec.ontology.nodes if node.label == holder for p in node.properties}
+    if entry.observerproperty not in properties:
+        msg = f"factstatus {entry.gate!r}: {holder} declares no property {entry.observerproperty!r}"
+        raise ValueError(msg)
+
+
+def _validate_fact_status(spec: DomainSpec) -> None:
+    """Each entry names a traversal gate the engine can read back, once per match direction."""
+    from engine.utils.fact_status import RESERVED_PARAMETERS
+
+    names = {field.name for field in spec.queryschema.fields} | {p.name for p in spec.derivedparameters}
+    if spec.factstatus and (taken := sorted(names & RESERVED_PARAMETERS)):
+        msg = f"factstatus reserves the parameter name(s) {taken}"
+        raise ValueError(msg)
+    gates = {gate.name: gate for gate in spec.gates}
+    seen: set[str] = set()
+    for entry in spec.factstatus:
+        gate = gates.get(entry.gate)
+        if gate is None or gate.type is not GateType.TRAVERSAL or not gate.edgetype or not gate.tonode:
+            msg = f"factstatus names {entry.gate!r}, which is no traversal gate with an edgetype and a tonode"
+            raise ValueError(msg)
+        directions = gate.matchdirections or spec.queryschema.matchdirections
+        if repeated := sorted(seen & set(directions)):
+            msg = f"factstatus gives match direction(s) {repeated} more than one fact"
+            raise ValueError(msg)
+        seen |= set(directions)
+        labels = [c.label for c in spec.matchentities.candidate if c.matchdirection in directions]
+        for label in labels:
+            _validate_fact_edges(spec, entry, gate, label)
+
+
+def _validate_stale_guards(spec: DomainSpec) -> None:
+    """``staleguard`` needs a node with an int ``sync_version``, and no second writer with a guard of its own."""
+    declared = {node.label: {p.name: p.type for p in node.properties} for node in spec.ontology.nodes}
+    for endpoint in spec.sync.endpoints if spec.sync else []:
+        if not endpoint.staleguard:
+            continue
+        found = declared.get(endpoint.targetnode or "", {})
+        if endpoint.targetedge or found.get("sync_version") is not PropertyType.INT or "line_provenance" in found:
+            msg = (
+                f"Sync endpoint '{endpoint.path}': staleguard needs a node endpoint whose node declares an int "
+                "sync_version and no line_provenance"
+            )
+            raise ValueError(msg)
+
+
 class DomainSpec(BaseModel):
     """Complete domain pack specification."""
 
@@ -2413,6 +2524,15 @@ class DomainSpec(BaseModel):
     feature_catalog: list[FeatureCatalogEntry] = Field(default_factory=list)
     explanations: ExplanationCatalogSpec = Field(default_factory=ExplanationCatalogSpec)
     outcome_signals: list[OutcomeSignalSpec] = Field(default_factory=list)
+    # What a match reports about the evidence behind a gate's facts (match_fact_status_enabled).
+    factstatus: list[FactStatusSpec] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_fact_declarations(self) -> DomainSpec:
+        """``factstatus`` and ``staleguard`` name only what the pack declares (always checked)."""
+        _validate_fact_status(self)
+        _validate_stale_guards(self)
+        return self
 
     @model_validator(mode="after")
     def validate_cross_references(self) -> DomainSpec:

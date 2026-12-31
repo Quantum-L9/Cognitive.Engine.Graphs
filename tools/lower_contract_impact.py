@@ -109,10 +109,6 @@ LIMITS = (
         "product manifest; null means that no product manifest says. No package seen holds for that build only: it does "
         "not say that the product is broken or that no package exists."
     ),
-    (
-        "The compiler accepts two providers of one contract and one shared package at two digests. Both are listed under "
-        "irregularities, not resolved here."
-    ),
     "node-build, implementation-build and repo-contracts take no consumed packages, so their products state none.",
     "Compiler records do not cover version pins, workflows, templates or copied files that refer to a contract.",
 )
@@ -281,7 +277,6 @@ class Compiled:
     records: tuple[Record, ...] | None = None
     offers: tuple[Contract, ...] = ()
     product_manifest: str = ""
-    evidence_ref: str = ""  # the document that stated the records: the package manifest if it was read, else a closure
     properties: dict[str, Any] = field(default_factory=dict)
     needs: Document | None = None
 
@@ -321,6 +316,14 @@ def _revisions(edges: list[dict[str, Any]]) -> dict[str, list[str]]:
     for edge in edges:
         found.setdefault(edge["from_id"], set()).update({edge["source_revision"]} if "source_revision" in edge else ())
     return {key: sorted(value) for key, value in found.items()}
+
+
+def _evidence(links: list[dict[str, Any]]) -> dict[str, set[str]]:
+    """The documents that state what a package was compiled against, by the package's digest."""
+    found: dict[str, set[str]] = {}
+    for link in links:
+        found.setdefault(link["from_id"], set()).add(link["evidence_ref"].split("/")[0])
+    return found
 
 
 def _set(value: dict[str, Any]) -> dict[str, Any]:
@@ -389,7 +392,6 @@ class _Lowering:
         if known.product != product or known.records not in (None, records):
             raise ImpactError(f"{document.path}: states other consumed packages for {digest} than its manifest")
         known.records = records
-        known.evidence_ref = known.evidence_ref or document.ref  # package manifests are read first
         return known
 
     def collect(self) -> None:
@@ -524,11 +526,10 @@ class _Lowering:
             "observed_at": observation["observed_at"],
             "observed_epoch": observation["observed_epoch"],
             "observed_micros": observation["observed_micros"],
-            # The document that states the first step. path_digests names the manifest of every later one.
-            "evidence_ref": self.compiled[digests[0]].evidence_ref,
         } | _set({"contract_digest": contract.digest})
         self.node("semantic-contracts", {"contract_id": contract.ref})
         identity = "statement:" + _identity([observation["observation_id"], body])
+        # The key names no document: a manifest and a closure of one observation state one fact. The edges name them.
         self.node("dependence-statements", {"statement_id": identity, **body})
         status = "observed" if len(route.products) == 1 else "inferred"  # more than one: joined by digest
         self.edge("on-contract", (identity, contract.ref), document, "contract_ref", status=status)
@@ -604,29 +605,9 @@ class _Lowering:
                     "layers_not_read": [
                         {"product_id": p, "manifest_digest": d} for p, d in sorted(below) if d not in self.compiled
                     ],
-                    "irregularities": self._irregularities(compiled, below),
                 }
             )
         return out
-
-    @staticmethod
-    def _irregularities(compiled: Compiled, below: set[tuple[str, str]]) -> list[dict[str, Any]]:
-        providers: dict[str, set[str]] = {}
-        for record in compiled.records or ():
-            for contract in record.contracts:
-                providers.setdefault(contract.ref, set()).add(record.product)
-        digests: dict[str, set[str]] = {}
-        for product, digest in below:
-            digests.setdefault(product, set()).add(digest)
-        return [
-            {"kind": "one_contract_from_two_providers", "contract_id": ref, "providers": sorted(names)}
-            for ref, names in sorted(providers.items())
-            if len(names) > 1
-        ] + [
-            {"kind": "one_package_at_two_digests", "product_id": product, "manifest_digests": sorted(found)}
-            for product, found in sorted(digests.items())
-            if len(found) > 1
-        ]
 
     # receipts -----------------------------------------------------------------
 
@@ -761,10 +742,12 @@ def answer(payloads: list[dict[str, Any]], account: dict[str, Any], contract: st
         latest[statement["fact_id"]] = max(latest.get(statement["fact_id"], 0), statement["observed_micros"])
     receipts = _rows(payloads, "conformance-receipts")
     revisions = _revisions(_rows(payloads, "stated-by"))
-    kept = ("product_id", "contract_kind", "path", "path_digests", "bindings", "observed_at", "evidence_ref")
+    evidence = _evidence(_rows(payloads, "bound-to"))
+    kept = ("product_id", "contract_kind", "path", "path_digests", "bindings", "observed_at")
     touched = [
         {k: s[k] for k in kept}
         | {
+            "evidence_refs": sorted(evidence[s["path_digests"][0]]),
             "source_revisions": revisions[s["statement_id"]],
             "status": _status(s["observed_micros"], newest[s["product_id"]]),
             "provider": s["path"][-2],

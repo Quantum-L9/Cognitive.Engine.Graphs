@@ -34,7 +34,7 @@ Rules, each one tested in ``tests/unit/test_lower_topology_packets.py``:
   records a 1.2.0 packet carries and checks them against the digest the payload records. Decoded records share values and are only read here.
 * A 1.4.0 packet also states, per repository and per extractor family, how much of the source was read
   (``scope_coverage_records``, Topology ADR-0076). ``manifest.jsonl`` keeps that statement beside the packet that made it.
-  Nothing is withdrawn on it, and an older packet's manifest entry says nothing about coverage.
+  Only ``--reconcile`` withdraws on it, and an older packet's manifest entry says nothing about coverage.
 * Ids are the packet's own: ``repo:<owner>/<name>`` and ``capability:<kind>:<hash>``. No repository
   is named in this file; whatever the supplied packets describe is lowered.
 * Lowered: one Repository per repository record, ``PROVIDES`` from ``EXPOSES`` / ``IMPLEMENTS`` edges
@@ -59,12 +59,16 @@ Rules, each one tested in ``tests/unit/test_lower_topology_packets.py``:
 * Everything not lowered is counted by kind, and lowered plus not-lowered edges equal the edges read. The same
   holds for the claims of those predicates that name a described repository other than their own.
 * Absence is not retirement. A repository, capability or edge a packet no longer carries produces
-  no row and no withdrawal here.
+  no row, and no withdrawal outside ``--reconcile``.
 * ``--previous DIR`` (an earlier run's output) adds ``delta.jsonl``, what moved between the two runs.
   ``--withdraw-superseded`` with it adds ``withdrawals.jsonl``: one relationship-evidence withdrawal
   row (contract v1) for each earlier edge row whose fact, ``(type, from, to)``, a newer packet of the
   same repository states again under new evidence. A fact the newer packet does not state is never
   withdrawn. Both are off by default and change no batch.
+* ``--reconcile`` (opt-in; needs ``RELATIONSHIP_WITHDRAWAL_ENABLED``, ``WITHDRAWN_EDGES_EXCLUDED_ENABLED`` and
+  ``SYNC_STALE_ROW_GUARD_ENABLED`` on in the engine that receives it) is the one mode that may retire a fact on its absence, by Topology's rule and no
+  other (ADR-0041 gate 1, ADR-0078). See ``reconcile``. Send ``batches.jsonl`` in order, then ``withdrawals.jsonl``
+  in order, and finish a run, or send it again in full, before the next one is lowered.
 
 The mapping (``COMPILED_EDGE``, ``LEVEL_CONFIDENCE``, ``is_test_path``) is the one the frozen
 CEG-DOMAIN-NEUTRAL-DOGFOOD S2 lowering used (``tests/fixtures/design_packs/l9-org/s2-snapshot/lower.py``),
@@ -78,7 +82,7 @@ import hashlib
 import json
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -171,6 +175,14 @@ ONLY_IN_PREVIOUS = (
     "Present only in the earlier run means that no packet of the later run states it. The packets carry no retirement "
     "statement, so this does not establish that the fact ended, and nothing here withdraws it."
 )
+ACCEPTED_SCHEMA = "l9-ops.accepted-evidence/v1"
+RECONCILED = (
+    "A withdrawal names evidence that a newer packet of the same repository supersedes, or every evidence of a fact "
+    "that a complete, comparable and newer observation of its family no longer states. reconciliation.jsonl names the "
+    "observation for each. Any other fact the packets do not state stays, unconfirmed."
+)
+# Within one repository. The two edges of a reference are one fact to a reader, so a stop between them is retired.
+WITHDRAWAL_ORDER = ("reference-declared-in", "reference-to", "depends-on", "provides")
 WITHDRAWAL_REASON = "source_invalidated"  # engine/sync/generator.py WITHDRAWAL_REASONS, a closed list
 
 
@@ -263,6 +275,20 @@ def _require_versioned_coverage(packet: dict[str, Any], records: list[Any] | Non
         raise LoweringError(f"{unit}: {COVERAGE} names {stated}, the packet read {read}")
 
 
+def _exclusions(record: dict[str, Any]) -> dict[str, Any]:
+    """Coverage v2 (Topology ADR-0078): the policy that excluded files on purpose, and how many per family."""
+    if record.get("exclusion_policy") is None:
+        return {}
+    counts = {family["family_id"]: _excluded(family) for family in record["families"]}
+    return {"exclusion_policy": record["exclusion_policy"], "files_excluded": counts}
+
+
+def _excluded(family: dict[str, Any]) -> int | None:
+    """The files a family left out on purpose; ``None`` where the producer counts none apart (coverage v1)."""
+    excluded = family.get("files_excluded")
+    return None if excluded is None else int(excluded["secret_path"])
+
+
 def _coverage_statement(bundle: Bundle) -> dict[str, Any]:
     """The packet's coverage per repository and family as its producer stated it, or nothing for an older packet."""
     if COVERAGE not in bundle.payloads:
@@ -275,6 +301,7 @@ def _coverage_statement(bundle: Bundle) -> dict[str, Any]:
             "coverage": record["coverage"],
             "tracked_tree_oid": record["tracked_tree_oid"],
             "families": {family["family_id"]: family["scope_status"] for family in record["families"]},
+            **_exclusions(record),
         }
         for record in bundle.payloads[COVERAGE]
     ]
@@ -413,6 +440,9 @@ class _Lowering:
         self.claims_skipped: dict[str, int] = {}
         self.revisions: dict[str, str] = {}
         self.capabilities_without_provides = 0
+        # For ``reconcile``: the repository and the evidence of each row, and the facts read but not lowered.
+        self.basis: dict[str, tuple[str, tuple[str, ...]]] = {}
+        self.refused: set[tuple[str, str, str]] = set()
 
     def skip(self, edge: dict[str, Any], reason: str = "") -> None:
         key = f"{edge['edge_type']} {_kind(edge['source_id'])}->{_kind(edge['target_id'])}"
@@ -456,6 +486,7 @@ class _Lowering:
             row, reason = self._edge_row(bundle, edge, repository or "", evidence, edge_kind)
             if row is None:
                 self.skip(edge, reason)
+                self.refused.add((edge_kind, repository or "", target))
                 continue
             if edge_kind == "provides":
                 provided.add(target)
@@ -463,6 +494,7 @@ class _Lowering:
                     target, _capability_row(target, records.get(target), edge["edge_id"], bundle)
                 )
             self.edges[edge_kind][row["evidence_ref"]] = row
+            self.basis[row["evidence_ref"]] = (row["from_id"], tuple(edge["evidence_refs"]))
         self.capabilities_without_provides += len(set(records) - provided)
         self.claim_rows(bundle, owner, evidence)
 
@@ -478,7 +510,9 @@ class _Lowering:
                 continue
             row, cited = self._stated(bundle, {**claim, "target_id": target}, repository, evidence)
             if row is None:
+                self.refused.add(("depends-on", repository, target))
                 continue
+            self.basis[row["evidence_ref"]] = (row["from_id"], tuple(claim["evidence_refs"]))
             if kind != PRESENCE_KIND:
                 self.dependency_rows += 1
                 self.edges["depends-on"][row["evidence_ref"]] = row
@@ -530,6 +564,7 @@ class _Lowering:
         for entity_type, end in (("reference-declared-in", row["from_id"]), ("reference-to", row["to_id"])):
             ref = f"topology:{bundle.packet_id}/{reference_id}#{entity_type}"
             self.edges[entity_type][ref] = {**row, "from_id": reference_id, "to_id": end, "evidence_ref": ref}
+            self.basis[ref] = self.basis[row["evidence_ref"]]
 
     def _endpoint_refusal(self, repository: str, target: str, edge_kind: str) -> str:
         if repository not in self.revisions:
@@ -580,11 +615,19 @@ class _Lowering:
 
 def lower(bundles: list[Bundle]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Return ``(payloads, account)``: ordered ``{entity_type, batch}`` payloads and what was not lowered."""
+    work = _read(bundles)
+    return work.payloads(), _account(work)
+
+
+def _read(bundles: list[Bundle]) -> _Lowering:
     work = _Lowering(bundles)
     work.repositories()
     for bundle in work.bundles:
         work.edge_rows(bundle)
-    payloads = work.payloads()
+    return work
+
+
+def _account(work: _Lowering) -> dict[str, Any]:
     # Rows from a packet's edges only; those from claims are counted beside them.
     lowered = {t: len(work.edges[t]) for t in ("provides", "depends-on")}
     lowered["depends-on"] -= work.dependency_rows
@@ -606,7 +649,7 @@ def lower(bundles: list[Bundle]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     }
     if sum(lowered.values()) + sum(work.skipped.values()) != work.edges_read:
         raise LoweringError("edge accounting does not balance")  # every edge read is lowered or counted
-    return payloads, account
+    return account
 
 
 def expected_content(payloads: list[dict[str, Any]], tenant: str = TENANT) -> dict[str, dict[str, str]]:
@@ -646,6 +689,8 @@ def superseded_withdrawals(previous: list[dict[str, Any]], current: list[dict[st
     """
     before = {r["repository_id"]: r for r in _rows_of(previous, "repositories")}
     after = {r["repository_id"]: r for r in _rows_of(current, "repositories")}
+    # An edge from a RepositoryReference is stated by the repository that declares the reference.
+    declaring = {r["reference_id"]: r["declaring_repository_id"] for r in _rows_of(previous, "references")}
     out = []
     for entity_type, edge_type in EDGE_TYPES.items():
         rows = _rows_of(current, entity_type)
@@ -654,7 +699,7 @@ def superseded_withdrawals(previous: list[dict[str, Any]], current: list[dict[st
         for row in sorted(_rows_of(previous, entity_type), key=lambda r: r["evidence_ref"]):
             if _fact(row) not in restated or row["evidence_ref"] in kept:
                 continue
-            repository = row["from_id"]
+            repository = declaring.get(row["from_id"], row["from_id"])
             published = datetime.fromisoformat(after[repository]["observed_at"])
             if published <= datetime.fromisoformat(before[repository]["observed_at"]):
                 raise LoweringError(f"{repository}: the current publication is not newer than the previous one")
@@ -662,7 +707,7 @@ def superseded_withdrawals(previous: list[dict[str, Any]], current: list[dict[st
                 {
                     "relationship_type": edge_type,
                     "evidence_ref": row["evidence_ref"],
-                    "from_id": repository,
+                    "from_id": row["from_id"],
                     "to_id": row["to_id"],
                     "evidence_version": int(published.timestamp()),
                     "op": "withdraw",
@@ -673,6 +718,284 @@ def superseded_withdrawals(previous: list[dict[str, Any]], current: list[dict[st
             {"entity_type": entity_type, "batch": batch[i : i + MAX_BATCH]} for i in range(0, len(batch), MAX_BATCH)
         ]
     return out
+
+
+def _seconds(published_at: str) -> int:
+    """A publication's time as the row contract's ``evidence_version``: later for every later publication."""
+    return int(datetime.fromisoformat(published_at).timestamp())
+
+
+def _statement(record: dict[str, Any]) -> str | None:
+    """What one evidence record says of its source, without where: subject, predicate and object."""
+    value = record.get("value")
+    if not isinstance(value, dict) or None in (record.get("subject_id"), value.get("predicate"), value.get("object")):
+        return None
+    return sha256(canonical([record["subject_id"], value["predicate"], value["object"]]))
+
+
+class _Observation:
+    """What the newest packet of one repository says, and how much of its source each extractor family read."""
+
+    def __init__(self, bundle: Bundle, repository: str) -> None:
+        self.packet_id = bundle.packet_id
+        self.publication = bundle.publication
+        self.version = _seconds(bundle.publication["published_at"])
+        self.evidence = {e["evidence_id"]: e for e in bundle.payloads["evidence"]}
+        records = [r for r in bundle.payloads.get(COVERAGE, []) if r["scope_id"] == repository]
+        self.coverage: dict[str, Any] | None = records[0] if len(records) == 1 else None
+
+    def head(self) -> dict[str, Any]:
+        return {"packet_id": self.packet_id, **self.publication}
+
+    def basis(self, refs: tuple[str, ...]) -> dict[str, Any]:
+        """The one family that read all of this evidence, or why none can be named. Never guessed from a kind."""
+        record = self.coverage
+        if record is None:
+            return {"family": None, "because": "the packet that stated it carries no coverage"}
+        extractors, statements = set(), set()
+        for ref in refs:
+            found = self.evidence.get(ref) or {}
+            value, statement = found.get("value"), _statement(found)
+            extractor = value.get("extractor_id") if isinstance(value, dict) else None
+            source = (found.get("source_ref") or {}).get("packet_id")
+            if not extractor or statement is None or source != record["source_packet_id"]:
+                return {"family": None, "because": "its evidence names no extractor of the covered source"}
+            extractors.add(extractor)
+            statements.add(statement)
+        families = [f for f in record["families"] if extractors & set(f["extractor_ids"])]
+        if len(families) != 1 or not extractors <= set(families[0]["extractor_ids"]):
+            return {"family": None, "because": "its evidence does not belong to exactly one extractor family"}
+        family = {
+            "family_id": families[0]["family_id"],
+            "extractor_ids": sorted(extractors),
+            "coverage_policy": record["coverage_policy"],
+            "exclusion_policy": record.get("exclusion_policy"),
+            "files_excluded": _excluded(families[0]),
+        }
+        return {"family": family, "statements": sorted(statements)}
+
+    def refusal(self, seen: dict[str, Any]) -> str:
+        """Why this observation cannot show that evidence last ``seen`` under a family is gone; "" when it can.
+
+        Topology ADR-0041 gate 1: complete, comparable and later. ADR-0078: the same exclusion policy, and no more
+        files excluded than when the fact was last present.
+        """
+        family, record = seen["family"], self.coverage
+        if family is None:
+            return str(seen["because"])
+        if record is None:
+            return "the newest packet carries no coverage"
+        if record["tracked_tree_oid"] is None:
+            return "the newest packet's coverage is bound to no source tree"
+        if (record["coverage_policy"], record.get("exclusion_policy")) != (
+            family["coverage_policy"],
+            family["exclusion_policy"],
+        ):
+            return "the newest packet was read under another policy"
+        now = [f for f in record["families"] if f["family_id"] == family["family_id"]]
+        if len(now) != 1 or not set(family["extractor_ids"]) <= set(now[0]["extractor_ids"]):
+            return "the extractor that stated it is not in the newest packet's family"
+        if now[0]["scope_status"] != "complete":
+            return f"the family was read {now[0]['scope_status']}"
+        before, after = family["files_excluded"], _excluded(now[0])
+        if (before is None) != (after is None) or (before is not None and after is not None and after > before):
+            return "more files of the family are excluded than when it was last present"
+        return ""
+
+
+@dataclass
+class Reconciliation:
+    """One run's rows in sending order, what it withdraws, and the evidence that is live after it."""
+
+    batches: list[dict[str, Any]]
+    withdrawals: list[dict[str, Any]]
+    accepted: list[dict[str, Any]]
+    outcomes: list[dict[str, Any]] = field(default_factory=list)
+
+
+def accepted_from_batches(batches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The accepted evidence of a run made without ``--reconcile``: known, but under no family, so never retirable."""
+    repositories = {r["repository_id"]: r for r in _rows_of(batches, "repositories")}
+    declaring = {r["reference_id"]: r["declaring_repository_id"] for r in _rows_of(batches, "references")}
+    rows: list[dict[str, Any]] = [
+        {
+            "schema": ACCEPTED_SCHEMA,
+            "observations": {
+                rid: {"packet_id": r["packet_id"], "run_id": r["publication_run_id"], "published_at": r["observed_at"]}
+                for rid, r in sorted(repositories.items())
+            },
+        }
+    ]
+    for entity_type in EDGE_TYPES:
+        for row in _rows_of(batches, entity_type):
+            repository = declaring.get(row["from_id"], row["from_id"])
+            seen = {"family": None, "because": "the run that stated it recorded no coverage"}
+            rows.append(_accepted(entity_type, row, repository, repositories[repository]["observed_at"], seen))
+    return rows
+
+
+def _accepted(
+    entity_type: str, row: dict[str, Any], repository: str, published_at: str, seen: dict[str, Any]
+) -> dict[str, Any]:
+    kept = {key: row[key] for key in ("from_id", "to_id", "evidence_ref")}
+    return {"entity_type": entity_type, **kept, "repository_id": repository, "published_at": published_at, "seen": seen}
+
+
+def _chunks(entity_type: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{"entity_type": entity_type, "batch": rows[i : i + MAX_BATCH]} for i in range(0, len(rows), MAX_BATCH)]
+
+
+def _ordered_batches(work: _Lowering, versions: dict[str, int]) -> list[dict[str, Any]]:
+    """Batches in the order that keeps every repository readable when a run stops: its new evidence first, and its
+    own row, which makes that packet the current one, last. The first rows only give new edges their endpoint."""
+    nodes = {
+        kind: [{**rows[key], "sync_version": _seconds(rows[key]["observed_at"])} for key in sorted(rows)]
+        for kind, rows in work.nodes.items()
+    }
+    repositories = nodes["repositories"]
+    out = _chunks("repositories", [{key: r[key] for key in ("repository_id", "sync_version")} for r in repositories])
+    for entity_type in ("capabilities", "references"):
+        out += _chunks(entity_type, nodes[entity_type])
+    for entity_type in EDGE_TYPES:
+        rows = [work.edges[entity_type][key] for key in sorted(work.edges[entity_type])]
+        versioned = [{**r, "evidence_version": versions[work.basis[r["evidence_ref"]][0]]} for r in rows]
+        out += _chunks(entity_type, versioned)
+    return out + _chunks("repositories", repositories)
+
+
+def _refuse_older(before: dict[str, Any], now: dict[str, _Observation]) -> None:
+    for repository in sorted(before.keys() & now.keys()):
+        then, seen = _seconds(before[repository]["published_at"]), now[repository]
+        if seen.version < then or (seen.version == then and seen.packet_id != before[repository]["packet_id"]):
+            raise LoweringError(f"{repository}: the current publication is not newer than the previous one")
+
+
+def _judge(
+    fact: tuple[str, str, str], rows: list[dict[str, Any]], work: _Lowering, seen: _Observation, stated: set[str]
+) -> tuple[str, list[dict[str, Any]]]:
+    """Why a fact the newest packet does not carry stays, "" when every evidence of it is shown to be gone; and its
+    rows as the next run is to know them."""
+    if fact in work.refused or any(stated & set(row["seen"].get("statements", ())) for row in rows):
+        # It is present here, under a coverage this tool did not tie to it. So the older one no longer says when it
+        # was last present, and nothing is compared with it until the fact is lowered again.
+        unknown = {"family": None, "because": "it was last stated in a form that is not lowered"}
+        because = "the newest packet still states it, but not in a form that is lowered"
+        return because, [row | {"seen": row["seen"] | unknown} for row in rows]
+    if any(_seconds(row["published_at"]) >= seen.version for row in rows):
+        return "no newer observation", rows
+    return next(filter(None, (seen.refusal(row["seen"]) for row in rows)), ""), rows
+
+
+def _outcome(
+    fact: tuple[str, str, str], rows: list[dict[str, Any]], seen: _Observation, outcome: str, because: str
+) -> dict[str, Any]:
+    """One line of ``reconciliation.jsonl``: what became of a fact and the observation that rests on."""
+    out: dict[str, Any] = {
+        "outcome": outcome,
+        "relationship_type": EDGE_TYPES[fact[0]],
+        "from_id": fact[1],
+        "to_id": fact[2],
+        "evidence_refs": sorted(row["evidence_ref"] for row in rows),
+        "observation": seen.head() | {"evidence_version": seen.version},
+    }
+    if because:
+        out["because"] = because
+    if outcome == "retired":
+        out["families"] = [row["seen"]["family"] for row in rows]
+    return out
+
+
+def _unsent(payloads: list[dict[str, Any]], kept: set[str]) -> list[dict[str, Any]]:
+    """The previous run's withdrawals, without evidence that this run states again."""
+    out = []
+    for payload in payloads:
+        batch = [row for row in payload["batch"] if row["evidence_ref"] not in kept]
+        if batch:
+            out.append({"entity_type": payload["entity_type"], "batch": batch})
+    return out
+
+
+def _withdrawals(ended: list[dict[str, Any]], now: dict[str, _Observation]) -> list[dict[str, Any]]:
+    """Withdrawal batches, one repository after the other and each in ``WITHDRAWAL_ORDER``."""
+    by_place: dict[tuple[str, int], list[dict[str, Any]]] = {}
+    for row in sorted(ended, key=lambda r: r["evidence_ref"]):
+        place = (row["repository_id"], WITHDRAWAL_ORDER.index(row["entity_type"]))
+        by_place.setdefault(place, []).append(
+            {
+                "relationship_type": EDGE_TYPES[row["entity_type"]],
+                **{key: row[key] for key in ("evidence_ref", "from_id", "to_id")},
+                "evidence_version": now[row["repository_id"]].version,
+                "op": "withdraw",
+                "reason": WITHDRAWAL_REASON,
+            }
+        )
+    out: list[dict[str, Any]] = []
+    for (_, kind), rows in sorted(by_place.items()):
+        out += _chunks(WITHDRAWAL_ORDER[kind], rows)
+    return out
+
+
+def _still_stated(now: dict[str, _Observation], accepted: list[dict[str, Any]]) -> dict[str, set[str]]:
+    """Per repository, what its packet states and this tool does not lower (a conflict, a target nobody describes)."""
+    lowered = {s for row in accepted for s in row["seen"].get("statements", ())}
+    out = {}
+    for repository, seen in now.items():
+        found = {_statement(record) for record in seen.evidence.values()}
+        out[repository] = {statement for statement in found if statement is not None} - lowered
+    return out
+
+
+def reconcile(
+    bundles: list[Bundle], previous: list[dict[str, Any]] | None = None, unsent: list[dict[str, Any]] | None = None
+) -> tuple[Reconciliation, dict[str, Any]]:
+    """Lower ``bundles`` and settle the evidence ``previous`` left live, per fact ``(type, from, to)``.
+
+    Restated under new evidence: the old evidence is withdrawn. Not stated: every evidence of the fact is withdrawn
+    when the repository's newest packet is a complete, comparable and later observation of the one family that stated
+    it; otherwise the fact stays live, unconfirmed, and is carried to the next run with what it was last seen under,
+    or under no known family when the packet states it in a form that is refused.
+    A repository without a packet in this run is carried whole. ``unsent`` are the previous run's withdrawals, sent
+    again first in case that run stopped before them; the engine ignores one that is not newer.
+    """
+    work = _read(bundles)
+    holder = {r["repository_id"]: b for b in work.bundles for r in b.payloads["repository_records"]}
+    now = {repository: _Observation(bundle, repository) for repository, bundle in holder.items()}
+    head, *earlier = previous or [{"observations": {}}]
+    _refuse_older(head["observations"], now)
+    accepted = [
+        _accepted(kind, row, repository, now[repository].publication["published_at"], now[repository].basis(refs))
+        for kind, rows in work.edges.items()
+        for row in rows.values()
+        for repository, refs in [work.basis[row["evidence_ref"]]]
+    ]
+    kept = {row["evidence_ref"] for row in accepted}
+    restated = {(row["entity_type"], row["from_id"], row["to_id"]) for row in accepted}
+    stated = _still_stated(now, accepted)  # read but not lowered: that is no absence
+    lost: dict[tuple[str, str, str], list[dict[str, Any]]] = {}
+    for row in earlier:
+        if row["evidence_ref"] in kept:
+            continue
+        if row["repository_id"] not in now:
+            accepted.append(row)
+        else:
+            lost.setdefault((row["entity_type"], row["from_id"], row["to_id"]), []).append(row)
+    ended: list[dict[str, Any]] = []
+    outcomes: list[dict[str, Any]] = []
+    for fact, rows in sorted(lost.items()):
+        repository = rows[0]["repository_id"]
+        seen = now[repository]
+        outcome, because, known = "superseded", "", rows
+        if fact not in restated:
+            because, known = _judge(fact, rows, work, seen, stated[repository])
+            outcome = "unconfirmed" if because else "retired"
+        outcomes.append(_outcome(fact, rows, seen, outcome, because))
+        (accepted if because else ended).extend(known)
+    withdrawals = _unsent(unsent or [], kept) + _withdrawals(ended, now)
+    observations = head["observations"] | {repository: seen.head() for repository, seen in now.items()}
+    vector = {"schema": ACCEPTED_SCHEMA, "observations": dict(sorted(observations.items()))}
+    accepted.sort(key=lambda row: (row["entity_type"], row["evidence_ref"]))
+    batches = _ordered_batches(work, {repository: seen.version for repository, seen in now.items()})
+    return Reconciliation(batches, withdrawals, [vector, *accepted], outcomes), _account(work)
 
 
 def delta(previous: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
@@ -741,7 +1064,11 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
 
 
 def manifest_rows(
-    bundles: list[Bundle], payloads: list[dict[str, Any]], account: dict[str, Any], withdrawals: int = 0
+    bundles: list[Bundle],
+    payloads: list[dict[str, Any]],
+    account: dict[str, Any],
+    withdrawals: int = 0,
+    retirement: str | None = None,
 ) -> list[dict]:
     """The receipt: header (inputs, counts, what was not lowered), one digest per batch, stored content."""
     content = expected_content(payloads)
@@ -776,7 +1103,7 @@ def manifest_rows(
         "counts": dict(sorted(counts.items())),
         "not_lowered": account,
         "withdrawals_emitted": withdrawals,
-        "retirement": SUPERSEDED_ONLY if withdrawals else NO_RETIREMENT,
+        "retirement": retirement or (SUPERSEDED_ONLY if withdrawals else NO_RETIREMENT),
         "evidence_ref_rule": "topology:<packet id>/<edge id>",
         "observation_time": "publication.published_at (the publishing run); packet created_at is never used",
     }
@@ -865,6 +1192,44 @@ def write_jsonl(path: Path, rows: list[dict], evidence_tag: str = "slice-1") -> 
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _main_reconcile(args: argparse.Namespace) -> int:
+    earlier: list[dict[str, Any]] | None = None
+    unsent: list[dict[str, Any]] = []
+    try:
+        root = resolve_root(args.root)
+        index = resolve_existing_file_under_root(args.index, root, option="--index")
+        out = resolve_under_root(args.out, root, option="--out")
+        if args.previous is not None:
+            before = resolve_under_root(args.previous, root, option="--previous")
+            if (before / "accepted.jsonl").is_file():
+                earlier = _read_jsonl(before / "accepted.jsonl")
+                unsent = [] if args.previous_complete else _read_jsonl(before / "withdrawals.jsonl")
+            else:
+                earlier = accepted_from_batches(_read_jsonl(before / "batches.jsonl"))
+        bundles = read_index(index, args.bundle_root)
+        run, account = reconcile(bundles, earlier, unsent)
+    except (LoweringError, PathPolicyError, OSError, KeyError, json.JSONDecodeError) as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 1
+    rows = manifest_rows(bundles, run.batches, account, sum(len(p["batch"]) for p in run.withdrawals), RECONCILED)
+    out.mkdir(parents=True, exist_ok=True)
+    for name, content in (
+        ("batches", run.batches),
+        ("withdrawals", run.withdrawals),
+        ("accepted", run.accepted),
+        ("reconciliation", run.outcomes),
+        ("manifest", rows),
+    ):
+        write_jsonl(out / f"{name}.jsonl", content, args.evidence_tag)
+    (out / "LOWER-RECEIPT.md").write_text(render_receipt(rows, args.evidence_tag), encoding="utf-8")
+    outcomes = {
+        name: sum(1 for o in run.outcomes if o["outcome"] == name) for name in ("superseded", "retired", "unconfirmed")
+    }
+    summary = {"counts": rows[0]["counts"], "content_sha256": rows[-1]["content_sha256"], "outcomes": outcomes}
+    print(json.dumps(summary, sort_keys=True))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Lower accepted Topology Packets into l9-ops sync batches")
     parser.add_argument("--index", type=Path, required=True, help="JSON Lines: one bundle and its publication per line")
@@ -876,11 +1241,27 @@ def main(argv: list[str] | None = None) -> int:
         "--withdraw-superseded", action="store_true", help="With --previous: also write withdrawals.jsonl"
     )
     parser.add_argument(
+        "--reconcile",
+        action="store_true",
+        help="Versioned rows, withdrawals.jsonl, accepted.jsonl and reconciliation.jsonl, against --previous if given",
+    )
+    parser.add_argument(
+        "--previous-complete",
+        action="store_true",
+        help="With --reconcile: the previous run was sent to its end, so do not send its withdrawals again",
+    )
+    parser.add_argument(
         "--root", default=".", help="--index, --previous and --out must stay under it (default: working directory)"
     )
     args = parser.parse_args(argv)
     if args.withdraw_superseded and args.previous is None:
         parser.error("--withdraw-superseded needs --previous")
+    if args.reconcile and args.withdraw_superseded:
+        parser.error("--reconcile already withdraws superseded evidence")
+    if args.previous_complete and not (args.reconcile and args.previous):
+        parser.error("--previous-complete needs --reconcile and --previous")
+    if args.reconcile:
+        return _main_reconcile(args)
     tag = args.evidence_tag
     change: dict[str, Any] | None = None
     withdrawals: list[dict[str, Any]] = []

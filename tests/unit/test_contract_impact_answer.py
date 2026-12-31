@@ -236,22 +236,6 @@ def test_a_product_manifest_of_no_supplied_package_is_listed(store: syn.Store) -
     assert account["product_manifests_of_no_supplied_package"] == ["product-manifest:" + stated["manifest_digest"]]
 
 
-def test_what_the_compiler_accepts_and_should_not_is_shown(store: syn.Store) -> None:
-    rival = syn.package("example/rates", offers=[V1])
-    other = syn.package("example/pricing", offers=[V1], build="2")
-    left = syn.package("example/left", syn.record(other, V1), offers=["example.contract/left@1"])
-    top = syn.package(
-        "example/top", syn.record(left, "example.contract/left@1"), syn.record(syn.PROVIDER, V1), syn.record(rival, V1)
-    )
-    _add_all(store, syn.PROVIDER, rival, left, top)
-    (covered,) = [c for c in _answer(store)["covers"] if c["product_id"] == "example/top"]
-    assert {i["kind"] for i in covered["irregularities"]} == {
-        "one_contract_from_two_providers",
-        "one_package_at_two_digests",
-    }
-    assert covered["irregularities"][0]["providers"] == ["example/pricing", "example/rates"]
-
-
 # ── AC-6 ─────────────────────────────────────────────────────────────────────
 
 
@@ -275,11 +259,12 @@ def test_an_older_compilation_does_not_replace_a_newer_one(store: syn.Store) -> 
     assert (row["status"], row["observed_at"]) == ("confirmed", syn.LAST)
 
 
-def test_evidence_names_the_document_that_was_read(store: syn.Store) -> None:
+def test_evidence_names_every_document_that_was_read_and_no_other(store: syn.Store) -> None:
     closed = store.add(syn.closure(syn.DIRECT))
-    assert _answer(store)["touched"][0]["evidence_ref"] == "closure:" + closed["digest"]
+    assert _answer(store)["touched"][0]["evidence_refs"] == ["closure:" + closed["digest"]]
     read = store.add(syn.DIRECT)
-    assert _answer(store)["touched"][0]["evidence_ref"] == "package-manifest:" + read["digest"]
+    (row,) = _answer(store)["touched"]
+    assert row["evidence_refs"] == ["closure:" + closed["digest"], "package-manifest:" + read["digest"]]
 
 
 def test_which_is_newer_is_told_within_one_second(store: syn.Store) -> None:

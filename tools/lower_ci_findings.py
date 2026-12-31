@@ -21,7 +21,8 @@ ordered ``{entity_type, batch}`` payloads and a manifest out. It reads no networ
 
     {"schema": "ceg.ci-findings-read/v1", "repository": "<owner>/<name>", "read_at": "2026-12-31T09:30:00Z",
      "visibility": [{"repository": "<owner>/<name>", "status": 200, "body": {...}}],   GET /repos/{r}
-     "items":      [...]}                                   GET /repos/{r}/issues?state=all
+     "items":      [...],                                   GET /repos/{r}/issues?state=all
+     "runs":       [...]}                                   GET /repos/{r}/actions/runs/{id}
 
 Rules, each one tested in ``tests/unit/test_lower_ci_findings.py``. Core means ``Quantum-L9/l9-ci-core``.
 
@@ -30,6 +31,7 @@ Rules, each one tested in ``tests/unit/test_lower_ci_findings.py``. Core means `
 * An input is refused unless GitHub's own answer in the same read proves its repository public (Core AGENTS.md
   section 111, ``target_visibility.classify``). The refusal names nothing.
 * A remediation item counts only with Core's marker AND an accepted creator: anyone can write a marker.
+  The job and the workflow in its body are used only when they reproduce the key in the marker (``remediation_items.run_key``).
 * Every node is immutable and every read adds its own evidence edges, so load order cannot matter: the newest
   ``CiObservation`` a finding is linked to by ``OPEN_AT``, ``CLOSED_AT`` or ``SET_ASIDE_AT`` is its last stated state.
 * ``CLOSED_AT`` needs the producer's own rule: closed as completed by an accepted creator.
@@ -37,6 +39,9 @@ Rules, each one tested in ``tests/unit/test_lower_ci_findings.py``. Core means `
 * Absence says nothing. What a read does not carry gets no row, and there are no withdrawal rows. Every read of
   the items leaves its ``CiObservation``, with or without findings: a finding that the newest
   one of its repository and source does not state is ``unconfirmed``, never ended.
+* ``RAN_IN`` names the workflow a failing job belongs to. It is ``observed`` when the item's key proves it, and
+  ``inferred`` when the job is a called workflow's and its run names exactly one. A shared workflow is a shared
+  surface: it does not say why anything failed.
 * Titles, bodies, messages, paths of findings, logs and test names are never copied into a row.
 """
 
@@ -69,17 +74,25 @@ from tools.path_policy import PathPolicyError, resolve_existing_file_under_root,
 READ_SCHEMA = "ceg.ci-findings-read/v1"
 MANIFEST_SCHEMA = "ceg.ci-findings-lower/v1"
 PRODUCER = "l9-ci-core"
-LISTS = ("visibility", "items")
+LISTS = ("visibility", "items", "runs")
 
 # Restated from Core at 9c9f77a7624fdfd614c871ba917fc9096d6a95a2; each names its owner there.
+CORE_REPOSITORY = "Quantum-L9/l9-ci-core"  # tools/remediation_items.py CORE_REPOSITORY
 ITEM_SCHEMA = "l9-remediation-item/v1"  # tools/remediation_items.py SCHEMA, MARKER
 MARKER = re.compile(r"<!-- l9-remediation-item/v1 kind=([a-z-]+) key=([0-9a-f]{64}) -->")
+ITEM_JOB_END = "** did not succeed."
+CORE_LEGS = {  # tools/remediation_items.py CORE_LEGS, LEG: a leg keeps Core's key wherever it runs
+    "Full suite ": ".github/workflows/nightly-full-suite.yml",
+    "Nightly ": ".github/workflows/nightly-sink.yml",
+}
+LEG = re.compile(r"(?:^|\s)([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)$")
 SOURCES = {"items": "remediation-items"}  # list -> what it is a read of
 ITEM_CREATOR = "l9-nightly-dispatch[bot]"  # the identity Core's nightlies publish with
 
 NODE_TYPES = {  # entity_type -> (label, id property), sync order
     "ci-repositories": ("Repository", "repository_id"),
     "ci-observations": ("CiObservation", "observation_id"),
+    "ci-workflows": ("CiWorkflow", "workflow_id"),
     "ci-records": ("CiRecord", "record_ref"),
     "job-failures": ("JobFailure", "finding_id"),
 }
@@ -89,10 +102,18 @@ EDGE_TYPES = {  # entity_type -> (from label, relationship type, to label)
     **{f"{k}-{s}": (label, t, "CiObservation") for k, label in _FINDINGS.items() for s, t in _STATES.items()},
     **{f"{k}-found-in": (label, "FOUND_IN", "Repository") for k, label in _FINDINGS.items()},
     **{f"{k}-recorded-as": (label, "RECORDED_AS", "CiRecord") for k, label in _FINDINGS.items()},
+    "job-failure-ran-in": ("JobFailure", "RAN_IN", "CiWorkflow"),
 }
 NO_RETIREMENT = "Absence is not an end: what a read does not carry gets no row, and this run emits no withdrawal rows."
 
 _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
+_SLUG = re.compile(r"([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)")
+_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_CHECK = re.compile(r"[\w .,:/()\[\]+@#=-]{1,200}")
+_WORKFLOW_PATH = re.compile(r"[\w./-]{1,200}")
+_CALLED = re.compile(r"([^/\s]+/[^/\s]+)/(\.github/workflows/[^@\s]+)@\S+")
+_BODY_WORKFLOW = re.compile(r"^- Workflow: `([^`\n]+)` `([^`\n]+)`$", re.MULTILINE)
+_BODY_RUN = re.compile(r"^- Run: https://github\.com/([^/\s]+/[^/\s]+)/actions/runs/(\d{1,20})\b", re.MULTILINE)
 
 
 class LoweringError(ValueError):
@@ -119,6 +140,10 @@ def _optional_time(value: Any) -> str:
 
 def _map(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
+
+
+def _revision(value: Any) -> str:
+    return f"git:{value}" if isinstance(value, str) and _SHA.fullmatch(value) else ""
 
 
 def _ordered(value: Any) -> Any:
@@ -153,6 +178,28 @@ def public_repositories(answers: Iterable[Any]) -> dict[str, Mapping[str, Any]]:
     return {name: body for name, body in proven.items() if name not in refused}
 
 
+def item_key(*parts: str) -> str:
+    """Core's identity of an item: SHA-256 over its schema, kind and fixed fields."""
+    return sha256("\n".join((ITEM_SCHEMA, *parts)).encode()).removeprefix("sha256:")
+
+
+def proven_job(key: str, body: str) -> tuple[str, list[tuple[str, str]]] | None:
+    """The job a run item is about and its workflows ``(repository, path)``, if they reproduce ``key``."""
+    first = body.split("\n", 1)[0]
+    stated = _BODY_WORKFLOW.search(body)
+    if not first.startswith("**") or not first.endswith(ITEM_JOB_END) or stated is None:
+        return None
+    name = first.removesuffix(ITEM_JOB_END).partition("** / **")[2]
+    source, path = stated.groups()
+    leaf = name.rsplit(" / ", 1)[-1]
+    for start, workflow in CORE_LEGS.items():
+        if leaf.startswith(start) and LEG.search(leaf):
+            if item_key("run", CORE_REPOSITORY.lower(), workflow, leaf) != key:
+                return None
+            return leaf, [(CORE_REPOSITORY, workflow)]
+    return (name, [(source, path)]) if item_key("run", source.lower(), path, name) == key else None
+
+
 class _Read:
     """One repository at one time, proven public, with its lists in canonical order."""
 
@@ -184,6 +231,30 @@ class _Read:
     @property
     def slug(self) -> str:
         return self.repository.lower()
+
+    def name_of(self, repository: str) -> str:
+        """The repository's full name as GitHub writes it, or ``""`` unless it is proven public."""
+        return str(_map(self.public.get(repository.lower())).get("full_name", ""))
+
+    def require_no_unproven_name(self, text: str) -> None:
+        """A kept text may name only repositories that this read proves public, whoever owns them.
+
+        Any ``owner/name`` counts: nothing tells a repository from another word pair, and a wrong guess would publish
+        the name. The remedy is an answer about that repository, or a name of another form.
+        """
+        for owner, name in _SLUG.findall(text):
+            if f"{owner}/{name}".lower() not in self.public:
+                raise LoweringError("an input names a repository that is not proven public")
+
+    def run(self, repository: str, run_id: str) -> Mapping[str, Any]:
+        """The one recorded run with this id in this repository, or nothing."""
+        found = [
+            run
+            for run in map(_map, self.lists["runs"])
+            if str(run.get("id")) == run_id
+            and str(_map(run.get("repository")).get("full_name", "")).lower() == repository.lower()
+        ]
+        return found[0] if len(found) == 1 else {}
 
 
 class _Lowering:
@@ -311,10 +382,58 @@ class _Lowering:
         if not stated:
             self.left_out["item closed outside its producer's rule"] += 1
             return
+        body = str(issue.get("body"))
+        job = proven_job(key, body)
+        check = job[0] if job and _CHECK.fullmatch(job[0]) else ""
+        read.require_no_unproven_name(check)
+        if not job:
+            self.left_out["job name that does not reproduce its item's key"] += 1
         record = f"github:{read.slug}/issues/{issue['number']}"
-        row = {"finding_id": f"ci-finding:{read.slug}:{key}", "kind": "failing_job", "item_key": key}
+        row = {"finding_id": f"ci-finding:{read.slug}:{key}", "kind": "failing_job", "item_key": key, "check": check}
         finding_id = self.finding(read, "job-failure", row, record, issue.get("created_at"))
         self.state(read, "job-failure", finding_id, stated, record, source=SOURCES["items"])
+        if job and stated == "open-at":
+            for repository, path in job[1]:
+                self.workflow(read, finding_id, repository, path, record)
+            self.called_workflow(read, finding_id, job, body)
+
+    def workflow(self, read: _Read, finding_id: str, repository: str, path: str, ref: str, **extra: Any) -> None:
+        name, path = read.name_of(repository), path.partition("@")[0]
+        if not name:
+            self.left_out["workflow of a repository not proven public"] += 1
+            return
+        if not _WORKFLOW_PATH.fullmatch(path):
+            self.left_out["workflow with an unusable path"] += 1
+            return
+        row = {"workflow_id": f"workflow:{name}/{path}", "kind": "workflow", "repository_id": f"repo:{name}"}
+        ends = (finding_id, self.node("ci-workflows", row | {"path": path}))
+        self.edge("job-failure-ran-in", ends, self.evidence(read, finding_id, ends[1]), ref, **extra)
+
+    def called_workflow(self, read: _Read, finding_id: str, job: tuple[str, list[tuple[str, str]]], body: str) -> None:
+        """The reusable workflow the job belongs to, when its run names exactly one.
+
+        GitHub puts the calling job's name before a called workflow's job. A run that names several leaves open which
+        one the job is in, and nothing here guesses it.
+        """
+        stated = _BODY_RUN.search(body)
+        if " / " not in job[0] or stated is None:
+            return
+        run = read.run(*stated.groups())
+        called = list(map(_map, run.get("referenced_workflows") or []))
+        found = _CALLED.fullmatch(str(called[0].get("path"))) if len(called) == 1 else None
+        if found is None or found.groups() in job[1]:
+            self.left_out["called workflow not named by the run alone"] += 1
+            return
+        self.workflow(
+            read,
+            finding_id,
+            found[1],
+            found[2],
+            f"github:{stated[1].lower()}/actions/runs/{stated[2]}",
+            assertion_status="inferred",
+            confidence=LEVEL_CONFIDENCE["medium"],
+            source_revision=_revision(called[0].get("sha")),
+        )
 
     # --- output -------------------------------------------------------------------
 
