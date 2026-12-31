@@ -48,7 +48,7 @@ import json
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -95,6 +95,8 @@ EDGE_TYPES = {  # entity_type -> relationship type
 }
 # The row contract asks for a number. The digest was checked, so the document says this; it is not a likelihood.
 ATTESTED = 1.0
+MICROSECOND_DIGITS = 6
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 LIMITS = (
     (
         "The producers state no build time. The newest observation is the one published last, so a late rebuild of old "
@@ -187,13 +189,16 @@ def _published(publication: Any, name: str) -> tuple[str, str]:
     if not isinstance(publication, dict) or publication.get("run_id") in (None, ""):
         raise ImpactError(f"{name}: publication.run_id is required")
     value = publication.get("published_at")
+    fraction = str(value).replace(",", ".").partition(".")[2]
+    if len(fraction) - len(fraction.lstrip("0123456789")) > MICROSECOND_DIGITS:  # read, it would be cut without a word
+        raise ImpactError(f"{name}: publication.published_at is finer than a microsecond: {value!r}")
     try:
         moment = datetime.fromisoformat(str(value))
     except ValueError as exc:
         raise ImpactError(f"{name}: publication.published_at is not ISO-8601: {value!r}") from exc
     if moment.tzinfo is None:
         raise ImpactError(f"{name}: publication.published_at needs a UTC offset: {value!r}")
-    return str(publication["run_id"]), moment.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return str(publication["run_id"]), moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def load_document(root: Path, entry: dict[str, Any]) -> Document:
@@ -355,7 +360,7 @@ class _Lowering:
     ) -> None:
         """Store an edge. *revision* belongs to one publication, so only an edge of an observation may carry it."""
         identity = _identity([entity_type, *ends, pointer])
-        row = {
+        row: dict[str, Any] = {
             "from_id": ends[0],
             "to_id": ends[1],
             "evidence_ref": f"{document.ref}/{entity_type}/{identity}",
@@ -475,13 +480,15 @@ class _Lowering:
                     f"{document.published_at}, so which is newer is not stated"
                 )
             stated = [compiled.product, digest, document.run_id, document.published_at]
+            micros = (datetime.fromisoformat(document.published_at) - EPOCH) // timedelta(microseconds=1)
             observation = {
                 "observation_id": "observation:" + _identity(stated),
                 "product_id": compiled.product,
                 "manifest_digest": digest,
                 "publication_run_id": document.run_id,
                 "observed_at": document.published_at,
-                "observed_epoch": int(datetime.fromisoformat(document.published_at).timestamp()),
+                "observed_epoch": micros // 1_000_000,
+                "observed_micros": micros,  # the stated time in full; the order goes by this
             }
             identity = self.node("compilation-observations", observation)
             of = (identity, compiled.product)
@@ -507,6 +514,7 @@ class _Lowering:
             "bindings": len(route.products),
             "observed_at": observation["observed_at"],
             "observed_epoch": observation["observed_epoch"],
+            "observed_micros": observation["observed_micros"],
             # The document that states the first step. path_digests names the manifest of every later one.
             "evidence_ref": f"{_KIND[PACKAGE]}:{digests[0]}",
         } | _set({"contract_digest": contract.digest})
@@ -574,7 +582,7 @@ class _Lowering:
         revisions = _revisions(list(self.edges["observation-of"].values()))
         for observation in sorted(
             self.nodes["compilation-observations"].values(),
-            key=lambda o: (o["product_id"], o["observed_epoch"], o["observation_id"]),
+            key=lambda o: (o["product_id"], o["observed_micros"], o["observation_id"]),
         ):
             digest = observation["manifest_digest"]
             compiled = self.compiled[digest]
@@ -721,11 +729,11 @@ def answer(payloads: list[dict[str, Any]], account: dict[str, Any], contract: st
     newest: dict[str, int] = {}
     for observation in _rows(payloads, "compilation-observations"):
         product = observation["product_id"]
-        newest[product] = max(newest.get(product, 0), observation["observed_epoch"])
+        newest[product] = max(newest.get(product, 0), observation["observed_micros"])
     stated = [s for s in _rows(payloads, "dependence-statements") if s["contract_id"] == contract]
     latest: dict[str, int] = {}
     for statement in stated:
-        latest[statement["fact_id"]] = max(latest.get(statement["fact_id"], 0), statement["observed_epoch"])
+        latest[statement["fact_id"]] = max(latest.get(statement["fact_id"], 0), statement["observed_micros"])
     receipts = _rows(payloads, "conformance-receipts")
     revisions = _revisions(_rows(payloads, "stated-by"))
     kept = ("product_id", "contract_kind", "path", "path_digests", "bindings", "observed_at", "evidence_ref")
@@ -733,12 +741,12 @@ def answer(payloads: list[dict[str, Any]], account: dict[str, Any], contract: st
         {k: s[k] for k in kept}
         | {
             "source_revisions": revisions[s["statement_id"]],
-            "status": "confirmed" if s["observed_epoch"] == newest[s["product_id"]] else "unconfirmed",
+            "status": "confirmed" if s["observed_micros"] == newest[s["product_id"]] else "unconfirmed",
             "provider": s["path"][-2],
             "conformance": _conformance(receipts, s["path_digests"][0]),
         }
         for s in stated
-        if s["observed_epoch"] == latest[s["fact_id"]]
+        if s["observed_micros"] == latest[s["fact_id"]]
     ]
     packages = {p["manifest_digest"]: p["product_id"] for p in _rows(payloads, "compiled-packages")}
     offered = {e["from_id"] for e in _rows(payloads, "offers-contract") if e["to_id"] == contract}
