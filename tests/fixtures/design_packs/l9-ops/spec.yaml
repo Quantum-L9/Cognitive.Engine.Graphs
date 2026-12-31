@@ -57,10 +57,17 @@
 # DEPENDS_ON edge and scores states_dependency 0. A reference the declaring repository's newest packet no
 # longer states stays, scores current_statement 0 and keeps its old time; nothing withdraws it. An answer
 # lists what was observed: a repository that is not in it was not shown to be independent.
+#
+# Ended providers (0.9.0): capability_providers compares the PROVIDES edge with the repository's newest
+# packet. A repository whose newest packet states no capability of the asked kind scores capability_breadth
+# 0, and decision_arbitration below refuses that score, so the answer does not name it. Its edge stays; only
+# the answer changed. Every edge names its packet in evidence_ref (topology:<packet id>/<edge id>). A
+# repository with no packet_id has nothing to compare and is answered as before. capability_breadth of a
+# repository that is named still counts every capability it was ever observed to provide.
 domain:
   id: l9-ops
   name: L9 engineering organization operational domain
-  version: 0.8.0-proposed
+  version: 0.9.0-proposed
   description: L9 repositories, the capabilities they provide and their repository dependencies, from accepted Topology Packets, and the admitted Strategic Plan revision projected from L9 Memory.
 ontology:
   nodes:
@@ -209,13 +216,17 @@ gates:
 scoring:
   dimensions:
     - name: capability_breadth
-      description: Distinct capabilities the repository provides, n/(n+2).
+      description: Distinct capabilities the repository provides, n/(n+2); 0 when its newest packet states none of the asked kind.
       source: computed
       computation: customcypher
       expression: >-
+        CASE WHEN candidate.packet_id IS NOT NULL AND NOT EXISTS {
+        (candidate)-[stated:PROVIDES]->(asked:Capability) WHERE asked.capability_kind = $capability_kind
+        AND left(stated.evidence_ref, size('topology:' + candidate.packet_id + '/')) = 'topology:' + candidate.packet_id + '/'
+        } THEN 0.0 ELSE
         1.0 - 1.0 / (1.0 + 0.5 * toFloat(size(reduce(seen = [], cid IN
         [(candidate)-[:PROVIDES]->(provided:Capability) | provided.capability_id]
-        | CASE WHEN cid IN seen THEN seen ELSE seen + cid END))))
+        | CASE WHEN cid IN seen THEN seen ELSE seen + cid END)))) END
       weightkey: w_breadth
       defaultweight: 0.5
       matchdirections: [capability_providers]
@@ -329,6 +340,11 @@ scoring:
       evidence_edges:
         paths:
           - - {type: RELIES_ON, direction: out, to_label: Repository}
+# One provided capability scores 1/3, so only the 0 of an ended provider is below this.
+decision_arbitration:
+  enabled: true
+  constraints:
+    - {dimension: capability_breadth, threshold: 0.01, hard: true}
 sync:
   endpoints:
     - {path: /v1/sync/repositories, targetnode: Repository, idproperty: repository_id, batchstrategy: UNWINDMERGE}
