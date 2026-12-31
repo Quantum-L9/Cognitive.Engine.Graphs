@@ -9,7 +9,10 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-``repository-spec.yaml`` states the runtime dependencies of ``pyproject.toml`` truthfully.
+``repository-spec.yaml`` states the version and runtime dependencies of ``pyproject.toml`` truthfully.
+
+The version is equal in both files. The compiler takes the product version from the spec and never
+reads ``pyproject.toml``, so a release that sets only one of them fails here.
 
 The semantic compiler reads the requirement strings, so the spec has to hold them. It says that
 each range lies within the declared one, not that the two are equal: Dependabot raises an upper
@@ -91,6 +94,12 @@ def _disagreements(stated: list[str], declared: list[str], sources: dict[str, An
         if not _within(spec[name].specifier, manifest[name].specifier):
             found.append(f"{name}: {spec[name].specifier} is not within the declared {manifest[name].specifier}")
     return sorted(found)
+
+
+def test_the_version_is_the_one_pyproject_declares() -> None:
+    manifest = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    declared, stated = manifest["project"]["version"], _packaging()["version"]
+    assert stated == declared, f"set packaging.version in {SPEC} and [project].version in pyproject.toml together"
 
 
 def test_every_runtime_dependency_statement_is_true_of_pyproject() -> None:
