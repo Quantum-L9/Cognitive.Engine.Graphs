@@ -57,6 +57,8 @@ ontology:
         - {name: publication_run_id, type: string}
         - {name: observed_at, type: string}
         - {name: observed_epoch, type: int}
+        # The stated time in full. Which observation is newer goes by this.
+        - {name: observed_micros, type: int}
     - label: DependenceStatement
       managedby: sync
       candidate: true
@@ -74,6 +76,8 @@ ontology:
         - {name: bindings, type: int}
         - {name: observed_at, type: string}
         - {name: observed_epoch, type: int}
+        # The stated time in full. Which observation is newer goes by this.
+        - {name: observed_micros, type: int}
         - {name: evidence_ref, type: string}
     - label: ConformanceReceipt
       managedby: sync
@@ -133,7 +137,7 @@ scoring:
       computation: customcypher
       expression: >-
         CASE WHEN EXISTS { (candidate)-[:ON_CONTRACT]->(:SemanticContract)<-[:ON_CONTRACT]-(later:DependenceStatement)
-        WHERE later.fact_id = candidate.fact_id AND later.observed_epoch > candidate.observed_epoch } THEN 0.0 ELSE 1.0 END
+        WHERE later.fact_id = candidate.fact_id AND later.observed_micros > candidate.observed_micros } THEN 0.0 ELSE 1.0 END
       weightkey: w_latest
       defaultweight: 0.2
       matchdirections: [contract_impact]
@@ -143,7 +147,7 @@ scoring:
       computation: customcypher
       expression: >-
         CASE WHEN EXISTS { (candidate)-[:STATED_BY]->(:CompilationObservation)-[:OBSERVATION_OF]->(:CompiledProduct)
-        <-[:OBSERVATION_OF]-(newer:CompilationObservation) WHERE newer.observed_epoch > candidate.observed_epoch }
+        <-[:OBSERVATION_OF]-(newer:CompilationObservation) WHERE newer.observed_micros > candidate.observed_micros }
         THEN 0.0 ELSE 1.0 END
       weightkey: w_newest
       defaultweight: 0.4

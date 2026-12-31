@@ -202,6 +202,20 @@ async def test_an_older_compilation_loaded_last_does_not_replace_a_newer_one(gra
         assert await _content(graph) == (backwards if len(database_run) == 2 else everything)
 
 
+async def test_which_is_newer_is_told_within_one_second_across_loads(graph: Any, lowered: Any) -> None:
+    early, late = "2026-12-28T00:00:00.100000Z", "2026-12-28T00:00:00.900000Z"
+    again = syn.package("example/shop", syn.record(syn.PROVIDER, V1), build="2")
+    dropped = syn.package("example/portal", build="2")
+    order = [
+        lowered((dropped, late), (again, late)),
+        lowered((syn.PROVIDER, early), (syn.DIRECT, early), (syn.THROUGH, early)),
+    ]
+    for payloads, _ in order:  # the newer ones first
+        await _load(payloads)
+    rows = {r["product_id"]: (r["status"], r["observed_at"]) for r in await _ask(V1)}
+    assert rows == {"example/shop": ("confirmed", late), "example/portal": ("unconfirmed", early)}
+
+
 async def test_an_unmet_requirement_adds_nothing_to_the_graphs_answer(graph: Any, lowered: Any) -> None:
     need = {"capability_ref": syn.capability(V1), "contract_refs": [V1]}
     stated = syn.product_manifest("example/shop", [need])
