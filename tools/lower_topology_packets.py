@@ -65,8 +65,8 @@ Rules, each one tested in ``tests/unit/test_lower_topology_packets.py``:
   row (contract v1) for each earlier edge row whose fact, ``(type, from, to)``, a newer packet of the
   same repository states again under new evidence. A fact the newer packet does not state is never
   withdrawn. Both are off by default and change no batch.
-* ``--reconcile`` (opt-in; needs ``RELATIONSHIP_WITHDRAWAL_ENABLED`` and ``WITHDRAWN_EDGES_EXCLUDED_ENABLED`` on in
-  the engine that receives it) is the one mode that may retire a fact on its absence, by Topology's rule and no
+* ``--reconcile`` (opt-in; needs ``RELATIONSHIP_WITHDRAWAL_ENABLED``, ``WITHDRAWN_EDGES_EXCLUDED_ENABLED`` and
+  ``SYNC_STALE_ROW_GUARD_ENABLED`` on in the engine that receives it) is the one mode that may retire a fact on its absence, by Topology's rule and no
   other (ADR-0041 gate 1, ADR-0078). See ``reconcile``. Send ``batches.jsonl`` in order, then ``withdrawals.jsonl``
   in order, and finish a run, or send it again in full, before the next one is lowered.
 
@@ -847,11 +847,15 @@ def _chunks(entity_type: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]
 
 def _ordered_batches(work: _Lowering, versions: dict[str, int]) -> list[dict[str, Any]]:
     """Batches in the order that keeps every repository readable when a run stops: its new evidence first, and its
-    own row, which makes that packet the current one, last. The id-only rows give new edges their endpoint."""
-    repositories = [work.nodes["repositories"][key] for key in sorted(work.nodes["repositories"])]
-    out = _chunks("repositories", [{"repository_id": r["repository_id"]} for r in repositories])
+    own row, which makes that packet the current one, last. The first rows only give new edges their endpoint."""
+    nodes = {
+        kind: [{**rows[key], "sync_version": _seconds(rows[key]["observed_at"])} for key in sorted(rows)]
+        for kind, rows in work.nodes.items()
+    }
+    repositories = nodes["repositories"]
+    out = _chunks("repositories", [{key: r[key] for key in ("repository_id", "sync_version")} for r in repositories])
     for entity_type in ("capabilities", "references"):
-        out += _chunks(entity_type, [work.nodes[entity_type][key] for key in sorted(work.nodes[entity_type])])
+        out += _chunks(entity_type, nodes[entity_type])
     for entity_type in EDGE_TYPES:
         rows = [work.edges[entity_type][key] for key in sorted(work.edges[entity_type])]
         versioned = [{**r, "evidence_version": versions[work.basis[r["evidence_ref"]][0]]} for r in rows]

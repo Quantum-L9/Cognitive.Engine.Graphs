@@ -64,8 +64,8 @@ def _committed(entity_type: str) -> list[dict[str, Any]]:
     return rows
 
 
-def test_pack_is_the_proposed_0_9_0() -> None:
-    assert _spec().domain.version == "0.9.0-proposed"
+def test_pack_is_the_proposed_0_10_0() -> None:
+    assert _spec().domain.version == "0.10.0-proposed"
 
 
 def test_repository_governs_exactly_revision_and_packet_id() -> None:
@@ -80,9 +80,10 @@ def test_repository_governs_exactly_revision_and_packet_id() -> None:
         assert set(companion.values or []) == PROVENANCE_VALUES == {"observed", "enriched"}
         assert not companion.required
         assert not companion.wire_only
-    # No two-writer row marker and no stale-write guard: the target stays a one-row-shape endpoint.
+    # No two-writer row marker: the target stays a one-row-shape endpoint. Since 0.10.0 an older row is stale.
     assert LINE_PROVENANCE not in by_name
-    assert SYNC_VERSION not in by_name
+    assert by_name[SYNC_VERSION].type is PropertyType.INT
+    assert _endpoint(_spec(), "repositories").staleguard
     # The companions are the only provenance declarations in the pack.
     for label, node in by_label.items():
         if label != "Repository":
@@ -101,13 +102,20 @@ def test_declarations_are_admitted_with_provenance_precedence_on(monkeypatch: py
 
 @pytest.mark.parametrize("precedence", [False, True], ids=["default-flags", "precedence-on"])
 def test_committed_lowering_rows_are_still_admitted(monkeypatch: pytest.MonkeyPatch, precedence: bool) -> None:
-    """The slice-1 Repository rows carry no companion and pass the row contract unchanged."""
+    """The slice-1 rows carry no companion and pass the row contract unchanged.
+
+    With precedence on, a node that declares ``sync_version`` (0.10.0) takes rows that carry one and no others.
+    """
     spec = _spec()
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", precedence)
     for name in ("repositories", "capabilities"):
         rows = _committed(name)
         assert not any(key.endswith(PROVENANCE_SUFFIX) for row in rows for key in row)
         contract = SyncRowContract.from_spec(spec, _endpoint(spec, name))
+        if precedence:
+            assert all("sync_version" in defect for defect in contract.defects(rows, refuse_undeclared=True))
+            assert contract.defects(rows, refuse_undeclared=True)
+            rows = [{**row, "sync_version": 1} for row in rows]
         assert contract.defects(rows, refuse_undeclared=True) == [], name
 
 

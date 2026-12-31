@@ -343,10 +343,14 @@ def test_a_repository_becomes_current_only_after_its_new_evidence(tmp_path: Path
     result = run(root, [packet(root, ALPHA, [CAP_CMD], 10, refers_to_beta_at=(3,)), packet(root, BETA, [], 10)])
     kinds = [p["entity_type"] for p in result.batches]
     assert kinds == ["repositories", "capabilities", "references", *lowering.EDGE_TYPES, "repositories"]
-    assert result.batches[0]["batch"] == [{"repository_id": ALPHA}, {"repository_id": BETA}]
+    version = lowering._seconds(published(10)["published_at"])
+    first = [{"repository_id": r, "sync_version": version} for r in (ALPHA, BETA)]
+    assert result.batches[0]["batch"] == first  # an endpoint for new edges; it names no packet
     assert all(r["packet_id"] for r in result.batches[-1]["batch"])
     versions = {r["evidence_version"] for p in result.batches for r in p["batch"] if "evidence_ref" in r}
-    assert versions == {lowering._seconds(published(10)["published_at"])}
+    assert (
+        versions == {version} == {r["sync_version"] for p in result.batches for r in p["batch"] if "sync_version" in r}
+    )
 
 
 def test_withdrawals_of_a_run_that_may_have_stopped_are_sent_again(tmp_path: Path) -> None:
