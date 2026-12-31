@@ -19,7 +19,8 @@
 # (YYYY-MM-DD). mode is plan or apply. plan runs zero heavy jobs and is not
 # a deep-test receipt.
 #
-# A missing pinned Odoo mapper is NOT_RUN (exit 1), never a green skip.
+# It reads this repository and public packages only. A missing Neo4j or PostgreSQL
+# service fails the catalog (CEG_REQUIRE_INTEGRATION=1), never a green skip.
 # Codecov upload is deferred and is not a result of this plan. coverage.xml
 # is the one coverage artifact.
 
@@ -268,21 +269,6 @@ jobs:
           head="$(git rev-parse HEAD)"
           [[ "${EXPECTED_SHA}" =~ ^[0-9a-f]{40}$ ]]
           [[ "${head}" == "${EXPECTED_SHA}" ]]
-
-      - name: Checkout pinned Odoo consumer
-        uses: Quantum-L9/l9-ci-core/.github/actions/checkout-external@a86b0154cb17e94ee6b2d146ad65b56363e80636
-        with:
-          token: ${{ secrets.L9_EXTERNAL_READ_TOKEN }}
-
-      - name: Fail closed when the pinned Odoo mapper is absent
-        run: |
-          set -euo pipefail
-          root="${L9_ODOO_CONSUMER:-}"
-          mapper="${root}/plasticos_gate/services/gate_mappers.py"
-          if [[ -z "${root}" || ! -f "${mapper}" ]]; then
-            echo "NOT_RUN: pinned Odoo mapper checkout is absent" >&2
-            exit 1
-          fi
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7

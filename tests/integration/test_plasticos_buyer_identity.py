@@ -9,9 +9,9 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-G01-CEG-ODOO-RESPONSE for PlasticOS. ``handle_match`` projects a stored
-namespaced id and the unmodified Odoo mapper decides which of those ids it can
-select. An absent sibling checkout does not pass this test.
+G01-CEG-ODOO-RESPONSE for PlasticOS. ``handle_match`` projects a stored namespaced id,
+and of the projected refs only the ``res.partner`` one names a partner. No Neo4j: the
+driver is recorded. A consumer proves its own mapping in its own repository.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from engine.config.loader import DomainPackLoader
 from engine.handlers import handle_match, init_dependencies
 from engine.state import get_state
 from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
-from tests.fixtures.match_response_contract import require_unmodified_odoo_mapper
+from tests.fixtures.match_response_contract import partner_id
 
 pytestmark = pytest.mark.integration
 
@@ -70,7 +70,7 @@ def _row(facility_id: str, score: float) -> dict[str, Any]:
 
 
 @pytest.mark.asyncio
-async def test_plasticos_match_projects_source_identity_and_odoo_selects_only_the_partner() -> None:
+async def test_plasticos_match_projects_source_identity_and_only_the_partner_is_selectable() -> None:
     rows = [_row(SELECTABLE, 0.8), _row(MISSING, 0.5), _row(FOREIGN, 0.4)]
     driver = RecordingDriver(rows)
     init_dependencies(driver, DomainPackLoader(str(DESIGN_PACKS_ROOT)))
@@ -104,10 +104,6 @@ async def test_plasticos_match_projects_source_identity_and_odoo_selects_only_th
     assert by_id[FOREIGN]["entity_ref"] == FOREIGN
     assert by_id[SELECTABLE]["eligible"] is True
 
-    mapped = require_unmodified_odoo_mapper(result)
-    assert [item.entity_ref for item in mapped.results] == [SELECTABLE]
-    assert mapped.results[0].buyer_partner_id == 102
-    unresolved = {row["entity_ref"] for row in mapped.unresolved}
-    assert None in unresolved
-    assert FOREIGN in unresolved
-    assert SELECTABLE not in unresolved
+    refs = [row.get("entity_ref") for row in result["candidates"]]
+    assert [partner_id(ref) for ref in refs if partner_id(ref) is not None] == [102]
+    assert {ref for ref in refs if partner_id(ref) is None} == {None, FOREIGN}
