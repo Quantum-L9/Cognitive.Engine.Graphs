@@ -187,3 +187,25 @@ def test_a_labelled_observed_row_is_admitted() -> None:
     contract = SyncRowContract.from_spec(spec, endpoint)
     assert contract.defects([row], refuse_undeclared=True) == []
     assert contract.defects([row | {"revision_provenance": "guessed"}], refuse_undeclared=True) != []
+
+
+def _review_packet() -> str:
+    path = ROOT / "docs/campaigns/l9-domain-operationalization-01-12-26-26/PACK-REVIEW-0.10.0.md"
+    return " ".join(path.read_text(encoding="utf-8").split())
+
+
+def test_the_review_packet_does_not_say_that_an_older_engine_accepts_the_pack() -> None:
+    """F-938-2: complete native admission refuses an unknown top-level key, so CEG 2.8.0 does not load these bytes."""
+    source = (ROOT / "engine/config/loader.py").read_text(encoding="utf-8")
+    assert "Complete native admission refuses unknown top-level keys" in source
+    assert "An engine older than this change ignores the new parts" not in _review_packet()
+
+
+def test_the_review_packet_does_not_deny_a_status_that_a_score_carries() -> None:
+    """F-938-3: ``current_statement`` is 1 for a stated reference and 0 for an unconfirmed one, at weight 0.4."""
+    carriers = {
+        dimension.name
+        for dimension in _spec().scoring.dimensions
+        if "packet_id" in str(dimension.expression) and dimension.name != "capability_breadth"  # authorized
+    }
+    assert not carriers or "no score carries the status" not in _review_packet(), carriers
