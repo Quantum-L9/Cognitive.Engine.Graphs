@@ -27,12 +27,17 @@ from typing import Any
 
 import pytest
 
+from engine.config.loader import validate_native_bytes
 from engine.sync.generator import normalize_relationship_rows
 from tools import lower_ci_findings as ci
 
 pytestmark = pytest.mark.unit
 
+FACTS = Path(__file__).resolve().parents[1] / "fixtures/l9_facts/ci_findings"
+PACK = FACTS / "l9-ci-facts" / "spec.yaml"
 ALPHA, BETA, GAMMA = (f"synthetic-org/{name}" for name in ("alpha", "beta", "gamma"))
+SHARED = "synthetic-org/shared-ci"
+SHARED_WORKFLOW = f"workflow:{SHARED}/.github/workflows/build.yml"
 OWN = ".github/workflows/nightly.yml"
 NIGHT_1, NIGHT_2, NIGHT_3 = (f"2026-12-{day}T09:30:00Z" for day in (28, 29, 30))
 REV = "a" * 40
@@ -46,7 +51,7 @@ def visible(repository: str, **body: Any) -> dict[str, Any]:
 
 
 def read(repository: str, at: str = NIGHT_1, *public: str, **lists: Any) -> dict[str, Any]:
-    answers = [visible(name) for name in (repository, *public)]
+    answers = [visible(name) for name in (repository, SHARED, *public)]
     return {"schema": ci.READ_SCHEMA, "repository": repository, "read_at": at, "visibility": answers, **lists}
 
 
@@ -83,14 +88,22 @@ def closed(issue: dict[str, Any], by: str = APP, reason: Any = "completed") -> d
     return issue | {"state": "closed", "state_reason": reason, "closed_by": {"login": by}}
 
 
-def failing(repository: str, number: int, at: str = NIGHT_1) -> dict[str, Any]:
-    """One repository whose nightly job is failing."""
-    return read(repository, at, items=[run_item(repository, number)])
+def a_run(repository: str, run_id: int, *called: str, **change: Any) -> dict[str, Any]:
+    names = [{"path": path, "sha": "c" * 40, "ref": "refs/tags/v1"} for path in called]
+    run = {"id": run_id, "run_attempt": 1, "repository": {"full_name": repository}, "path": OWN}
+    return run | {"run_started_at": "2026-12-28T08:00:00Z", "referenced_workflows": names} | change
+
+
+def failing(
+    repository: str, number: int, at: str = NIGHT_1, called: str = f"{SHARED}/.github/workflows/build.yml@v1"
+) -> dict[str, Any]:
+    """One repository whose nightly job, which a shared workflow owns, is failing."""
+    return read(repository, at, items=[run_item(repository, number)], runs=[a_run(repository, number, called)])
 
 
 def world(at: str = NIGHT_1) -> list[dict[str, Any]]:
-    """Three repositories, each with one failing job."""
-    elsewhere = read(GAMMA, at, items=[run_item(GAMMA, 3, "lint")])
+    """AC-1: ``alpha`` and ``beta`` fail in one shared workflow, ``gamma`` in its own."""
+    elsewhere = read(GAMMA, at, items=[run_item(GAMMA, 3, "lint")], runs=[a_run(GAMMA, 3)])
     return [failing(ALPHA, 1, at), failing(BETA, 2, at), elsewhere]
 
 
@@ -105,6 +118,62 @@ def findings(payloads: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def last(manifest: dict[str, Any]) -> list[str]:
     return [finding["last_stated"] for finding in manifest["findings"]]
+
+
+# ── AC-1 ────────────────────────────────────────────────────────────────────
+
+
+def test_a_shared_workflow_is_the_surface_of_exactly_the_failures_it_holds() -> None:
+    payloads, manifest = ci.lower(world())
+    assert last(manifest) == ["OPEN_AT"] * 3
+    owner = {row["finding_id"]: row["repository_id"] for row in rows(payloads, "job-failures")}
+    surfaces: dict[str, set[str]] = {}
+    for row in rows(payloads, "job-failure-ran-in"):
+        surfaces.setdefault(row["to_id"], set()).add(owner[row["from_id"]])
+    assert surfaces.pop(SHARED_WORKFLOW) == {f"repo:{ALPHA}", f"repo:{BETA}"}
+    assert surfaces == {f"workflow:{name}/{OWN}": {f"repo:{name}"} for name in (ALPHA, BETA, GAMMA)}
+    text = json.dumps([payloads, manifest]).lower()
+    assert not [word for word in ("cause", "because", "reason", "due to") if word in text]
+
+
+@pytest.mark.parametrize("called", [[], ["one", "two"]], ids=["none", "two"])
+def test_a_called_workflow_that_the_run_does_not_name_alone_is_not_guessed(called: list[str]) -> None:
+    names = [f"{SHARED}/.github/workflows/{name}.yml@v1" for name in called]
+    document = read(ALPHA, items=[run_item(ALPHA, 1)], runs=[a_run(ALPHA, 1, *names)])
+    payloads, manifest = ci.lower([document])
+    assert [row["to_id"] for row in rows(payloads, "job-failure-ran-in")] == [f"workflow:{ALPHA}/{OWN}"]
+    assert manifest["left_out"] == {"called workflow not named by the run alone": 1}
+
+
+def test_what_the_key_proves_is_observed_and_what_the_run_suggests_is_inferred() -> None:
+    payloads, _ = ci.lower([failing(ALPHA, 1)])
+    by_target = {row["to_id"]: row for row in rows(payloads, "job-failure-ran-in")}
+    assert by_target[f"workflow:{ALPHA}/{OWN}"]["assertion_status"] == "observed"
+    inferred = by_target[SHARED_WORKFLOW]
+    assert (inferred["assertion_status"], inferred["source_revision"]) == ("inferred", "git:" + "c" * 40)
+    assert inferred["confidence"] < by_target[f"workflow:{ALPHA}/{OWN}"]["confidence"]
+
+
+def test_a_leg_of_a_core_nightly_keeps_cores_key_and_workflow_wherever_it_ran() -> None:
+    leg, sink = f"Nightly {ALPHA}", ".github/workflows/nightly-sink.yml"
+    parts = (ci.ITEM_SCHEMA, "run", ci.CORE_REPOSITORY.lower(), sink, leg)
+    key = hashlib.sha256("\n".join(parts).encode()).hexdigest()
+    in_core = run_item(ALPHA, 4, leg, source=ci.CORE_REPOSITORY, path=sink)
+    in_own_night = run_item(ALPHA, 4, f"night / {leg}", key=key)
+    for issue in (in_core, in_own_night):
+        payloads, _ = ci.lower([read(ALPHA, NIGHT_1, ci.CORE_REPOSITORY, items=[issue])])
+        (finding,) = rows(payloads, "job-failures")
+        assert (finding["item_key"], finding["check"]) == (key, leg)
+        assert [r["to_id"] for r in rows(payloads, "job-failure-ran-in")] == [f"workflow:{ci.CORE_REPOSITORY}/{sink}"]
+
+
+def test_a_body_that_does_not_reproduce_the_key_gives_no_job_name_and_no_workflow() -> None:
+    payloads, manifest = ci.lower([read(ALPHA, items=[run_item(ALPHA, 1, key="d" * 64)])])
+    (finding,) = rows(payloads, "job-failures")
+    assert finding["item_key"] == "d" * 64
+    assert "check" not in finding
+    assert not rows(payloads, "job-failure-ran-in")
+    assert manifest["left_out"] == {"job name that does not reproduce its item's key": 1}
 
 
 # ── AC-2, AC-4 ──────────────────────────────────────────────────────────────
@@ -213,8 +282,8 @@ def test_a_finding_that_comes_back_is_the_same_finding_and_open() -> None:
 
 
 ALLOWED = {
-    "repository_id", "observation_id", "observed_at", "source", "kind", "record_ref",
-    "opened_at", "finding_id", "producer", "item_key",
+    "repository_id", "observation_id", "observed_at", "source", "workflow_id", "kind", "path", "record_ref",
+    "opened_at", "finding_id", "producer", "item_key", "check",
 }  # fmt: skip
 
 
@@ -265,6 +334,19 @@ def test_one_answer_that_denies_it_wins_over_one_that_proves_it() -> None:
         ci.lower([document])
 
 
+def test_a_job_name_that_names_a_hidden_repository_is_refused_without_the_name() -> None:
+    document = read(ALPHA, items=[run_item(ALPHA, 1, f"Compare {HIDDEN}")])
+    with pytest.raises(ci.LoweringError, match="not proven public") as refusal:
+        ci.lower([document])
+    assert "hidden" not in str(refusal.value)
+
+
+def test_a_called_workflow_of_a_hidden_repository_is_left_out_without_the_name() -> None:
+    payloads, manifest = ci.lower([failing(ALPHA, 1, called=f"{HIDDEN}/.github/workflows/x.yml@v1")])
+    assert "hidden" not in json.dumps([payloads, manifest])
+    assert manifest["left_out"] == {"workflow of a repository not proven public": 1}
+
+
 # ── AC-10 ───────────────────────────────────────────────────────────────────
 
 
@@ -305,7 +387,26 @@ def test_a_second_issue_of_one_key_on_a_later_night_is_a_second_record_of_one_fi
     assert len(rows(payloads, "job-failure-found-in")) == 1
 
 
-# ── the engine's row contract, and the command line ──────────────────────
+# ── the contract with the engine, and the command line ──────────────────────
+
+
+def test_every_batch_has_an_endpoint_of_the_pack_and_every_edge_row_is_admitted() -> None:
+    spec = validate_native_bytes(PACK.read_bytes(), "l9-ci-facts", complete=True)
+    endpoints = {endpoint.path.rsplit("/", 1)[1]: endpoint for endpoint in spec.sync.endpoints}
+    for name, (label, key) in ci.NODE_TYPES.items():
+        assert (endpoints[name].targetnode, endpoints[name].idproperty) == (label, key)
+    for name, (source, edge, target) in ci.EDGE_TYPES.items():
+        declared = endpoints[name]
+        assert (declared.fromnode, declared.targetedge, declared.tonode) == (source, edge, target)
+    assert set(endpoints) == {*ci.NODE_TYPES, *ci.EDGE_TYPES}
+    properties = {node.label: {p.name for p in node.properties} for node in spec.ontology.nodes}
+    payloads, _ = ci.lower(full_reads())
+    for payload in payloads:
+        name = payload["entity_type"]
+        if name in ci.EDGE_TYPES:
+            assert len(normalize_relationship_rows(payload["batch"])) == len(payload["batch"])
+        else:
+            assert all(set(row) <= properties[ci.NODE_TYPES[name][0]] for row in payload["batch"])
 
 
 def test_the_longest_names_github_allows_fit_the_row_contract() -> None:

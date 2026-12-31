@@ -1,0 +1,180 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [test]
+# tags: [test, fixtures, ci-findings, l9-domain-intelligence-expansion-01]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# Fact definitions for what tools/lower_ci_findings.py emits. Test material, separate from l9-ops: the names below
+# are proposals to the owner of that pack. Lane record:
+# docs/campaigns/L9-DOMAIN-INTELLIGENCE-EXPANSION-01/lanes/DIX-CIF.md
+#
+# The state of a finding is not a property. Each read of the producer adds one edge OPEN_AT, CLOSED_AT or
+# SET_ASIDE_AT to its CiObservation, and the newest one is what was last stated. observed_at is UTC in one fixed
+# width, so text order is time order. A finding that later reads do not state keeps its last statement and its time.
+#
+# RAN_IN is a shared surface, never a reason. Its evidence_ref ends with the time of the read that stated it, which
+# is how failing_repositories and open_on_workflow count only the workflow of the finding's newest open statement.
+domain:
+  id: l9-ci-facts
+  name: CI findings of public repositories
+  version: 0.1.0-proposed
+  description: Failing jobs as their producer states them, with the reads that state them and the workflows they share.
+ontology:
+  nodes:
+    - label: Repository
+      managedby: sync
+      queryentity: true
+      properties:
+        - {name: repository_id, type: string, required: true, nullable: false}
+    - label: CiObservation
+      managedby: sync
+      properties:
+        - {name: observation_id, type: string, required: true, nullable: false}
+        - {name: observed_at, type: string}
+        - {name: repository_id, type: string}
+        - {name: source, type: string}
+    - label: CiWorkflow
+      managedby: sync
+      candidate: true
+      queryentity: true
+      properties:
+        - {name: workflow_id, type: string, required: true, nullable: false}
+        - {name: kind, type: string}
+        - {name: repository_id, type: string}
+        - {name: path, type: string}
+    - label: CiRecord
+      managedby: sync
+      properties:
+        - {name: record_ref, type: string, required: true, nullable: false}
+        - {name: opened_at, type: string}
+    - label: JobFailure
+      managedby: sync
+      candidate: true
+      properties:
+        - {name: finding_id, type: string, required: true, nullable: false}
+        - {name: kind, type: string}
+        - {name: producer, type: string}
+        - {name: repository_id, type: string}
+        - {name: item_key, type: string}
+        - {name: check, type: string}
+  edges:
+    - {type: OPEN_AT, from: JobFailure, to: CiObservation, direction: DIRECTED, category: context, managedby: sync}
+    - {type: CLOSED_AT, from: JobFailure, to: CiObservation, direction: DIRECTED, category: context, managedby: sync}
+    - {type: SET_ASIDE_AT, from: JobFailure, to: CiObservation, direction: DIRECTED, category: context, managedby: sync}
+    - {type: FOUND_IN, from: JobFailure, to: Repository, direction: DIRECTED, category: context, managedby: sync}
+    - {type: RECORDED_AS, from: JobFailure, to: CiRecord, direction: DIRECTED, category: context, managedby: sync}
+    - {type: RAN_IN, from: JobFailure, to: CiWorkflow, direction: DIRECTED, category: context, managedby: sync}
+matchentities:
+  candidate:
+    - {label: JobFailure, matchdirection: open_failures}
+    - {label: CiWorkflow, matchdirection: shared_workflows}
+    - {label: JobFailure, matchdirection: failures_on_workflow}
+  queryentity:
+    - {label: Repository, matchdirection: open_failures}
+    - {label: Repository, matchdirection: shared_workflows}
+    - {label: CiWorkflow, matchdirection: failures_on_workflow}
+queryschema:
+  matchdirections: [open_failures, shared_workflows, failures_on_workflow]
+  fields:
+    - {name: kind, type: string, required: true}
+    - {name: workflow_id, type: string, required: true}
+traversal:
+  steps:
+    - name: failure_workflow
+      pattern: '(candidate:JobFailure)-[:RAN_IN]->(workflow:CiWorkflow)'
+      required: true
+      matchdirections: [failures_on_workflow]
+gates:
+  - name: of_kind
+    type: threshold
+    candidateprop: kind
+    queryparam: kind
+    operator: '='
+    nullbehavior: fail
+    matchdirections: [open_failures, shared_workflows]
+  - name: ran_in_named_workflow
+    type: traversal
+    edgetype: RAN_IN
+    tonode: CiWorkflow
+    candidateprop: workflow_id
+    queryparam: workflow_id
+    nullbehavior: fail
+    matchdirections: [failures_on_workflow]
+scoring:
+  dimensions:
+    - name: last_stated_open
+      description: 1 when the newest read that states the finding states it open, else 0.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN EXISTS { (candidate)-[:OPEN_AT]->(open:CiObservation) WHERE NOT EXISTS {
+        (candidate)-[:CLOSED_AT|SET_ASIDE_AT]->(later:CiObservation) WHERE later.observed_at >= open.observed_at } }
+        THEN 1.0 ELSE 0.0 END
+      weightkey: w_open
+      defaultweight: 1.0
+      matchdirections: [open_failures]
+      evidence_edges:
+        paths:
+          - - {type: OPEN_AT, direction: out, to_label: CiObservation}
+    - name: open_on_workflow
+      description: 1 when the newest read that states the finding states it open in the asked workflow, else 0.
+      source: computed
+      computation: customcypher
+      expression: >-
+        CASE WHEN EXISTS { (candidate)-[ran:RAN_IN]->(asked:CiWorkflow) WHERE asked.workflow_id = $workflow_id
+        AND EXISTS { (candidate)-[:OPEN_AT]->(open:CiObservation) WHERE right(ran.evidence_ref, 20) = open.observed_at
+        AND NOT EXISTS { (candidate)-[:OPEN_AT|CLOSED_AT|SET_ASIDE_AT]->(later:CiObservation)
+        WHERE later.observed_at > open.observed_at } } } THEN 1.0 ELSE 0.0 END
+      weightkey: w_on_workflow
+      defaultweight: 1.0
+      matchdirections: [failures_on_workflow]
+      evidence_edges:
+        paths:
+          - - {type: RAN_IN, direction: out, to_label: CiWorkflow}
+    - name: failing_repositories
+      description: Distinct repositories n with a failure last stated open in this workflow, 1 - 1/n; 0 for one or none.
+      source: computed
+      computation: customcypher
+      expression: >-
+        1.0 - 1.0 / toFloat(size(reduce(seen = [''], rid IN
+        [(candidate)<-[ran:RAN_IN]-(failure:JobFailure)-[:OPEN_AT]->(open:CiObservation)
+        WHERE right(ran.evidence_ref, 20) = open.observed_at AND NOT EXISTS {
+        (failure)-[:OPEN_AT|CLOSED_AT|SET_ASIDE_AT]->(later:CiObservation) WHERE later.observed_at > open.observed_at }
+        | failure.repository_id]
+        | CASE WHEN rid IN seen THEN seen WHEN seen = [''] THEN [rid] ELSE seen + rid END)))
+      weightkey: w_repositories
+      defaultweight: 1.0
+      matchdirections: [shared_workflows]
+      evidence_edges:
+        paths:
+          - - {type: RAN_IN, direction: in, to_label: JobFailure}
+# Only a 0 is below the threshold: a finding last stated closed, or a workflow that no two repositories share.
+decision_arbitration:
+  enabled: true
+  constraints:
+    - {dimension: last_stated_open, threshold: 0.01, hard: true}
+    - {dimension: open_on_workflow, threshold: 0.01, hard: true}
+    - {dimension: failing_repositories, threshold: 0.01, hard: true}
+sync:
+  endpoints:
+    - {path: /v1/sync/ci-repositories, targetnode: Repository, idproperty: repository_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/ci-observations, targetnode: CiObservation, idproperty: observation_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/ci-workflows, targetnode: CiWorkflow, idproperty: workflow_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/ci-records, targetnode: CiRecord, idproperty: record_ref, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/job-failures, targetnode: JobFailure, idproperty: finding_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/job-failure-open-at, targetedge: OPEN_AT, fromnode: JobFailure, tonode: CiObservation, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/job-failure-closed-at, targetedge: CLOSED_AT, fromnode: JobFailure, tonode: CiObservation, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/job-failure-set-aside-at, targetedge: SET_ASIDE_AT, fromnode: JobFailure, tonode: CiObservation, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/job-failure-found-in, targetedge: FOUND_IN, fromnode: JobFailure, tonode: Repository, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/job-failure-recorded-as, targetedge: RECORDED_AS, fromnode: JobFailure, tonode: CiRecord, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/job-failure-ran-in, targetedge: RAN_IN, fromnode: JobFailure, tonode: CiWorkflow, batchstrategy: UNWINDMERGE}
+capabilities:
+  - {name: l9_ci_facts_match, actions: ['match:read'], allowed_subjects: [l9-ci-facts]}
+  - {name: l9_ci_facts_sync, actions: ['sync:write'], allowed_subjects: [l9-ci-facts]}
+feedbackloop: {enabled: false}
+causal: {enabled: false}
+counterfactual: {enabled: false}
