@@ -816,15 +816,20 @@ class _Stored(_Lowering):
         record = Record(self.products[provider], provider, (("", contracts),))
         known.records = tuple(sorted({*(known.records or ()), record}))
 
-    def rows(self, contract: str, observations: list[dict[str, Any]], *, whole: bool) -> list[dict[str, Any]]:
+    def rows(
+        self, contract: str, observations: list[dict[str, Any]], *, whole: bool, linked: bool
+    ) -> list[dict[str, Any]]:
         """One row per direct package of one product: the last observation that states it, judged by the newest.
 
-        Of observations that are not *whole* the newest may be missing, so the status is None: not known.
+        The status is None, not known, where a partial read may hide the answer. Of observations that are not *whole* the
+        newest may be missing. Without every link (*linked*) the newest may state it by a way that was not read.
         """
         newest = max(o["observed_micros"] for o in observations)
         found: dict[tuple[str, str], dict[str, Any]] = {}
         for seen in sorted(observations, key=lambda o: (o["observed_micros"], o["observation_id"])):
             digest = seen["manifest_digest"]
+            status = _status(seen["observed_micros"], newest)
+            known = whole and (linked or status == "confirmed")
             for (stated, provider), route in self.routes(digest).items():
                 row = {
                     "product_id": seen["product_id"],
@@ -834,7 +839,7 @@ class _Stored(_Lowering):
                     "bindings": len(route.products),
                     "observed_at": seen["observed_at"],
                     "evidence_refs": sorted(self.evidence.get(digest, ())),
-                    "status": _status(seen["observed_micros"], newest) if whole else None,
+                    "status": status if known else None,
                 }
                 found[stated.kind, provider] = row
         return list(found.values())
@@ -844,8 +849,9 @@ async def ask_graph(contract: str, read: Read, max_hops: int = GRAPH_HOPS) -> di
     """What a change to *contract* touches, from the stored links alone. *read* is the engine's ``subgraph`` action.
 
     A product's own document always writes its direct use of a contract and its bindings. Those links are joined here by
-    digest, so it does not matter which documents one run held. ``bound_reached`` and ``cut`` say when products may be
-    missing: at the last hop more can follow, and a read returns a limited number of rows.
+    digest, so it does not matter which documents one run held. ``bound_reached`` and ``cut`` say when the reading is
+    partial: at the last hop more can follow, and a read returns a limited number of rows. Then products may be missing,
+    and a status that is not ``confirmed`` is not known.
     """
     reads = []
 
@@ -869,20 +875,23 @@ async def ask_graph(contract: str, read: Read, max_hops: int = GRAPH_HOPS) -> di
     for edge in above["edges"]:
         if edge["type"] == "BOUND_TO":
             stored.bind(edge["from"]["id"], edge["to"]["id"])
+    bound_reached = any(n["hop"] == max_hops for n in above["nodes"])
+    linked = not (bound_reached or any(flag for r in (direct, above) for flag in r["truncated"].values()))
     touched: list[dict[str, Any]] = []
     without: list[str] = []
     for product in sorted({known.product for known in stored.compiled.values()}):
         observed = await links("CompiledProduct", product, ["OBSERVATION_OF"], 1)
         if observed["nodes"]:
             whole = not any(observed["truncated"].values())
-            touched += stored.rows(contract, [n["properties"] for n in observed["nodes"]], whole=whole)
+            seen = [n["properties"] for n in observed["nodes"]]
+            touched += stored.rows(contract, seen, whole=whole, linked=linked)
         else:
             without.append(product)
     return {
         "contract_id": contract,
         "touched": sorted(touched, key=lambda t: (t["product_id"], t["bindings"], t["path"], t["path_digests"])),
         "max_bindings": max_hops,
-        "bound_reached": any(n["hop"] == max_hops for n in above["nodes"]),
+        "bound_reached": bound_reached,
         "cut": any(flag for response in reads for flag in response["truncated"].values()),
         "without_observation": without,  # linked to the contract, and no publication of them is loaded
         "outside": OUTSIDE_GRAPH,
