@@ -93,6 +93,7 @@ from engine.sync.generator import (
 from engine.traversal.assembler import TraversalAssembler
 from engine.traversal.parameter_groups import note_unmeasured_candidates, resolve_parameter_groups
 from engine.traversal.resolver import ParameterResolutionError, ParameterResolver
+from engine.utils import fact_status as facts
 from engine.utils.security import sanitize_label, tenant_id_defect
 from engine.utils.withdrawn_edges import WITHDRAWN_REL, live_edge, live_path, withdrawn_edges_excluded
 
@@ -1264,6 +1265,81 @@ def _traversal_gate_edge(gate: Any, compiler: GateCompiler) -> tuple[str, str, s
         edge_filter = compiler._edge_predicate_filter(gate)
         target_filter = f"{target_filter} AND {edge_filter}" if target_filter else edge_filter
     return edge_type, label_clause, target_filter
+
+
+def _fact_plan(
+    domain_spec: DomainSpec, compiler: GateCompiler, match_direction: str, candidate_label: str
+) -> facts.FactPlan | None:
+    """FACT-STATUS: the fact the pack declares for this direction, bound through ``compiler``; None without one."""
+    from engine.config.settings import settings as _fact_settings
+
+    if not _fact_settings.match_fact_status_enabled or not domain_spec.factstatus:
+        return None
+    gates = {gate.name: gate for gate in _excluded_gate_list(domain_spec, match_direction)}
+    for entry in domain_spec.factstatus:
+        gate = gates.get(entry.gate)
+        if gate is None:
+            continue
+        edge_type, _, target_filter = _traversal_gate_edge(gate, compiler)
+        head, _, tail = entry.evidencerefprefix.partition(facts.OBSERVER)
+        hop = entry.observeredge
+        return facts.FactPlan(
+            candidate_label=candidate_label,
+            candidate_id=_candidate_id_property(domain_spec, candidate_label),
+            edge_type=edge_type,
+            target_label=str(gate.tonode),
+            target_id=_candidate_id_property(domain_spec, str(gate.tonode)),
+            target_filter=target_filter,
+            observer_property=entry.observerproperty,
+            observer_edge=(
+                (hop.type, hop.to_label, _candidate_id_property(domain_spec, hop.to_label)) if hop else None
+            ),
+            prefix_head=head,
+            prefix_tail=tail,
+            limit=int(_fact_settings.match_fact_status_limit),
+            live_only=withdrawn_edges_excluded(),
+        )
+    return None
+
+
+async def _fact_read(
+    graph_driver: GraphDriver, ctx: dict[str, Any], tenant: str, statement: Callable[[facts.FactPlan], str]
+) -> list[dict[str, Any]] | None:
+    """FACT-STATUS: one read beside the ranking; None when it failed, or when the direction declares no fact."""
+    compiler = GateCompiler(ctx["domain_spec"])
+    plan = _fact_plan(ctx["domain_spec"], compiler, ctx["match_direction"], ctx["candidate_labels"][0])
+    if plan is None:
+        return None
+    try:
+        rows = await graph_driver.execute_query(
+            cypher=statement(plan),
+            parameters={**ctx["resolved_query"], **compiler.last_query_params, **plan.parameters},
+            database=ctx["domain_spec"].domain.id,
+        )
+    except GraphDriver.query_failures():  # a report beside the ranking: its failure is stated, not raised
+        logger.exception("Retired-candidate read failed for tenant=%s", tenant)
+        return None
+    return [dict(row) for row in rows]
+
+
+async def _match_fact_status(
+    graph_driver: GraphDriver,
+    candidates_out: list[Any],
+    ctx: dict[str, Any],
+    tenant: str,
+    before: list[dict[str, Any]] | None,
+) -> dict[str, Any]:
+    """FACT-STATUS: attach each ranked row's status and read who is fully retired; the response keys to add.
+
+    The ranked rows' facts were read by the match statement that scored them. ``before`` was read ahead of it and the
+    retired list is read here; when either fails the answer says so in ``fact_status_gaps`` and the ranking stands.
+    """
+    plan: facts.FactPlan | None = ctx["fact_plan"]
+    if plan is None:
+        return {}
+    retired = await _fact_read(graph_driver, ctx, tenant, facts.retired_query) if before is not None else None
+    added, gaps = facts.attach(candidates_out, retired, plan, before)
+    return added | ({facts.GAPS_KEY: gaps} if gaps else {})
 
 
 def _step_evidence_branch(traversal_clauses: list[str], where_clause: str, step_filters: list[str]) -> str:
@@ -2643,10 +2719,14 @@ def _match_compile_query(ctx: dict[str, Any]) -> dict[str, Any]:
         else None
     )
     tail = f"{final_order}\n" + "LIMIT $top_n"
-    if edge_evidence is not None:
+    fact_plan = _fact_plan(ctx["domain_spec"], ctx["gate_compiler"], ctx["match_direction"], ctx["candidate_labels"][0])
+    reports = [f"{edge_evidence} AS evidence_ref_summary"] if edge_evidence is not None else []
+    if fact_plan is not None:
+        reports.append(f"{facts.facts_expression(fact_plan)} AS {facts.RAW_KEY}")
+    if reports:
         head, _, projected = return_line.rpartition("RETURN ")
         return_line = f"{head}WITH {projected}"
-        tail += f"\nRETURN *, {edge_evidence} AS evidence_ref_summary\n{final_order}"
+        tail += f"\nRETURN *, {', '.join(reports)}\n{final_order}"
     cypher = (
         f"MATCH (candidate:{sanitize_label(ctx['candidate_labels'][0])})\n"
         + "\n".join(ctx["traversal_clauses"])
@@ -2669,6 +2749,7 @@ def _match_compile_query(ctx: dict[str, Any]) -> dict[str, Any]:
         "arbitration_in_cypher": arbitration_in_cypher,
         "arbitration_params": arbitration_params,
         "edge_evidence": edge_evidence,
+        "fact_plan": fact_plan,
         "cypher": cypher,
     }
 
@@ -2685,6 +2766,8 @@ def _match_query_bindings(ctx: dict[str, Any]) -> tuple[str, dict[str, Any]]:
         **ctx["arbitration_params"],
         **ctx["knownness_params"],
     }
+    if ctx["fact_plan"] is not None:
+        parameters |= ctx["fact_plan"].parameters
     cypher = ctx["cypher"]
     if ctx["edge_evidence"] is not None:
         from engine.models.payloads import ENTITY_REF_PATTERN
@@ -3168,6 +3251,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
     )
     ctx = _match_compile_query(ctx)
     cypher, parameters = _match_query_bindings(ctx)
+    ended_before = await _fact_read(graph_driver, ctx, tenant, facts.ended_query)
     try:
         results = await graph_driver.execute_query(
             cypher=cypher,
@@ -3244,6 +3328,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
 
     note_unmeasured_candidates(domain_spec, ctx["parameter_groups"], candidates_out, ctx["match_direction"])
     ranked_count = _match_ranked_count(candidates_out, knownness_on=bool(ctx["knownness_on"]))
+    fact_keys = await _match_fact_status(graph_driver, candidates_out, ctx, tenant, ended_before)
     candidates_out = await _match_exclusion_diagnostics(
         graph_driver,
         candidates_out,
@@ -3265,6 +3350,7 @@ async def handle_match(tenant: str, payload: dict[str, Any]) -> dict[str, Any]:
         pareto_metadata=pareto_metadata,
         evidence_gap_plan=evidence_gap_plan,
     )
+    response.update(fact_keys)
     await ctx["compliance"].flush_audit_for_request()
     if ctx["compliance"].enabled:
         response = ctx["compliance"].redact_response(response, tenant)
