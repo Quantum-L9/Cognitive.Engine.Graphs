@@ -64,7 +64,12 @@ async def _references(repository: str) -> list[dict[str, Any]]:
     return list((await handle_match(TENANT, request))["candidates"])
 
 
-async def test_references_are_named_with_their_evidence_and_an_ended_one_shows(driver: Any) -> None:  # noqa: F811
+async def test_references_are_named_with_their_evidence_and_an_ended_one_shows(
+    driver: Any,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from engine.config.settings import settings
+
     repositories = [_repository(LIB, 1), _repository(APP, 2), _repository(SITE, 3)]
     loaded = [{"entity_type": "repositories", "batch": repositories}]
     loaded += _reference(APP, "package", 2) + _reference(SITE, "checkout_only", 3)
@@ -76,7 +81,6 @@ async def test_references_are_named_with_their_evidence_and_an_ended_one_shows(d
     }
     row = first[0]["candidate"]
     assert (row["source_path"], row["source_line"], row["observed_at"]) == (".github/workflows/ci.yml", 3, FIRST)
-    assert {r["dimension_scores"]["current_statement"] for r in first} == {1.0}
     states = {r["candidate"]["reference_kind"]: r["dimension_scores"]["states_dependency"] for r in first}
     assert states == {"package": 1.0, "checkout_only": 0.0}
     assert first[0]["candidate"]["reference_kind"] == "package"  # a stated dependency comes first
@@ -87,11 +91,11 @@ async def test_references_are_named_with_their_evidence_and_an_ended_one_shows(d
 
     # A later packet of `site` that no longer states the checkout. Nothing is withdrawn.
     await _sync([{"entity_type": "repositories", "batch": [_repository(SITE, 4, LATER)]}])
-    current = {
-        r["candidate"]["declaring_repository_id"]: r["dimension_scores"]["current_statement"]
-        for r in await _references(LIB)
-    }
-    assert current == {APP: 1.0, SITE: 0.0}
+    monkeypatch.setattr(settings, "match_fact_status_enabled", True)
+    later = await _references(LIB)
+    current = {r["candidate"]["declaring_repository_id"]: r.pop("fact_status")["status"] for r in later}
+    assert current == {APP: "confirmed", SITE: "unconfirmed"}
+    assert later == first  # the status moves no score and no place
 
 
 async def test_no_plan_node_and_no_plan_property_is_ever_a_reference(driver: Any) -> None:  # noqa: F811
