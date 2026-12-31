@@ -9,11 +9,11 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-L9-DOMAIN-INTELLIGENCE-EXPANSION-01, lane DIX-REL: what runs in which environment, read from receipts on a real graph.
+L9-DOMAIN-INTELLIGENCE-EXPANSION-01, lane DIX-REL: declared, released and deployed as three facts on a real graph.
 
 Synthetic inputs (``tests/fixtures/l9_facts/releases/synthetic.py``) are lowered by ``tools/lower_deployment_receipts.py``,
 loaded through the engine's own ``sync`` action into a tenant with its own pack, and read back with the tool's
-``DEPLOYED`` question. No engine flag is switched on. Beside it PlasticOS answers one match before and after the load.
+questions. No engine flag is switched on. Beside it PlasticOS answers one match before and after the load.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ from tools import lower_deployment_receipts as lowering
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 OTHER = "plasticos"
+NIGHT = "2031-01-09T00:00:00Z"
 
 
 @pytest.fixture
@@ -86,6 +87,15 @@ async def _deployed(graph: Any) -> list[dict[str, Any]]:
         cypher=lowering.DEPLOYED, parameters={"product_id": syn.PRODUCT}, database=syn.TENANT
     )
     return [dict(row) for row in rows]
+
+
+async def _ask(graph: Any) -> dict[str, list[dict[str, Any]]]:
+    questions = {"declared": lowering.DECLARED, "released": lowering.RELEASED, "deployed": lowering.DEPLOYED}
+    parameters = {"product_id": syn.PRODUCT}
+    return {
+        name: [dict(row) for row in await graph.execute_query(cypher=q, parameters=parameters, database=syn.TENANT)]
+        for name, q in questions.items()
+    }
 
 
 async def _production(graph: Any) -> dict[str, Any]:
@@ -215,6 +225,102 @@ async def test_missing_and_expired_receipts_end_nothing(graph: Any, folder: Call
     assert await _deployed(graph) == before
 
 
+async def test_declared_released_and_deployed_are_three_facts(graph: Any, folder: Callable[[str], Path]) -> None:
+    await _load(syn.three_facts(folder("run")).index())
+    answer = await _ask(graph)
+
+    assert [(row["environment"], row["status"]) for row in answer["declared"]] == [("production", "confirmed")]
+    newest = lowering.newest_release(answer["released"])
+    assert newest is not None
+    assert (newest["version"], newest["status"]) == ("1.1.0", "confirmed")
+    (deployed,) = answer["deployed"]
+    assert (deployed["versions"], deployed["commit_sha"], deployed["status"]) == (["1.0.0"], syn.C100, "confirmed")
+    assert lowering.differences(**answer) == [
+        {"environment": "production", "difference": "deployed_is_not_the_newest_release"}
+    ]
+    # Each names its own evidence and the time it was observed.
+    digest = syn.receipt(syn.C100, "2031-01-02T10:00:00.5Z")["receipt_digest"]
+    assert deployed["evidence_ref"] == f"receipt:{digest}/MADE_CURRENT"
+    assert newest["evidence_ref"].startswith(f"listing:{syn.OWNER_REPO}#")
+    assert newest["release_ref"] == f"{syn.OWNER_REPO}@v1.1.0"
+    assert answer["declared"][0]["evidence_ref"] == f"profile:{syn.OWNER_REPO}@{'a' * 40}/DECLARES/production"
+    assert all(row["observed_at"] for rows in answer.values() for row in rows)
+
+
+async def test_late_and_repeated_observations_change_no_release_and_no_target(
+    graph: Any, folder: Callable[[str], Path]
+) -> None:
+    old = syn.three_facts(folder("old"))
+    new = syn.three_facts(folder("new")).profile("b" * 40, "2031-01-02T09:00:00Z", "staging")
+    new.listing(NIGHT, syn.release("v1.2.0", syn.C120, "2031-01-08T10:00:00Z"), syn.V110)
+    await _load(new.index())
+    before, answer = await _content(graph), await _ask(graph)
+    assert lowering.newest_release(answer["released"])["version"] == "1.2.0"
+    assert {row["environment"]: row["status"] for row in answer["declared"]} == {
+        "production": "retired",
+        "staging": "confirmed",
+    }
+    for index in (old.index(), new.index(backwards=True), new.index(twice=True)):
+        results = await _load(index)
+        assert sum(result.get("created_count", 0) for result in results) == 0
+        assert await _content(graph) == before
+        assert await _ask(graph) == answer
+
+
+async def test_no_receipt_is_not_observed(graph: Any, folder: Callable[[str], Path]) -> None:
+    recorder = syn.Recorder(folder("run")).profile("a" * 40, "2031-01-01T09:00:00Z")
+    await _load(recorder.index())
+    answer = await _ask(graph)
+    assert [row["status"] for row in answer["deployed"]] == ["not_observed"]
+    assert answer["released"] == []
+    assert lowering.differences(**answer) == [
+        {"environment": "production", "difference": "declared_and_no_deployment_observed"}
+    ]
+
+
+async def test_a_deployed_commit_without_a_release_is_reported(graph: Any, folder: Callable[[str], Path]) -> None:
+    draft = syn.release("v9.9.9", syn.STRAY, None, draft=True)
+    recorder = syn.Recorder(folder("run")).profile("a" * 40, "2031-01-01T09:00:00Z")
+    recorder.listing("2031-01-06T00:00:00Z", draft, syn.V110)
+    recorder.artifact(syn.receipt(syn.STRAY, "2031-01-05T12:00:00Z"))
+    await _load(recorder.index())
+    answer = await _ask(graph)
+    assert [row["version"] for row in answer["released"]] == ["1.1.0"]
+    assert (answer["deployed"][0]["versions"], answer["deployed"][0]["release_match"]) == ([], "no_matching_release")
+    assert lowering.differences(**answer) == [
+        {"environment": "production", "difference": "deployed_commit_matches_no_release"}
+    ]
+    # A deployment newer than the last listing may belong to a release that no listing has shown yet.
+    await _load(recorder.artifact(syn.receipt(syn.C120, "2031-01-07T12:00:00Z")).index())
+    assert (await _production(graph))["release_match"] == "not_known"
+
+
+async def test_only_a_whole_newer_observation_ends_a_release_or_a_target(
+    graph: Any, folder: Callable[[str], Path]
+) -> None:
+    recorder = syn.three_facts(folder("run")).profile("b" * 40, "2031-01-02T09:00:00Z", "production", "staging")
+    recorder.listing("2031-01-07T00:00:00Z", syn.V100, complete=False)
+    await _load(recorder.index())
+    released = {row["version"]: row for row in (await _ask(graph))["released"]}
+    assert (released["1.1.0"]["status"], released["1.1.0"]["ended_by"]) == ("unconfirmed", None)
+    assert released["1.0.0"]["status"] == "confirmed"
+
+    recorder.listing(NIGHT, syn.V100).profile("c" * 40, "2031-01-03T09:00:00Z", "production")
+    await _load(recorder.index())
+    answer = await _ask(graph)
+    released = {row["version"]: row for row in answer["released"]}
+    assert released["1.1.0"]["status"] == "retired"
+    assert released["1.1.0"]["ended_by"].startswith(f"listing:{syn.OWNER_REPO}#")
+    assert lowering.newest_release(answer["released"])["version"] == "1.0.0"
+    declared = {row["environment"]: (row["status"], row["ended_by"]) for row in answer["declared"]}
+    ended_by = f"profile:{syn.OWNER_REPO}@{'c' * 40}"
+    assert declared == {"production": ("confirmed", None), "staging": ("retired", ended_by)}
+
+    # What comes back is current again, under the same key.
+    await _load(recorder.listing("2031-01-10T00:00:00Z", syn.V110, syn.V100).index())
+    assert {row["status"] for row in (await _ask(graph))["released"]} == {"confirmed"}
+
+
 async def test_plasticos_answers_the_same_before_and_after(graph: Any, folder: Callable[[str], Path]) -> None:
     from engine.handlers import ValidationError, handle_match, handle_sync
 
@@ -231,7 +337,7 @@ async def test_plasticos_answers_the_same_before_and_after(graph: Any, folder: C
 
     before = await answer()
     assert [row["candidate"]["name"] for row in before] == ["A"]
-    index = syn.first_example(folder("run")).index()
+    index = syn.three_facts(folder("run")).index()
     await _load(index)
     assert await answer() == before
     for payload in lowering.lower(index, index.parent)[0]:  # and it accepts none of these facts

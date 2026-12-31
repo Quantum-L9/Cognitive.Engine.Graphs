@@ -1,0 +1,73 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs, campaign]
+tags: [campaign, l9-domain-intelligence-expansion-01, lane-spec, releases, deployment-profile]
+owner: engine-team
+status: active
+/L9_META -->
+
+# Lane DIX-REL-2: declared and released beside deployed
+
+Campaign: L9-DOMAIN-INTELLIGENCE-EXPANSION-01, second part of lane DIX-REL. It builds on [DIX-REL-1](DIX-REL-1.md).
+
+Brief-SHA256: 0c3bbf89e1bb576635828623ce537010cf35dc53a505dc9ad532dc0aaf3a3cca
+
+## Objective
+
+`tools/lower_deployment_receipts.py` also reads recorded GitHub release listings and declared deployment profiles, so
+that the graph answers what is declared, what is released, what is deployed, and where the three differ. It fetches and
+sends nothing. The pack is served nowhere, and no engine code or flag changes.
+
+## Criteria of this part
+
+`G` is `tests/integration/test_l9_facts_releases.py`, on a real Neo4j through the engine's own `sync` action. `U` is
+`tests/unit/test_lower_deployment_receipts.py`.
+
+| # | Criterion | Where it is shown |
+|---|---|---|
+| 1 | Declared yes, released 1.1.0 and deployed 1.0.0 are three separate facts. | `G::test_declared_released_and_deployed_are_three_facts` |
+| 4 | Order, repetition and late loads change no release and no target either. | `U::test_any_order_and_any_repetition_give_identical_facts`, `G::test_late_and_repeated_observations_change_no_release_and_no_target` |
+| 5 | A declared target without a receipt answers not observed. | `G::test_no_receipt_is_not_observed` |
+| 6 | A draft is never a release, and a deployed commit that matches no release is reported. | `U::test_a_draft_and_an_unresolved_tag_are_counted`, `G::test_a_deployed_commit_without_a_release_is_reported` |
+| 7 | Every new fact names its release coordinate or its profile's commit. | `U::test_the_pack_admits_every_row_and_every_row_names_its_evidence` |
+| 8 | All facts load through `sync` with the lane's own pack, and PlasticOS answers are equal before and after. | `G::test_plasticos_answers_the_same_before_and_after` |
+
+DIX-REL-1 covers 2, 3 and 9, and the parts of 4, 5, 7 and 8 that concern receipts.
+
+## The added facts
+
+| Label | Key | What it is |
+|---|---|---|
+| `DeploymentProfile` | `profile:<owner>/<name>@<revision>` | an observation of what is declared |
+| `ReleaseListing` | `listing:<owner>/<name>#<content>` | an observation of what is published |
+| `ProductRelease` | `release:<owner>/<name>@<tag>#<content>` | one published release |
+| `Repository` | `repo:<owner>/<name>` | identity only, the key `l9-ops` uses |
+
+Edges: `PROFILE_IN` and `DECLARES` from a profile, `LISTING_OF` and `LISTS` from a listing, `TAGS_COMMIT` from a release to
+its commit. The names are proposals to the owner of the `l9-ops` pack.
+
+## Seen on real data
+
+On 2026-12-31, for this repository, whose releases and profile are public: declared in production and staging, released
+2.8.0, deployed 2.8.0 in both, no difference. Of its 9 listed releases one is a draft and was left out.
+
+## Decisions
+
+- **A profile is read whole, so a newer one ends a target it drops.** A listing ends a release only when it was read to
+  its last page. The answer is then `retired`, and `ended_by` names that observation.
+- **`no_matching_release` needs a complete listing at least as new as the deployment.** Otherwise the match is
+  `not_known`.
+- **A moved tag or an edited release is another record,** because the content is part of the key.
+- **`differences` names what differs and never why.** If no profile was observed, nothing is called undeclared.
+- **Not lowered:** hosts, addresses, keys and commands of a profile.
+
+## Known limits
+
+- The questions are Cypher that a pack or an engine action has to carry before a caller can ask them.
+- What a product released is found through its profile, which names its repository. Without one the released answer is
+  empty, and a deployed commit still finds its release.
+- `retired` rests on the newer observation. No edge carries the engine's withdrawal mark, which needs a flag that is off
+  by default.
+- Two profiles of one repository with the same commit time are both read as the newest.

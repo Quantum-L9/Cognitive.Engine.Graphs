@@ -10,7 +10,7 @@ status: active
 --- /L9_META ---
 
 SYNTHETIC recorded inputs for ``tools/lower_deployment_receipts.py``: an invented owner, product, commits and digests, in
-the shape l9-deploy writes them. Receipts and observations carry real digests of their own content, so the
+the shape l9-deploy and GitHub write them. Receipts and observations carry real digests of their own content, so the
 tool's verification runs.
 """
 
@@ -19,6 +19,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+
+import yaml
 
 from tools.lower_topology_packets import canonical, sha256
 
@@ -74,6 +76,15 @@ def observation(of: dict[str, Any], outcome: str) -> dict[str, Any]:
     return {"event": event, "event_digest": sha256(canonical(event))}
 
 
+def release(tag: str, commit: str | None, published_at: str | None, **changes: Any) -> dict[str, Any]:
+    item = {"tag_name": tag, "draft": False, "prerelease": False, "published_at": published_at}
+    return item | {"tag_commit_sha": commit} | changes
+
+
+V100 = release("v1.0.0", C100, "2031-01-01T10:00:00Z")
+V110 = release("v1.1.0", C110, "2031-01-05T10:00:00Z")
+
+
 class Recorder:
     """Writes recorded inputs and the index that names them, as an operator's recording would."""
 
@@ -99,6 +110,33 @@ class Recorder:
         self.entries.append({"kind": "receipt-artifact", "path": name})
         return self
 
+    def listing(self, observed_at: str, *releases: dict[str, Any], complete: bool = True) -> Recorder:
+        document = {"repository": OWNER_REPO, "observed_at": observed_at, "complete": complete, "releases": releases}
+        name = self._write(f"listing-{len(self.entries)}.json", json.dumps(document))
+        self.entries.append({"kind": "release-listing", "path": name})
+        return self
+
+    def profile(self, revision: str, committed_at: str, *environments: str) -> Recorder:
+        host = {"server": {"address": "198.51.100.7", "host_key": "synthetic-key"}}
+        document = {
+            "schema": "l9.deployment-profile/v2",
+            "project": {"id": PRODUCT, "repository": OWNER_REPO},
+            "targets": dict.fromkeys(environments or ("production",), host),
+        }
+        contract = {"schema": "l9.release/v1", "adapter": "python-uv", "version_authority": "pyproject.toml"}
+        number = len(self.entries)
+        self.entries.append(
+            {
+                "kind": "profile",
+                "path": self._write(f"profile-{number}/deployment.yaml", yaml.safe_dump(document)),
+                "release_contract": self._write(f"profile-{number}/release.json", json.dumps(contract)),
+                "repository": OWNER_REPO,
+                "revision": revision,
+                "committed_at": committed_at,
+            }
+        )
+        return self
+
     def index(self, *extra: dict[str, Any], backwards: bool = False, twice: bool = False) -> Path:
         entries = [*self.entries, *extra] * (2 if twice else 1)
         entries = entries[::-1] if backwards else entries
@@ -110,3 +148,9 @@ class Recorder:
 def first_example(root: Path) -> Recorder:
     """One product whose production environment runs the commit ``C100``."""
     return Recorder(root).artifact(receipt(C100, "2031-01-02T10:00:00.5Z"))
+
+
+def three_facts(root: Path) -> Recorder:
+    """AC-1: production is declared, 1.1.0 is the newest release, and the commit of 1.0.0 was deployed."""
+    recorder = first_example(root).profile("a" * 40, "2031-01-01T09:00:00Z")
+    return recorder.listing("2031-01-06T00:00:00Z", V110, V100)

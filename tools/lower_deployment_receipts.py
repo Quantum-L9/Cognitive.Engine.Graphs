@@ -5,12 +5,12 @@ l9_schema: 1
 origin: engine-specific
 engine: graph
 layer: [tools]
-tags: [deployment-receipt, lowering, sync, l9-domain-intelligence-expansion-01]
+tags: [deployment-receipt, release, lowering, sync, l9-domain-intelligence-expansion-01]
 owner: engine-team
 status: active
 --- /L9_META ---
 
-Lower deployment receipts into ``sync`` batches: what was deployed, and what runs in which environment.
+Lower deployment receipts, release listings and declared deployment profiles into ``sync`` batches.
 
 Offline and deterministic: recorded files in, ordered ``{entity_type, batch}`` payloads and an account of what was not
 lowered out. It sends nothing.
@@ -21,12 +21,18 @@ lowered out. It sends nothing.
 
     {"kind": "receipt-artifact", "path": "<an unpacked receipts artifact of l9-deploy>"}
     {"kind": "receipt-artifact", "path": "<its name>", "expired": true}
+    {"kind": "release-listing", "path": "<file>"}
+    {"kind": "profile", "path": "<deployment.yaml>", "release_contract": "<release.json, optional>",
+     "repository": "<owner>/<name>", "revision": "<commit>", "committed_at": "<that commit's time>"}
+
+A release listing is ``{"repository", "observed_at", "complete", "releases": [...]}``. Each release is GitHub's own
+object with ``tag_commit_sha``, the commit its tag names, beside it. ``complete`` is true only when every page was read.
 
 Rules, each one tested in ``tests/unit/test_lower_deployment_receipts.py``:
 
 * A receipt is read only when its own digest verifies; one that does not is refused by name, and so is the whole run.
 * Every node is immutable under its key and every edge under its ``evidence_ref``. What is current is read from the
-  newest observation when the question is asked (``DEPLOYED``), so neither the order nor the
+  newest observation when the question is asked (``DECLARED``, ``RELEASED``, ``DEPLOYED``), so neither the order nor the
   repetition of the inputs, nor a late load of an older run, can change an answer.
 * Only a passing deployment or a passing rollback makes its own image the deployed one. Any other receipt records an
   attempt. What it left behind is open, unless the producer's observation of the same receipt states it.
@@ -34,8 +40,10 @@ Rules, each one tested in ``tests/unit/test_lower_deployment_receipts.py``:
   ``previous_release`` and carries the failed release's own image, so it makes nothing current.
 * ``previous_release`` of a deployment receipt is the release to return to, which is not always the one that ran. It is
   not lowered. In a rollback receipt it is the release that the rollback ended.
-* A receipt that is missing or expired gives no row and ends nothing.
-* A receipt's steps and error texts are not lowered.
+* A receipt that is missing or expired gives no row and ends nothing. A draft is not a release.
+* A newer profile ends a target it no longer declares, because a profile is read whole. A newer listing ends a release
+  it no longer lists only when it was read to its last page.
+* A profile's hosts, addresses, keys and commands, and a receipt's steps and error texts, are not lowered.
 """
 
 from __future__ import annotations
@@ -50,6 +58,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
@@ -59,26 +69,73 @@ from tools.path_policy import PathPolicyError, resolve_existing_file_under_root,
 
 SCHEMA = "l9-facts.release-lower/v1"
 DEPLOYMENT, ROLLBACK = "l9.deployment-receipt/v1", "l9.rollback-receipt/v1"
+PROFILE_SCHEMA = "l9.deployment-profile/v2"
+RELEASE_SCHEMA = "l9.release/v1"
 SUCCEEDED = frozenset({"PASS", "PASS_WITH_FINDINGS"})
 STATUSES = SUCCEEDED | {"BLOCKED", "FAIL", "UNKNOWN"}
+COMPLETE, PARTIAL = "complete", "partial"
 NODE_TYPES = {  # entity_type -> (label, id property), sync order
+    "repositories": ("Repository", "repository_id"),
     "source-commits": ("SourceCommit", "commit_id"),
     "deployment-targets": ("DeploymentTarget", "target_id"),
     "deployment-receipts": ("DeploymentReceipt", "receipt_ref"),
+    "deployment-profiles": ("DeploymentProfile", "profile_id"),
+    "release-listings": ("ReleaseListing", "listing_id"),
+    "product-releases": ("ProductRelease", "release_id"),
 }
 EDGE_TYPES = {  # entity_type -> relationship type
     "recorded-for": "RECORDED_FOR",
     "made-current": "MADE_CURRENT",
     "attempted": "ATTEMPTED",
     "rolled-back-from": "ROLLED_BACK_FROM",
+    "profile-in": "PROFILE_IN",
+    "declares": "DECLARES",
+    "listing-of": "LISTING_OF",
+    "lists": "LISTS",
+    "tags-commit": "TAGS_COMMIT",
 }
 _COMMIT = re.compile(r"[a-f0-9]{40}")
 _IMAGE = re.compile(r"\S+@sha256:[a-f0-9]{64}")
 _NAME = re.compile(r"[a-z][a-z0-9-]{1,63}")
+_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
+_VERSION = re.compile(r"v?(\d+\.\d+\.\d+\S*)")
 
-# ── The question, for one $product_id ─────────────────────────────
+# ── The three questions, for one $product_id ─────────────────────────────
 # ``status`` is read from the stored observations. confirmed: the newest observation of the subject states the fact.
-# unconfirmed: it was observed, and the newest observation neither states nor ends it.
+# unconfirmed: it was observed, and the newest observation neither states nor ends it. retired: ``ended_by`` ended it.
+
+DECLARED = """
+MATCH (p:DeploymentProfile {product_id: $product_id})
+WITH p ORDER BY p.observed_at DESC, p.profile_id DESC
+WITH collect(p) AS profiles
+UNWIND profiles AS profile
+MATCH (profile)-[d:DECLARES]->(t:DeploymentTarget)
+WITH profiles, t, collect({profile: profile, ref: d.evidence_ref})[0] AS last
+WITH t, last, [p IN profiles WHERE p.observed_at > last.profile.observed_at
+     AND p.repository_id = last.profile.repository_id] AS newer
+RETURN t.environment AS environment,
+       CASE WHEN size(newer) = 0 THEN 'confirmed' ELSE 'retired' END AS status,
+       last.profile.revision AS revision, last.profile.observed_at AS observed_at, last.ref AS evidence_ref,
+       CASE WHEN size(newer) = 0 THEN null ELSE newer[-1].profile_id END AS ended_by
+ORDER BY environment
+"""
+
+RELEASED = """
+MATCH (:DeploymentProfile {product_id: $product_id})-[:PROFILE_IN]->(r:Repository)<-[:LISTING_OF]-(l:ReleaseListing)
+WITH DISTINCT r, l ORDER BY l.observed_at DESC, l.listing_id DESC
+WITH r, collect(l) AS listings
+UNWIND listings AS listing
+MATCH (listing)-[s:LISTS]->(release:ProductRelease)
+WITH listings, release, collect({listing: listing, ref: s.evidence_ref})[0] AS last
+WITH release, last, [l IN listings WHERE l.observed_at > last.listing.observed_at] AS newer
+WITH release, last, newer, [l IN newer WHERE l.coverage = 'complete'] AS whole
+RETURN release.version AS version, release.release_ref AS release_ref, release.commit_sha AS commit_sha,
+       release.prerelease AS prerelease, release.published_at AS published_at,
+       CASE WHEN size(newer) = 0 THEN 'confirmed' WHEN size(whole) > 0 THEN 'retired' ELSE 'unconfirmed' END AS status,
+       last.listing.observed_at AS observed_at, last.listing.coverage AS coverage, last.ref AS evidence_ref,
+       CASE WHEN size(whole) = 0 THEN null ELSE whole[-1].listing_id END AS ended_by
+ORDER BY published_at DESC, release_ref
+"""
 
 DEPLOYED = """
 MATCH (t:DeploymentTarget {product_id: $product_id})
@@ -89,6 +146,8 @@ WITH t, receipts, [r IN receipts WHERE r.makes_current][0] AS held
 WITH t, receipts, held,
      [r IN receipts WHERE r.makes_current OR coalesce(r.stated_outcome, 'unknown') <> 'no_effect'][0] AS telling
 OPTIONAL MATCH (held)-[m:MADE_CURRENT]->(c:SourceCommit)
+OPTIONAL MATCH (c)<-[:TAGS_COMMIT]-(release:ProductRelease)
+WITH t, receipts, held, telling, m, c, collect(DISTINCT release) AS releases
 RETURN t.environment AS environment,
        CASE WHEN held IS NULL THEN 'not_observed'
             WHEN telling = held THEN 'confirmed'
@@ -96,6 +155,13 @@ RETURN t.environment AS environment,
             ELSE 'unconfirmed' END AS status,
        c.commit_sha AS commit_sha, held.image_ref AS image_ref, held.kind AS kind, held.observed_at AS observed_at,
        m.evidence_ref AS evidence_ref,
+       [x IN releases | x.version] AS versions, [x IN releases | x.release_ref] AS release_refs,
+       CASE WHEN held IS NULL THEN null
+            WHEN size(releases) > 0 THEN 'matched'
+            WHEN EXISTS { (:DeploymentProfile {product_id: $product_id})-[:PROFILE_IN]->(:Repository)
+                          <-[:LISTING_OF]-(l:ReleaseListing)
+                          WHERE l.coverage = 'complete' AND l.observed_at >= held.observed_at } THEN 'no_matching_release'
+            ELSE 'not_known' END AS release_match,
        receipts[0].receipt_ref AS newest_receipt, receipts[0].status AS newest_receipt_status
 ORDER BY environment
 """
@@ -103,6 +169,35 @@ ORDER BY environment
 
 class LoweringError(ValueError):
     """The recorded inputs cannot be lowered as given."""
+
+
+def newest_release(released: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The newest published release of ``RELEASED``'s rows that is neither ended nor a pre-release."""
+    live = (row for row in released if row["status"] != "retired" and not row["prerelease"])
+    return max(live, key=lambda row: (row["published_at"], row["release_ref"]), default=None)
+
+
+def differences(
+    declared: list[dict[str, Any]], released: list[dict[str, Any]], deployed: list[dict[str, Any]]
+) -> list[dict[str, str]]:
+    """Where the three answers differ, per environment. It names what differs and never why."""
+    stated = {row["environment"]: row["status"] for row in declared}
+    newest = newest_release(released)
+    out = []
+    for row in deployed:
+        found = []
+        if row["status"] == "not_observed":
+            if stated.get(row["environment"]) == "confirmed":
+                found.append("declared_and_no_deployment_observed")
+        else:
+            if stated and stated.get(row["environment"]) != "confirmed":
+                found.append("deployed_and_not_declared")
+            if row["release_match"] == "no_matching_release":
+                found.append("deployed_commit_matches_no_release")
+            elif newest and row["versions"] and newest["release_ref"] not in row["release_refs"]:
+                found.append("deployed_is_not_the_newest_release")
+        out += [{"environment": row["environment"], "difference": name} for name in found]
+    return out
 
 
 def _time(value: Any, where: str) -> str:
@@ -179,8 +274,8 @@ class Facts:
             raise LoweringError(f"{key}: two inputs describe it differently")
         return key
 
-    def edge(self, entity_type: str, ends: tuple[str, str], evidence: str, source: str) -> None:
-        ref = f"{evidence}/{EDGE_TYPES[entity_type]}"
+    def edge(self, entity_type: str, ends: tuple[str, str], evidence: str, source: str, **extra: Any) -> None:
+        ref = f"{evidence}/{EDGE_TYPES[entity_type]}" + (f"/{extra.pop('part')}" if "part" in extra else "")
         row = {
             "from_id": ends[0],
             "to_id": ends[1],
@@ -190,7 +285,14 @@ class Facts:
             "assertion_status": "observed",
             "polarity": "positive",
         }
-        self.edges[entity_type][ref] = row
+        self.edges[entity_type][ref] = row | extra
+
+    def repository(self, name: Any, where: str) -> str:
+        slug = _match(_SLUG, name, f"{where}: repository")
+        for known in self.nodes["repositories"]:
+            if known.casefold() == f"repo:{slug}".casefold() and known != f"repo:{slug}":
+                raise LoweringError(f"{where}: {slug} is spelled differently elsewhere ({known})")
+        return self.node("repositories", {"repository_id": f"repo:{slug}"})
 
     def commit(self, sha: Any, where: str) -> str:
         value = _match(_COMMIT, sha, f"{where}: commit")
@@ -250,6 +352,85 @@ class Facts:
             digest, outcome = stated_outcome(_object(data, where), digests, where)
             self.outcomes[f"receipt:{digest}"] = outcome
 
+    def release_listing(self, document: dict[str, Any], where: str) -> None:
+        repository = self.repository(document.get("repository"), where)
+        slug = repository.removeprefix("repo:")
+        releases = document.get("releases")
+        if not isinstance(releases, list) or not isinstance(document.get("complete"), bool):
+            raise LoweringError(f"{where}: a listing states releases and whether it is complete")
+        rows = []
+        for item in releases:
+            self.read["releases"] += 1
+            if item.get("draft") is not False or not item.get("published_at"):
+                self.not_lowered["draft release"] += 1
+                continue
+            tag = str(item["tag_name"])
+            version = _VERSION.fullmatch(tag)
+            row = {
+                "release_ref": f"{slug}@{tag}",
+                "version": version[1] if version else tag,
+                "tag": tag,
+                "prerelease": bool(item.get("prerelease")),
+                "published_at": _time(item["published_at"], f"{where}: {tag}"),
+            }
+            if item.get("tag_commit_sha"):
+                row["commit_sha"] = _match(_COMMIT, item["tag_commit_sha"], f"{where}: {tag}: tag_commit_sha")
+            else:
+                self.not_lowered["release without its tag's commit"] += 1
+            # The content is part of the key: a moved tag or an edited release is another record, never a rewrite.
+            rows.append({"release_id": f"release:{slug}@{tag}#{sha256(canonical(row))[7:23]}"} | row)
+        head = {
+            "repository_id": repository,
+            "observed_at": _time(document.get("observed_at"), where),
+            "coverage": COMPLETE if document["complete"] else PARTIAL,
+        }
+        stated = sorted({row["release_id"] for row in rows})
+        listing = f"listing:{slug}#{sha256(canonical({**head, 'releases': stated}))[7:23]}"
+        self.node("release-listings", {"listing_id": listing, **head})
+        self.edge("listing-of", (listing, repository), listing, f"github-releases:{slug}")
+        for row in rows:
+            release = self.node("product-releases", row)
+            source = f"github-release:{row['release_ref']}"
+            self.edge("lists", (listing, release), listing, source, part=release.partition("@")[2])
+            if "commit_sha" in row:
+                self.edge("tags-commit", (release, self.commit(row["commit_sha"], where)), release, source)
+
+    def profile(self, data: bytes, contract: bytes | None, entry: dict[str, Any], where: str) -> None:
+        document = yaml.safe_load(data)
+        if not isinstance(document, dict) or document.get("schema") != PROFILE_SCHEMA:
+            raise LoweringError(f"{where}: not an {PROFILE_SCHEMA} profile")
+        repository = self.repository(entry.get("repository"), where)
+        slug = repository.removeprefix("repo:")
+        project, targets = document.get("project"), document.get("targets")
+        if not isinstance(project, dict) or not isinstance(targets, dict) or not targets:
+            raise LoweringError(f"{where}: the profile names no project or no target")
+        if str(project.get("repository")).casefold() != slug.casefold():
+            raise LoweringError(f"{where}: the profile is not {slug}'s own")
+        revision = _match(_COMMIT, entry.get("revision"), f"{where}: revision")
+        profile = f"profile:{slug}@{revision}"
+        row = {
+            "profile_id": profile,
+            "product_id": _match(_NAME, project.get("id"), f"{where}: project.id"),
+            "repository_id": repository,
+            "revision": revision,
+            "observed_at": _time(entry.get("committed_at"), where),
+            "coverage": COMPLETE,
+            "content_sha256": sha256(data),
+        }
+        if contract is not None:
+            release = _object(contract, f"{where}: release contract")
+            if release.get("schema") != RELEASE_SCHEMA:
+                raise LoweringError(f"{where}: the release contract is not {RELEASE_SCHEMA}")
+            row |= {"release_adapter": str(release["adapter"]), "version_authority": str(release["version_authority"])}
+        self.read["profiles"] += 1
+        self.node("deployment-profiles", row)
+        source = f"git:{slug}@{revision}:.l9/deployment.yaml"
+        self.edge("profile-in", (profile, repository), profile, source, source_revision=revision)
+        for environment in targets:
+            target = self.target(row["product_id"], environment, where)
+            extra = {"part": environment, "source_revision": revision, "assertion_status": "reported"}
+            self.edge("declares", (profile, target), profile, f"{source}#targets.{environment}", **extra)
+
     def payloads(self) -> list[dict[str, Any]]:
         for ref, outcome in self.outcomes.items():
             if ref in self.nodes["deployment-receipts"]:
@@ -279,6 +460,15 @@ def read_index(index: Path, root: Path) -> Facts:
             if not directory.is_dir():
                 raise LoweringError(f"index line {number}: {where} is not a directory")
             facts.receipt_artifact(directory, root)
+        elif kind == "release-listing":
+            path = resolve_existing_file_under_root(where, root, option=f"index line {number}")
+            facts.release_listing(_object(path.read_bytes(), where), where)
+        elif kind == "profile":
+            path = resolve_existing_file_under_root(where, root, option=f"index line {number}")
+            contract = entry.get("release_contract")
+            if contract is not None:
+                contract = resolve_existing_file_under_root(contract, root, option="release_contract").read_bytes()
+            facts.profile(path.read_bytes(), contract, entry, where)
         else:
             raise LoweringError(f"index line {number}: unknown kind {kind!r}")
     return facts
@@ -301,7 +491,7 @@ def lower(index: Path, root: Path) -> tuple[list[dict[str, Any]], dict[str, Any]
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Lower deployment receipts into sync batches")
+    parser = argparse.ArgumentParser(description="Lower deployment receipts, releases and profiles into sync batches")
     parser.add_argument("--index", type=Path, required=True, help="JSON Lines: one recorded input per line")
     parser.add_argument("--out", type=Path, required=True, help="Directory for batches.jsonl and account.json")
     parser.add_argument("--root", default=".", help="Every path must stay under it (default: working directory)")
@@ -310,7 +500,7 @@ def main(argv: list[str] | None = None) -> int:
         root = resolve_root(args.root)
         out = resolve_under_root(args.out, root, option="--out")
         payloads, account = lower(resolve_existing_file_under_root(args.index, root, option="--index"), root)
-    except (LoweringError, PathPolicyError, OSError, KeyError) as exc:
+    except (LoweringError, PathPolicyError, OSError, KeyError, yaml.YAMLError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
     out.mkdir(parents=True, exist_ok=True)
