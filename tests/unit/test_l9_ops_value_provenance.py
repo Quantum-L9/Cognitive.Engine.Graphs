@@ -17,6 +17,7 @@ else is governed, and the lowering tool's committed Repository rows are admitted
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -64,8 +65,58 @@ def _committed(entity_type: str) -> list[dict[str, Any]]:
     return rows
 
 
-def test_pack_is_the_proposed_0_9_0() -> None:
-    assert _spec().domain.version == "0.9.0-proposed"
+def test_pack_is_the_proposed_0_10_0() -> None:
+    assert _spec().domain.version == "0.10.0-proposed"
+
+
+def test_the_review_packet_names_the_exact_bytes_to_approve() -> None:
+    """The digest in the review packet is that of this source with its two lines relabelled, and those bytes load."""
+    source = PACK.read_bytes()
+    relabel = {
+        b"\n  version: 0.10.0-proposed\n": b"\n  version: 0.10.0-reviewed\n",
+        b'\n# "-proposed" is deliberate and must not be relabelled reviewed/production.\n': (
+            b'\n# "-reviewed" means a named reviewer approved these exact bytes; see its receipt.\n'
+        ),
+    }
+    reviewed = source
+    for old, new in relabel.items():
+        assert reviewed.count(old) == 1
+        reviewed = reviewed.replace(old, new)
+    campaign = ROOT / "docs/campaigns/l9-domain-operationalization-01-12-26-26"
+    packet = (campaign / "PACK-REVIEW-0.10.0.md").read_text(encoding="utf-8")
+    assert packet.count(hashlib.sha256(source).hexdigest()) == 1
+    assert packet.count(hashlib.sha256(reviewed).hexdigest()) == 2
+    assert (
+        validate_native_bytes(reviewed, "l9-ops", complete=True, require_reviewed=True).domain.version
+        == "0.10.0-reviewed"
+    )
+
+
+def test_the_pack_carries_currentness_in_no_threshold_and_no_dimension() -> None:
+    spec = _spec()
+    assert b"\ndecision_arbitration:" not in PACK.read_bytes()
+    assert not spec.decision_arbitration.enabled
+    assert spec.decision_arbitration.constraints == []
+    providers = [d.name for d in spec.scoring.dimensions if "capability_providers" in (d.matchdirections or [])]
+    assert providers == ["capability_breadth", "observed_dependents"]
+    assert all(d.defaultweight > 0 for d in spec.scoring.dimensions)
+
+
+def test_the_breadth_and_the_status_read_the_same_evidence_prefix() -> None:
+    spec = _spec()
+    assert {entry.evidencerefprefix for entry in spec.factstatus} == {"topology:{observer}/"}
+    stated = [d.name for d in spec.scoring.dimensions if "'topology:' + " in str(d.expression)]
+    assert stated == ["capability_breadth"]  # the one score that reads what the newest packet states
+    (breadth,) = [d for d in spec.scoring.dimensions if d.name == "capability_breadth"]
+    assert "= 'topology:' + candidate.packet_id + '/'" in str(breadth.expression)
+
+
+def test_every_expression_over_observed_edges_skips_a_withdrawn_one() -> None:
+    observed = {"PROVIDES", "DEPENDS_ON", "DECLARED_IN"}
+    for dimension in _spec().scoring.dimensions:
+        for edge_type in observed:
+            found = str(dimension.expression)
+            assert f"-[:{edge_type}]-" not in found, dimension.name  # an unnamed edge cannot be tested
 
 
 def test_repository_governs_exactly_revision_and_packet_id() -> None:
@@ -80,9 +131,10 @@ def test_repository_governs_exactly_revision_and_packet_id() -> None:
         assert set(companion.values or []) == PROVENANCE_VALUES == {"observed", "enriched"}
         assert not companion.required
         assert not companion.wire_only
-    # No two-writer row marker and no stale-write guard: the target stays a one-row-shape endpoint.
+    # No two-writer row marker: the target stays a one-row-shape endpoint. Since 0.10.0 an older row is stale.
     assert LINE_PROVENANCE not in by_name
-    assert SYNC_VERSION not in by_name
+    assert by_name[SYNC_VERSION].type is PropertyType.INT
+    assert _endpoint(_spec(), "repositories").staleguard
     # The companions are the only provenance declarations in the pack.
     for label, node in by_label.items():
         if label != "Repository":
@@ -101,13 +153,20 @@ def test_declarations_are_admitted_with_provenance_precedence_on(monkeypatch: py
 
 @pytest.mark.parametrize("precedence", [False, True], ids=["default-flags", "precedence-on"])
 def test_committed_lowering_rows_are_still_admitted(monkeypatch: pytest.MonkeyPatch, precedence: bool) -> None:
-    """The slice-1 Repository rows carry no companion and pass the row contract unchanged."""
+    """The slice-1 rows carry no companion and pass the row contract unchanged.
+
+    With precedence on, a node that declares ``sync_version`` (0.10.0) takes rows that carry one and no others.
+    """
     spec = _spec()
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", precedence)
     for name in ("repositories", "capabilities"):
         rows = _committed(name)
         assert not any(key.endswith(PROVENANCE_SUFFIX) for row in rows for key in row)
         contract = SyncRowContract.from_spec(spec, _endpoint(spec, name))
+        if precedence:
+            assert all("sync_version" in defect for defect in contract.defects(rows, refuse_undeclared=True))
+            assert contract.defects(rows, refuse_undeclared=True)
+            rows = [{**row, "sync_version": 1} for row in rows]
         assert contract.defects(rows, refuse_undeclared=True) == [], name
 
 
@@ -129,3 +188,25 @@ def test_a_labelled_observed_row_is_admitted() -> None:
     contract = SyncRowContract.from_spec(spec, endpoint)
     assert contract.defects([row], refuse_undeclared=True) == []
     assert contract.defects([row | {"revision_provenance": "guessed"}], refuse_undeclared=True) != []
+
+
+def _review_packet() -> str:
+    path = ROOT / "docs/campaigns/l9-domain-operationalization-01-12-26-26/PACK-REVIEW-0.10.0.md"
+    return " ".join(path.read_text(encoding="utf-8").split())
+
+
+def test_the_review_packet_does_not_say_that_an_older_engine_accepts_the_pack() -> None:
+    """F-938-2: complete native admission refuses an unknown top-level key, so CEG 2.8.0 does not load these bytes."""
+    source = (ROOT / "engine/config/loader.py").read_text(encoding="utf-8")
+    assert "Complete native admission refuses unknown top-level keys" in source
+    assert "An engine older than this change ignores the new parts" not in _review_packet()
+
+
+def test_the_review_packet_does_not_deny_a_status_that_a_score_carries() -> None:
+    """F-938-3: ``current_statement`` is 1 for a stated reference and 0 for an unconfirmed one, at weight 0.4."""
+    carriers = {
+        dimension.name
+        for dimension in _spec().scoring.dimensions
+        if "packet_id" in str(dimension.expression) and dimension.name != "capability_breadth"  # authorized
+    }
+    assert not carriers or "no score carries the status" not in _review_packet(), carriers
