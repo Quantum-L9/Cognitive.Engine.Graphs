@@ -80,6 +80,16 @@ def test_a_behavior_contract_is_a_contract_of_its_own(store: syn.Store) -> None:
     assert (row["product_id"], row["contract_kind"]) == ("example/shop", "behavior")
 
 
+def test_what_the_records_say_of_a_contract_is_stored(store: syn.Store) -> None:
+    """The digest a behavior contract was used at, and which package offers a contract."""
+    _add_all(store, syn.PROVIDER, syn.DIRECT)
+    payloads, _ = impact.lower(store.documents())
+    digests = {s["contract_id"]: s.get("contract_digest") for s in _rows(payloads, "dependence-statements")}
+    assert digests == {V1: None, "example.behavior/price@1": syn.surface(V1)["behavior_contract_digest"]}
+    pricing = impact.sha256(impact.canonical(syn.PROVIDER))
+    assert (pricing, V1) in {(e["from_id"], e["to_id"]) for e in _rows(payloads, "offers-contract")}
+
+
 # ── AC-3 ─────────────────────────────────────────────────────────────────────
 
 
@@ -262,6 +272,16 @@ def test_an_older_compilation_does_not_replace_a_newer_one(store: syn.Store) -> 
     store.add(again, syn.LAST)
     (row,) = _answer(store)["touched"]
     assert (row["status"], row["observed_at"]) == ("confirmed", syn.LAST)
+
+
+def test_which_is_newer_is_told_within_one_second(store: syn.Store) -> None:
+    store.add(syn.DIRECT, "2026-12-28T00:00:00.100000Z")
+    store.add(syn.package("example/shop", build="2"), "2026-12-28T00:00:00.900000Z")
+    (row,) = _answer(store)["touched"]
+    assert (row["status"], row["observed_at"]) == ("unconfirmed", "2026-12-28T00:00:00.100000Z")
+    store.add(syn.package("example/shop", syn.record(syn.PROVIDER, V1), build="3"), "2026-12-28T00:00:00.900001Z")
+    (row,) = _answer(store)["touched"]
+    assert (row["status"], row["observed_at"]) == ("confirmed", "2026-12-28T00:00:00.900001Z")
 
 
 def test_a_late_rebuild_of_old_source_counts_as_newer_and_the_answer_says_so(store: syn.Store) -> None:

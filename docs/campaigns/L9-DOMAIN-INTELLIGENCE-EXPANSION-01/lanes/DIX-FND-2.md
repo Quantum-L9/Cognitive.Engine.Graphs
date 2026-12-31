@@ -52,7 +52,7 @@ verified. None of it is committed here.
   digest and by nothing else. There is one path for each direct package a contract is reached through, the shortest.
 - **Status**, in the words of answer format v1: `confirmed` when the product's newest observation states it,
   `unconfirmed` when only an older one does. Nothing shows that an unconfirmed one ended. Nothing is `retired` here,
-  because no compilation declares its list complete.
+  because no compilation declares its list complete. "Newest" goes by `observed_micros`, the stated time in full.
 - **An unmet requirement is no dependence.** It is shown in the account and the answer and is never stored as a link. It
   reads "requires this capability under this contract, no package seen", holds for that build only, and names no
   provider. `relationships.products` is not read. Without a product manifest, or without its `capabilities`, it is unknown.
@@ -60,4 +60,7 @@ verified. None of it is committed here.
   newer than the current one.
 - Two providers of one contract, and one shared package at two digests, are listed under `irregularities`.
 
-New names: `DependenceStatement`, `ConformanceReceipt`; `ON_CONTRACT`, `STATED_BY`, `ATTESTS`.
+The digest of a behavior contract is stored as `contract_digest` of the statement that names it.
+
+New names: `DependenceStatement`, `ConformanceReceipt`; `OFFERS_CONTRACT`, `ON_CONTRACT`, `STATED_BY`,
+`ATTESTS`.
