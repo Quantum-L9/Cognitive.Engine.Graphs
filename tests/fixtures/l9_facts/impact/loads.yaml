@@ -1,0 +1,77 @@
+# --- L9_META ---
+# l9_schema: 1
+# origin: engine-specific
+# engine: graph
+# layer: [test]
+# tags: [test, fixtures, l9-ops, subgraph, l9-domain-intelligence-expansion-01]
+# owner: engine-team
+# status: active
+# --- /L9_META ---
+#
+# SYNTHETIC. What two loads of invented Topology Packets state. No owner, repository, packet or revision here exists.
+# Each packet describes one repository. A statement is one claim of the packet: `predicate`, `object` and `evidence`
+# go into the packet as they stand. `to` does not: it says, by hand, which repository the claim makes this one depend
+# on, so a reader of this file needs neither the lowering tool nor the engine. A statement without `to` makes no
+# dependency.
+#
+#   app -> lib -> core        other -> tool        north, east, west -> hub        zulu -> north
+#   viewer only checks core out: its use is not established, so it is no dependent.
+#
+# In the second load `lib` states its dependency again under a new packet, `app` no longer states its own, and the
+# packet of `core` is the one of the first load. A repository the second load does not name says nothing new.
+runs:
+  first: {run_id: 7101, published_at: "2026-12-26T00:00:00Z"}
+  second: {run_id: 7102, published_at: "2026-12-27T00:00:00Z"}
+loads:
+  first:
+    - {repository: "repo:example-impact/core", packet: "packet:core-1", run: first, states: []}
+    - repository: repo:example-impact/lib
+      packet: packet:lib-1
+      run: first
+      states:
+        - {claim: "claim:lib-core", predicate: package.dependency_repository, object: "core -> example-impact/core", evidence: "evidence:manifest", to: "repo:example-impact/core"}
+    - repository: repo:example-impact/app
+      packet: packet:app-1
+      run: first
+      states:
+        - {claim: "claim:app-lib", predicate: workflow.uses_action, object: "example-impact/lib/.github/actions/x@v1", evidence: "evidence:workflow", to: "repo:example-impact/lib"}
+    - repository: repo:example-impact/viewer
+      packet: packet:viewer-1
+      run: first
+      states:
+        - {claim: "claim:viewer-core", predicate: workflow.checkout_repository, object: example-impact/core, evidence: "evidence:workflow_30"}
+    - {repository: "repo:example-impact/tool", packet: "packet:tool-1", run: first, states: []}
+    - repository: repo:example-impact/other
+      packet: packet:other-1
+      run: first
+      states:
+        - {claim: "claim:other-tool", predicate: package.dependency_repository, object: "tool -> example-impact/tool", evidence: "evidence:manifest", to: "repo:example-impact/tool"}
+    - {repository: "repo:example-impact/hub", packet: "packet:hub-1", run: first, states: []}
+    - repository: repo:example-impact/north
+      packet: packet:north-1
+      run: first
+      states:
+        - {claim: "claim:north-hub", predicate: package.dependency_repository, object: "hub -> example-impact/hub", evidence: "evidence:manifest", to: "repo:example-impact/hub"}
+    - repository: repo:example-impact/east
+      packet: packet:east-1
+      run: first
+      states:
+        - {claim: "claim:east-hub", predicate: package.dependency_repository, object: "hub -> example-impact/hub", evidence: "evidence:manifest", to: "repo:example-impact/hub"}
+    - repository: repo:example-impact/west
+      packet: packet:west-1
+      run: first
+      states:
+        - {claim: "claim:west-hub", predicate: package.dependency_repository, object: "hub -> example-impact/hub", evidence: "evidence:manifest", to: "repo:example-impact/hub"}
+    - repository: repo:example-impact/zulu
+      packet: packet:zulu-1
+      run: first
+      states:
+        - {claim: "claim:zulu-north", predicate: package.dependency_repository, object: "north -> example-impact/north", evidence: "evidence:manifest", to: "repo:example-impact/north"}
+  second:
+    - {repository: "repo:example-impact/core", packet: "packet:core-1", run: first, states: []}
+    - repository: repo:example-impact/lib
+      packet: packet:lib-2
+      run: second
+      states:
+        - {claim: "claim:lib-core", predicate: package.dependency_repository, object: "core -> example-impact/core", evidence: "evidence:manifest", to: "repo:example-impact/core"}
+    - {repository: "repo:example-impact/app", packet: "packet:app-2", run: second, states: []}
