@@ -43,6 +43,10 @@ CHEAPER_ON, BETTER_ON = 6, 3  # of the 8 questions of the join stratum
 EPSILON = 1e-9
 
 
+class NotMeasured(ValueError):
+    """A run is missing or repeated. Nothing else stops the scoring."""
+
+
 def records(path):
     rows = [json.loads(line) for line in Path(path).read_text("utf-8").splitlines() if line.strip()]
     return [row for row in rows if "_l9_meta" not in row]
@@ -53,7 +57,7 @@ def parse(answer):
     start, end = answer.find("["), answer.rfind("]")
     try:
         rows = json.loads(answer[start : end + 1]) if 0 <= start < end else None
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return rows if isinstance(rows, list) else None
 
@@ -63,12 +67,14 @@ def well_formed(row):
 
 
 def cited(row, corpus):
-    """Is the value where the row says it is?"""
+    """Is the value where the row says it is? A path that cannot be resolved or read holds nothing."""
     root = Path(corpus).resolve()
-    path = (root / row["repository"] / row["path"]).resolve()
-    if not row["value"] or not path.is_relative_to(root) or not path.is_file():
+    try:
+        path = (root / row["repository"] / row["path"]).resolve()
+        inside = row["value"] and path.is_relative_to(root) and path.is_file()
+        lines = path.read_text("utf-8", errors="replace").splitlines() if inside else []
+    except (OSError, ValueError, RuntimeError):
         return False
-    lines = path.read_text("utf-8", errors="replace").splitlines()
     if not 0 < row["line"] <= len(lines):
         return False
     return any(row["value"] in text for text in lines[max(0, row["line"] - 1 - WINDOW) : row["line"] + WINDOW])
@@ -102,9 +108,9 @@ def tokens(run, start):
 
 
 def build_cost(build, arm):
-    """Tokens spent on what the arm uses; None when nothing was recorded or a step was not metered."""
+    """Tokens spent on what the arm uses; None when a step was not metered, or B or C recorded none."""
     steps = [row["tokens"] for row in build if arm in row["arms"]]
-    return 0 if arm == "A" else None if not steps or None in steps else sum(steps)
+    return None if None in steps or (not steps and arm != "A") else sum(steps)
 
 
 def summarize(questions, key, corpus, runs):
@@ -113,7 +119,7 @@ def summarize(questions, key, corpus, runs):
     wanted = {(arm, row["q"], n) for arm in ARMS for row in questions for n in RUNS}
     if found.keys() != wanted or len(runs) != len(wanted):
         msg = f"not measured: {len(wanted - found.keys())} runs missing, {len(runs) - len(found)} repeated"
-        raise ValueError(msg)
+        raise NotMeasured(msg)
     table = {}
     for question in (row["q"] for row in questions):
         items = {(row["repository"], row["path"], row["value"]) for row in key if row["q"] == question}
@@ -142,12 +148,13 @@ def decide(questions, table, build):
     result = {"build_tokens": cost, "comparisons": {}}
     if None in cost.values():
         return result | {"verdict": "no demonstrated leverage", "why": "the build was not metered in full"}
-    spent = {arm: over("tokens", arm, join) + len(join) * cost[arm] / HORIZON for arm in ARMS}
+    share = {arm: cost[arm] / HORIZON for arm in ARMS}  # of the build, for one question
+    spent = {arm: over("tokens", arm, join) + len(join) * share[arm] for arm in ARMS}
     for other in ("A", "B"):
         gain = over("f1", "C", join, fmean) - over("f1", other, join, fmean)
         clean = over("unsupported", "C", join) <= over("unsupported", other, join)
         calls = over("calls", "C", join) <= TOLERANCE * over("calls", other, join) + EPSILON
-        cheaper_on = sum(table["C", q]["tokens"] < table[other, q]["tokens"] for q in join)
+        cheaper_on = sum(table["C", q]["tokens"] + share["C"] < table[other, q]["tokens"] + share[other] for q in join)
         better_on = sum(table["C", q]["f1"] > table[other, q]["f1"] + EPSILON for q in join)
         by_cost = gain >= -EQUAL - EPSILON and spent["C"] <= CHEAPER * spent[other] + EPSILON and cheaper_on >= CHEAPER_ON
         by_quality = gain >= BETTER - EPSILON and spent["C"] <= TOLERANCE * spent[other] + EPSILON and better_on >= BETTER_ON
@@ -181,7 +188,7 @@ def main():
     questions = records(args.questions)
     try:
         table = summarize(questions, records(args.key), args.corpus, records(args.runs))
-    except ValueError as error:
+    except NotMeasured as error:
         sys.stdout.write(f"{error}\n")
         return 2
     for (arm, question), row in sorted(table.items()):

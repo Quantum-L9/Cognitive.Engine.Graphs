@@ -14,10 +14,9 @@ Check the answer key against source. It reads git checkouts and writes nothing.
     python3 -I key_check.py --corpus DIR            # DIR/<repository> for each name in CORPUS.jsonl
     python3 -I key_check.py --diff CHANGE.patch     # does a builder's change carry something of the key?
 
-``--corpus`` proves two things at the commits CORPUS.jsonl names. Every key item is on the line it
-cites. And the key is complete: each question's rule, written out below as code, finds exactly the
-items the key lists. Files are read from the commit, never from the working tree. Exit 0 only when
-both hold for every question; a missing repository, commit or tag is a failure, not a skip.
+``--corpus`` proves that every key item is on the line it cites, and that the key is complete: each question's rule, written
+out below as code, finds exactly the items the key lists. Files are read from the pinned commit, never from the working
+tree. Exit 0 only when both hold for every question; a missing repository, commit or tag is a failure, not a skip.
 """
 
 import argparse
@@ -95,21 +94,15 @@ def j3(corpus):
 
 
 def j4(corpus):
-    first = list(
-        corpus.find(
-            r"\"@quantum-l9/llm-router\":\s*\"([^\"]+)\"",
-            lambda r, p: r != "LLM-Router" and p.rsplit("/", 1)[-1] == "package.json",
-        )
-    )
+    pattern = r"\"@quantum-l9/llm-router\":\s*\"([^\"]+)\""
+    first = list(corpus.find(pattern, lambda r, p: r != "LLM-Router" and p.rsplit("/", 1)[-1] == "package.json"))
     ring = {row[0] for row in first}
     return first + [(r, p, n, f"Quantum-L9/{t}") for r, p, n, t in checkouts(corpus) if t in ring]
 
 
 def j5(corpus):
-    pattern = r"constellation-node-sdk(?: = \{.*(tag = \"[^\"]+\")|(==[\w.]+))"
-    for repository, path, number, _ in corpus.find(rf"({pattern})", lambda r, p: r != "Gate_SDK" and p == "pyproject.toml"):
-        match = re.search(pattern, corpus.lines(repository, path)[number - 1])
-        yield repository, path, number, match[1] or match[2]
+    pattern = r"constellation-node-sdk(?: = \{[^}]*?)?(tag = \"[^\"]+\"|==[\w.]+)"
+    return corpus.find(pattern, lambda r, p: r != "Gate_SDK" and p == "pyproject.toml")
 
 
 def j6(corpus):
@@ -151,14 +144,8 @@ def s3(corpus):
 
 
 def s4(corpus):
-    path = "l9_conformance/runner.py"
-    lines = corpus.lines("l9-conformance", path)
-    for number, text in enumerate(lines, 1):
-        if "add_argument(" in text:
-            for offset, part in enumerate(lines[number - 1 : number + 1]):
-                if match := re.search(r"\"(--[a-z-]+)\"", part):
-                    yield "l9-conformance", path, number + offset, match[1]
-                    break
+    pattern = r"^ {8}\"(--[a-z-]+)\","  # first argument of an add_argument call
+    return corpus.find(pattern, lambda r, p: (r, p) == ("l9-conformance", "l9_conformance/runner.py"))
 
 
 RULES = {"J1": j1, "J2": j2, "J3": j3, "J4": j4, "J5": j5, "J6": j6, "J7": j7, "J8": j8, "S1": s1, "S2": s2, "S3": s3, "S4": s4}
