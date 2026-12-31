@@ -232,3 +232,34 @@ def test_a_change_that_shares_nothing_is_clean(hits):
 @pytest.mark.parametrize("word", ["deep/plan.txt", "pear-7", "Which file uses the pear?", "KEY.jsonl"])
 def test_an_added_line_with_a_word_of_the_key_or_a_question_is_named(hits, word):
     assert hits(f"+++ b/x\n+see {word} there\n") == [f"the change adds {word!r}"]
+
+
+def test_audit_every_way_to_win_is_in_the_hypothesis():
+    text = Path(check.__file__).with_name("PREREG.md").read_text("utf-8").split("**H-X.**")[1].split("**Where")[0]
+    assert verdict(join={"f1": 0.9, "tokens": 10_400})["verdict"] != "leverage" or ("0.10" in text and "1.05" in text)
+    assert verdict(join={"f1": 0.75, "tokens": 6000})["verdict"] != "leverage" or "0.05" in text
+
+
+@pytest.mark.parametrize("cost", [600_000, None])
+def test_audit_a_step_is_charged_to_arm_a_when_arm_a_uses_it(cost):
+    assert verdict([*METERED, {"step": "x", "arms": ["A"], "tokens": cost}])["build_tokens"]["A"] == cost
+
+
+@pytest.mark.parametrize("path", ["a\0b", "\ud800"])
+def test_audit_a_path_that_cannot_exist_is_unsupported(corpus, path):
+    assert scored(corpus, GOOD_ALPHA | {"path": path}) == (0, 1, 0.0)
+
+
+def test_audit_the_middle_run_of_three_counts(corpus):
+    answers = {1: [{}, {}], 2: [GOOD_ALPHA, {}], 3: [GOOD_ALPHA]}
+    rows = [row | {"answer": json.dumps(answers[row["n"]]), "tool_calls": row["n"], "last_input": 9000 * row["n"]} for row in runs()]
+    table = rule.summarize(QUESTIONS, [GOOD_ALPHA | {"q": row["q"]} for row in QUESTIONS], corpus, rows)
+    assert table["A", "X1"] == {"calls": 2, "f1": pytest.approx(2 / 3), "tokens": 13_200, "unsupported": 1}
+
+
+@pytest.mark.parametrize(("better", "beats"), [(2, False), (3, True)])
+def test_audit_better_answers_must_show_on_three_questions(better, beats):
+    table = world()
+    for arm, number in ((arm, number) for arm in ("A", "B") for number in range(1, better + 1)):
+        table[arm, f"X{number}"]["f1"] = 0.4
+    assert rule.decide(QUESTIONS, table, METERED)["comparisons"]["C over A"]["beats"] is beats
