@@ -1,0 +1,440 @@
+#!/usr/bin/env python3
+"""
+--- L9_META ---
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [tools]
+tags: [ci-findings, lowering, sync, l9-domain-intelligence-expansion-01]
+owner: engine-team
+status: active
+--- /L9_META ---
+
+Lower what the CI producers already published about public repositories into native ``sync`` batches.
+
+L9-DOMAIN-INTELLIGENCE-EXPANSION-01, lane DIX-CIF. Offline and deterministic: recorded GitHub REST answers in,
+ordered ``{entity_type, batch}`` payloads and a manifest out. It reads no network and sends nothing.
+
+    python tools/lower_ci_findings.py --reads READS.jsonl --out OUT_DIR
+
+``READS.jsonl`` holds one JSON object per read of one repository (a line carrying only ``_l9_meta`` is skipped)::
+
+    {"schema": "ceg.ci-findings-read/v1", "repository": "<owner>/<name>", "read_at": "2026-12-31T09:30:00Z",
+     "visibility": [{"repository": "<owner>/<name>", "status": 200, "body": {...}}],   GET /repos/{r}
+     "items":      [...]}                                   GET /repos/{r}/issues?state=all
+
+Rules, each one tested in ``tests/unit/test_lower_ci_findings.py``. Core means ``Quantum-L9/l9-ci-core``.
+
+* ``JobFailure``: a remediation item of kind ``run``. No other kind of finding is read: a key that this reader does
+  not know is refused, never skipped.
+* An input is refused unless GitHub's own answer in the same read proves its repository public (Core AGENTS.md
+  section 111, ``target_visibility.classify``). The refusal names nothing.
+* A remediation item counts only with Core's marker AND an accepted creator: anyone can write a marker.
+* Every node is immutable and every read adds its own evidence edges, so load order cannot matter: the newest
+  ``CiObservation`` a finding is linked to by ``OPEN_AT``, ``CLOSED_AT`` or ``SET_ASIDE_AT`` is its last stated state.
+* ``CLOSED_AT`` needs the producer's own rule: closed as completed by an accepted creator.
+  ``SET_ASIDE_AT``: closed by it as not planned. It does not count, which does not say that it is gone.
+* Absence says nothing. What a read does not carry gets no row, and there are no withdrawal rows. Every read of
+  the items leaves its ``CiObservation``, with or without findings: a finding that the newest
+  one of its repository and source does not state is ``unconfirmed``, never ended.
+* Titles, bodies, messages, paths of findings, logs and test names are never copied into a row.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
+if str(REPOSITORY_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY_ROOT))
+
+from tools.lower_topology_packets import (
+    LEVEL_CONFIDENCE,
+    MAX_BATCH,
+    MAX_EVIDENCE_REF,
+    MAX_SOURCE_REF,
+    canonical,
+    sha256,
+)
+from tools.path_policy import PathPolicyError, resolve_existing_file_under_root, resolve_root, resolve_under_root
+
+READ_SCHEMA = "ceg.ci-findings-read/v1"
+MANIFEST_SCHEMA = "ceg.ci-findings-lower/v1"
+PRODUCER = "l9-ci-core"
+LISTS = ("visibility", "items")
+
+# Restated from Core at 9c9f77a7624fdfd614c871ba917fc9096d6a95a2; each names its owner there.
+ITEM_SCHEMA = "l9-remediation-item/v1"  # tools/remediation_items.py SCHEMA, MARKER
+MARKER = re.compile(r"<!-- l9-remediation-item/v1 kind=([a-z-]+) key=([0-9a-f]{64}) -->")
+SOURCES = {"items": "remediation-items"}  # list -> what it is a read of
+ITEM_CREATOR = "l9-nightly-dispatch[bot]"  # the identity Core's nightlies publish with
+
+NODE_TYPES = {  # entity_type -> (label, id property), sync order
+    "ci-repositories": ("Repository", "repository_id"),
+    "ci-observations": ("CiObservation", "observation_id"),
+    "ci-records": ("CiRecord", "record_ref"),
+    "job-failures": ("JobFailure", "finding_id"),
+}
+_STATES = {"open-at": "OPEN_AT", "closed-at": "CLOSED_AT", "set-aside-at": "SET_ASIDE_AT"}
+_FINDINGS = {"job-failure": "JobFailure"}
+EDGE_TYPES = {  # entity_type -> (from label, relationship type, to label)
+    **{f"{k}-{s}": (label, t, "CiObservation") for k, label in _FINDINGS.items() for s, t in _STATES.items()},
+    **{f"{k}-found-in": (label, "FOUND_IN", "Repository") for k, label in _FINDINGS.items()},
+    **{f"{k}-recorded-as": (label, "RECORDED_AS", "CiRecord") for k, label in _FINDINGS.items()},
+}
+NO_RETIREMENT = "Absence is not an end: what a read does not carry gets no row, and this run emits no withdrawal rows."
+
+_REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
+
+
+class LoweringError(ValueError):
+    """The supplied reads cannot be lowered as given. The message never names a repository."""
+
+
+def _time(value: Any, what: str) -> str:
+    """UTC to the second in one fixed width, so that text order is time order."""
+    try:
+        moment = datetime.fromisoformat(value)
+    except (TypeError, ValueError) as exc:
+        raise LoweringError(f"{what} is not an ISO-8601 time") from exc
+    if moment.tzinfo is None:
+        raise LoweringError(f"{what} needs a UTC offset")
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _optional_time(value: Any) -> str:
+    try:
+        return _time(value, "time")
+    except LoweringError:
+        return ""
+
+
+def _map(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _ordered(value: Any) -> Any:
+    """``value`` with every list in one order. No rule here reads the order of a list."""
+    if isinstance(value, Mapping):
+        return {key: _ordered(entry) for key, entry in value.items()}
+    if isinstance(value, list):
+        return sorted(map(_ordered, value), key=canonical)
+    return value
+
+
+def public_repositories(answers: Iterable[Any]) -> dict[str, Mapping[str, Any]]:
+    """Lower-case name -> GitHub's answer, only for the repositories these answers prove public.
+
+    Core's ``target_visibility.classify``: 200 for that very name, ``private: false`` and no other ``visibility``.
+    One answer that says otherwise wins over one that proves it.
+    """
+    proven: dict[str, Mapping[str, Any]] = {}
+    refused: set[str] = set()
+    for answer in answers:
+        body, name = _map(_map(answer).get("body")), str(_map(answer).get("repository", "")).lower()
+        if (
+            _map(answer).get("status") == 200
+            and _REPOSITORY.fullmatch(name)
+            and str(body.get("full_name", "")).lower() == name
+            and body.get("private") is False
+            and body.get("visibility", "public") == "public"
+        ):
+            proven[name] = body
+        else:
+            refused.add(name)
+    return {name: body for name, body in proven.items() if name not in refused}
+
+
+class _Read:
+    """One repository at one time, proven public, with its lists in canonical order."""
+
+    def __init__(self, document: Any) -> None:
+        if not isinstance(document, Mapping) or document.get("schema") != READ_SCHEMA:
+            raise LoweringError(f"an input is not a {READ_SCHEMA} document")
+        clean = dict(document)
+        if set(clean) - {"schema", "repository", "read_at", *LISTS}:
+            raise LoweringError("an input has a key that this reader does not know")
+        lists: dict[str, list[Any]] = {}
+        for name in LISTS:
+            entries = clean.get(name, [])
+            if not isinstance(entries, list):
+                raise LoweringError(f"{name} of an input is not a list")
+            unique = {canonical(entry): entry for entry in map(_ordered, entries)}
+            lists[name] = [unique[key] for key in sorted(unique)]
+        self.lists = lists
+        self.sources = [source for name, source in SOURCES.items() if name in clean]
+        self.public = public_repositories(lists["visibility"])
+        home = self.public.get(str(clean.get("repository", "")).lower())
+        if home is None:
+            raise LoweringError("an input's repository is not proven public by GitHub's answer in the same read")
+        self.repository = str(home["full_name"])
+        self.at = _time(clean.get("read_at"), "read_at of an input")
+        head = {"schema": READ_SCHEMA, "repository": self.repository, "read_at": self.at, "sources": self.sources}
+        self.digest = sha256(canonical({**head, **{name: held for name, held in lists.items() if held}}))
+        self.reference = f"ci-read:{self.digest}"
+
+    @property
+    def slug(self) -> str:
+        return self.repository.lower()
+
+
+class _Lowering:
+    """Accumulates rows over every read, and the account of what was left out."""
+
+    def __init__(self, creators: Mapping[str, frozenset[str]]) -> None:
+        self.creators = creators
+        self.nodes: dict[str, dict[str, dict[str, Any]]] = {name: {} for name in NODE_TYPES}
+        self.edges: dict[str, dict[str, dict[str, Any]]] = {name: {} for name in EDGE_TYPES}
+        self.left_out: Counter[str] = Counter()
+        self.refused: Counter[str] = Counter()
+        self.stated: dict[str, dict[str, str]] = {}  # finding -> time -> state
+        self.newest: dict[tuple[str, str], str] = {}  # repository and source -> time of the newest read
+        self.place: dict[str, tuple[str, str]] = {}  # finding -> repository and source
+
+    def read(self, read: _Read) -> None:
+        for source in read.sources:
+            self.observation(read, source)
+            self.newest[read.slug, source] = max(self.newest.get((read.slug, source), ""), read.at)
+        newest: dict[str, Mapping[str, Any]] = {}
+        for issue in map(_map, read.lists["items"]):
+            key = self.accepted_item(read, issue)
+            if not key:
+                continue
+            held = newest.get(key)
+            if held is not None:
+                self.left_out["older issue of one item"] += 1
+            if held is None or int(issue["number"]) > int(held["number"]):  # Core: the newest wins
+                newest[key] = issue
+        for key, issue in sorted(newest.items()):
+            self.item(read, key, issue)
+
+    # --- rows ---------------------------------------------------------------------
+
+    def node(self, entity_type: str, row: dict[str, Any]) -> str:
+        key = str(row[NODE_TYPES[entity_type][1]])
+        held = self.nodes[entity_type].setdefault(key, row)
+        if held != row:
+            merged = {**held, **row}
+            if any(merged[name] != value for name, value in held.items()):
+                raise LoweringError(f"two inputs state different content for one {NODE_TYPES[entity_type][0]}")
+            self.nodes[entity_type][key] = merged
+        return key
+
+    def edge(self, entity_type: str, ends: tuple[str, str], evidence_ref: str, source_ref: str, **extra: Any) -> None:
+        if len(evidence_ref) > MAX_EVIDENCE_REF or len(source_ref) > MAX_SOURCE_REF:
+            raise LoweringError("a reference is longer than the relationship row contract allows")
+        row = {
+            "from_id": ends[0],
+            "to_id": ends[1],
+            "evidence_ref": evidence_ref,
+            "source_ref": source_ref,
+            "confidence": LEVEL_CONFIDENCE["high"],
+            "assertion_status": "observed",
+            "polarity": "positive",
+            **{name: value for name, value in extra.items() if value},
+        }
+        if self.edges[entity_type].setdefault(evidence_ref, row) != row:
+            raise LoweringError("two inputs state different content for one evidence reference")
+
+    def lasting_edge(self, entity_type: str, ends: tuple[str, str], source_ref: str, **extra: Any) -> None:
+        """An edge that is the same in every read: its reference is a digest of what it states."""
+        self.edge(entity_type, ends, f"ci-fact:{sha256(canonical([entity_type, *ends]))}", source_ref, **extra)
+
+    def repository(self, read: _Read) -> str:
+        return self.node("ci-repositories", {"repository_id": f"repo:{read.repository}"})
+
+    def finding(self, read: _Read, kind: str, row: dict[str, Any], record: str, opened_at: Any) -> str:
+        """A finding, the place it was found in and the producer's record of it."""
+        row |= {"producer": PRODUCER, "repository_id": f"repo:{read.repository}"}
+        finding_id = self.node(f"{kind}s", {name: value for name, value in row.items() if value})
+        opened = _optional_time(opened_at)
+        self.node("ci-records", {"record_ref": record} | ({"opened_at": opened} if opened else {}))
+        self.lasting_edge(f"{kind}-found-in", (finding_id, self.repository(read)), finding_id)
+        self.lasting_edge(f"{kind}-recorded-as", (finding_id, record), record)
+        return finding_id
+
+    def observation(self, read: _Read, source: str) -> str:
+        row = {"observed_at": read.at, "repository_id": f"repo:{read.repository}", "source": source}
+        return self.node("ci-observations", {"observation_id": f"{read.reference}/{source}"} | row)
+
+    def state(self, read: _Read, kind: str, finding_id: str, state: str, source_ref: str, **extra: Any) -> None:
+        """What one read states about one finding: an edge to that read's observation."""
+        source = extra.pop("source")
+        if self.stated.setdefault(finding_id, {}).setdefault(read.at, state) != state:
+            raise LoweringError("two inputs state different states of one finding at one time")
+        self.place[finding_id] = (read.slug, source)
+        ends = (finding_id, self.observation(read, source))
+        self.edge(f"{kind}-{state}", ends, self.evidence(read, finding_id), source_ref, **extra)
+
+    def evidence(self, read: _Read, finding_id: str, about: str = "") -> str:
+        """``ci-read:<digest>/<statement>@<time>``. The time ends it, so an edge can be matched to its read."""
+        statement = sha256(canonical([finding_id, about])).removeprefix("sha256:")
+        return f"{read.reference}/{statement}@{read.at}"
+
+    # --- the three kinds ----------------------------------------------------------
+
+    def accepted_item(self, read: _Read, issue: Mapping[str, Any]) -> str:
+        """The item's key when the issue is a run item that an accepted creator wrote here, else ``""``."""
+        marker = MARKER.search(str(issue.get("body") or ""))
+        if marker is None or "pull_request" in issue:
+            self.left_out["issue without a marker"] += 1
+            return ""
+        if str(_map(issue.get("user")).get("login")) not in self.accepted(read):
+            self.refused["remediation item of another creator"] += 1
+            return ""
+        address = f"https://github.com/{read.slug}/issues/{issue.get('number')}"
+        if type(issue.get("number")) is not int or str(issue.get("html_url", "")).lower() != address:
+            self.left_out["item of no known place"] += 1
+            return ""
+        if marker.group(1) != "run":
+            self.left_out[f"item of kind {marker.group(1)}"[:80]] += 1  # it regroups alerts: they are the fact
+            return ""
+        return marker.group(2)
+
+    def accepted(self, read: _Read) -> frozenset[str]:
+        return self.creators.get(read.slug, frozenset()) | {ITEM_CREATOR}
+
+    def item(self, read: _Read, key: str, issue: Mapping[str, Any]) -> None:
+        state, reason = issue.get("state"), issue.get("state_reason")
+        by_producer = str(_map(issue.get("closed_by")).get("login")) in self.accepted(read)
+        stated = "open-at" if state == "open" else ""
+        if state == "closed" and by_producer:
+            stated = {"completed": "closed-at", "not_planned": "set-aside-at"}.get(str(reason), "")
+        if not stated:
+            self.left_out["item closed outside its producer's rule"] += 1
+            return
+        record = f"github:{read.slug}/issues/{issue['number']}"
+        row = {"finding_id": f"ci-finding:{read.slug}:{key}", "kind": "failing_job", "item_key": key}
+        finding_id = self.finding(read, "job-failure", row, record, issue.get("created_at"))
+        self.state(read, "job-failure", finding_id, stated, record, source=SOURCES["items"])
+
+    # --- output -------------------------------------------------------------------
+
+    def payloads(self) -> list[dict[str, Any]]:
+        out = []
+        for entity_type, held in [*self.nodes.items(), *self.edges.items()]:
+            rows = [held[key] for key in sorted(held)]
+            out += [
+                {"entity_type": entity_type, "batch": rows[i : i + MAX_BATCH]} for i in range(0, len(rows), MAX_BATCH)
+            ]
+        return out
+
+    def findings(self) -> list[dict[str, Any]]:
+        """Per finding, the first and last of the supplied reads that state it, and what the last one says.
+
+        ``confirmed``: the newest supplied read of its repository and source states it. Else ``unconfirmed``.
+        """
+        return [
+            {
+                "finding_id": finding_id,
+                "first_observed_at": min(times),
+                "last_observed_at": max(times),
+                "last_stated": _STATES[times[max(times)]],
+                "status": "confirmed" if max(times) == self.newest[self.place[finding_id]] else "unconfirmed",
+            }
+            for finding_id, times in sorted(self.stated.items())
+        ]
+
+
+def lower(
+    documents: Iterable[Any], creators: Mapping[str, Iterable[str]] | None = None
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """``(payloads, manifest)`` of the supplied reads.
+
+    ``creators`` adds, per ``owner/name``, the login that publishes that repository's items when Core's own identity
+    does not (a repository that runs its own night). It comes from the caller, never from an input.
+    """
+    reads = {read.digest: read for read in map(_Read, documents)}
+    if not reads:
+        raise LoweringError("no input")
+    work = _Lowering({name.lower(): frozenset(logins) for name, logins in (creators or {}).items()})
+    for _, read in sorted(reads.items()):
+        work.read(read)
+    payloads = work.payloads()
+    manifest = {
+        "schema": MANIFEST_SCHEMA,
+        "producer": PRODUCER,
+        "inputs": [
+            {"repository": r.repository, "read_at": r.at, "sha256": r.digest}
+            for r in sorted(reads.values(), key=lambda r: (r.slug, r.at, r.digest))
+        ],
+        "counts": {name: len(rows) for name, rows in [*work.nodes.items(), *work.edges.items()] if rows},
+        "left_out": dict(sorted(work.left_out.items())),
+        "refused": dict(sorted(work.refused.items())),
+        "findings": work.findings(),
+        "retirement": NO_RETIREMENT,
+        "content_sha256": sha256(canonical(payloads)),
+    }
+    return payloads, manifest
+
+
+def read_documents(path: Path) -> list[Any]:
+    documents = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [d for d in documents if not (isinstance(d, dict) and set(d) == {"_l9_meta"})]
+
+
+def _creators(values: list[str]) -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
+    for value in values:
+        repository, _, login = value.partition("=")
+        if not _REPOSITORY.fullmatch(repository) or not login:
+            raise LoweringError("--creator takes OWNER/NAME=LOGIN")
+        out.setdefault(repository, []).append(login)
+    return out
+
+
+def _write(path: Path, rows: list[dict[str, Any]]) -> None:
+    meta = {
+        "l9_schema": 1,
+        "origin": "engine-specific",
+        "engine": "graph",
+        "layer": ["test"],
+        "tags": ["ci-findings", "l9-domain-intelligence-expansion-01"],
+        "owner": "engine-team",
+        "status": "active",
+    }
+    lines = [json.dumps({"_l9_meta": meta}), *(json.dumps(row, sort_keys=True, ensure_ascii=False) for row in rows)]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Lower recorded CI findings into sync batches")
+    parser.add_argument("--reads", type=Path, required=True, help=f"JSON Lines of {READ_SCHEMA} documents")
+    parser.add_argument("--out", type=Path, required=True, help="Directory for batches.jsonl and manifest.jsonl")
+    parser.add_argument("--root", type=Path, default=Path(), help="Directory that --reads and --out stay under")
+    parser.add_argument(
+        "--creator",
+        action="append",
+        default=[],
+        metavar="OWNER/NAME=LOGIN",
+        help="Also accept this login's remediation items in this repository; repeat for more",
+    )
+    args = parser.parse_args(argv)
+    try:
+        root = resolve_root(args.root)
+        reads = resolve_existing_file_under_root(args.reads, root, option="--reads")
+        out = resolve_under_root(args.out, root, option="--out")
+        payloads, manifest = lower(read_documents(reads), _creators(args.creator))
+    except json.JSONDecodeError:
+        print("refused: --reads is not JSON Lines", file=sys.stderr)
+        return 1
+    except (LoweringError, PathPolicyError, OSError) as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 1
+    out.mkdir(parents=True, exist_ok=True)
+    _write(out / "batches.jsonl", payloads)
+    _write(out / "manifest.jsonl", [manifest])
+    print(json.dumps({name: manifest[name] for name in ("counts", "left_out", "refused", "content_sha256")}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
