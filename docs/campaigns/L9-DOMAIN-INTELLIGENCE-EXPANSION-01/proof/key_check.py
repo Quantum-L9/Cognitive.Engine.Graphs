@@ -11,7 +11,7 @@ status: active
 
 Check the answer key against source. It reads git checkouts and writes nothing.
 
-    python3 -I key_check.py --corpus DIR            # DIR/<repository> for each line of CORPUS.jsonl
+    python3 -I key_check.py --corpus DIR            # DIR/<repository> for each name in CORPUS.jsonl
     python3 -I key_check.py --diff CHANGE.patch     # does a builder's change carry something of the key?
 
 ``--corpus`` proves two things at the commits CORPUS.jsonl names. Every key item is on the line it
@@ -165,7 +165,7 @@ RULES = {"J1": j1, "J2": j2, "J3": j3, "J4": j4, "J5": j5, "J6": j6, "J7": j7, "
 
 
 def check_corpus(root):
-    pins = {row["repository"]: row["commit"] for row in records("CORPUS.jsonl")}
+    pins = {name: commit for row in records("CORPUS.jsonl") for name, commit in row["pins"].items()}
     corpus, key, faults = Corpus(root, pins), records("KEY.jsonl"), []
     if {row["q"] for row in key} != set(RULES) or {row["q"] for row in records("QUESTIONS.jsonl")} != set(RULES):
         faults.append("the questions, the key and the rules do not name the same questions")

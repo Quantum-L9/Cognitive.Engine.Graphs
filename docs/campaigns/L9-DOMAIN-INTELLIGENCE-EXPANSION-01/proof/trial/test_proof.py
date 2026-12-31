@@ -9,7 +9,7 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-The scoring and decision rules tried on invented repositories, questions and answers.
+The scoring rule, the decision rule and the contamination check tried on invented repositories, questions and answers.
 
 Nothing here comes from the real question set, key or corpus: ``alpha`` and ``beta`` do not exist.
 Run from the repository root: ``pytest docs/campaigns/L9-DOMAIN-INTELLIGENCE-EXPANSION-01/proof/trial``.
@@ -22,9 +22,16 @@ from pathlib import Path
 import pytest
 
 pytestmark = pytest.mark.unit
-_spec = importlib.util.spec_from_file_location("dix_prf_score", Path(__file__).resolve().parents[1] / "score.py")
-rule = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(rule)
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(f"dix_prf_{name}", Path(__file__).resolve().parents[1] / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+rule, check = load("score"), load("key_check")
 
 ITEMS = {("alpha", "build.txt", "pear-7"), ("beta", "deep/plan.txt", "pear-7")}
 GOOD_ALPHA = {"repository": "alpha", "path": "build.txt", "line": 5, "value": "pear-7"}
@@ -46,20 +53,11 @@ def scored(corpus, *rows):
     return result["matched"], result["unsupported"], round(result["f1"], 3)
 
 
-def test_a_complete_answer_scores_one(corpus):
+def test_complete_empty_short_and_repeated_answers(corpus):
     assert scored(corpus, GOOD_ALPHA, GOOD_BETA) == (2, 0, 1.0)
-
-
-def test_an_empty_answer_scores_zero(corpus):
     assert scored(corpus) == (0, 0, 0.0)
-
-
-def test_a_missing_item_costs_recall(corpus):
-    assert scored(corpus, GOOD_ALPHA) == (1, 0, 0.667)
-
-
-def test_the_same_item_twice_counts_once(corpus):
-    assert scored(corpus, GOOD_ALPHA, GOOD_ALPHA | {"line": 6}, GOOD_BETA) == (2, 0, 1.0)
+    assert scored(corpus, GOOD_ALPHA) == (1, 0, 0.667)  # a missing item costs recall
+    assert scored(corpus, GOOD_ALPHA, GOOD_ALPHA | {"line": 6}, GOOD_BETA) == (2, 0, 1.0)  # counted once
 
 
 @pytest.mark.parametrize(("line", "outcome"), [(3, (1, 0)), (7, (1, 0)), (2, (0, 1)), (8, (0, 1)), (0, (0, 1)), (99, (0, 1))])
@@ -208,3 +206,29 @@ def test_the_tokens_of_a_run_are_what_it_added_and_the_longer_prompt_counts(corp
 def test_a_missing_or_repeated_run_is_not_measured(corpus, rows):
     with pytest.raises(ValueError, match="not measured"):
         rule.summarize(QUESTIONS, [], corpus, rows)
+
+
+INVENTED = {
+    "KEY.jsonl": [{"path": "deep/plan.txt", "value": "pear-7"}],
+    "QUESTIONS.jsonl": [{"text": "Which file uses the pear?"}],
+}
+
+
+@pytest.fixture
+def hits(monkeypatch, tmp_path):
+    monkeypatch.setattr(check, "records", INVENTED.__getitem__)
+
+    def run(text):
+        (tmp_path / "change").write_text(text)
+        return check.check_diff(tmp_path / "change")
+
+    return run
+
+
+def test_a_change_that_shares_nothing_is_clean(hits):
+    assert hits("+++ b/deep/plan.txt\n+nothing\n pear-7\n-pear-7\n") == []
+
+
+@pytest.mark.parametrize("word", ["deep/plan.txt", "pear-7", "Which file uses the pear?", "KEY.jsonl"])
+def test_an_added_line_with_a_word_of_the_key_or_a_question_is_named(hits, word):
+    assert hits(f"+++ b/x\n+see {word} there\n") == [f"the change adds {word!r}"]
