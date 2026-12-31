@@ -9,11 +9,11 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-L9-DOMAIN-INTELLIGENCE-EXPANSION-01, lane DIX-REL: declared, released and deployed as three facts on a real graph.
+L9-DOMAIN-INTELLIGENCE-EXPANSION-01, lane DIX-REL: what runs in which environment, read from receipts on a real graph.
 
 Synthetic inputs (``tests/fixtures/l9_facts/releases/synthetic.py``) are lowered by ``tools/lower_deployment_receipts.py``,
-loaded through the engine's own ``sync`` action into a tenant with its own pack, and read back with the tool's three
-questions. No engine flag is switched on. Beside it PlasticOS answers one match before and after the load.
+loaded through the engine's own ``sync`` action into a tenant with its own pack, and read back with the tool's
+``DEPLOYED`` question. No engine flag is switched on. Beside it PlasticOS answers one match before and after the load.
 """
 
 from __future__ import annotations
@@ -33,7 +33,6 @@ from tools import lower_deployment_receipts as lowering
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 OTHER = "plasticos"
-NIGHT = "2031-01-09T00:00:00Z"
 
 
 @pytest.fixture
@@ -82,17 +81,15 @@ async def _load(index: Path) -> list[dict[str, Any]]:
     return results
 
 
-async def _ask(graph: Any) -> dict[str, list[dict[str, Any]]]:
-    questions = {"declared": lowering.DECLARED, "released": lowering.RELEASED, "deployed": lowering.DEPLOYED}
-    parameters = {"product_id": syn.PRODUCT}
-    return {
-        name: [dict(row) for row in await graph.execute_query(cypher=q, parameters=parameters, database=syn.TENANT)]
-        for name, q in questions.items()
-    }
+async def _deployed(graph: Any) -> list[dict[str, Any]]:
+    rows = await graph.execute_query(
+        cypher=lowering.DEPLOYED, parameters={"product_id": syn.PRODUCT}, database=syn.TENANT
+    )
+    return [dict(row) for row in rows]
 
 
 async def _production(graph: Any) -> dict[str, Any]:
-    return next(row for row in (await _ask(graph))["deployed"] if row["environment"] == "production")
+    return next(row for row in await _deployed(graph) if row["environment"] == "production")
 
 
 async def _content(graph: Any) -> list[Any]:
@@ -116,26 +113,14 @@ def folder(tmp_path: Path) -> Callable[[str], Path]:
     return make
 
 
-async def test_declared_released_and_deployed_are_three_facts(graph: Any, folder: Callable[[str], Path]) -> None:
+async def test_a_passing_deployment_is_what_runs(graph: Any, folder: Callable[[str], Path]) -> None:
+    assert await _deployed(graph) == []  # no receipt: nothing was observed, and nothing says "not deployed"
     await _load(syn.first_example(folder("run")).index())
-    answer = await _ask(graph)
-
-    assert [(row["environment"], row["status"]) for row in answer["declared"]] == [("production", "confirmed")]
-    newest = lowering.newest_release(answer["released"])
-    assert newest is not None
-    assert (newest["version"], newest["status"]) == ("1.1.0", "confirmed")
-    (deployed,) = answer["deployed"]
-    assert (deployed["versions"], deployed["commit_sha"], deployed["status"]) == (["1.0.0"], syn.C100, "confirmed")
-    assert lowering.differences(**answer) == [
-        {"environment": "production", "difference": "deployed_is_not_the_newest_release"}
-    ]
-    # Each names its own evidence and the time it was observed.
+    (row,) = await _deployed(graph)
+    assert (row["environment"], row["commit_sha"], row["status"]) == ("production", syn.C100, "confirmed")
     digest = syn.receipt(syn.C100, "2031-01-02T10:00:00.5Z")["receipt_digest"]
-    assert deployed["evidence_ref"] == f"receipt:{digest}/MADE_CURRENT"
-    assert newest["evidence_ref"].startswith(f"listing:{syn.OWNER_REPO}#")
-    assert newest["release_ref"] == f"{syn.OWNER_REPO}@v1.1.0"
-    assert answer["declared"][0]["evidence_ref"] == f"profile:{syn.OWNER_REPO}@{'a' * 40}/DECLARES/production"
-    assert all(row["observed_at"] for rows in answer.values() for row in rows)
+    assert row["evidence_ref"] == f"receipt:{digest}/MADE_CURRENT"
+    assert row["observed_at"] == "2031-01-02T10:00:00.500000Z"
 
 
 @pytest.mark.parametrize("status", ["FAIL", "BLOCKED", "UNKNOWN"])
@@ -145,7 +130,7 @@ async def test_a_receipt_that_did_not_pass_leaves_what_ran_before(
     recorder = syn.first_example(folder("run"))
     await _load(recorder.artifact(syn.receipt(syn.C110, "2031-01-07T10:00:00Z", status=status)).index())
     row = await _production(graph)
-    assert (row["versions"], row["status"], row["newest_receipt_status"]) == (["1.0.0"], "unconfirmed", status)
+    assert (row["commit_sha"], row["status"], row["newest_receipt_status"]) == (syn.C100, "unconfirmed", status)
 
 
 async def test_a_stated_outcome_keeps_the_release_confirmed(graph: Any, folder: Callable[[str], Path]) -> None:
@@ -162,7 +147,7 @@ async def test_a_stated_outcome_keeps_the_release_confirmed(graph: Any, folder: 
     failed = syn.receipt(syn.C110, "2031-01-07T12:00:00Z", status="FAIL", steps=[syn.restored_step(syn.C100)])
     await _load(recorder.artifact(failed, observed=syn.observation(failed, "rolled_back")).index())
     row = await _production(graph)
-    assert (row["versions"], row["status"]) == (["1.0.0"], "confirmed")
+    assert (row["commit_sha"], row["status"]) == (syn.C100, "confirmed")
 
 
 async def test_a_no_effect_receipt_does_not_close_an_earlier_open_one(
@@ -180,11 +165,11 @@ async def test_a_rollback_moves_its_own_environment_only(graph: Any, folder: Cal
     recorder.artifact(syn.receipt(syn.C110, "2031-01-06T09:00:00Z", environment="staging"))
     rolled_back = syn.rollback(syn.C100, syn.C110, "2031-01-07T10:00:00Z")
     await _load(recorder.artifact(rolled_back).index())
-    rows = {row["environment"]: row for row in (await _ask(graph))["deployed"]}
+    rows = {row["environment"]: row for row in await _deployed(graph)}
     production, staging = rows["production"], rows["staging"]
-    assert (production["versions"], production["kind"], production["status"]) == (["1.0.0"], "rollback", "confirmed")
+    assert (production["commit_sha"], production["kind"], production["status"]) == (syn.C100, "rollback", "confirmed")
     assert production["image_ref"] == rolled_back["image_ref"]
-    assert (staging["versions"], staging["kind"], staging["status"]) == (["1.1.0"], "deployment", "confirmed")
+    assert (staging["commit_sha"], staging["kind"], staging["status"]) == (syn.C110, "deployment", "confirmed")
     ended = await graph.execute_query(
         cypher="MATCH (r:DeploymentReceipt)-[:ROLLED_BACK_FROM]->(c) RETURN r.receipt_ref AS r, c.commit_sha AS c",
         parameters={},
@@ -198,20 +183,20 @@ async def test_a_recovered_first_deployment_makes_nothing_current(graph: Any, fo
     recorder = syn.Recorder(folder("run")).artifact(syn.receipt(syn.C100, "2031-01-02T10:00:00Z", status="FAIL"))
     await _load(recorder.artifact(syn.receipt(syn.C100, "2031-01-02T11:00:00Z", kind="rollback")).index())
     row = await _production(graph)
-    assert (row["status"], row["commit_sha"], row["release_match"]) == ("not_observed", None, None)
+    assert (row["status"], row["commit_sha"]) == ("not_observed", None)
 
 
 async def test_order_repetition_and_late_loads_change_nothing(graph: Any, folder: Callable[[str], Path]) -> None:
     old = syn.first_example(folder("old"))
-    new = syn.first_example(folder("new")).listing(NIGHT, V120, syn.V110, syn.V100)
+    new = syn.first_example(folder("new"))
     blocked = syn.receipt(syn.C120, "2031-01-08T10:00:00Z", status="BLOCKED")
     new.artifact(syn.receipt(syn.C110, "2031-01-07T10:00:00.25Z")).artifact(
         syn.receipt(syn.C100, "2031-01-07T10:00:00Z")
     )
     new.artifact(blocked, observed=syn.observation(blocked, "no_effect"))
     await _load(new.index())
-    before, answer = await _content(graph), await _ask(graph)
-    assert (await _production(graph))["versions"] == ["1.1.0"]  # a quarter of a second later, not text order
+    before, answer = await _content(graph), await _deployed(graph)
+    assert (await _production(graph))["commit_sha"] == syn.C110  # a quarter of a second later, not text order
     assert (await _production(graph))["status"] == "confirmed"
 
     old.artifact(blocked)  # an earlier recording of the same receipt, without the producer's observation
@@ -219,72 +204,15 @@ async def test_order_repetition_and_late_loads_change_nothing(graph: Any, folder
         results = await _load(index)
         assert sum(result.get("created_count", 0) for result in results) == 0
         assert await _content(graph) == before
-        assert await _ask(graph) == answer
-
-
-V120 = syn.release("v1.2.0", syn.C120, "2031-01-08T10:00:00Z")
+        assert await _deployed(graph) == answer
 
 
 async def test_missing_and_expired_receipts_end_nothing(graph: Any, folder: Callable[[str], Path]) -> None:
     await _load(syn.first_example(folder("first")).index())
-    before = (await _ask(graph))["deployed"]
-    later = syn.Recorder(folder("later")).profile("a" * 40, "2031-01-01T09:00:00Z")
+    before = await _deployed(graph)
+    later = syn.Recorder(folder("later"))
     await _load(later.index({"kind": "receipt-artifact", "path": "deployment-receipts-1", "expired": True}))
-    assert (await _ask(graph))["deployed"] == before
-
-
-async def test_no_receipt_is_not_observed(graph: Any, folder: Callable[[str], Path]) -> None:
-    recorder = syn.Recorder(folder("run")).profile("a" * 40, "2031-01-01T09:00:00Z")
-    await _load(recorder.index())
-    answer = await _ask(graph)
-    assert [row["status"] for row in answer["deployed"]] == ["not_observed"]
-    assert answer["released"] == []
-    assert lowering.differences(**answer) == [
-        {"environment": "production", "difference": "declared_and_no_deployment_observed"}
-    ]
-
-
-async def test_a_deployed_commit_without_a_release_is_reported(graph: Any, folder: Callable[[str], Path]) -> None:
-    draft = syn.release("v9.9.9", syn.STRAY, None, draft=True)
-    recorder = syn.Recorder(folder("run")).profile("a" * 40, "2031-01-01T09:00:00Z")
-    recorder.listing("2031-01-06T00:00:00Z", draft, syn.V110)
-    recorder.artifact(syn.receipt(syn.STRAY, "2031-01-05T12:00:00Z"))
-    await _load(recorder.index())
-    answer = await _ask(graph)
-    assert [row["version"] for row in answer["released"]] == ["1.1.0"]
-    assert (answer["deployed"][0]["versions"], answer["deployed"][0]["release_match"]) == ([], "no_matching_release")
-    assert lowering.differences(**answer) == [
-        {"environment": "production", "difference": "deployed_commit_matches_no_release"}
-    ]
-    # A deployment newer than the last listing may belong to a release that no listing has shown yet.
-    await _load(recorder.artifact(syn.receipt(syn.C120, "2031-01-07T12:00:00Z")).index())
-    assert (await _production(graph))["release_match"] == "not_known"
-
-
-async def test_only_a_whole_newer_observation_ends_a_release_or_a_target(
-    graph: Any, folder: Callable[[str], Path]
-) -> None:
-    recorder = syn.first_example(folder("run")).profile("b" * 40, "2031-01-02T09:00:00Z", "production", "staging")
-    recorder.listing("2031-01-07T00:00:00Z", syn.V100, complete=False)
-    await _load(recorder.index())
-    released = {row["version"]: row for row in (await _ask(graph))["released"]}
-    assert (released["1.1.0"]["status"], released["1.1.0"]["ended_by"]) == ("unconfirmed", None)
-    assert released["1.0.0"]["status"] == "confirmed"
-
-    recorder.listing(NIGHT, syn.V100).profile("c" * 40, "2031-01-03T09:00:00Z", "production")
-    await _load(recorder.index())
-    answer = await _ask(graph)
-    released = {row["version"]: row for row in answer["released"]}
-    assert released["1.1.0"]["status"] == "retired"
-    assert released["1.1.0"]["ended_by"].startswith(f"listing:{syn.OWNER_REPO}#")
-    assert lowering.newest_release(answer["released"])["version"] == "1.0.0"
-    declared = {row["environment"]: (row["status"], row["ended_by"]) for row in answer["declared"]}
-    ended_by = f"profile:{syn.OWNER_REPO}@{'c' * 40}"
-    assert declared == {"production": ("confirmed", None), "staging": ("retired", ended_by)}
-
-    # What comes back is current again, under the same key.
-    await _load(recorder.listing("2031-01-10T00:00:00Z", syn.V110, syn.V100).index())
-    assert {row["status"] for row in (await _ask(graph))["released"]} == {"confirmed"}
+    assert await _deployed(graph) == before
 
 
 async def test_plasticos_answers_the_same_before_and_after(graph: Any, folder: Callable[[str], Path]) -> None:
