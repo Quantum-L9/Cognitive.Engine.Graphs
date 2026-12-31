@@ -39,6 +39,20 @@ A job name may name only repositories that the same read proves public. Any `own
 owner is, and one without proof stops the run. A workflow of such a repository is left out and counted. No message
 names it.
 
+## No hidden name in any output (DIX-CIF-LEAK)
+
+Audit finding DIX-CIF-3-C1: the `source_ref` of `RAN_IN` was the address of a run, also when the run's repository
+was not proven public. Such a called workflow is now left out and counted. A workflow path must be a file in
+`.github/workflows/`, since any other text could hold a name.
+
+`require_public_names` then searches every text of the payloads and the manifest, from which the command's output
+comes, also inside an address or a key and in any letter case. If it finds a repository that some read of the run
+was asked for and could not prove public, or that no read proves, it refuses the run and names nothing. A
+repository that a read is about is proven by that read, unless another read's answer denies it. The forms
+that hold a word pair and no name are listed in one place, `_FORMS`. So one read without an answer about a shared
+workflow's repository, beside a read that proves it, stops the run: the feed must ask about every repository it
+meets. A refusal over a wrong path or option repeats what the caller typed.
+
 ## The pack
 
 [`l9-ci-facts`](../../../../tests/fixtures/l9_facts/ci_findings/l9-ci-facts/spec.yaml) is a test fixture, separate from
