@@ -569,7 +569,7 @@ def test_percent_spec_reads_padded_widths(spec: str, key: str | None, conv: str)
 
 
 def test_percent_spec_does_not_backtrack_over_a_run_of_zeros() -> None:
-    """A zero is a flag, so only a width may start with 1-9; two readings of one zero cost n^2 steps."""
+    """Flags keep every zero they read; a second reading of it as a width costs n^2 steps."""
     text = "%" + "0" * 40_000 + "!"
     start = time.process_time()
     assert cypher_lint._PERCENT_SPEC_RE.search(text) is None

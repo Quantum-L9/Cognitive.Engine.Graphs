@@ -39,7 +39,7 @@ import subprocess
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
-from itertools import permutations
+from itertools import pairwise, permutations
 from pathlib import Path
 
 from tools.kge_qualification.dataset import Dataset
@@ -132,7 +132,7 @@ def build_events(
 def cutoffs(events: Sequence[TimedTriple], train_fraction: float, valid_fraction: float) -> tuple[int, int]:
     """Event-time cutoffs at the given fractions of the distinct commit times."""
     valid_end = train_fraction + valid_fraction
-    if not 0 < train_fraction < valid_end or not valid_end < 1:  # "not <" also refuses NaN
+    if not all(low < high for low, high in pairwise((0.0, train_fraction, valid_end, 1.0))):  # NaN is refused too
         msg = f"need 0 < train_fraction < train_fraction + valid_fraction < 1, got {train_fraction}, {valid_fraction}"
         raise ValueError(msg)
     times = sorted({e.t for e in events})
