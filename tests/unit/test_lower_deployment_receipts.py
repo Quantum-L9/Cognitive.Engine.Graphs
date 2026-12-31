@@ -244,4 +244,5 @@ def test_differences_name_what_differs_per_environment() -> None:
         {"environment": "staging", "difference": "deployed_is_not_the_newest_release"},
     ]
     # With no profile observed nothing is known about what is declared, so nothing is called undeclared.
-    assert lowering.differences([], released, rows[:2]) == []
+    unknown = {"environment": "production", "difference": "declaration_not_known"}
+    assert lowering.differences([], released, rows[:1]) == [unknown]

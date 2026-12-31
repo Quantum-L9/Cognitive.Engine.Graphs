@@ -42,8 +42,9 @@ Rules, each one tested in ``tests/unit/test_lower_deployment_receipts.py``:
 * ``previous_release`` of a deployment receipt is the release to return to, which is not always the one that ran. It is
   not lowered. In a rollback receipt it is the release that the rollback ended.
 * A receipt that is missing or expired gives no row and ends nothing. A draft is not a release.
-* A newer profile ends a target it no longer declares, because a profile is read whole. A newer listing ends a release
-  it no longer lists only when it was read to its last page.
+* A newer profile of a repository ends every target it no longer declares, also those of a product it no longer names,
+  because a profile is read whole. A newer listing ends a release it no longer lists only when it was read to its last
+  page, or when it shows the same tag with other content. A deployed commit is matched to live releases only.
 * A profile's hosts, addresses, keys and commands, and a receipt's steps and error texts, are not lowered.
 """
 
@@ -108,18 +109,18 @@ _VERSION = re.compile(r"v\d+\.\d")
 # unconfirmed: it was observed, and the newest observation neither states nor ends it. retired: ``ended_by`` ended it.
 
 DECLARED = """
-MATCH (p:DeploymentProfile {product_id: $product_id})-[:PROFILE_IN]->(:Repository)
-WITH p ORDER BY p.observed_at DESC, p.profile_id DESC
-WITH collect(p) AS profiles
-UNWIND profiles AS profile
-MATCH (profile)-[d:DECLARES]->(t:DeploymentTarget)
-WITH profiles, t, collect({profile: profile, ref: d.evidence_ref})[0] AS last
-WITH t, last, [p IN profiles WHERE p.observed_at > last.profile.observed_at
-     AND p.repository_id = last.profile.repository_id] AS newer
+MATCH (r:Repository)<-[:PROFILE_IN]-(p:DeploymentProfile {product_id: $product_id})-[d:DECLARES]->(t:DeploymentTarget)
+WITH r, t, p, d ORDER BY p.observed_at DESC, p.profile_id DESC
+WITH r, t, collect({profile: p, ref: d.evidence_ref})[0] AS last
+OPTIONAL MATCH (r)<-[:PROFILE_IN]-(newer:DeploymentProfile) WHERE newer.observed_at > last.profile.observed_at
+WITH t, last, newer ORDER BY newer.observed_at, newer.profile_id
+WITH t, last, collect(newer.profile_id)[0] AS ended_by
+WITH t, last, ended_by ORDER BY ended_by IS NOT NULL, last.profile.observed_at DESC
+WITH t, collect({last: last, ended_by: ended_by})[0] AS best
 RETURN t.environment AS environment,
-       CASE WHEN size(newer) = 0 THEN 'confirmed' ELSE 'retired' END AS status,
-       last.profile.revision AS revision, last.profile.observed_at AS observed_at, last.ref AS evidence_ref,
-       CASE WHEN size(newer) = 0 THEN null ELSE newer[-1].profile_id END AS ended_by
+       CASE WHEN best.ended_by IS NULL THEN 'confirmed' ELSE 'retired' END AS status,
+       best.last.profile.revision AS revision, best.last.profile.observed_at AS observed_at,
+       best.last.ref AS evidence_ref, best.ended_by AS ended_by
 ORDER BY environment
 """
 
@@ -131,7 +132,8 @@ UNWIND listings AS listing
 MATCH (listing)-[s:LISTS]->(release:ProductRelease)
 WITH listings, release, collect({listing: listing, ref: s.evidence_ref})[0] AS last
 WITH release, last, [l IN listings WHERE l.observed_at > last.listing.observed_at] AS newer
-WITH release, last, newer, [l IN newer WHERE l.coverage = 'complete'] AS whole
+WITH release, last, newer, [l IN newer WHERE l.coverage = 'complete'
+     OR EXISTS { (l)-[:LISTS]->(:ProductRelease {release_ref: release.release_ref}) }] AS whole
 RETURN release.version AS version, release.release_ref AS release_ref, release.commit_sha AS commit_sha,
        release.prerelease AS prerelease, release.published_at AS published_at,
        CASE WHEN size(newer) = 0 THEN 'confirmed' WHEN size(whole) > 0 THEN 'retired' ELSE 'unconfirmed' END AS status,
@@ -152,8 +154,13 @@ WITH t, receipts, [r IN receipts WHERE r.makes_current][0] AS held,
      [x IN told WHERE x.receipt.makes_current OR x.outcome <> 'no_effect'][0] AS last
 WITH t, receipts, held, last.receipt AS telling, last.outcome AS outcome
 OPTIONAL MATCH (held)-[m:MADE_CURRENT]->(c:SourceCommit)
-OPTIONAL MATCH (c)<-[:TAGS_COMMIT]-(release:ProductRelease)
-WITH t, receipts, held, telling, outcome, m, c, collect(DISTINCT release) AS releases
+OPTIONAL MATCH (c)<-[:TAGS_COMMIT]-(release:ProductRelease)<-[:LISTS]-(seen:ReleaseListing)-[:LISTING_OF]->(r:Repository)
+WITH t, receipts, held, telling, outcome, m, c, release, r, max(seen.observed_at) AS seen
+WITH t, receipts, held, telling, outcome, m, c, release, EXISTS {
+       MATCH (r)<-[:LISTING_OF]-(newer:ReleaseListing) WHERE newer.observed_at > seen AND (newer.coverage = 'complete'
+       OR EXISTS { (newer)-[:LISTS]->(:ProductRelease {release_ref: release.release_ref}) }) } AS ended
+WITH t, receipts, held, telling, outcome, m, c, collect(CASE WHEN NOT ended THEN release END) AS releases,
+     collect(CASE WHEN ended THEN release.release_ref END) AS ended_release_refs
 RETURN t.environment AS environment,
        CASE WHEN held IS NULL THEN 'not_observed'
             WHEN telling = held AND outcome <> 'disagreed' THEN 'confirmed'
@@ -161,9 +168,10 @@ RETURN t.environment AS environment,
             ELSE 'unconfirmed' END AS status,
        c.commit_sha AS commit_sha, held.image_ref AS image_ref, held.kind AS kind, held.observed_at AS observed_at,
        m.evidence_ref AS evidence_ref,
-       [x IN releases | x.version] AS versions, [x IN releases | x.release_ref] AS release_refs,
+       [x IN releases | x.version] AS versions, [x IN releases | x.release_ref] AS release_refs, ended_release_refs,
        CASE WHEN held IS NULL THEN null
             WHEN size(releases) > 0 THEN 'matched'
+            WHEN size(ended_release_refs) > 0 THEN 'no_matching_release'
             WHEN EXISTS { (:DeploymentProfile {product_id: $product_id})-[:PROFILE_IN]->(:Repository)
                           <-[:LISTING_OF]-(l:ReleaseListing)
                           WHERE l.coverage = 'complete' AND l.observed_at >= held.observed_at } THEN 'no_matching_release'
@@ -187,9 +195,11 @@ def _differences_of(row: dict[str, Any], stated: dict[str, str], newest: dict[st
     declared = stated.get(row["environment"]) == "confirmed"
     if row["status"] == "not_observed":
         return ["declared_and_no_deployment_observed"] if declared else []
-    found = ["deployed_and_not_declared"] if stated and not declared else []
+    found = [] if declared else ["deployed_and_not_declared" if stated else "declaration_not_known"]
     if row["release_match"] == "no_matching_release":
         found.append("deployed_commit_matches_no_release")
+    elif row["release_match"] == "not_known":
+        found.append("release_match_not_known")
     elif newest and row["versions"] and newest["release_ref"] not in row["release_refs"]:
         found.append("deployed_is_not_the_newest_release")
     return found
@@ -198,7 +208,7 @@ def _differences_of(row: dict[str, Any], stated: dict[str, str], newest: dict[st
 def differences(
     declared: list[dict[str, Any]], released: list[dict[str, Any]], deployed: list[dict[str, Any]]
 ) -> list[dict[str, str]]:
-    """Where the three answers differ, per environment. It names what differs and never why."""
+    """Where the three answers differ or cannot be compared, per environment. It names what differs and never why."""
     stated = {row["environment"]: row["status"] for row in declared}
     newest = newest_release(released)
     return [

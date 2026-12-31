@@ -336,7 +336,9 @@ async def test_a_deployed_commit_without_a_release_is_reported(graph: Any, folde
     ]
     # A deployment newer than the last listing may belong to a release that no listing has shown yet.
     await _load(recorder.artifact(syn.receipt(syn.C120, "2031-01-07T12:00:00Z")).index())
-    assert (await _production(graph))["release_match"] == "not_known"
+    answer = await _ask(graph)
+    assert answer["deployed"][0]["release_match"] == "not_known"
+    assert lowering.differences(**answer) == [{"environment": "production", "difference": "release_match_not_known"}]
 
 
 async def test_only_a_whole_newer_observation_ends_a_release_or_a_target(
@@ -363,6 +365,40 @@ async def test_only_a_whole_newer_observation_ends_a_release_or_a_target(
     # What comes back is current again, under the same key.
     await _load(recorder.listing("2031-01-10T00:00:00Z", syn.V110, syn.V100).index())
     assert {row["status"] for row in (await _ask(graph))["released"]} == {"confirmed"}
+
+
+@pytest.mark.parametrize(
+    ("listed", "complete"),
+    [((), True), ((syn.release("v1.0.0", syn.C120, "2031-01-01T10:00:00Z"),), False)],
+    ids=["removed", "tag moved, seen on a page"],
+)
+async def test_a_deployed_commit_is_not_matched_to_a_release_that_ended(
+    graph: Any, folder: Callable[[str], Path], listed: tuple[dict[str, Any], ...], *, complete: bool
+) -> None:
+    recorder = syn.three_facts(folder("run"))
+    await _load(recorder.index())
+    assert (await _production(graph))["release_match"] == "matched"
+    await _load(recorder.listing(NIGHT, *listed, complete=complete).index())
+    answer = await _ask(graph)
+    row = answer["deployed"][0]
+    assert (row["release_match"], row["versions"]) == ("no_matching_release", [])
+    assert row["ended_release_refs"] == [f"{syn.OWNER_REPO}@v1.0.0"]
+    ended = next(x for x in answer["released"] if x["commit_sha"] == syn.C100)
+    assert (ended["status"], ended["ended_by"] is None) == ("retired", False)
+    expected = {"environment": "production", "difference": "deployed_commit_matches_no_release"}
+    assert lowering.differences(**answer) == [expected]
+    # A release that is listed again is matched again.
+    await _load(recorder.listing("2031-01-10T00:00:00Z", syn.V110, syn.V100).index())
+    assert (await _production(graph))["release_match"] == "matched"
+
+
+async def test_a_newer_profile_ends_the_targets_of_a_product_it_no_longer_names(
+    graph: Any, folder: Callable[[str], Path]
+) -> None:
+    recorder = syn.three_facts(folder("run")).profile("b" * 40, "2031-01-02T09:00:00Z", product="renamed-press")
+    await _load(recorder.index())
+    (row,) = (await _ask(graph))["declared"]
+    assert (row["status"], row["ended_by"]) == ("retired", f"profile:{syn.OWNER_REPO}@{'b' * 40}")
 
 
 async def test_plasticos_answers_the_same_before_and_after(graph: Any, folder: Callable[[str], Path]) -> None:

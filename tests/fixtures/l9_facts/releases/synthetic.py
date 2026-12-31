@@ -116,11 +116,11 @@ class Recorder:
         self.entries.append({"kind": "release-listing", "path": name})
         return self
 
-    def profile(self, revision: str, committed_at: str, *environments: str) -> Recorder:
+    def profile(self, revision: str, committed_at: str, *environments: str, product: str = PRODUCT) -> Recorder:
         host = {"server": {"address": "198.51.100.7", "host_key": "synthetic-key"}}
         document = {
             "schema": "l9.deployment-profile/v2",
-            "project": {"id": PRODUCT, "repository": OWNER_REPO},
+            "project": {"id": product, "repository": OWNER_REPO},
             "targets": dict.fromkeys(environments or ("production",), host),
         }
         contract = {"schema": "l9.release/v1", "adapter": "python-uv", "version_authority": "pyproject.toml"}

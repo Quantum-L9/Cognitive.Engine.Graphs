@@ -31,7 +31,7 @@ producer's own observation of an outcome, and it adds the command. It fetches an
 | 2 | The producer's observation closes the outcome of a receipt that did not pass; observations that disagree leave it open. | `G::test_a_stated_outcome_keeps_the_release_confirmed`, `G::test_a_no_effect_receipt_does_not_close_an_earlier_open_one`, `G::test_observations_that_disagree_are_both_kept_and_confirm_nothing` |
 | 4 | Order, repetition and late loads change no release and no target either. | `U::test_any_order_and_any_repetition_give_identical_facts`, `G::test_late_and_repeated_observations_change_no_release_and_no_target`, `G::test_a_load_that_stops_anywhere_ends_nothing`, the auditor's two tests on observations that differ |
 | 5 | A declared target without a receipt answers not observed. | `G::test_no_receipt_is_not_observed` |
-| 6 | A draft is never a release, and a deployed commit that matches no release is reported. | `U::test_a_draft_and_an_unresolved_tag_are_counted`, `G::test_a_deployed_commit_without_a_release_is_reported` |
+| 6 | A draft is never a release, and a deployed commit that matches no release is reported. | `U::test_a_draft_and_an_unresolved_tag_are_counted`, `G::test_a_deployed_commit_without_a_release_is_reported`, `G::test_a_deployed_commit_is_not_matched_to_a_release_that_ended` |
 | 7 | Every new fact names its release coordinate or its profile's commit. | `U::test_the_pack_admits_every_row_and_every_row_names_its_evidence` |
 | 8 | All facts load through `sync` with the lane's own pack, and PlasticOS answers are equal before and after. | `G::test_plasticos_answers_the_same_before_and_after` |
 
@@ -57,12 +57,15 @@ its commit, `OBSERVES` from an outcome observation to its receipt. The names are
 - **What an observation holds is sent before the edge that makes it count.** A load that stops halfway therefore ends
   nothing.
 - **`rolled_back` confirms the earlier release only for the same image,** and `no_effect` says nothing about what runs.
-- **A profile is read whole, so a newer one ends a target it drops.** A listing ends a release only when it was read to
-  its last page. The answer is then `retired`, and `ended_by` names that observation.
+- **A profile is read whole, so a newer one ends a target it drops,** also when it names another product id. A listing ends
+  a release when it was read to its last page, or when it shows the same tag with other content. The answer is then
+  `retired`, and `ended_by` names that observation.
+- **A deployed commit is matched to live releases only.** `ended_release_refs` names those that ended.
 - **`no_matching_release` needs a complete listing at least as new as the deployment.** Otherwise the match is
   `not_known`.
 - **A moved tag or an edited release is another record,** because the content is part of the key.
-- **`differences` names what differs and never why.** If no profile was observed, nothing is called undeclared.
+- **`differences` names what differs and never why.** What cannot be compared is named too (`release_match_not_known`,
+  `declaration_not_known`), so an empty list means no difference.
 - **Not lowered:** hosts, addresses, keys and commands of a profile.
 
 ## Known limits
