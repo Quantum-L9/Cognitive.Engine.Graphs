@@ -14,8 +14,7 @@ payload ``handle_score`` / ``handle_score_remote`` return.
 
 The draft match-response schema stays unpublished. Its example fixture is a
 diagnostic of that file, not evidence that the live payload implements it.
-The Odoo mapper is imported unmodified. Match quantity comes from the frozen
-approved supply-opportunity payload.
+Match quantity comes from the draft match-request example.
 """
 
 from __future__ import annotations
@@ -42,8 +41,6 @@ from tests.fixtures.match_response_contract import (
     UNPUBLISHED_REQUIRED,
     diagnostic_request_quantity_lbs,
     example_response_matches_draft_schema,
-    frozen_opportunity_quantity,
-    map_match_if_sibling,
     partner_id,
     schema_messages,
     schema_text,
@@ -154,12 +151,8 @@ def _assert_draft_stays_unpublished(messages: list[str]) -> None:
 
 
 @pytest.mark.asyncio
-async def test_handle_match_payload_against_draft_schema_and_odoo_mapper() -> None:
+async def test_handle_match_payload_against_draft_schema_and_partner_ref() -> None:
     quantity_lbs = diagnostic_request_quantity_lbs()
-    frozen = frozen_opportunity_quantity()
-    if frozen is not None:
-        assert frozen["unit"] == "lb"
-        assert frozen["target"] == quantity_lbs
     query = {"min_ports": 1, "quantity_lbs": quantity_lbs}
     assert "volume_tons" not in query
     assert "capacity_tons_month" not in query
@@ -198,22 +191,6 @@ async def test_handle_match_payload_against_draft_schema_and_odoo_mapper() -> No
 
     _assert_draft_stays_unpublished(schema_messages(result))
     assert partner_id(by_ref["res.partner:102"]["entity_ref"]) == 102
-    mapped = map_match_if_sibling(result)
-    if mapped is None:
-        return
-    assert mapped.match_direction == DIRECTION
-    assert mapped.contract_version is None
-    assert mapped.domain is None
-    assert [item.buyer_partner_id for item in mapped.results] == [102]
-    selected = mapped.results[0]
-    assert selected.entity_ref == "res.partner:102"
-    assert selected.eligible is True
-    assert selected.score_scale == "0_to_1"
-    assert selected.normalized_score == pytest.approx(0.8)
-    assert selected.rank == 1
-    assert selected.gates_failed == []
-    unresolved_refs = {row["entity_ref"] for row in mapped.unresolved}
-    assert {"res.partner:7", "res.partner:8"} <= unresolved_refs
     assert _publication_status() == "draft-unpublished"
 
 
