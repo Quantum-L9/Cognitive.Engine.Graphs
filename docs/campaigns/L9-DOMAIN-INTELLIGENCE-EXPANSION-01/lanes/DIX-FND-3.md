@@ -1,0 +1,60 @@
+<!-- L9_META
+l9_schema: 1
+origin: engine-specific
+engine: graph
+layer: [docs]
+tags: [campaign, l9-domain-intelligence-expansion-01, lane, contract-impact]
+owner: engine-team
+status: active
+/L9_META -->
+
+# Lane DIX-FND-3: the graph answers what a contract change touches
+
+Campaign: L9-DOMAIN-INTELLIGENCE-EXPANSION-01.
+
+Brief-SHA256: 8b1741191ddd5a1a3451e44139a95f653b39806a8ce6b4db6abf6a9646976fcd
+
+The last of three pull requests, stacked on DIX-FND-2. It adds a test pack, `tests/fixtures/l9_facts/contracts/pack/spec.yaml`,
+and proves the facts on a real graph. It also lists the pins that no compiler record names.
+
+## Acceptance criteria covered here
+
+| Id | Criterion | Shown by |
+|---|---|---|
+| AC-1, AC-3, AC-4, AC-6 on the graph | The same answers as the tool, through `sync` and `match`, in any load order | `tests/integration/test_l9_facts_contracts.py` |
+| AC-8 | A pack apart from `l9-ops`; PlasticOS answers are equal before and after, and its tenant refuses every batch | the same file, `plasticos_answers…`; `tests/unit/test_contract_impact_pack.py` |
+| AC-9 | What each source emits, where it is published and what it cannot answer; the pin kinds with owners | DIX-FND-1 and DIX-FND-2 for the sources; below for the pins |
+
+## How the graph answers
+
+Direction `contract_impact` returns one `DependenceStatement` for each product and direct package a contract is reached
+through, with its path, digests, time and evidence. A statement that a newer observation repeats is removed by the pack's
+arbitration. `stated_by_newest_observation` is 1 for `confirmed` and 0 for `unconfirmed`. Both are read from stored
+observations; the ranking score holds no status. The engine's own status field of answer format v1 is not used, because it
+is not merged. These names enter `l9-ops` only through a pack revision of its owner.
+
+What the compilations leave unknown is in the tool's account, not in a `match` answer: a reader of the graph alone sees
+which products were observed (`CompilationObservation`), and not which layers or requirements are open.
+
+## Pins that matter for a contract change, and their owners
+
+A contract change also reaches consumers that no compiler record names. An earlier measurement on the staging graph
+(Cursor-Governance #2501, "Second slice") found that the graph named callers a Foundation change does not affect and missed
+the pins that count. The first three kinds are in the documents this lane reads; the rest
+need their owner, and nothing here reads them a second way.
+
+| Kind of pin | Why it matters for a contract change | Owner | Today |
+|---|---|---|---|
+| Consumed package at a manifest digest | The consumer was compiled against that contract | Semantic Compiler | Read here |
+| Behavior contract digest in a record | The meaning a consumer was compiled for | Semantic Compiler | Read here |
+| Authority revision in a manifest or receipt | Which Foundation revision the product was judged by | Semantic Compiler, l9-conformance | Kept as a property; not a dependency edge |
+| Authority lock (`semantics.lock.yaml`): revision and digest of each catalog | The exact Foundation files a product compiles from | Content: Semantic Compiler. As a repository fact: Topology packet producer | Not in the graph |
+| Recorded Foundation releases of the conformance runner | Which releases it can judge as admitted | l9-conformance; as a fact: Topology packet producer | Not in the graph |
+| Revision pins in JSON and YAML configuration | A tool or bundle is fetched at that revision | Packet producer extracts; the L9 domain CTO's lowering tool lowers | Reported by the measurement as found by packet search, not lowered |
+| Bundle locks and generated projections | Their bytes derive from a Foundation revision | The generator that writes them; as a fact: packet producer | Not in the graph |
+| Vendored copies of authority files | They go stale without any reference changing | The repository that holds the copy; as a fact: packet producer | Not in the graph |
+| Exact versions of runtime dependencies | An installer takes that build of a provider | Packet producer (package claims) | Repository-level only |
+| Workflow and action references at a commit | They pin CI code, not a contract: named by the graph, usually not affected | Packet producer, L9 domain CTO's lowering tool | Lowered; needs its kind and revision shown |
+| Shell clones and fetches at a revision, and templates | They run the pinned tool with no declared dependency | Packet producer | Not in the graph |
+| Readers of a moving branch | They take the change at once and pin nothing | Packet producer | Not in the graph |
+| Organization rulesets | They apply a workflow with no file in the repository | Owner of the organization settings; no feed exists | Not in the graph |
