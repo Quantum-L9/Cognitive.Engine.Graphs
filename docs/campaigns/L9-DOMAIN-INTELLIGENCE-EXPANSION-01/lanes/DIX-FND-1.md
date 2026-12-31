@@ -15,7 +15,7 @@ Campaign: L9-DOMAIN-INTELLIGENCE-EXPANSION-01.
 Brief-SHA256: 8b1741191ddd5a1a3451e44139a95f653b39806a8ce6b4db6abf6a9646976fcd
 
 Lane DIX-FND is three pull requests, by the CTO's ruling on size. This one reads, verifies and stores. DIX-FND-2 adds what a
-contract change touches and how well each link is supported. DIX-FND-3 adds unmet requirements and the graph.
+contract change touches, how well each link is supported and which requirements are unmet. DIX-FND-3 adds the graph.
 
 ## Acceptance criteria covered here
 
