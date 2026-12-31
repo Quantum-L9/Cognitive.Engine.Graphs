@@ -40,7 +40,7 @@ engine's bounded `subgraph` action, which is off by default (`SUBGRAPH_READ_ENAB
   and no answer rests on it.
 
 Status is read from stored observations, never from a ranking score. The words are those of the fact status contract v1,
-[CEG-PACK-CURRENTNESS.md](../../l9-domain-operationalization-01-12-26-26/lanes/CEG-PACK-CURRENTNESS.md) at
+`docs/campaigns/l9-domain-operationalization-01-12-26-26/lanes/CEG-PACK-CURRENTNESS.md` at commit
 `b86f8b6dacb71304a0d737bfec92ed1bfb7e8580`. As there, a status that is absent means not known: when the read of a product's
 observations was cut, the newest may be missing and `status` is null. A product none of whose publications is loaded is
 listed under `without_observation`. The engine's own status field is not used; it is off by default. These names enter `l9-ops` only through a pack revision of its owner.
