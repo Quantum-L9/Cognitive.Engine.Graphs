@@ -10,7 +10,8 @@ status: active
 --- /L9_META ---
 
 FACT-STATUS and STALE-ROW-GUARD without a graph: what a pack may declare, that both are off unless flag and
-declaration are on, and how rows are shaped. The behaviour on Neo4j is in
+declaration are on, and how rows are shaped. The facts are declared here, over the ontology and the gates of the
+``l9-ops`` pack; what that pack declares is in ``test_l9_ops_value_provenance.py``. The behaviour on Neo4j is in
 ``tests/integration/test_l9_ops_currentness.py`` and ``test_l9_ops_currentness_isolation.py``.
 """
 
@@ -37,6 +38,16 @@ pytestmark = pytest.mark.unit
 
 DIRECTION = "capability_providers"
 RAW: dict[str, Any] = yaml.safe_load((DESIGN_PACKS_ROOT / "l9-ops" / "spec.yaml").read_text(encoding="utf-8"))
+OBSERVED = {"observerproperty": "packet_id", "evidencerefprefix": "topology:{observer}/"}
+DECLARING = {"observeredge": {"type": "DECLARED_IN", "to_label": "Repository"}}
+RAW["factstatus"] = [
+    {"gate": "provides_capability_kind"} | OBSERVED,
+    {"gate": "refers_to_named_repository"} | OBSERVED | DECLARING,
+]
+for _node in RAW["ontology"]["nodes"]:
+    if _node["label"] == "Repository":
+        _own = [p for p in _node["properties"] if p["name"] != "sync_version"]
+        _node["properties"] = [*_own, {"name": "sync_version", "type": "int"}]
 
 
 def _pack(change: Any = None) -> DomainSpec:
@@ -49,35 +60,6 @@ def _pack(change: Any = None) -> DomainSpec:
 def _plan(spec: DomainSpec, direction: str = DIRECTION, label: str = "Repository") -> tuple[Any, GateCompiler]:
     compiler = GateCompiler(spec)
     return _fact_plan(spec, compiler, direction, label), compiler
-
-
-# ── The pack: status outside the score, one meaning everywhere ───────────────
-
-
-def test_the_pack_carries_currentness_in_no_threshold_and_no_dimension() -> None:
-    spec = _pack()
-    assert "decision_arbitration" not in RAW
-    assert not spec.decision_arbitration.enabled
-    assert spec.decision_arbitration.constraints == []
-    providers = [d.name for d in spec.scoring.dimensions if DIRECTION in (d.matchdirections or [])]
-    assert providers == ["capability_breadth", "observed_dependents"]
-    assert all(d.defaultweight > 0 for d in spec.scoring.dimensions)
-
-
-def test_the_scores_and_the_status_read_the_same_evidence_prefix() -> None:
-    spec = _pack()
-    assert {entry.evidencerefprefix for entry in spec.factstatus} == {"topology:{observer}/"}
-    for name, holder in (("capability_breadth", "candidate"), ("current_statement", "declaring")):
-        (dimension,) = [d for d in spec.scoring.dimensions if d.name == name]
-        assert f"= 'topology:' + {holder}.packet_id + '/'" in str(dimension.expression)
-
-
-def test_every_expression_over_observed_edges_skips_a_withdrawn_one() -> None:
-    observed = {"PROVIDES", "DEPENDS_ON", "DECLARED_IN"}
-    for dimension in _pack().scoring.dimensions:
-        for edge_type in observed:
-            found = str(dimension.expression)
-            assert f"-[:{edge_type}]-" not in found, dimension.name  # an unnamed edge cannot be tested
 
 
 # ── Off unless both the setting and the declaration are there ────────────────

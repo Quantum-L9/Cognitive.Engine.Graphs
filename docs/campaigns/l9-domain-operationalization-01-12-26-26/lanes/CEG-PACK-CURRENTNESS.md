@@ -91,7 +91,7 @@ lowering tests in `tests/unit/test_reconcile_topology_packets.py` (L); `tests/un
 | 6 | A stop after each batch leaves no wrong state and the next run repairs it | G `test_a_run_that_stops_after_any_batch...`, `test_the_next_run_alone_settles...`, `test_a_stop_between_the_two_edges...` | the repository row before its evidence; the stopped run's withdrawals forgotten |
 | 7 | Breadth is the number of confirmed capabilities; every score that moves is named | G `test_breadth_counts...`, `test_every_score_that_moves_against_the_deployed_pack` | 0.9.0's breadth |
 | 8 | PlasticOS is equal with the settings on; 0.8.0 answers as today | I (both writers); `tests/integration/test_l9_ops_second_load.py` against the signed bytes | none: two differences outside answers are listed below |
-| 9 | No constraint and no threshold | U `test_the_pack_carries_currentness_in_no_threshold...` | |
+| 9 | No constraint and no threshold | `tests/unit/test_l9_ops_value_provenance.py` `test_the_pack_carries_currentness_in_no_threshold...` | |
 | 10 | The contract is written down | this file | |
 | 11 | The review packet | [`PACK-REVIEW-0.10.0.md`](../PACK-REVIEW-0.10.0.md) | |
 

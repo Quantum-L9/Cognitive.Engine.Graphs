@@ -92,6 +92,32 @@ def test_the_review_packet_names_the_exact_bytes_to_approve() -> None:
     )
 
 
+def test_the_pack_carries_currentness_in_no_threshold_and_no_dimension() -> None:
+    spec = _spec()
+    assert b"\ndecision_arbitration:" not in PACK.read_bytes()
+    assert not spec.decision_arbitration.enabled
+    assert spec.decision_arbitration.constraints == []
+    providers = [d.name for d in spec.scoring.dimensions if "capability_providers" in (d.matchdirections or [])]
+    assert providers == ["capability_breadth", "observed_dependents"]
+    assert all(d.defaultweight > 0 for d in spec.scoring.dimensions)
+
+
+def test_the_scores_and_the_status_read_the_same_evidence_prefix() -> None:
+    spec = _spec()
+    assert {entry.evidencerefprefix for entry in spec.factstatus} == {"topology:{observer}/"}
+    for name, holder in (("capability_breadth", "candidate"), ("current_statement", "declaring")):
+        (dimension,) = [d for d in spec.scoring.dimensions if d.name == name]
+        assert f"= 'topology:' + {holder}.packet_id + '/'" in str(dimension.expression)
+
+
+def test_every_expression_over_observed_edges_skips_a_withdrawn_one() -> None:
+    observed = {"PROVIDES", "DEPENDS_ON", "DECLARED_IN"}
+    for dimension in _spec().scoring.dimensions:
+        for edge_type in observed:
+            found = str(dimension.expression)
+            assert f"-[:{edge_type}]-" not in found, dimension.name  # an unnamed edge cannot be tested
+
+
 def test_repository_governs_exactly_revision_and_packet_id() -> None:
     by_label = {n.label: n for n in _spec().ontology.nodes}
     repository = by_label["Repository"].properties
