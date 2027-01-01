@@ -304,6 +304,15 @@ def test_of_two_builds_at_one_time_only_what_both_state_has_a_status(store: syn.
     assert [row["status"] for row in _answer(store)["touched"]] == ["confirmed", "confirmed"]
 
 
+def test_two_builds_at_one_time_that_both_offer_a_contract_are_both_named(store: syn.Store) -> None:
+    again = syn.package("example/pricing", offers=[V1], build="2")
+    _add_all(store, syn.PROVIDER, again)
+    digests = {impact.sha256(impact.canonical(body)) for body in (syn.PROVIDER, again)}
+    offers = _answer(store)["offered_by"]
+    assert {o["manifest_digest"] for o in offers} == digests
+    assert [o["status"] for o in offers] == ["confirmed", "confirmed"]
+
+
 def test_a_late_rebuild_of_old_source_counts_as_newer_and_the_answer_says_so(store: syn.Store) -> None:
     store.add(syn.package("example/shop", build="2"), syn.FIRST, revision="example-org/shop@new")
     store.add(syn.DIRECT, syn.LATER, revision="example-org/shop@old")

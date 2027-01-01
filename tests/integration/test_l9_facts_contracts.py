@@ -123,15 +123,20 @@ async def _ask(contract: str) -> list[dict[str, Any]]:
     return [{k: row[k] for k in KEPT} for row in answer["touched"]]
 
 
-async def _direct_users(contract: str) -> dict[str, float]:
-    """``match``: each direct user, and whether its newest observation still states the use."""
+async def _direct_uses(contract: str) -> list[tuple[str, float]]:
+    """``match``: each direct use, and whether the newest observation of its product still states it."""
     from engine.handlers import handle_match
 
     request = {"query": {"contract_id": contract}, "match_direction": "direct_contract_users", "top_n": 100}
     rows = (await handle_match(TENANT, request))["candidates"]
-    users = {r["candidate"]["product_id"]: r["dimension_scores"]["stated_by_newest_observation"] for r in rows}
-    assert len(users) == len(rows)
-    return users
+    return [(r["candidate"]["product_id"], r["dimension_scores"]["stated_by_newest_observation"]) for r in rows]
+
+
+async def _direct_users(contract: str) -> dict[str, float]:
+    """The same by product, for products that use it through one provider."""
+    rows = await _direct_uses(contract)
+    assert len(dict(rows)) == len(rows)
+    return dict(rows)
 
 
 def _expected(run: Lowered, contract: str) -> list[dict[str, Any]]:
@@ -241,6 +246,18 @@ async def test_of_two_builds_at_one_time_only_what_both_state_has_a_status(graph
     assert [r["status"] for r in await _ask(V1)] == [None, None]
     assert await _ask(V1) == _expected(lowered(*documents, (without, syn.LATER)), V1)
     assert await _direct_users(V1) == {"example/shop": 0.5}
+
+
+async def test_two_builds_at_one_time_with_different_providers_state_two_uses(graph: Any, lowered: Any) -> None:
+    """The product uses the contract either way, and of neither provider is it known that the newer build uses it."""
+    rival = syn.package("example/rates", offers=[V1])
+    other = syn.package("example/shop", syn.record(rival, V1), build="2")
+    run = lowered(*((body, syn.FIRST) for body in (syn.PROVIDER, rival, syn.DIRECT, other)))
+    await _load(run[0])
+    rows = await _ask(V1)
+    assert rows == _expected(run, V1)
+    assert {(r["path"][1], r["status"]) for r in rows} == {("example/pricing", None), ("example/rates", None)}
+    assert await _direct_uses(V1) == [("example/shop", 0.5), ("example/shop", 0.5)]
 
 
 ORDER = "example.contract/order@1"
