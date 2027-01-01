@@ -91,7 +91,9 @@ runtime:
     # l9-ops says of each fact whether it is confirmed, unconfirmed or ended; every other domain keeps
     # the values above. It goes live in the same deployment as pack l9-ops 0.12.0. To go back, switch off
     # MATCH_FACT_STATUS_ENABLED alone: without the exclusion, facts that have ended count again.
-    DOMAIN_SETTING_OVERRIDES: '{"l9-ops": {"RELATIONSHIP_WITHDRAWAL_ENABLED": true, "WITHDRAWN_EDGES_EXCLUDED_ENABLED": true, "SYNC_STALE_ROW_GUARD_ENABLED": true, "MATCH_FACT_STATUS_ENABLED": true}}'
+    # The last one is off because one writer feeds l9-ops: its pack's line_provenance is an ordinary
+    # field there, whatever the two-writer settings of this process are.
+    DOMAIN_SETTING_OVERRIDES: '{"l9-ops": {"RELATIONSHIP_WITHDRAWAL_ENABLED": true, "WITHDRAWN_EDGES_EXCLUDED_ENABLED": true, "SYNC_STALE_ROW_GUARD_ENABLED": true, "MATCH_FACT_STATUS_ENABLED": true, "SYNC_LINE_PROVENANCE_MARKER_ENABLED": false}}'
     # The l9-ops feed-verification loop (CEG #979 pack, CG #2542 producer):
     # match answers must carry match_id + evaluation coordinates so verify
     # verdicts can be recorded as outcomes bound to the match that produced

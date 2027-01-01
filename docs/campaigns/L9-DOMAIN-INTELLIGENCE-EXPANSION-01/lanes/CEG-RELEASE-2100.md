@@ -36,12 +36,18 @@ file. It puts three settings and a pack into the deployment contract. It release
 - **Two settings are written down at their default, `"false"`:** `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` and
   `MATCH_KNOWNNESS_ABSTAIN_ENABLED`. With either one on, an answer can hold rows marked not eligible, and readers
   refuse such an answer. The contract outranks the secret store, so the store can no longer switch them on.
-- **`l9-ops` has four settings of its own** (`DOMAIN_SETTING_OVERRIDES`, #988). Every other domain keeps the process
+- **`l9-ops` has five settings of its own** (`DOMAIN_SETTING_OVERRIDES`, #988 and #990). Four are on. The fifth,
+  `SYNC_LINE_PROVENANCE_MARKER_ENABLED`, is off: one writer feeds `l9-ops`, so it does not depend on the two-writer
+  settings of the process. Every other domain keeps the process
   values, which stay off.
 - **`l9-ops` is 0.12.0-reviewed** (sha256 `55b6369d…`) instead of 0.8.0-reviewed (`0b5d5db2…`), on both targets.
 
-**The pack and its four settings go live in one deployment, never the pack first.** Without the settings the pack shows no
-status, and a reference that is no longer stated looks like one that is.
+**The pack and its settings go live in one deployment, and neither runs without the other.** Without the settings the
+pack shows no status, and a reference that is no longer stated looks like one that is. With pack 0.8.0 the settings
+work only in part: ended relations still count in two scores, and there is no guard and no status (#991).
+
+**Withdrawal and the stale-row guard go together, on and off.** With withdrawal alone, an older load that arrives late
+overwrites newer facts of a repository (#991).
 
 The image also installs OpenTelemetry (#984). PlasticOS's pack and every other setting are those of 2.9.0. #980, #982
 and #985 touch tests and offline tools only: the image holds `engine/`, `chassis/` and the entry script.
@@ -286,13 +292,17 @@ make -C "$GOV" cc-read VIEW=health METRIC=infra.observability REPOSITORY=$REPO  
 | CEG does not start | nothing to do: the deployment puts 2.9.0 back by itself. Read its receipt | |
 
 - **With 2.10.1 ended facts stay left out.** The value stands in the deployment contract, so it cannot be changed without a release.
+- **Stop the `l9-ops` feed BEFORE any switching off and before 2.9.0.** A load is otherwise stored by half: its nodes are
+  written and its relations refused (#991). 2.10.1 is the exception: it keeps withdrawal, exclusion and guard on.
 - **With 2.9.0 ended facts of `l9-ops` look current again** until 2.10.x returns. That is the price, and it is accepted for
-  PlasticOS. Today's feed works with 2.9.0. A feed that reports ended facts does not: stop it, and do not start it again on 2.9.0.
+  PlasticOS. With 2.9.0 today's feed loads
+  newly published packets; it is refused where it names a relation that was stored with a version (#991). A feed that
+  reports ended facts is refused: do not start it again on 2.9.0.
 - Tell the readers of `l9-ops` which version answers.
 
 ### The way back to 2.9.0
 
-A deployment that fails its health check puts 2.9.0 back by itself, and its receipt says whether that worked. Going back
+**First stop the `l9-ops` feed.** A deployment that fails its health check puts 2.9.0 back by itself, and its receipt says whether that worked. Going back
 later is a decision of its own and needs its own order. It takes about 1.5 minutes for each target:
 
 ```bash
