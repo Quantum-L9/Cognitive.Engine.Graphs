@@ -30,7 +30,7 @@ CEG has no selection of its own, no workflow job and no map.
 
 ## The always-run list
 
-Ten files, the most Core allows. Core runs them first, also when only documentation or data changes.
+Ten files, the most Core allows. Core runs them first, also when only documentation or data changes, and on top of the limit of 20 files.
 
 | Area | File | What it holds |
 |---|---|---|
@@ -56,6 +56,7 @@ Ten files, the most Core allows. Core runs them first, also when only documentat
 - **Removing a listed test takes two pull requests:** the first takes it off the list, the second deletes or moves the file. Core reads the list from the base commit, and a listed file that is missing fails the check.
 - A change to the list counts only after it is merged.
 - A broken list fails every pull request except the one that brings a valid list.
+- A green run without a listed file fails too. Core asks for at least one test of each file, and for a result of every test it picked there. CEG runs with `-m unit`, so a listed file needs tests with that mark. All ten have them.
 - The file can hold no other key, so it has no L9_META header. `tools/l9_meta_injector.py` says why.
 
 ## The short `test-fast`
@@ -78,34 +79,34 @@ Ten files, the most Core allows. Core runs them first, also when only documentat
 | Architecture: a relationship reader that keeps withdrawn edges | red | `test_withdrawn_reader_coverage` | – |
 | Architecture: a new engine module that nobody imports | red | – | – (`test_contracts`, in `PR_FAST_TESTS`) |
 
-Made in a local scratch copy that was never pushed, with the selector of l9-ci-core pull request 866 at `e3690ba3` and this branch's `make test-fast`. The runs on GitHub follow when CEG is switched on.
+Made in a local scratch copy that was never pushed, with the selector of l9-ci-core pull request 866 at `f7246f5b` and this branch's `make test-fast`, on `main` at `bc904183`. The runs on GitHub follow when CEG is switched on.
 
 ## Times
 
 | Change | Files picked beside the ten | Seconds, 4 workers |
 |---|---|---|
-| PlasticOS pack | 19 | 31 |
-| `engine/handlers.py` | 18 | 25 |
-| `engine/config/schema.py` | 20 | 23 |
-| `engine/config/settings.py` | 20 | 24 |
-| `engine/utils/security.py` | 8 | 24 |
-| unclear change: the ten files, then `make test-fast` in a second call | – | 15 + 18 |
+| PlasticOS pack | 20 | 37 |
+| `engine/handlers.py` | 20 | 28 |
+| `engine/config/schema.py` | 20 | 24 |
+| `engine/config/settings.py` | 20 | 26 |
+| `engine/utils/security.py` | 8 | 27 |
+| unclear change: the ten files, then `make test-fast` in a second call | – | 15 + 17 |
 
-With a limit of 20 files. With a limit of 40 the PlasticOS pack took 75 seconds.
+With Core's limit of 20 files for CEG. With a limit of 40 the PlasticOS pack took 75 seconds.
 
 Measured in a container with 4 cores, **not on GitHub**. They are the seconds of the test step alone; choosing the tests takes 3 to 5 seconds more. The required check took 51 to 79 seconds without any test on six pull requests of 2026-12-31; the tests come on top.
 
-**A limit of 40 files is too wide here.** The time limit for CEG is 60 seconds, so CEG should be switched on only together with a limit of 20.
+**A limit of 40 files is too wide here.** The time limit for CEG is 60 seconds. Core's pull request 866 therefore carries a limit of 20 for CEG.
 
 ## What this does not cover
 
-- **Tests that need Neo4j or PostgreSQL.** Core leaves out `tests/integration` and `tests/performance`.
+- **Tests that need Neo4j or PostgreSQL.** Core leaves out the folders `tests/integration` and `tests/performance`, which its list of exclusions names for CEG. They take no place under the limit.
 - **Tests that read a folder and are not on the list.** A new pack folder also breaks `test_legacy_pack_serving_boundary.py` and `test_outcome_vocabulary_required.py`, and a new engine module that nobody imports breaks `test_contracts.py`. The first two are found at night; the third is in `PR_FAST_TESTS`. A change to the PlasticOS design pack that forgets its test-only copy breaks `test_pack_provenance.py` and `test_native_strict_compatibility.py`, which a limit of 20 files leaves to the night.
 - **A wide change.** When more files are affected than the limit allows, Core runs the nearest and leaves the rest to the night. It names their number.
-- **A run that hits the time limit.** Core stops it and says so; it does not fail for that alone. If an always-run test was cut off, Core gives a warning that names it.
+- **Selected tests that the time limit cuts off.** Core stops the run, says so and leaves them to the night; that alone does not fail the check. If an always-run test was cut off, the check is red and names it.
 
 ## Checks for this change
 
 - Each listed file passes, `tools/l9_meta_injector.py check` passes, and so does `make test-fast`.
-- On `main` at `5c07ed78`, 66 unit test files were run: what the merges since `465e1a72` reach, every test that reads the pack folder, every test that names `l9-ops`, and the list. One test fails, and it fails without this change: `test_outcome_vocabulary_required.py::test_every_served_pack_declares_its_outcome_label`. It came in with #979, which gave `l9-ops` an outcome label that the test does not expect. This lane does not touch it.
+- On `main` at `5c07ed78`, 66 unit test files were run: what the merges since `465e1a72` reach, every test that reads the pack folder, every test that names `l9-ops`, and the list. All passed but one, which was red on `main` itself since #979. #981 repaired it: it passes on `main` at `bc904183`.
 - The full unit suite was not run here. The nightly runs it.
