@@ -14,13 +14,15 @@ Campaign: L9-DOMAIN-INTELLIGENCE-EXPANSION-01. Lane: DIX-PKT. It amends [PREREG]
 
 **Status: PROPOSED. A new freeze is needed.** PREREG sends any change back to its step 1. The new freeze covers the nine files of `proof/`, which stay byte for byte, and this file. The admission and the word to run follow after it, as PREREG says.
 
+**What "since the freeze" means.** Build cost, and the changes that `key_check.py --diff` reads, count from the first freeze, `cd8a34e7f477720346e8c20c94e81c3726a28950`, and not from the new one.
+
 **No arm has run, and no result of any arm exists or was seen when this was chosen.** Hypothesis, questions, key, prompts, scoring and decision rule do not change.
 
 ## What changes
 
 PREREG lets arm B search "the published packets" and builds C's graph from the same ones. Entry condition 2 wants packets for exactly the 20 commits. Six of the 20 have none at their commit.
 
-**Now: all 20 packets are compiled locally, at the commits of [CORPUS](../proof/CORPUS.jsonl), with one pair of tools.** B and C use these and no others, digest for digest. Where PREREG says "published packets", read "packets compiled with the pinned tools of the current publication pipeline".
+**Now: all 20 packets are compiled locally, at the commits of [CORPUS](../proof/CORPUS.jsonl), with one pair of tools.** B and C use these and no others, digest for digest. Where PREREG says "published packets", read "packets compiled with the pinned tools of the current publication pipeline". The frozen prompt of arm B stays as it is. By the auditor's reading it goes on calling the descriptions "published"; that word is no longer exact for most of the 20.
 
 | Tool | Commit | State |
 |---|---|---|
@@ -41,7 +43,7 @@ Nothing is published for this trial.
 
 ## The packets
 
-Digests are the `semantic_hash` of each packet, sha256. "Published" is the Topology packet published for the same commit.
+Digests are the `semantic_hash` of each packet, sha256. "Published" is the Topology packet last published for the same commit. There can be earlier ones: the auditor found three different packets of `l9-harness` for its commit.
 
 | Repository | Published | Local Topology packet | Local model packet |
 |---|---|---|---|
@@ -93,7 +95,7 @@ Statements are `semantic_claims`, edges are `edge_records`, both of the Topology
 
 **Statements differ in 5 of the 14**, always with more in the local packet.
 
-**Edges differ in one: `l9-conformance`.** The local packet has six more `DEPENDS_ON` edges, from its files to the packages `constellation-node-sdk`, `fastapi`, `pydantic`, `pytest`, `pyyaml` and `rfc8785`. Two `CONTAINS` edges carry other attributes. This can add a dependency to arm C's graph that the published packet would not have given. In the other 13 the edges are identical.
+**Edges differ in one: `l9-conformance`.** The local packet has six more `DEPENDS_ON` edges, all from one of its files, to the packages `constellation-node-sdk`, `fastapi`, `pydantic`, `pytest`, `pyyaml` and `rfc8785`. Two `CONTAINS` edges carry other attributes. This can add a dependency to arm C's graph that the published packet would not have given. In the other 13 the edges are identical.
 
 ## How they are made
 
@@ -152,7 +154,7 @@ The step includes finding out which tools to use and the whole control. Machine 
 
 ## Who may do what
 
-PREREG forbids the builder of the graph to open `proof/`. The builder of these packets opened `PREREG.md` and `CORPUS.jsonl`, by order of the CTO, and did not open `KEY.jsonl`, `QUESTIONS.jsonl` or `PROMPTS.jsonl`. PREREG describes the questions in one line each. Therefore the builder of these packets:
+PREREG forbids the builder of the graph to open `proof/`. The builder of these packets opened `PREREG.md` and `CORPUS.jsonl`, by order of the CTO, and did not open `KEY.jsonl`, `QUESTIONS.jsonl` or `PROMPTS.jsonl`. One `git diff --quiet` over the whole folder, to see that it is unchanged, compared their bytes and printed nothing. PREREG describes the questions in one line each. Therefore the builder of these packets:
 
 - used both tools unchanged, and changed no tool, pack or packet;
 - does not build the graph, the lowering, the load or the two wrappers of this trial.
