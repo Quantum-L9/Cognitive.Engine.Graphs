@@ -147,8 +147,7 @@ def withdrawn_in_projection_cypher(job_spec: GDSJobSpec) -> str:
     labels = job_spec.projection.nodelabels
     where = [f"NOT ({live_edge('r')})", _label_predicate("source", labels), _label_predicate("target", labels)]
     return (
-        "RETURN EXISTS { MATCH (source)-[r" + of_types + "]->(target)\n"
-        "WHERE " + " AND ".join(where) + " } AS withdrawn"
+        "RETURN EXISTS { MATCH (source)-[r" + of_types + "]->(target)\nWHERE " + " AND ".join(where) + " } AS withdrawn"
     )
 
 
