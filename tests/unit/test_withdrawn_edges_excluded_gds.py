@@ -15,6 +15,9 @@ Cypher: the GDS Louvain projection (the native one routes to the Cypher projecti
 nodeSimilarity projection, the co-occurrence, reinforcement, temporal-recency and causal-chain GDS
 jobs, resolve degree, structural similarity, and causal attribution.
 
+The two projections keep their native form while the database answers that nothing they read is
+withdrawn (CEG-COMMUNITY-NATIVE). The recorder here gives no such answer, so the filtered form is used.
+
 Off (either flag), every query is byte-identical to before: the goldens are the sha256 of each
 reader's recorded queries and parameters, taken on the PR-A head ab5e34b (before this change).
 """
@@ -26,6 +29,7 @@ import json
 from typing import Any
 
 import pytest
+from neo4j.exceptions import ServiceUnavailable
 
 from engine.config.schema import DomainSpec, GDSJobScheduleSpec, GDSJobSpec, GDSProjectionSpec
 from engine.config.settings import settings
@@ -226,12 +230,106 @@ async def test_on_filters_every_reader(monkeypatch: pytest.MonkeyPatch, name: st
 async def test_on_the_native_louvain_projection_routes_to_the_cypher_projection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A native projection cannot test ``_withdrawn``: with the filter on, it is never used."""
+    """A native projection cannot test ``_withdrawn``: without a clear answer that none is, it is not used."""
     _flags(monkeypatch, base=True, flag=True)
     _, driver = await _transcript("louvain_native", monkeypatch)
     cypher = _cypher(driver)
     assert "gds.graph.project($graph_name, [" not in cypher
     assert "WITH gds.graph.project($graph_name, source, target" in cypher
+
+
+class _Answering(_Recorder):
+    """A recorder that answers the withdrawal question, each time with the next of ``answers`` (the last one stays)."""
+
+    def __init__(self, *answers: Any) -> None:
+        super().__init__()
+        self.answers = list(answers)
+
+    async def execute_query(self, cypher: str = "", *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        found = await super().execute_query(cypher, *args, **kwargs)
+        if "AS withdrawn" not in cypher:
+            return found
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def forms(self) -> list[str]:
+        forms = {"CALL gds.graph.project(": "native", "WITH gds.graph.project(": "filtered"}
+        return [form for call in self.calls for text, form in forms.items() if text in call["cypher"]]
+
+    def questions(self) -> list[str]:
+        return [call["cypher"] for call in self.calls if "AS withdrawn" in call["cypher"]]
+
+
+NONE = [{"withdrawn": False}]
+DOWN = ServiceUnavailable("no server")
+UNCLEAR = [[{"withdrawn": True}], [{"withdrawn": None}], [{"withdrawn": 0}], [{"other": False}], [], DOWN]
+
+
+@pytest.mark.parametrize("name", ["louvain_native", "node_similarity"])
+async def test_on_a_projection_stays_native_only_on_a_clear_answer(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    _flags(monkeypatch, base=True, flag=True)
+    driver = _Answering(NONE)
+    await _gds(name, driver, monkeypatch)
+    assert driver.forms() == ["native"]
+    assert len(driver.questions()) == 2  # before the projection and over the finished one
+    for answer in UNCLEAR:
+        driver = _Answering(answer)
+        await _gds(name, driver, monkeypatch)
+        assert driver.forms() == ["filtered"], answer
+        driver = _Answering(NONE, answer)  # the second answer is the one that is not clear
+        await _gds(name, driver, monkeypatch)
+        assert driver.forms() == ["native", "filtered"], answer
+        names = [str(call["cypher"]).split("gds.")[-1] for call in driver.calls if "gds." in call["cypher"]]
+        write = next(i for i, text in enumerate(names) if ".write(" in text)
+        assert all(".write(" not in text for text in names[write + 1 :])  # one write, from the filtered projection
+        assert any(text.startswith("graph.drop") for text in names[:write])
+
+
+async def test_on_every_stability_run_asks_for_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    from engine.gds.scheduler import GDSScheduler
+
+    _flags(monkeypatch, base=True, flag=True)
+    driver = _Answering(NONE, NONE, [{"withdrawn": True}])
+    job = _job("louvain", stability_runs=3)
+    result = await GDSScheduler(_spec(), driver).execute_job(job)  # type: ignore[arg-type]
+    assert result["status"] == "success", result
+    assert driver.forms() == ["native", "filtered", "filtered"]
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "gds_tenant_scoped_projection_enabled",
+        "gds_projection_evidence_filter_enabled",
+        "gds_projection_qualified_evidence_enabled",
+    ],
+)
+async def test_on_another_reason_for_the_filtered_form_asks_nothing(monkeypatch: pytest.MonkeyPatch, flag: str) -> None:
+    from engine.gds.scheduler import GDSScheduler
+
+    _flags(monkeypatch, base=True, flag=True)
+    monkeypatch.setattr(settings, flag, True)
+    driver = _Answering(NONE)
+    await GDSScheduler(_spec(), driver).execute_job(_job("louvain"))  # type: ignore[arg-type]
+    assert "native" not in driver.forms()
+    assert not driver.questions()
+
+
+def test_the_question_names_exactly_what_the_job_projects() -> None:
+    from engine.gds.scheduler import withdrawn_in_projection_cypher
+
+    job = _job("louvain")
+    asked = (
+        "RETURN EXISTS {{ MATCH (source)-[r{types}]->(target)\nWHERE NOT (" + LIVE.format(var="r") + ") AND {ends} }}"
+    )
+    asked += " AS withdrawn"
+    job.projection.nodelabels, job.projection.edgetypes = ["Site", "Yard"], ["LINKS", "FEEDS"]
+    ends = "(source:Site OR source:Yard) AND (target:Site OR target:Yard)"
+    assert withdrawn_in_projection_cypher(job) == asked.format(types=":LINKS|FEEDS", ends=ends)
+    job.projection.nodelabels, job.projection.edgetypes = ["*"], ["*"]
+    assert withdrawn_in_projection_cypher(job) == asked.format(types="", ends="true AND true")
 
 
 async def test_on_every_reinforcement_query_is_filtered(monkeypatch: pytest.MonkeyPatch) -> None:
