@@ -122,19 +122,31 @@ The packets are not stored anywhere, and their content is not in this repository
 PREREG section 5 charges every step that makes something an arm uses. This one is charged to B and C. The line for `BUILD.jsonl`:
 
 ```json
-{"step": "compile the 20 packets and check them against the published ones", "arms": ["B", "C"], "tokens_run_definition": 109305, "tokens_plain_sum": 19535464, "tool_calls": 51, "wall_seconds": 991, "machine_seconds": 1446}
+{"step": "compile the 20 packets and check them against the published ones", "arms": ["B", "C"], "tokens": 8074330, "tool_calls": 51, "wall_seconds": 991, "machine_seconds": 1446}
 ```
 
-**PREREG leaves a gap.** It defines the tokens of a run, and does not say how the tokens of a build step are counted. Both readings, from the builder's transcript, 31 requests between 00:08:01 and 00:24:33 UTC, each message counted once:
+**PREREG leaves a gap.** It defines the tokens of a run, and does not say how the tokens of a build step are counted. Three readings are possible. They rest on 31 requests between 00:08:01 and 00:24:33 UTC, each message counted once; the numbers of each request are in [USAGE-DIX-PKT.jsonl](USAGE-DIX-PKT.jsonl), with the two earlier requests used below, which are not counted.
 
 | Reading | Tokens | For each question, 1/300 |
 |---|---|---|
 | (a) PREREG's definition for a run: input and output of the last request, less the input of the first | 109,305 | 364 |
 | (b) plain sum over all requests, cached input included | 19,535,464 | 65,118 |
+| **(c) like (b), without content that belongs to other work. This one decides** | **8,074,330** | **26,914** |
 
-They are far apart because the session that did this already held 557,908 tokens of other work, and (b) counts those again in every request.
+**What (c) leaves out.** The session had done two other pieces of work before, pull requests 960 and 965, and every later request carried their content again. It is taken out as 369,714 tokens for each of the 31 requests:
 
-**Proposal: (a).** The result is added to the tokens of a run, which are measured that way, and a sum of two different measures means nothing. **This choice favours B and C**, so it also favours the hypothesis: (b) alone could decide C against A. C against B is not affected, since both carry the same charge. The auditor decides before any result exists, and the same reading then holds for every build step.
+- 551,869: the input of the last request before the order for this step reached the session, at 00:02:27 UTC.
+- less 182,155: the input of the session's very first request, at 22:40:30 UTC on 31 December. That is the fixed start: system prompt, tool descriptions and standing rules. It belongs to no other work and stays counted in every request.
+
+Input never fell from one request to the next in the whole session, so nothing of the earlier content had been dropped. What could not be separated cleanly is counted: the first request also held the brief of the other work, and the requests of this step also answered a few messages about it. So is everything that came after the order, although the step started five and a half minutes later.
+
+**Why (c).** Of two defensible readings, the one that does not favour the hypothesis decides. (b) is not defensible, because it charges the graph with other work. Under (b) no advantage could have been shown. (a) would favour B and C, and is reported only.
+
+**What (c) means for the claim.** It adds 26,914 tokens to every question of B and C. For C to use at most 0.70 times the tokens of A, A must then use more than 38,449 a question, before C has done anything. By quality, C may use 1.05 times the tokens of A. If C's runs use as many as A's, A must use at least 538,280 a question. Both may be out of reach before the start. C against B is not affected, since both carry the same charge.
+
+**The rule holds for every later build step**: the plain sum over all requests, without content that belongs to other work. Each later step runs in a session of its own, so that nothing has to be taken out.
+
+The rule was proposed by the CTO of this lane and decided by the master CTO on 2027-01-01, before any arm had run.
 
 The step includes finding out which tools to use and the whole control. Machine time covers the builds only, those of the control included. Running the commands again without an agent does not remove this line.
 
