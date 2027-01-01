@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from engine.config.domain_settings import domain_setting
 from engine.config.schema import (
     ChildSyncSpec,
     DomainSpec,
@@ -196,11 +197,9 @@ def _versioned_write(head: list[str], body: list[str], tail: str) -> list[str]:
     ]
 
 
-def _stale_guarded(spec: SyncEndpointSpec) -> bool:
-    """STALE-ROW-GUARD: the endpoint declares the stale-write comparison for itself and its flag is on."""
-    from engine.config.settings import settings
-
-    return bool(spec.staleguard and settings.sync_stale_row_guard_enabled)
+def _stale_guarded(spec: SyncEndpointSpec, domain_id: str) -> bool:
+    """STALE-ROW-GUARD: the endpoint declares the stale-write comparison for itself and its flag is on for the domain."""
+    return bool(spec.staleguard) and domain_setting("SYNC_STALE_ROW_GUARD_ENABLED", domain_id)
 
 
 def _version_kept(incoming: str) -> tuple[str, str]:
@@ -557,7 +556,7 @@ class SyncGenerator:
         governed = contract.governed if precedence else frozenset()
         if contract.writer_scoped:
             return self._generate_writer_scoped_merge(spec, contract)
-        if contract.versioned and (precedence or _stale_guarded(spec)):
+        if contract.versioned and (precedence or _stale_guarded(spec, self.domain_spec.domain.id)):
             entries = [*_provenance_entries("node_row", "n", governed), _version_kept("node_row")]
             body = [
                 _WITH_NODE_ROW,
@@ -980,7 +979,7 @@ class SyncGenerator:
             if settings.sync_provenance_precedence_enabled:
                 governed = contract.governed
                 versioned = contract.versioned
-            elif _stale_guarded(spec):
+            elif _stale_guarded(spec, self.domain_spec.domain.id):
                 versioned = contract.versioned
         return row_source, governed, versioned
 

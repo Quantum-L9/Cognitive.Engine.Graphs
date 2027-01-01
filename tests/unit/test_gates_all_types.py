@@ -73,6 +73,7 @@ def make_mock_domain_spec(gates: list | None = None) -> MagicMock:
     """Create a mock DomainSpec."""
     spec = MagicMock(spec=DomainSpec)
     spec.gates = gates or []  # compiler iterates domain_spec.gates directly
+    spec.domain = MagicMock(id="example-domain")  # an edge-reading gate asks for its own domain's settings
     spec.compliance = None
     return spec
 

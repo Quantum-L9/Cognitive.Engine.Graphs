@@ -232,7 +232,7 @@ def _required(job_spec: GDSJobSpec, field_name: str, value: str | None) -> str:
     return sanitize_label(str(value))
 
 
-def build_node_similarity_plan(job_spec: GDSJobSpec) -> NodeSimilarityPlan:
+def build_node_similarity_plan(job_spec: GDSJobSpec, *, domain_id: str) -> NodeSimilarityPlan:
     """Build the run plan for a ``nodeSimilarity`` job, or raise ``ValueError``."""
     node_labels = [sanitize_label(label) for label in job_spec.projection.nodelabels]
     edge_types = [sanitize_label(edge) for edge in job_spec.projection.edgetypes]
@@ -259,7 +259,7 @@ def build_node_similarity_plan(job_spec: GDSJobSpec) -> NodeSimilarityPlan:
         config["similarityCutoff"] = bounds.similaritycutoff
 
     graph_name = f"{sanitize_label(job_spec.name)}_graph"
-    live = {"project_cypher": LIVE_PROJECT_CYPHER} if withdrawn_edges_excluded() else {}
+    live = {"project_cypher": LIVE_PROJECT_CYPHER} if withdrawn_edges_excluded(domain_id) else {}
     return NodeSimilarityPlan(
         **live,
         graph_name=graph_name,
@@ -284,6 +284,7 @@ def build_node_similarity_plan(job_spec: GDSJobSpec) -> NodeSimilarityPlan:
 def build_tenant_node_similarity_plan(
     job_spec: GDSJobSpec,
     *,
+    domain_id: str,
     tenant: str,
     graph_name: str,
     project_cypher: str,
@@ -297,7 +298,7 @@ def build_tenant_node_similarity_plan(
     bounds are the database-wide plan's; the staging clear and the swap match
     ``$tenant``'s nodes only.
     """
-    plan = build_node_similarity_plan(job_spec)
+    plan = build_node_similarity_plan(job_spec, domain_id=domain_id)
     return replace(
         plan,
         graph_name=graph_name,

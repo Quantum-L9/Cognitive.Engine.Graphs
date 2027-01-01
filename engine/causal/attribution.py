@@ -214,7 +214,7 @@ class AttributionCalculator:
             f"MATCH (outcome:{outcome_label} {{outcome_id: $outcome_id}})\n"
             f"MATCH path = (touchpoint)-{rel_pattern}->(outcome)\n"
             # WITHDRAWN-READERS: a path over a withdrawn edge attributes nothing (before distance/depth).
-            + (f"WHERE {live_path('path')}\n" if withdrawn_edges_excluded() else "")
+            + (f"WHERE {live_path('path')}\n" if withdrawn_edges_excluded(self._db) else "")
             + f"RETURN {self._touchpoint_id_expression()} AS touchpoint_id,\n"
             f"{timestamp_column}"
             f"       length(path) AS distance,\n"

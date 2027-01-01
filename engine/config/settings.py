@@ -19,9 +19,12 @@ Single source of truth for all L9_* configuration.
 import sys
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from engine.config.domain_settings import checked_domain_setting_overrides, domain_setting_dependency_defects
 
 _DEFAULT_SECRETS = frozenset({"password", "change-me-in-production"})
 
@@ -862,6 +865,13 @@ class Settings(BaseSettings):
     # edge counts again. Requires relationship_withdrawal_enabled.
     # Off: every query is byte-identical. FEATURE_GATES "Withdrawn edges excluded".
     withdrawn_edges_excluded_enabled: bool = False
+    # DOMAIN-SETTINGS: a domain's own values for a closed list of four settings, as JSON
+    # `{"<domain id>": {"RELATIONSHIP_WITHDRAWAL_ENABLED": true}}`: RELATIONSHIP_WITHDRAWAL_ENABLED,
+    # WITHDRAWN_EDGES_EXCLUDED_ENABLED, SYNC_STALE_ROW_GUARD_ENABLED, MATCH_FACT_STATUS_ENABLED. Every
+    # other domain keeps the process value. Any other name, a value that is not true/false, or a domain
+    # with no pack directory stops the start. Read through engine/config/domain_settings.py only.
+    # Empty (default): every domain has the process value. FEATURE_GATES "Domain settings".
+    domain_setting_overrides: dict[str, dict[str, bool]] = Field(default_factory=dict)
     # GATE-KEY-01: SDK /v1/execute accepts a Gate-claiming packet only when it is
     # signed under a key id in L9_GATE_SIGNING_KEY_IDS (required in staging/prod,
     # where hmac-sha256 is refused). Off: the claim-only gate-only check, under
@@ -1713,6 +1723,21 @@ class Settings(BaseSettings):
         """WITHDRAWN-READERS: readers can only skip withdrawn edges the withdrawal contract marks."""
         if self.withdrawn_edges_excluded_enabled and not self.relationship_withdrawal_enabled:
             msg = "withdrawn_edges_excluded_enabled requires relationship_withdrawal_enabled"
+            raise ValueError(msg)
+        return self
+
+    @field_validator("domain_setting_overrides", mode="before")
+    @classmethod
+    def _check_domain_setting_overrides(cls, value: Any) -> dict[str, dict[str, bool]]:
+        """DOMAIN-SETTINGS: only the closed list, only true/false; nothing is coerced."""
+        return checked_domain_setting_overrides(value)
+
+    @model_validator(mode="after")
+    def _validate_domain_setting_dependencies(self) -> "Settings":
+        """DOMAIN-SETTINGS: what one setting requires of another holds for each named domain."""
+        defects = domain_setting_dependency_defects(self)
+        if defects:
+            msg = f"domain_setting_overrides: {'; '.join(defects)}"
             raise ValueError(msg)
         return self
 

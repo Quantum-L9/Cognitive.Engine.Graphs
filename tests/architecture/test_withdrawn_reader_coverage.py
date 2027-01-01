@@ -259,8 +259,8 @@ def test_guard_accepts_a_withdrawn_aware_reader() -> None:
     source = (
         "from engine.utils.withdrawn_edges import live_edge, withdrawn_edges_excluded\n"
         "\n"
-        "def reader() -> str:\n"
-        "    live = withdrawn_edges_excluded()\n"
+        "def reader(domain_id: str) -> str:\n"
+        "    live = withdrawn_edges_excluded(domain_id)\n"
         "    where = f'AND {live_edge()}' if live else ''\n"
         "    return f'MATCH (candidate)-[:EVIDENCE]->(other) {where}'\n"
     )
@@ -336,3 +336,83 @@ def test_exclusion_gate_is_unreached_by_any_runtime_import_path() -> None:
         f"{sorted(importers)} — update this docstring and the all_gates.py "
         "ALLOWLIST entry"
     )
+
+
+# ── DOMAIN-SETTINGS: no direct read of a setting a domain may have for itself ─
+
+# The setting's definition and its validators, and the one function everything else asks.
+_DOMAIN_SETTING_OWNERS = frozenset({"engine/config/settings.py", "engine/config/domain_settings.py"})
+
+# Files that read the process value on purpose, because no domain is at hand: {path: reason}. None does.
+# An entry also belongs in docs/campaigns/L9-DOMAIN-INTELLIGENCE-EXPANSION-01/lanes/CEG-DOMAIN-SETTINGS.md.
+PROCESS_VALUE_READERS: dict[str, str] = {}
+
+
+def direct_reads(source: str) -> list[str]:
+    """Line-numbered reads of a domain-scoped setting that bypass ``domain_setting``.
+
+    An attribute of that name on any object (``settings.x``, ``_sg.x``), the name as a whole string
+    (``getattr(settings, "x")``), or the environment variable's name anywhere but as the first argument
+    of ``domain_setting``.
+    """
+    from engine.config.domain_settings import DOMAIN_SCOPED_SETTINGS
+
+    fields = {name.lower() for name in DOMAIN_SCOPED_SETTINGS}
+    tree = ast.parse(source)
+    asked = {
+        id(call.args[0])
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call) and ast.unparse(call.func).split(".")[-1] == "domain_setting" and call.args
+    }
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in fields:
+            found.append(f"{node.lineno}: .{node.attr}")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in asked:
+            if node.value.lower() in fields:
+                found.append(f"{node.lineno}: {node.value!r}")
+    return found
+
+
+def test_no_module_reads_a_domain_scoped_setting_directly() -> None:
+    """A direct read is the process value: wrong for a domain that has its own."""
+    sources = engine_sources()
+    for path in sorted((ROOT / "chassis").rglob("*.py")):
+        sources[path.relative_to(ROOT).as_posix()] = path.read_text(encoding="utf-8")
+    assert sources.keys() >= _DOMAIN_SETTING_OWNERS
+    found = {
+        relative: reads
+        for relative, source in sources.items()
+        if relative not in _DOMAIN_SETTING_OWNERS and (reads := direct_reads(source))
+    }
+    assert found.keys() == PROCESS_VALUE_READERS.keys(), (
+        f"ask engine.config.domain_settings.domain_setting(name, domain_id) instead: {found}"
+    )
+
+
+def test_the_direct_read_guard_fires() -> None:
+    planted = (
+        "from engine.config.settings import settings as _s\n"
+        "a = _s.relationship_withdrawal_enabled\n"
+        'b = getattr(_s, "match_fact_status_enabled")\n'
+        'c = os.environ["SYNC_STALE_ROW_GUARD_ENABLED"]\n'
+        'd = domain_setting("WITHDRAWN_EDGES_EXCLUDED_ENABLED", spec.domain.id)\n'
+    )
+    assert [read.split(":")[0] for read in direct_reads(planted)] == ["2", "3", "4"]
+
+
+def test_the_engine_asks_for_every_domain_scoped_setting() -> None:
+    """Each of the four is read somewhere, so an unread name cannot sit in the closed list."""
+    from engine.config.domain_settings import DOMAIN_SCOPED_SETTINGS
+
+    asked = {
+        call.args[0].value
+        for relative, source in engine_sources().items()
+        if relative not in _DOMAIN_SETTING_OWNERS
+        for call in ast.walk(ast.parse(source))
+        if isinstance(call, ast.Call)
+        and ast.unparse(call.func) == "domain_setting"
+        and call.args
+        and isinstance(call.args[0], ast.Constant)
+    }
+    assert asked == set(DOMAIN_SCOPED_SETTINGS)

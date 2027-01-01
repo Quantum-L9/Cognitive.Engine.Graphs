@@ -22,7 +22,7 @@ P-11 (Louvain scope):
 * With ``gds_tenant_scoped_projection_enabled`` the Cypher projection is scoped to
   ``$tenant`` on both endpoints and the relationship; with
   ``gds_projection_evidence_filter_enabled`` expired relationships are left out;
-  with ``withdrawn_edges_excluded()`` withdrawn ones are.
+  with ``withdrawn_edges_excluded(domain)`` withdrawn ones are.
 * With ``gds_projection_qualified_evidence_enabled`` off (its default), in no flag
   combination does a projection filter on ``polarity`` or ``assertion_status``.
   No combination projects a relationship weight.
@@ -192,7 +192,7 @@ async def test_default_louvain_is_the_native_unscoped_unweighted_projection(flag
 
 def test_tenant_flag_scopes_both_endpoints_and_the_relationship(flags: Any) -> None:
     flags(tenant=True)
-    cypher = louvain_projection_cypher(_job(), tenant_scoped=True, evidence_filter=False)
+    cypher = louvain_projection_cypher(_job(), domain_id="example-domain", tenant_scoped=True, evidence_filter=False)
     assert "source._tenant = $tenant" in cypher
     assert "target._tenant = $tenant" in cypher
     assert "(r._tenant IS NULL OR r._tenant = $tenant)" in cypher
@@ -200,14 +200,14 @@ def test_tenant_flag_scopes_both_endpoints_and_the_relationship(flags: Any) -> N
 
 def test_evidence_flag_leaves_out_expired_relationships(flags: Any) -> None:
     flags(evidence=True)
-    cypher = louvain_projection_cypher(_job(), tenant_scoped=False, evidence_filter=True)
+    cypher = louvain_projection_cypher(_job(), domain_id="example-domain", tenant_scoped=False, evidence_filter=True)
     assert "(r.expires_at IS NULL OR datetime(r.expires_at) > datetime($as_of))" in cypher
     assert "_tenant" not in cypher
 
 
 def test_withdrawn_flags_leave_out_withdrawn_relationships(flags: Any) -> None:
     flags(withdrawn=True)
-    cypher = louvain_projection_cypher(_job(), tenant_scoped=False, evidence_filter=False)
+    cypher = louvain_projection_cypher(_job(), domain_id="example-domain", tenant_scoped=False, evidence_filter=False)
     assert "coalesce(r._withdrawn, false) = false" in cypher
 
 
@@ -242,7 +242,7 @@ def test_qualified_predicates_admit_positive_observed_and_unmarked_edges() -> No
 
 def test_qualified_flag_leaves_out_negative_and_unobserved_relationships(flags: Any) -> None:
     flags(qualified=True)
-    cypher = louvain_projection_cypher(_job(), tenant_scoped=False, evidence_filter=False)
+    cypher = louvain_projection_cypher(_job(), domain_id="example-domain", tenant_scoped=False, evidence_filter=False)
     for predicate in QUALIFIED_PREDICATES:
         assert predicate in cypher
     for marker in ("_tenant", "expires_at", "_withdrawn"):

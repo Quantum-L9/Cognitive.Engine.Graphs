@@ -686,7 +686,7 @@ class GateCompiler:
         # edge_type and target_prop are sanitized via sanitize_label() above;
         # values only ever flow through $ parameters.
         # WITHDRAWN-READERS: a withdrawn edge no longer excludes (the edge is bound only then).
-        live = withdrawn_edges_excluded()
+        live = withdrawn_edges_excluded(self.domain_spec.domain.id)
         exclusion_edge = "(candidate)-[" + (WITHDRAWN_REL if live else "") + ":" + edge_type + "]->"
         if gate.queryparam is not None:
             target_prop = sanitize_label(
@@ -1047,7 +1047,7 @@ class GateCompiler:
             edge_filter = self._edge_predicate_filter(gate)
             target_filter = f"{target_filter} AND {edge_filter}" if target_filter else f" WHERE {edge_filter}"
 
-        if withdrawn_edges_excluded():
+        if withdrawn_edges_excluded(self.domain_spec.domain.id):
             # WITHDRAWN-READERS: a withdrawn edge no longer admits the candidate.
             rel = rel or WITHDRAWN_REL
             live = live_edge(rel)

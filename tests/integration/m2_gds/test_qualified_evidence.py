@@ -60,7 +60,9 @@ async def _seed(driver: Any) -> None:
 
 async def _projected_relationships(driver: Any, *, tenant_scoped: bool) -> int:
     graph_name = "lane_d_probe"
-    cypher = louvain_projection_cypher(louvain_job(), tenant_scoped=tenant_scoped, evidence_filter=False)
+    cypher = louvain_projection_cypher(
+        louvain_job(), domain_id="example-domain", tenant_scoped=tenant_scoped, evidence_filter=False
+    )
     params = {
         "graph_name": graph_name,
         "node_labels": ["Facility"],

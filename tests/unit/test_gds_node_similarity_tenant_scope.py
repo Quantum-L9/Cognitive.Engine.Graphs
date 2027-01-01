@@ -156,9 +156,10 @@ async def test_off_the_job_runs_once_and_carries_no_tenant(monkeypatch: pytest.M
 
 
 def test_the_tenant_plan_scopes_the_clear_and_the_swap_and_keeps_the_write() -> None:
-    base = build_node_similarity_plan(_job())
+    base = build_node_similarity_plan(_job(), domain_id="example-domain")
     plan = build_tenant_node_similarity_plan(
         _job(),
+        domain_id="example-domain",
         tenant="t-a",
         graph_name="g_t_a",
         project_cypher="PROJECT",
@@ -194,7 +195,12 @@ def test_the_cleanup_deletes_only_this_jobs_cross_tenant_relationships() -> None
 def test_a_job_missing_a_write_target_has_no_tenant_plan(missing: str) -> None:
     with pytest.raises(ValueError, match=f"requires {missing!r}"):
         build_tenant_node_similarity_plan(
-            _job(**{missing: None}), tenant="t-a", graph_name="g", project_cypher="P", projection_params={}
+            _job(**{missing: None}),
+            domain_id="example-domain",
+            tenant="t-a",
+            graph_name="g",
+            project_cypher="P",
+            projection_params={},
         )
 
 
@@ -202,12 +208,14 @@ def test_a_job_missing_a_write_target_has_no_tenant_plan(missing: str) -> None:
 
 
 def test_the_projection_compares_one_tenant_and_leaves_the_target_open() -> None:
-    cypher = louvain_projection_cypher(_job(), tenant_scoped=True, evidence_filter=False, shared_targets=True)
+    cypher = louvain_projection_cypher(
+        _job(), domain_id="example-domain", tenant_scoped=True, evidence_filter=False, shared_targets=True
+    )
     assert "source._tenant = $tenant" in cypher
     assert "(r._tenant IS NULL OR r._tenant = $tenant)" in cypher
     assert "target._tenant" not in cypher
     # Louvain's own projection is unchanged: the target is the tenant's too.
-    louvain = louvain_projection_cypher(_job(), tenant_scoped=True, evidence_filter=False)
+    louvain = louvain_projection_cypher(_job(), domain_id="example-domain", tenant_scoped=True, evidence_filter=False)
     assert "target._tenant = $tenant" in louvain
     assert louvain.replace("target._tenant = $tenant AND ", "") == cypher
 

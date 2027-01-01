@@ -233,7 +233,7 @@ class SimilarityScorer:
         label = sanitize_label(label)
         id_prop = sanitize_label(self.id_property(label))
         # WITHDRAWN-READERS: a neighbour reached only over a withdrawn edge is not shared evidence.
-        live = withdrawn_edges_excluded()
+        live = withdrawn_edges_excluded(self._db)
         rel_a, rel_b = ("-[_wa]-", "-[_wb]-") if live else ("--", "--")
         where_a = f" WHERE {live_edge('_wa')}" if live else ""
         where_b = f" WHERE {live_edge('_wb')}" if live else ""
