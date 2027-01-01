@@ -33,7 +33,14 @@ logger = logging.getLogger(__name__)
 _SET_TENANT_SQL = "SELECT set_config('app.current_tenant', $1, true)"
 _GDPR_ERASE_SQL = "SELECT gdpr_erase_subject($1, $2, $3)"
 # Dry-run scope of the packet step: the same rows gdpr_erase_subject deletes.
-_GDPR_COUNT_SQL = "SELECT count(*) FROM packet_store WHERE data_subject_id = $1 AND actor_tenant = $2"
+_GDPR_COUNT_SQL = "SELECT gdpr_count_subject($1, $2)"
+# What an erasure does not reach. Every answer carries it, so that none reads as complete.
+ERASURE_REMAINS = (
+    "packets that name the person only in their content: only packets whose header names the person are found",
+    "graph nodes that do not carry the id in the domain's subject field",
+    "backups made before the erasure",
+    "the person's id in the audit log and in service logs",
+)
 
 
 # ── PII Field Classification ──────────────────────────────
@@ -610,8 +617,8 @@ class PIIHandler:
     async def count_subject_packets(self, data_subject_id: str, db_pool: Any, *, tenant: str | None) -> int:
         """Dry-run count of the packets ``erase_subject`` would delete.
 
-        Same scope as ``gdpr_erase_subject``: the requesting tenant's rows for
-        the subject id, read in one transaction with the transaction-local
+        Same scope as ``gdpr_erase_subject``: the rows of the organization ``tenant`` for
+        the subject id, whichever actor stored them, read in one transaction with the transaction-local
         ``app.current_tenant`` set (while
         ``packet_store_rls_tenant_session_enabled``), so the RLS-enforced
         ``l9_product`` role counts the rows it would erase instead of 0.
@@ -644,8 +651,8 @@ class PIIHandler:
         Steps (the caller records the audit entry BEFORE calling this):
         1. Delete the requesting tenant's rows from PostgreSQL packet_store via
            ``gdpr_erase_subject($1, $2, $3)`` (subject id, performed_by,
-           tenant) — the function also writes its own packet_audit_log rows
-           before deleting
+           tenant) — the same statement writes one packet_audit_log row per
+           packet it deleted
         2. Delete from Neo4j WHERE entity.<subject_property> = $dsid
         3. Delete from memory_embeddings via FK cascade
         4. Return summary of what was deleted
@@ -659,8 +666,8 @@ class PIIHandler:
 
         ``tenant`` scopes the packet erasure (RU-066 follow-up, PR #352
         review): a subject id is not unique across tenants, so only rows whose
-        ``actor_tenant`` is ``tenant`` are erased, and a packet erasure without
-        a tenant raises ``ValueError`` before any query. The call runs in one
+        ``org_id`` is ``tenant`` are erased, whichever actor stored them, and a packet
+        erasure without a tenant raises ``ValueError`` before any query. The call runs in one
         transaction with the transaction-local ``app.current_tenant`` set to
         ``tenant`` (while ``packet_store_rls_tenant_session_enabled``, as
         PacketStore does since RU-079), so it also works on the RLS-enforced

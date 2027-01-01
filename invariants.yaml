@@ -371,7 +371,7 @@ invariants:
     class: packet
     statement: "AUDIT LOG (append-only, immutable)"
     verification_class: static_inspection
-    source: {path: engine/packet/packet_store.sql, line: 153, digest: "sha256:8ba088a1742b0ec30aab3dd6d4bb0e553f80c9982564428a1f31c869f46c70c4"}
+    source: {path: engine/packet/packet_store.sql, line: 153, digest: "sha256:5cbde41ae2c543d641a5f22315e2b33b2546edcc4e9cd24cd6a0ae03b7c50e15"}
     verified_by: tests/unit/test_packet_store_ddl.py::TestPacketStoreDdlFreshSchemaUnchanged::test_audit_log_stays_append_only
 excluded:
   - id: CEG-C13-3
