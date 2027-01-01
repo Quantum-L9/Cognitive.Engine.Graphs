@@ -160,6 +160,53 @@ def test_a_repository_is_proven_by_its_own_read_unless_another_answer_denies_it(
         ci.lower([own, other])
 
 
+@pytest.mark.parametrize(
+    "text", ["Hidden-Client", "other-org / hidden-client", "other-org:hidden-client", "x.hidden-client_2"]
+)
+def test_a_bare_name_of_a_hidden_repository_is_withheld_in_every_free_text(text: str) -> None:
+    """The run knows the name only from a run that no item is about."""
+    items = [run_item(ALPHA, 1, f"scan {text}"), run_item(ALPHA, 2, "lint", path=".github/workflows/hidden-client.yml")]
+    alerts = [alert(ALPHA, category="consumer-hidden-client", rule={"id": f"own.{text.replace(' / ', '.')}"})]
+    receipts = [receipt(ALPHA, workflow_path=".github/workflows/x-hidden-client.yaml")]
+    lists = {"items": items, "alerts": alerts, "receipts": receipts, "runs": [a_run(ALPHA, 50), a_run(HIDDEN, 9)]}
+    payloads, manifest = ci.lower([read(ALPHA, **lists)])
+    assert "hidden" not in json.dumps([payloads, manifest]).lower()
+    assert [len(rows(payloads, kind)) for kind in ("job-failures", "scanner-findings", "suite-runs")] == [2, 1, 1]
+    assert [n for what, n in manifest["left_out"].items() if "called" not in what] == [1] * 5  # each text, once
+
+
+@pytest.mark.parametrize(
+    "name", ["tests", "github", ".github", "workflows", "runs", "repo", "yml", "security", "issues"]
+)
+def test_a_hidden_repository_with_an_ordinary_name_refuses_no_read(name: str) -> None:
+    document = every_field()
+    document["runs"].append(a_run(f"other-org/{name}", 9))
+    document["items"].append(run_item(ALPHA, 4, f"unit{name}s"))  # part of a word is no name
+    (payloads, manifest), (plain, expected) = (
+        ci.lower([document]),
+        ci.lower([document | {"runs": every_field()["runs"]}]),
+    )
+    assert (manifest["counts"], manifest["left_out"]) == (expected["counts"], expected["left_out"])
+    assert rows(payloads, "job-failures") == rows(plain, "job-failures")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"left_out": {f"about {HIDDEN}": 1}},
+        [{"inputs": [{"repository": HIDDEN}]}],
+        f"workflow:{HIDDEN}/.github/workflows/x.yml",
+        f"github:{HIDDEN}/actions/runs/7",
+        f"github:{ALPHA}/issues/7/{HIDDEN}",
+        f"--{HIDDEN}",
+        {"check": "hidden-client"},
+    ],
+)
+def test_the_last_look_searches_keys_addresses_and_what_follows_them(value: Any) -> None:
+    with pytest.raises(ci.LoweringError, match="a text to be written"):
+        ci.require_public_names(value, frozenset({ALPHA}), ci.bare_names([HIDDEN]))
+
+
 @pytest.mark.parametrize("rule", ["name_of", "names_unproven"])
 def test_the_last_look_refuses_what_a_field_rule_lets_through(rule: str, monkeypatch: pytest.MonkeyPatch) -> None:
     wrong: Any = (lambda self, name: name) if rule == "name_of" else (lambda self, *text: False)

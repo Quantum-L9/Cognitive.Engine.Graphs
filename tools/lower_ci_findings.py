@@ -41,7 +41,8 @@ Rules, each one tested in ``tests/unit/test_lower_ci_findings.py``. Core means `
 * What one read of a run was asked for and does not prove public, no read of that run names, in any order. A read's
   own repository is proven by that read, and an answer that denies it refuses the run.
 * Before anything leaves ``lower``, every text in it is searched for a repository that the run does not prove
-  public (``require_public_names``). It is the last look: each field has its own rule before it.
+  public (``require_public_names``). It is the last look: each field has its own rule before it. In the fields of
+  free text the bare name of such a repository counts too, as a whole word.
 * Every node is immutable and every read adds its own evidence edges, so load order cannot matter: the newest
   ``CiObservation`` a finding is linked to by ``OPEN_AT``, ``CLOSED_AT`` or ``SET_ASIDE_AT`` is its last stated state.
 * ``CLOSED_AT`` needs the producer's own rule. An alert: state ``fixed``, and the newest analysis of its category
@@ -69,6 +70,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
+from string import ascii_letters, digits
 from typing import Any
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
@@ -157,6 +159,8 @@ RULE_WORDS = re.compile(  # rule ids of Core's own scanners are paths of fixed, 
     "actions|cpp|cs|go|java|js|py|rb|rust|swift|android|angular|diagnostics|summary|web|critical|high|medium"  # CodeQL
     "|assist|lint|a11y|complexity|correctness|nursery|performance|security|source|style|suspicious"  # Biome
 )
+FREE_TEXTS = frozenset({"check", "rule_id", "instance", "path"})  # every other text is built by this reader
+_NO_NAME = re.compile(r"(?!)")
 
 
 class LoweringError(ValueError):
@@ -242,25 +246,42 @@ def public_repositories(answers: Iterable[Any]) -> dict[str, Mapping[str, Any]]:
 
 def word_pairs(text: str) -> list[tuple[str, str]]:
     """Every ``a/b`` in a text that could be ``owner/name``, also inside an address or a longer path."""
-    parts = text.split("/")
-    ends = [(re.search(r"[A-Za-z0-9-]*$", a), re.match(r"[A-Za-z0-9._-]*", b)) for a, b in pairwise(parts)]
-    return [(a[0].lstrip("-"), b[0]) for a, b in ends if a and b and a[0].lstrip("-") and b[0]]
+    word = f"{ascii_letters}{digits}-"
+    ends = [
+        (a[len(a.rstrip(word)) :].lstrip("-"), b[: len(b) - len(b.lstrip(f"{word}._"))])
+        for a, b in pairwise(text.split("/"))
+    ]
+    return [(owner, name) for owner, name in ends if owner and name]
 
 
 def _rule_word(owner: str, name: str) -> bool:
     return bool(RULE_WORDS.fullmatch(owner) or RULE_WORDS.fullmatch(name))
 
 
-def require_public_names(value: Any, public: frozenset[str], field: str = "") -> None:
+def bare_names(repositories: Iterable[str]) -> re.Pattern[str]:
+    """Finds the name of one of these repositories without its owner, as a whole word: ``-``, ``.``, ``_`` end one."""
+    names = {name.partition("/")[2].removesuffix(".git").rstrip(".") for name in repositories}
+    found = "|".join(re.escape(name) for name in sorted(names) if name.strip("._-"))
+    return re.compile(rf"(?<![A-Za-z0-9])(?:{found})(?![A-Za-z0-9])", re.IGNORECASE) if found else _NO_NAME
+
+
+def _has_bare_name(text: str, bare: re.Pattern[str], rule: bool = False) -> bool:
+    text = text.removeprefix(".github/workflows/").removesuffix(".yml").removesuffix(".yaml")
+    return any(not (rule and RULE_WORDS.fullmatch(found[0])) for found in bare.finditer(text))
+
+
+def require_public_names(value: Any, public: frozenset[str], bare: re.Pattern[str], field: str = "") -> None:
     """Refuse to write a text that names a repository outside ``public``, whatever field it is in."""
     if isinstance(value, Mapping):
         for key, entry in value.items():
-            require_public_names(str(key), public)
-            require_public_names(entry, public, str(key))
+            require_public_names(str(key), public, bare)
+            require_public_names(entry, public, bare, str(key))
     elif isinstance(value, list):
         for entry in value:
-            require_public_names(entry, public, field)
-    elif isinstance(value, str) and "/" in value:
+            require_public_names(entry, public, bare, field)
+    elif isinstance(value, str):
+        if field in FREE_TEXTS and _has_bare_name(value, bare, field == "rule_id"):
+            raise LoweringError("a text to be written names a repository that is not proven public")
         form = _FORMS.fullmatch(value)
         pairs = word_pairs(value if form is None else form[1] or form[2] or "")
         if any(
@@ -314,6 +335,7 @@ class _Read:
         self.denied = {str(_map(a).get("repository", "")).lower() for a in lists["visibility"]} - set(self.public)
         self.unproven: set[str] = set()  # names that this read was asked for and could not prove
         self.withheld: frozenset[str] = frozenset()  # names that another read of the run could not prove
+        self.bare = _NO_NAME  # the same names and all other hidden ones that the run holds, without their owners
         home = self.public.get(str(clean.get("repository", "")).lower())
         if home is None:
             raise LoweringError("an input's repository is not proven public by GitHub's answer in the same read")
@@ -344,6 +366,22 @@ class _Read:
         """
         pairs = [pair for pair in word_pairs(text) if not (central_rule and _rule_word(*pair))]
         return "" in {self.name_of(f"{owner}/{name}") for owner, name in pairs}  # asks for each one
+
+    def names_bare(self, text: str, central_rule: bool = False) -> bool:
+        return _has_bare_name(text, self.bare, central_rule)
+
+    def mentioned(self) -> set[str]:
+        """Every repository that this read names in a field of its own, asked for or not."""
+        runs, bodies = list(map(_map, self.lists["runs"])), [str(_map(i).get("body")) for i in self.lists["items"]]
+        names = [_map(run.get("repository")).get("full_name") for run in runs]
+        names += [_map(receipt).get("repository") for receipt in self.lists["receipts"]]
+        names += [
+            str(_map(c).get("path")).partition("/.github/")[0]
+            for r in runs
+            for c in r.get("referenced_workflows") or []
+        ]
+        names += [found[1] for body in bodies for form in (_BODY_WORKFLOW, _BODY_RUN) for found in form.finditer(body)]
+        return {str(name).lower() for name in names if _REPOSITORY.fullmatch(str(name))}
 
     def run(self, repository: str, run_id: str) -> Mapping[str, Any]:
         """The one recorded run with this id in this repository, or nothing."""
@@ -592,8 +630,10 @@ class _Lowering:
         if stated is None:
             self.left_out["alert in an unknown state"] += 1
             return
-        if withheld:
+        if withheld or read.names_bare(rule, central):
             rule = self.withhold("rule id", record)
+        if read.names_bare(instance):
+            instance = self.withhold("scanner instance", record)
         row = {"finding_id": f"ci-finding:{record}", "kind": "scanner_finding", "instance": instance, "rule_id": rule}
         finding_id = self.finding(read, "scanner-finding", row, record, alert.get("created_at"))
         source = SOURCES["alerts"]
@@ -615,7 +655,8 @@ class _Lowering:
             self.left_out["item of no known place"] += 1
             return ""
         if marker.group(1) != "run":
-            self.left_out[f"item of kind {marker.group(1)}"[:80]] += 1  # it regroups alerts: they are the fact
+            kind = "security" if marker.group(1) == "security" else "another name"  # no text of an input
+            self.left_out[f"item of kind {kind}"] += 1  # security items regroup alerts: they are the fact
             return ""
         return marker.group(2)
 
@@ -633,7 +674,7 @@ class _Lowering:
         check = job[0] if job and _CHECK.fullmatch(job[0]) else ""
         record = f"github:{read.slug}/issues/{issue['number']}"
         finding_id = f"ci-finding:{read.slug}:{key}"
-        withheld = read.names_unproven(check)
+        withheld = read.names_unproven(check) or read.names_bare(check)
         if job:  # a closed item only asks, like the line above: what it cannot prove holds for the whole run
             for repository, path in job[1]:
                 self.workflow(read, finding_id, repository, path, record, keep=stated == "open-at")
@@ -660,6 +701,9 @@ class _Lowering:
             return
         if not _WORKFLOW_PATH.fullmatch(path):
             self.left_out["workflow with an unusable path"] += 1
+            return
+        if read.names_bare(path):
+            self.left_out["workflow whose file has the name of a repository not proven public"] += 1
             return
         row = {"workflow_id": f"workflow:{name}/{path}", "kind": "workflow", "repository_id": f"repo:{name}"}
         ends = (finding_id, self.node("ci-workflows", row | {"path": path}))
@@ -719,6 +763,7 @@ class _Lowering:
             self.left_out["receipt without a revision, result or leg"] += 1
             return
         record = f"github:{home.lower()}/actions/runs/{run_id}/attempts/{attempt}"
+        path = self.withhold("workflow of a suite run", record) if read.names_bare(path) else path
         row = {
             "suite_run_id": f"ci-suite-run:{sha256(canonical([record, leg, read.slug]))}",
             "kind": "suite_run",
@@ -782,11 +827,13 @@ def lower(
     accepted = {name.lower(): frozenset(logins) for name, logins in (creators or {}).items()}
     work = _lower(reads, accepted)
     unproven = set().union(*(read.denied | read.unproven for read in reads.values()))
-    if unproven:  # the first pass only asked: one read's missing proof holds for every read of the run
+    public = frozenset(set().union(*(r.public for r in reads.values())) - unproven | {r.slug for r in reads.values()})
+    bare = bare_names(unproven.union(*(read.mentioned() for read in reads.values())) - public)
+    if unproven or bare is not _NO_NAME:  # the first pass only asked: one missing proof holds for the whole run
         if {read.slug for read in reads.values()} & set().union(*(read.denied for read in reads.values())):
             raise LoweringError("an input's repository is not proven public by every read of this run")
         for read in reads.values():
-            read.withheld = frozenset(unproven - {read.slug})  # its own answer admitted the read
+            read.withheld, read.bare = frozenset(unproven - {read.slug}), bare  # its own answer admitted the read
         work = _lower(reads, accepted)
     payloads = work.payloads()
     manifest = {
@@ -803,8 +850,7 @@ def lower(
         "retirement": NO_RETIREMENT,
         "content_sha256": sha256(canonical(payloads)),
     }
-    proven = set().union(*(read.public for read in reads.values())) - unproven
-    require_public_names([payloads, manifest], frozenset(proven | {read.slug for read in reads.values()}))
+    require_public_names([payloads, manifest], public, bare)
     return payloads, manifest
 
 
