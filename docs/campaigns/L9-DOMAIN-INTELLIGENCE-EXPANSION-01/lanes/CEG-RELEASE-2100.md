@@ -94,6 +94,9 @@ One graph, invented packets, 2.9.0 and the candidate's engine in turn:
   contract every row of today's feed and of the new one was stored, also with both two-writer settings on for the
   process, and with only the first. Without the fifth setting of `l9-ops`, the repository rows were refused.
 - **Feed.** Today's feed loads with the settings on. The feed that reports ended facts is refused wherever they are off, by 2.9.0 too. So it is switched on after the deployment, and off before a way back to 2.9.0.
+- **Known limit of the stale-row guard.** When two repositories provide the same capability and the one with the newer
+  packet drops it, a correct load can count that capability's row as stale. The feed's sender then stops the load;
+  nothing wrong is stored. Today's packets do not contain the case. The repair belongs in CEG's lowering tool.
 - While a deployment places its files, 2.9.0 may read the new pack for a moment. It can: it answers without a status.
 
 ### Measured: the packet database
@@ -146,7 +149,8 @@ All of it must be true. Nobody starts at night and looks for the rest later.
 | The `l9-ops` question (4a, 7a) | any session with the `l9-ops` session key of that target |
 | The load (4a, 7a) | whoever may start the feed's job. It takes the target as an input and sends only when told to |
 
-- **The scheduled feed stays off** until its own change is merged and 2.10.0 runs in production. So its job
+- **The scheduled feed stays off** until its own change is merged, 2.10.0 runs in production and the known limit of
+  the stale-row guard is repaired. So its job
   does not run by itself during the release. Nobody changes its pinned versions until step 7a is done.
 
 ### Which commit becomes the release
@@ -239,7 +243,7 @@ and a load can answer `success` and refuse every row. Every line must hold befor
 |---|---|
 | one PlasticOS match. Ask the same one **before step 1** and keep the answer | the same rows in the same order, and `evaluation.served_revision.version` is `1.11.1-reviewed` |
 | one `l9-ops` match | rows, each with `fact_status`, and the version is `0.12.0-reviewed` |
-| one load of today's `l9-ops` feed | in every batch `synced_count` is the number of rows sent, and there is no `rows` list with refused ones |
+| one load of today's `l9-ops` feed | in every batch `synced_count` is the number of rows sent, there is no `rows` list with refused ones, and `stale_count` is 0. If it is not, look first at the known limit of the stale-row guard, above |
 
 If nobody can ask PlasticOS, CEG's start log is the substitute: it holds one line `init_schema at boot for domain=…` for each
 pack it serves, so there must be one for `plasticos` and one for `l9-ops`. That shows that the pack is served, not what it
