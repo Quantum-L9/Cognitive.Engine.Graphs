@@ -1286,6 +1286,16 @@ case-insensitively, so nothing an operator has set changes). `.env.template`
 already carries `PACKET_STORE_ENABLED` and `PACKET_STORE_DSN`; the two pool-size
 variables are documented here rather than added to that protected file.
 
+### When the PacketStore does not answer
+
+A request waits for the store, so an access on the request path (storing a pair, noting an outcome, reading a
+recorded match) ends after 2 seconds in all: opening the pool, connecting, waiting for a connection and every
+statement. The answer goes out without it. After a failure that says the server is unreachable, the next
+accesses are given up at once for 10 seconds; then one tries again. A pair is stored whole or not at all.
+
+A pair that is not stored is lost. Each is logged with a running number: `PacketStore: pair not stored,
+request=… error_class=… pairs_lost_since_start=…`. GDPR erasure is outside this limit: it must fail aloud.
+
 ### Production activation prerequisites (PacketStore)
 
 Enabling persistence in production requires, in this order:
