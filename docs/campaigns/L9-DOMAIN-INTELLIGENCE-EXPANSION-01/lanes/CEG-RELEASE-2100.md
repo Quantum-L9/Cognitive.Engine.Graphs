@@ -134,8 +134,8 @@ All of it must be true. Nobody starts at night and looks for the rest later.
 | The `l9-ops` question (4a, 7a) | any session with the `l9-ops` session key of that target |
 | The load (4a, 7a) | whoever may start the feed's job. It takes the target as an input and sends only when told to |
 
-- The feed's job does not run by itself during the release. If its daily run is on, keep clear of it. Nobody changes its pinned
-  versions until step 7a is done.
+- **The scheduled feed stays off** until its own change is merged and 2.10.0 runs in production. So its job
+  does not run by itself during the release. Nobody changes its pinned versions until step 7a is done.
 
 ### Which commit becomes the release
 
