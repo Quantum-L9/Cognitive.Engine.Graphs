@@ -114,9 +114,11 @@ checks on a commit the trial did not see.
 
 ## Run sheet
 
-The times are those of the 2.9.0 sheet, measured on earlier releases. In all: about 35 minutes.
+The times are those of the 2.9.0 sheet, measured on earlier releases. In all: about 40 minutes.
 
 Before step 1: the order to release and deploy exists and is recorded, the trial passed on the pull request's head, the
+same questions as in step 4a were answered by the candidate on a local graph with the contract's own packs (the trial only
+builds and tests, it asks nothing), the
 receipt of `l9-ops` 0.12.0 names the operator's approval, and every reader of `l9-ops` in use knows the new answers.
 
 ### Which commit becomes the release
@@ -148,9 +150,11 @@ WS=<a checkout of this repository at main>
 | 2 | Release | 6 min |
 | 3 | Staging: image and request | 5 min |
 | 4 | Staging: deployment and check | 5 min |
+| 4a | Staging: one question per domain, one load | 3 min |
 | 5 | Backup of production | 2 min |
 | 6 | Production: image and request | 5 min |
 | 7 | Production: deployment and check | 5 min |
+| 7a | Production: one question per domain, one load | 3 min |
 | 8 | Look again after an hour | 1 min |
 
 **1. Merge.** Mark the pull request ready, then merge its exact head.
@@ -200,18 +204,19 @@ make -C "$GOV" release WS="$WS" DEPLOY_RESULT=v2.10.0 DEPLOY_ENV=staging WAIT=1
 It must print `DEPLOYED: Quantum-L9/Cognitive.Engine.Graphs v2.10.0 to staging`. The line `version not reported` is
 normal for CEG. Anything else: stop, production is untouched.
 
-**4a. Two questions to staging, before production.** The health check stays green when a pack is not served, and a load can
-answer `success` and refuse every row. So look at the content:
+**4a. Ask staging, before production.** Health is no proof: `/v1/health` and `/v1/ready` answer 200 when a pack is not served,
+and a load can answer `success` and refuse every row. Every line must hold before step 5:
 
-| Ask staging, through Gate | Must show | Otherwise |
-|---|---|---|
-| one PlasticOS match that had rows before | rows | `withheld` or `not found`: a setting in the secret store stops the pack. Stop. |
-| one load of today's `l9-ops` feed | `synced_count` above 0 in every batch and no entry in `rows` | a refusal that names `sync_version`, or refused rows: the same cause. Stop. |
-| one `l9-ops` question | `fact_status` on each row | the four settings are not on. Stop. |
+| Ask, through Gate | Must show |
+|---|---|
+| one PlasticOS match that had rows before | rows, and `evaluation.served_revision.version` is `1.11.1-reviewed` |
+| one `l9-ops` match | rows, each with `fact_status`, and the version is `0.12.0-reviewed` |
+| one load of today's `l9-ops` feed | in every batch `synced_count` is the number of rows sent, and there is no `rows` list with refused ones |
 
-Stop means: production is untouched, and staging goes back or gets 2.10.1. The likely cause is
-`SYNC_PROVENANCE_PRECEDENCE_ENABLED` or `SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED` in the secret store. The contract does not
-state them, on purpose. Each target has secrets of its own, so repeat the first and the third question in production after step 7.
+If one does not hold, stop: production is untouched, and staging goes back or gets 2.10.1. `withheld` or `not found` means the
+pack is not served; a refusal that names `sync_version` means the feed is not accepted. For both, look first whether the secret
+store sets `SYNC_PROVENANCE_PRECEDENCE_ENABLED` or `SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED`. The contract does not state them,
+on purpose. A row without `fact_status` means that the settings for `l9-ops` are not on.
 
 **5. Backup of production**, while it still runs 2.9.0. The run and the digest are those of the 2.9.0 deployment.
 
@@ -231,6 +236,9 @@ backup into throwaway servers, both databases. Without that success, stop before
 **7. Production, deployment and check.** As step 4, with `DEPLOY_ENV=production`. It must print `DEPLOYED: … v2.10.0 to
 production`. Nothing else has to be switched or loaded. The container's log must not show `pair not stored`:
 then requests are answered, but not stored.
+
+**7a. Ask production** the same three things as in step 4a. Its secrets are its own, so staging's answers say nothing about it.
+If one does not hold, take "The way back".
 
 **8. After an hour,** compare the first hour with the hour before. `worse` is a reason to look at the failed requests,
 not a reason to go back by itself.
