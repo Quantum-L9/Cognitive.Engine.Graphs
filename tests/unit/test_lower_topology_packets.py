@@ -958,6 +958,9 @@ def _dependencies(root: Path, claims: list[dict[str, Any]], **options: Any) -> t
     [
         ("package.dependency_repository", "beta-lib -> synthetic-org/beta", "package"),
         ("package.optional_dependency_repository", "dev: beta-lib -> synthetic-org/beta", "package"),
+        ("package.group_dependency_repository", "node: beta-lib -> synthetic-org/beta", "package"),
+        ("source.download_repository", "synthetic-org/beta via releases", "package"),
+        ("vendored.source_repository", "tools/vendor/beta -> synthetic-org/beta", "package"),
         ("workflow.checkout_executed", "build: Synthetic-Org/Beta via install", "executed_checkout"),
         ("workflow.checkout_repository", "synthetic-org/beta", "checkout_only"),
         ("workflow.uses_action", "synthetic-org/beta/.github/actions/x@v1", "action"),
@@ -1003,6 +1006,7 @@ def test_a_claim_that_names_a_described_repository_gives_a_reference(
         ("workflow.checkout_repository", "synthetic-org/alpha"),  # itself
         ("workflow.uses_action", "synthetic-org/beta/.github/actions/x"),  # not the predicate's form
         ("workflow.checkout_executed", "build: synthetic-org/beta via reading"),
+        ("source.download_repository", "synthetic-org/beta via issues"),  # no content is taken
         ("workflow.checkout_ref", "synthetic-org/beta"),  # not in the closed list
         ("json.value", "synthetic-org/beta"),
     ],
@@ -1089,3 +1093,220 @@ def test_a_packet_whose_coverage_is_bound_to_no_tree_is_lowered(tmp_path: Path) 
     assert lowering.main(command) == 0
     (stated,) = _jsonl(out / "manifest.jsonl")[0]["inputs"][0]["scope_coverage"]
     assert stated["tracked_tree_oid"] is None
+
+
+# ── Dependencies that name only a package ────────────────────────────────────
+
+
+Stated = list[tuple[str, str, str]]  # predicate, object, the file that states it
+
+
+def stated_packets(root: Path, stated: dict[str, Stated]) -> list[dict[str, Any]]:
+    """One packet per repository of ``synthetic-org``, holding what it states, each on a line of its own."""
+    entries = []
+    for name, rows in stated.items():
+        repository = f"repo:synthetic-org/{name}"
+        evidence = [_evidence(f"{name}{n}", path, n + 1) for n, (_, _, path) in enumerate(rows)]
+        claims = [
+            _claim(n, predicate, obj, repository, evidence_refs=[f"evidence:{name}{n}"])
+            for n, (predicate, obj, _) in enumerate(rows)
+        ]
+        entries.append(
+            make_bundle(
+                root,
+                f"synthetic-org/{name}",
+                {repository: REV_A},
+                [],
+                claims=claims,
+                evidence=evidence or [_evidence("none", "README.md")],
+            )
+        )
+    return entries
+
+
+def _named(
+    root: Path, claims: Stated, publishers: dict[str, list[tuple[str, str]]]
+) -> tuple[Stated, dict[str, Any], list[dict[str, Any]]]:
+    """Lower alpha's ``claims`` beside ``publishers``: repository -> ``(package, manifest)``.
+
+    Returns the dependencies as ``(from, to, file and line)``, the account, and the payloads.
+    """
+    published = {r: [("package.name", n, f) for n, f in names] for r, names in publishers.items()}
+    payloads, account = _lower(root, stated_packets(root, {"alpha": claims} | published))
+    _assert_contract(payloads)
+    found = [(r["from_id"], r["to_id"], r["source_ref"].split(":", 3)[3]) for r in _rows(payloads, "depends-on")]
+    return found, account, payloads
+
+
+@pytest.mark.parametrize(
+    ("predicate", "stated", "path", "published"),
+    [
+        ("package.dependency", "beta-lib", "pyproject.toml", ("beta-lib", "pyproject.toml")),
+        ("package.dependency", "Beta_Lib", "node/requirements-dev.lock", ("beta.lib", "pyproject.toml")),  # PEP 503
+        ("package.optional_dependency", "dev: beta-lib", "pyproject.toml", ("beta-lib", "setup.cfg")),
+        ("package.group_dependency", "hosted: beta-lib", "pyproject.toml", ("beta-lib", "packages/b/pyproject.toml")),
+        ("package.dependency", "@synthetic/beta", "web/package.json", ("@synthetic/beta", "package.json")),
+    ],
+)
+def test_a_package_name_links_to_the_one_repository_that_publishes_it(
+    predicate: str, stated: str, path: str, published: tuple[str, str], tmp_path: Path
+) -> None:
+    found, account, payloads = _named(tmp_path, [(predicate, stated, path)], {"beta": [published]})
+    assert found == [(ALPHA, BETA, f"{path}:1")]
+    assert account["package_names"] == {"published": 1, "read": 1, "linked": 1, "not_linked": {}}
+    (reference,) = _rows(payloads, "references")
+    assert (reference["reference_kind"], reference["source_path"]) == ("package", path)
+    # The packet states the name; that it means this repository is concluded here, and the row says so.
+    assert {r["assertion_status"] for r in _rows(payloads, "depends-on")} == {"inferred"}
+
+
+@pytest.mark.parametrize(
+    ("claims", "publishers", "reason"),
+    [
+        pytest.param(
+            [("package.dependency", "beta-lib", "pyproject.toml")],
+            {"beta": [("beta-lib-extra", "pyproject.toml")]},
+            "published by no supplied repository",
+            id="another name",
+        ),
+        pytest.param(
+            [("package.dependency", "beta-lib", "pyproject.toml")],
+            {"beta": [("beta-lib", "package.json")]},
+            "published by no supplied repository",
+            id="npm package of a Python name",
+        ),
+        pytest.param(
+            [("package.dependency", "beta-lib", "package.json")],
+            {"beta": [("beta_lib", "package.json")]},
+            "published by no supplied repository",
+            id="npm compares names as written",
+        ),
+        pytest.param(
+            [("package.dependency", "beta-lib", "pyproject.toml")],
+            {"beta": [("beta-lib", "pyproject.toml")], "gamma": [("beta_lib", "pyproject.toml")]},
+            "published by more than one supplied repository",
+            id="two publishers",
+        ),
+        pytest.param(
+            [("package.dependency", "own", "pyproject.toml"), ("package.name", "own", "packages/own/pyproject.toml")],
+            {"beta": [("own", "pyproject.toml")]},
+            "published by the same repository",
+            id="its own package",
+        ),
+        pytest.param(
+            [("package.dependency", "beta-lib", "pyproject.toml")],
+            {"beta": [("beta-lib", "tests/specimen/pyproject.toml")]},
+            "published by no supplied repository",
+            id="a name only a test manifest carries",
+        ),
+        pytest.param(
+            [("package.dependency", "beta-lib", "vcpkg.json")],
+            {"beta": [("beta-lib", "pyproject.toml")]},
+            "not a Python or npm manifest",
+            id="another ecosystem",
+        ),
+    ],
+)
+def test_a_name_that_is_not_certain_is_counted_and_not_linked(
+    claims: Stated, publishers: dict[str, list[tuple[str, str]]], reason: str, tmp_path: Path
+) -> None:
+    found, account, payloads = _named(tmp_path, claims, publishers)
+    names = account["package_names"]
+    assert found == _rows(payloads, "references") == []
+    assert (names["read"], names["linked"], names["not_linked"]) == (1, 0, {reason: 1})
+
+
+def test_a_stated_source_decides_over_the_name(tmp_path: Path) -> None:
+    def run(name: str, source: str) -> tuple[Stated, dict[str, int]]:
+        claims = [
+            ("package.dependency", "beta-lib", "pyproject.toml"),
+            ("package.dependency", "beta_lib", "node/pyproject.toml"),
+            ("package.dependency_repository", f"beta-lib -> {source}", "pyproject.toml"),
+        ]
+        found, account, _ = _named(tmp_path / name, claims, {"beta": [("beta-lib", "pyproject.toml")]})
+        return sorted(found), account["package_names"]["not_linked"]
+
+    once = {"the same file states its repository": 1}
+    # One line of a file that states the source is the reference; the other file still has its own.
+    assert run("same", "synthetic-org/beta") == (
+        [(ALPHA, BETA, "node/pyproject.toml:2"), (ALPHA, BETA, "pyproject.toml:3")],
+        once,
+    )
+    # A fork elsewhere: the same name must not point back to the repository that publishes the original.
+    assert run("fork", "other-org/beta") == ([], once | {"the repository states another source for it": 1})
+
+
+@pytest.mark.parametrize(
+    ("path", "reason"),
+    [
+        ("testdata/closure/node/pyproject.toml", "test data"),
+        ("docs/receipts/2026/pyproject.toml", "stored receipt"),
+        ("fixtures/sample/pyproject.toml", "fixture evidence"),
+        ("tests/specimen/pyproject.toml", "test-only evidence"),
+    ],
+)
+def test_test_data_and_stored_receipts_show_no_dependency_and_are_counted(
+    path: str, reason: str, tmp_path: Path
+) -> None:
+    claims = [
+        ("package.dependency", "beta-lib", path),
+        ("package.dependency_repository", "beta-lib -> synthetic-org/beta", path),
+    ]
+    publishers = {"beta": [("beta-lib", "pyproject.toml")]}
+    found, account, payloads = _named(tmp_path, claims, publishers)
+    assert found == _rows(payloads, "references") == []
+    assert account["package_names"]["not_linked"] == {reason: 1}
+    receipt = "\n".join(lowering._claim_lines(account))
+    assert f"| package.dependency_repository ({reason}) | 1 |" in receipt
+    assert "left out as tests, fixtures, test data or stored receipts: 2." in receipt
+
+
+def test_a_file_that_is_only_named_like_test_data_still_counts(tmp_path: Path) -> None:
+    claims = [("package.dependency", "beta-lib", "packages/receipts-api/pyproject.toml")]
+    found, _, _ = _named(tmp_path, claims, {"beta": [("beta-lib", "pyproject.toml")]})
+    assert len(found) == 1
+
+
+# The first question asked of the real graph was which repositories use one SDK. Three of nine were named, and one
+# that only holds another repository's manifest as test data. These are the same forms under invented names.
+_SDK = "package.dependency", "sdk", "pyproject.toml"
+_SDK_SOURCE = "sdk -> synthetic-org/sdk-home"
+SDK_HOME = "repo:synthetic-org/sdk-home"
+SDK_PACKETS: dict[str, Stated] = {
+    "sdk-home": [("package.name", "sdk", "pyproject.toml")],
+    # Named before: the manifest states the repository.
+    "sourced": [_SDK, ("package.dependency_repository", _SDK_SOURCE, "pyproject.toml")],
+    "locked": [
+        ("package.dependency_repository", _SDK_SOURCE, "node/pyproject.toml"),
+        ("package.dependency", "sdk", "node/requirements.lock"),
+        ("package.dependency_repository", _SDK_SOURCE, "node/requirements.lock"),
+    ],
+    "sourced-too": [_SDK, ("package.dependency_repository", _SDK_SOURCE, "pyproject.toml")],
+    # Missed: the manifest states only the package, or its source in a form that was not read.
+    "plain": [_SDK, ("package.dependency", "other", "pyproject.toml")],
+    "extras": [
+        ("package.optional_dependency", "dev: sdk", "pyproject.toml"),
+        ("package.group_dependency", "hosted: sdk", "pyproject.toml"),
+    ],
+    "plain-too": [_SDK],
+    "service": [_SDK],
+    "grouped": [
+        ("package.group_dependency", "node: sdk", "pyproject.toml"),
+        ("package.group_dependency_repository", f"node: {_SDK_SOURCE}", "pyproject.toml"),
+    ],
+    "two-manifests": [_SDK, ("package.dependency", "sdk", "image/pyproject.toml")],
+    # Named wrongly: the manifest of another repository, kept as test data. The checkout is no use of the SDK either.
+    "keeps-a-copy": [
+        ("package.dependency", "sdk", "testdata/closure/node/pyproject.toml"),
+        ("package.dependency_repository", _SDK_SOURCE, "testdata/closure/node/pyproject.toml"),
+    ],
+}
+SDK_USERS = {f"repo:synthetic-org/{name}" for name in SDK_PACKETS} - {SDK_HOME, "repo:synthetic-org/keeps-a-copy"}
+
+
+def test_who_uses_the_sdk_names_all_nine_users_and_not_the_one_that_keeps_a_copy(tmp_path: Path) -> None:
+    payloads, _ = _lower(tmp_path, stated_packets(tmp_path, SDK_PACKETS))
+    _assert_contract(payloads)
+    assert len(SDK_USERS) == 9
+    assert {r["from_id"] for r in _rows(payloads, "depends-on") if r["to_id"] == SDK_HOME} == SDK_USERS
+    assert {r["declaring_repository_id"] for r in _rows(payloads, "references")} == SDK_USERS

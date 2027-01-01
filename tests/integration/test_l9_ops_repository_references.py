@@ -16,12 +16,14 @@ whether the declaring repository's newest packet still says so. The rows are syn
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.integration.test_l9_ops_strategic_projection import _observed_graph, _plan, _sync
 from tests.integration.test_l9_ops_topology_sync import TENANT, driver  # noqa: F401
+from tests.unit.test_lower_topology_packets import SDK_HOME, SDK_PACKETS, SDK_USERS, stated_packets, write_index
 from tools import lower_topology_packets as lowering
 
 pytestmark = pytest.mark.integration
@@ -113,6 +115,16 @@ async def test_no_plan_node_and_no_plan_property_is_ever_a_reference(driver: Any
         text = json.dumps(answer, default=str)
         assert not [word for word in ("strategic", "node_key", "plan_revision") if word in text]
     assert len(await _references(LIB)) == 1
+
+
+async def test_who_uses_the_sdk_is_answered_in_full(driver: Any, tmp_path: Path) -> None:  # noqa: F811
+    """The question the real graph answered with three of nine users and a wrong one, in the same forms."""
+    index = write_index(tmp_path, stated_packets(tmp_path, SDK_PACKETS))
+    await _sync(lowering.lower(lowering.read_index(index, tmp_path))[0])
+    answer = [row["candidate"] for row in await _references(SDK_HOME)]
+    assert {row["declaring_repository_id"] for row in answer} == SDK_USERS
+    assert {row["reference_kind"] for row in answer} == {"package"}
+    assert all(row["source_path"].endswith((".toml", ".lock")) and row["source_line"] for row in answer)
 
 
 def test_the_lowering_sends_the_entity_types_used_here() -> None:

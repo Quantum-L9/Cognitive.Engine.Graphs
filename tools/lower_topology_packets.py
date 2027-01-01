@@ -43,12 +43,18 @@ Rules, each one tested in ``tests/unit/test_lower_topology_packets.py``:
   the packet carries a ``DEPENDS_ON`` edge whose target is a repository described by a supplied
   packet. An artifact's edge belongs to the repository that owns the artifact.
 * ``DEPENDS_ON`` also comes from Topology's claims (``DEPENDENCY_CLAIMS``): a package taken from another
-  repository, a workflow or action of it that is run, or a checkout of it whose code a later step runs. Topology states these with file
+  repository, a workflow or action of it that is run, a checkout of it whose code a later step runs, or a file of it that
+  code downloads or the repository carries a copy of. Topology states these with file
   and line but draws no edge. The claim must name a repository a supplied packet describes, and passes the
   same evidence rules as an edge. ``evidence_ref`` then names the claim. Each also gives a RepositoryReference
   record: who names whom, the kind, the file and line, and the revision. A bare checkout gives the record with the
   kind ``checkout_only`` and no ``DEPENDS_ON``: it shows presence, not use. A later packet that still states it
   updates the record; one that no longer does leaves it behind with the older packet's id, so it shows as not current.
+* A dependency that names only a package (``NAMED_DEPENDENCIES``) is linked to the repository whose own manifest
+  publishes that name: the same ecosystem, the exact normalized name, and exactly one such repository. The row is
+  ``inferred``, because the join is made here. Where the repository states a source for that package, the stated source
+  decides. A name that is not linked is counted with the reason (``package_names``).
+* Test data, fixtures and stored receipts are no evidence of a dependency. Such statements are counted, not lowered.
 * Every edge row satisfies the relationship-evidence row contract
   (``engine/sync/generator.py`` ``_REQUIRED_ROW_KEYS``) and carries ``source_revision``, the git
   revision of the packet input the source repository was read at.
@@ -142,6 +148,11 @@ PRESENCE_KIND = "checkout_only"
 DEPENDENCY_CLAIMS = {
     "package.dependency_repository": ("package", re.compile(rf".* -> {_SLUG}")),
     "package.optional_dependency_repository": ("package", re.compile(rf".* -> {_SLUG}")),
+    "package.group_dependency_repository": ("package", re.compile(rf".* -> {_SLUG}")),
+    # The pack's ``reference_kind`` is a closed list and the engine refuses any other word. A file taken from another
+    # repository is the nearest to a package of it; the record's file and line say which it is.
+    "source.download_repository": ("package", re.compile(rf"{_SLUG} via (?:releases|archive|contents|artifacts)")),
+    "vendored.source_repository": ("package", re.compile(rf".* -> {_SLUG}")),
     "workflow.checkout_executed": (
         "executed_checkout",
         re.compile(rf".*: {_SLUG} via (?:uses-local|working-directory|run|launcher|install)"),
@@ -152,7 +163,26 @@ DEPENDENCY_CLAIMS = {
 # A checkout shows that a repository is present, not that anything uses it (Topology's policy:
 # "unknown-not-edge"). It gives a reference record that says so, and never a DEPENDS_ON row.
 PRESENCE_CLAIMS = {"workflow.checkout_repository": (PRESENCE_KIND, re.compile(_SLUG))}
+# Claim predicate -> the form of its object, from which the package's name is read. These name no repository.
+NAMED_DEPENDENCIES = {
+    "package.dependency": re.compile(r"(?P<package>\S+)"),
+    "package.optional_dependency": re.compile(r".*: (?P<package>\S+)"),
+    "package.group_dependency": re.compile(r".*: (?P<package>\S+)"),
+}
+PUBLISHED_NAME = "package.name"
+_SOURCED_PACKAGE = re.compile(rf"(?:.*: )?(?P<package>\S+) -> {_SLUG}")
+SOURCED_PACKAGES = frozenset(f"{predicate}_repository" for predicate in NAMED_DEPENDENCIES)
+NPM, PYTHON = "npm", "python"
+PYTHON_MANIFESTS = frozenset({"pyproject.toml", "setup.py", "setup.cfg", "Pipfile"})
 FIXTURE_SEGMENTS = frozenset({"fixture", "fixtures"})  # Topology ADR-0044 rule 4
+# A directory of this name holds something about a dependency, not a use of it -> why it is left out.
+NO_USE_SEGMENTS = {
+    **dict.fromkeys(FIXTURE_SEGMENTS, "fixture evidence"),
+    **dict.fromkeys(("testdata", "test-data", "test_data"), "test data"),
+    "receipts": "stored receipt",
+}
+TEST_ONLY = "test-only evidence"
+LEFT_OUT = (TEST_ONLY, *dict.fromkeys(NO_USE_SEGMENTS.values()))
 REPOSITORY_PREFIX = "repo:"
 TEST_SEGMENTS = frozenset({"test", "tests"})
 READ_PAYLOADS = (
@@ -196,6 +226,26 @@ def is_test_path(path: str) -> bool:
     """A test file or fixture: evidence about the subject's tests, not the subject (S2c F4, audit B1)."""
     parts = path.split("/")
     return bool(TEST_SEGMENTS & set(parts[:-1])) or parts[-1].startswith("test_")
+
+
+def no_use(path: str) -> str:
+    """Why a file shows no use of what it names, or "": a test, a fixture, test data or a stored receipt."""
+    if is_test_path(path):
+        return TEST_ONLY
+    return next((NO_USE_SEGMENTS[part] for part in path.split("/")[:-1] if part in NO_USE_SEGMENTS), "")
+
+
+def package_key(path: str, name: str) -> tuple[str, str] | None:
+    """The ecosystem a manifest belongs to and the name as that ecosystem compares it; ``None`` for any other file.
+
+    Python treats runs of ``-``, ``_`` and ``.`` and the case of letters as the same name (PEP 503). npm does not.
+    """
+    file = path.rsplit("/", 1)[-1]
+    if file == "package.json":
+        return NPM, name
+    if file in PYTHON_MANIFESTS or file.startswith(("requirements", "constraints")):
+        return PYTHON, re.sub(r"[-_.]+", "-", name).lower()
+    return None
 
 
 def canonical(value: Any) -> bytes:
@@ -410,6 +460,12 @@ def _capability_row(capability_id: str, record: dict[str, Any] | None, edge_id: 
     )
 
 
+def _indexes(bundle: Bundle) -> tuple[dict[str, str], dict[str, Any]]:
+    """Artifact id -> the repository that owns it, and evidence id -> its record."""
+    owner = {a["artifact_id"]: a["repository_id"] for a in bundle.payloads["artifact_records"]}
+    return owner, {e["evidence_id"]: e for e in bundle.payloads["evidence"]}
+
+
 def _evidence_refusal(confidence: dict[str, Any], sources: list[Any], cited: list[Any]) -> str:
     if confidence.get("conflict_status") != "none":
         return "conflicting evidence"
@@ -417,7 +473,11 @@ def _evidence_refusal(confidence: dict[str, Any], sources: list[Any], cited: lis
         return "unmapped confidence level"
     if not sources:
         return "no resolvable evidence"
-    return "" if cited else "test-only evidence"
+    return (
+        ""
+        if cited
+        else next(filter(None, (no_use(s["source_path"]) for s in sources if s.get("source_path"))), TEST_ONLY)
+    )
 
 
 def _named_repository(claim: dict[str, Any], described: dict[str, str]) -> tuple[str, str | None]:
@@ -427,15 +487,103 @@ def _named_repository(claim: dict[str, Any], described: dict[str, str]) -> tuple
     return kind, described.get(f"{REPOSITORY_PREFIX}{named['slug']}".casefold()) if named else None
 
 
+def _subject(claim: dict[str, Any], owner: dict[str, str]) -> str:
+    """The repository a claim speaks of: itself, or the one that owns the artifact it speaks of."""
+    subject = str(claim.get("subject_id"))
+    return subject if subject.startswith(REPOSITORY_PREFIX) else owner.get(subject, "")
+
+
 def _cited(edge: dict[str, Any], evidence: dict[str, Any]) -> list[dict[str, Any]]:
     """The sources that evidence the edge's subject itself, not its tests."""
     sources = [evidence[ref]["source_ref"] for ref in edge["evidence_refs"] if ref in evidence]
     return [s for s in sources if s.get("source_path") and not is_test_path(s["source_path"])]
 
 
+def _uses(edge: dict[str, Any], evidence: dict[str, Any]) -> list[dict[str, Any]]:
+    """The sources that show the subject using what the edge names."""
+    return [s for s in _cited(edge, evidence) if not no_use(s["source_path"])]
+
+
 def _source_ref(bundle: Bundle, source: dict[str, Any]) -> str:
     line = source.get("line_number")
     return f"topology:{bundle.packet_id}:{source['source_path']}" + ("" if line is None else f":{line}")
+
+
+class _Packages:
+    """Which repository publishes a package name, over every supplied packet, and what became of each name read."""
+
+    def __init__(self) -> None:
+        self.publishers: dict[tuple[str, str], set[str]] = {}
+        # (repository, package) -> the repositories it states as the source, and the files that state one.
+        self.sources: dict[tuple[str, tuple[str, str]], tuple[set[str], set[str]]] = {}
+        self.read = 0
+        self.linked = 0
+        self.not_linked: dict[str, int] = {}
+
+    def learn(self, bundle: Bundle, owner: dict[str, str], evidence: dict[str, Any]) -> None:
+        for claim in bundle.payloads["semantic_claims"]:
+            predicate, stated = claim.get("predicate"), str(claim.get("object"))
+            if predicate != PUBLISHED_NAME and predicate not in SOURCED_PACKAGES:
+                continue
+            repository, uses = _subject(claim, owner), _uses(claim, evidence)
+            if predicate == PUBLISHED_NAME:
+                if not _evidence_refusal(claim.get("confidence") or {}, uses, uses):
+                    for key in filter(None, (package_key(s["source_path"], stated) for s in uses)):
+                        self.publishers.setdefault(key, set()).add(repository)
+                continue
+            named = _SOURCED_PACKAGE.fullmatch(stated)
+            if named is None:
+                continue
+            for path in (s["source_path"] for s in uses):
+                if sourced := package_key(path, named["package"]):
+                    slugs, files = self.sources.setdefault((repository, sourced), (set(), set()))
+                    slugs.add(f"{REPOSITORY_PREFIX}{named['slug']}".casefold())
+                    files.add(path)
+
+    def resolve(self, claim: dict[str, Any], repository: str, evidence: dict[str, Any]) -> str | None:
+        """The one other repository that publishes the package a claim names, or ``None``; counted either way."""
+        self.read += 1
+        target, reason = self._publisher(claim, repository, evidence)
+        if target is None:
+            self.not_linked[reason] = self.not_linked.get(reason, 0) + 1
+        else:
+            self.linked += 1
+        return target
+
+    def _publisher(self, claim: dict[str, Any], repository: str, evidence: dict[str, Any]) -> tuple[str | None, str]:
+        sources = [evidence[ref]["source_ref"] for ref in claim["evidence_refs"] if ref in evidence]
+        uses = _uses(claim, evidence)
+        if reason := _evidence_refusal(claim.get("confidence") or {}, sources, uses):
+            return None, reason
+        named = NAMED_DEPENDENCIES[claim["predicate"]].fullmatch(str(claim.get("object")))
+        keys = {package_key(s["source_path"], named["package"]) for s in uses} if named else {None}
+        key = keys.pop()
+        if keys or key is None:
+            return None, "not a Python or npm manifest"
+        publishers = self.publishers.get(key, set())
+        slugs, files = self.sources.get((repository, key), (set(), set()))
+        if files & {s["source_path"] for s in uses}:
+            return None, "the same file states its repository"
+        if repository in publishers:
+            return None, "published by the same repository"
+        if not publishers:
+            return None, "published by no supplied repository"
+        if len(publishers) > 1:
+            return None, "published by more than one supplied repository"
+        (target,) = publishers
+        if slugs and target.casefold() not in slugs:
+            return None, "the repository states another source for it"
+        return target, ""
+
+    def account(self) -> dict[str, Any]:
+        if self.linked + sum(self.not_linked.values()) != self.read:
+            raise LoweringError("package name accounting does not balance")
+        return {
+            "published": len(self.publishers),
+            "read": self.read,
+            "linked": self.linked,
+            "not_linked": dict(sorted(self.not_linked.items())),
+        }
 
 
 class _Lowering:
@@ -451,6 +599,7 @@ class _Lowering:
         self.claims_lowered = 0
         self.dependency_rows = 0
         self.claims_skipped: dict[str, int] = {}
+        self.packages = _Packages()
         self.revisions: dict[str, str] = {}
         self.capabilities_without_provides = 0
         # For ``reconcile``: the repository and the evidence of each row, and the facts read but not lowered.
@@ -480,9 +629,13 @@ class _Lowering:
                     {"repository_id": rid, "revision": revision} | _provenance(bundle) | {"record_ref": ref}
                 )
 
+    def package_names(self) -> None:
+        """Read every packet's package names before any dependency: a name is unique only over all of them."""
+        for bundle in self.bundles:
+            self.packages.learn(bundle, *_indexes(bundle))
+
     def edge_rows(self, bundle: Bundle) -> None:
-        owner = {a["artifact_id"]: a["repository_id"] for a in bundle.payloads["artifact_records"]}
-        evidence = {e["evidence_id"]: e for e in bundle.payloads["evidence"]}
+        owner, evidence = _indexes(bundle)
         records = {c["capability_id"]: c for c in bundle.payloads["capability_records"]}
         provided: set[str] = set()
         for edge in sorted(bundle.payloads["edge_records"], key=lambda e: e["edge_id"]):
@@ -517,8 +670,9 @@ class _Lowering:
         places: dict[tuple[str, str, str, str], dict[int, dict[str, Any]]] = {}
         for claim in sorted(bundle.payloads["semantic_claims"], key=lambda c: str(c["claim_id"])):
             kind, target = _named_repository(claim, described)
-            subject = str(claim.get("subject_id"))
-            repository = subject if subject.startswith(REPOSITORY_PREFIX) else owner.get(subject, "")
+            repository = _subject(claim, owner)
+            if claim.get("predicate") in NAMED_DEPENDENCIES:
+                kind, target = "package", self.packages.resolve(claim, repository, evidence)
             if target is None or target == repository:
                 continue
             row, cited = self._stated(bundle, {**claim, "target_id": target}, repository, evidence)
@@ -542,14 +696,15 @@ class _Lowering:
         """The row of one claim and the lines that evidence it, or ``(None, [])``; counted either way."""
         self.claims_read += 1
         statement = {**claim, "edge_id": claim["claim_id"]}
-        cited = [s for s in _cited(statement, evidence) if not FIXTURE_SEGMENTS & set(s["source_path"].split("/"))]
+        if claim["predicate"] in NAMED_DEPENDENCIES:  # the packet states the name, this tool the repository
+            statement["properties"] = {"basis": "inferred"}
         row, reason = self._edge_row(bundle, statement, repository, evidence, "depends-on")
-        if row is None or not cited:
-            key = f"{claim['predicate']} ({reason or 'fixture evidence'})"
+        if row is None:
+            key = f"{claim['predicate']} ({reason})"
             self.claims_skipped[key] = self.claims_skipped.get(key, 0) + 1
             return None, []
         self.claims_lowered += 1
-        return row, cited
+        return row, _uses(statement, evidence)
 
     def _reference(
         self, bundle: Bundle, row: dict[str, Any], place: tuple[str, str, str, str], number: int, line: int
@@ -595,7 +750,7 @@ class _Lowering:
         target = edge["target_id"]
         confidence = edge.get("confidence") or {}
         sources = [evidence[ref]["source_ref"] for ref in edge["evidence_refs"] if ref in evidence]
-        cited = _cited(edge, evidence)
+        cited = _uses(edge, evidence) if edge_kind == "depends-on" else _cited(edge, evidence)
         reason = self._endpoint_refusal(repository, target, edge_kind) or _evidence_refusal(confidence, sources, cited)
         if reason:
             return None, reason
@@ -635,6 +790,7 @@ def lower(bundles: list[Bundle]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
 def _read(bundles: list[Bundle]) -> _Lowering:
     work = _Lowering(bundles)
     work.repositories()
+    work.package_names()
     for bundle in work.bundles:
         work.edge_rows(bundle)
     return work
@@ -657,6 +813,7 @@ def _account(work: _Lowering) -> dict[str, Any]:
         "dependency_claims_read": work.claims_read,
         "dependency_claims_lowered": work.claims_lowered,
         "dependency_claims_not_lowered": dict(sorted(work.claims_skipped.items())),
+        "package_names": work.packages.account(),
         "capability_records_without_a_lowered_provides": work.capabilities_without_provides,
         "payload_records_not_lowered": dict(sorted(kinds.items())),
     }
@@ -1132,13 +1289,40 @@ def manifest_rows(
 TABLE_RULE = "|---|---|"
 
 
+def _left_out(account: dict[str, Any]) -> int:
+    """Dependency statements of any form that stand only in files that show no use."""
+    claims, names = account["dependency_claims_not_lowered"], account["package_names"]["not_linked"]
+    return sum(
+        count
+        for key, count in [*claims.items(), *names.items()]
+        if key.endswith((*LEFT_OUT, *(f"{w})" for w in LEFT_OUT)))
+    )
+
+
 def _claim_lines(account: dict[str, Any]) -> list[str]:
     read, lowered = account["dependency_claims_read"], account["dependency_claims_lowered"]
     lines = ["", f"Dependency claims read: {read}. Lowered: {lowered}."]
     if account["dependency_claims_not_lowered"]:
         lines += ["", "| Dependency claim (reason) | Count |", TABLE_RULE]
         lines += [f"| {kind} | {count} |" for kind, count in account["dependency_claims_not_lowered"].items()]
-    return lines
+    names = account.get("package_names")
+    if names is None:  # a manifest written before package names were read has none
+        return lines
+    lines += [
+        "",
+        (
+            f"Dependencies that name only a package: {names['read']}. Linked to the one supplied repository that "
+            f"publishes the name: {names['linked']}. Package names published: {names['published']}."
+        ),
+    ]
+    if names["not_linked"]:
+        lines += ["", "| Package name not linked (reason) | Count |", TABLE_RULE]
+        lines += [f"| {reason} | {count} |" for reason, count in names["not_linked"].items()]
+    return [
+        *lines,
+        "",
+        f"Dependency statements left out as tests, fixtures, test data or stored receipts: {_left_out(account)}.",
+    ]
 
 
 def render_receipt(rows: list[dict], evidence_tag: str = "slice-1") -> str:
