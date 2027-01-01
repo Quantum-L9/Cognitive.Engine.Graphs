@@ -393,9 +393,9 @@ async def _seed_subject_packets(dsn: str, subject: str) -> None:
     try:
         for tenant in ("tenant-gdpr-a", "tenant-gdpr-b"):
             await conn.execute(
-                "INSERT INTO packet_store (packet_type, action, source_node, actor_tenant,"
+                "INSERT INTO packet_store (packet_type, action, source_node, actor_tenant, org_id,"
                 " originator_tenant, envelope, content_hash, trace_id, data_subject_id)"
-                " VALUES ('request', 'match', 'n', $1, $1, '{}', $2, 't-gdpr', $3)",
+                " VALUES ('request', 'match', 'n', $1, $1, $1, '{}', $2, 't-gdpr', $3)",
                 tenant,
                 f"h-{tenant}-{subject}",
                 subject,

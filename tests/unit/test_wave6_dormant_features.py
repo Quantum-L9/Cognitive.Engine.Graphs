@@ -675,10 +675,7 @@ class TestEraseSubject:
         # packets, read-only, inside one transaction with the tenant GUC set.
         assert recorder.sql == [
             ("SELECT set_config('app.current_tenant', $1, true)", ("test_domain",)),
-            (
-                "SELECT count(*) FROM packet_store WHERE data_subject_id = $1 AND actor_tenant = $2",
-                ("cust-42", "test_domain"),
-            ),
+            ("SELECT gdpr_count_subject($1, $2)", ("cust-42", "test_domain")),
         ]
         assert recorder.in_transaction == [True, True]
         assert result["would_affect"] == {"graph_nodes": 2, "packets": 7}

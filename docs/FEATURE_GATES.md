@@ -3580,9 +3580,9 @@ buffered for the periodic flush). Before, the soft request-path flush logged the
 and the packet and graph deletes ran with no durable audit entry. Operator consequence:
 live erasure now requires `POSTGRES_DSN` (the audit pool) in addition to
 `PACKET_STORE_DSN`. The dry run also reports `would_affect.packets`: the requesting
-tenant's PacketStore rows for the subject id (`actor_tenant = tenant`, read in one
-transaction with the tenant GUC set, so the `l9_product` role counts the rows it would
-erase), `null` while `PACKET_STORE_ENABLED` is off (not erasable), `-1` when the count
+tenant's PacketStore rows for the subject id (`org_id = tenant`, whichever actor stored
+them; `gdpr_count_subject` reads what `gdpr_erase_subject` would delete, also as
+`l9_product`), `null` while `PACKET_STORE_ENABLED` is off (not erasable), `-1` when the count
 fails. No new flag: both changes sit on the same off-by-default path
 (`GDPR_ERASURE_ENABLED=False`) and restore the "audited before deleted" invariant §2
 already states. Verified by `tests/unit/test_wave6_dormant_features.py`

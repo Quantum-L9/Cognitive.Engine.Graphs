@@ -92,13 +92,17 @@ _EXPECTED_POLICIES = {
     ("audit_insert", "packet_audit_log"),
     ("lineage_tenant", "lineage_graph"),
     ("tenant_isolation_update_outcome", "packet_store"),
+    ("erasure_select", "packet_store"),
+    ("erasure_delete", "packet_store"),
 }
 _EXPECTED_TRIGGERS = {("packet_store_match_query_id", "packet_store")}
 _EXPECTED_FUNCTIONS = {
     "packet_store_match_query_id",
     "app_current_tenant",
+    "app_erasing_organization",
     "insert_packet_idempotent",
     "gdpr_erase_subject",
+    "gdpr_count_subject",
     "prune_expired_packets",
     "get_ancestry",
     "get_descendants",
@@ -315,7 +319,8 @@ class TestPacketStoreDdlGdprEraseTenantScoped:
         statements = re.findall(r"\b(?:FROM|DELETE\s+FROM)\s+packet_store\s+WHERE\s+([^;]*);", body, re.IGNORECASE)
         assert len(statements) == 2, statements
         for where in statements:
-            assert re.search(r"\bactor_tenant\s*=\s*p_tenant\b", where), where
+            assert re.search(r"\borg_id\s*=\s*p_tenant\b", where), where
+            assert "actor_tenant" not in where, where
             assert re.search(r"\bdata_subject_id\s*=\s*p_subject_id\b", where), where
 
     def test_missing_tenant_is_refused(self) -> None:
