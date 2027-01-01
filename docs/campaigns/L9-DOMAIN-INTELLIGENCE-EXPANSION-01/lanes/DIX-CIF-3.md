@@ -115,8 +115,8 @@ and `RAN_FOR` are the same in every read and carry none: they do not say that a 
 
 ## Known limits
 
-- **Names that are still written.** The likelihood is the auditor's judgment from the job names of 20 public
-  repositories, not a measurement. Rule ids of a repository's own rulepack and workflow files can hold the same.
+- **Names that no rule finds** in a text of free words. The likelihood is the auditor's judgment from the job names of 20
+  public repositories, not a measurement. Rule ids of a repository's own rulepack and workflow files can hold the same.
 
   | Form in a job name | Likely? |
   |---|---|
@@ -127,9 +127,23 @@ and `RAN_FOR` are the same in every read and carry none: they do not say that a 
   | A private word that is no repository: a client, a host, a person | Cannot be excluded |
   | A name computed at run time, from a matrix or an input | Unknown: the files do not show it |
 
-  **Entry condition.** No real data and no feed until job names, a repository's own rule ids and workflow file names
-  are written only from a list the caller allows, or are left out. That is a lane of its own and needs the master's
-  word.
+  **Since DIX-CIF-JOBNAMES** a job name and a rule id of a repository's own rulepack are written only if the caller's
+  list `allowed` (`--allow`) holds exactly that text. The list is empty by default and no entry is delivered. What is
+  left out is counted; the finding, its state and its workflow stay. What the caller lists is the caller's judgment: the
+  rules above still apply to it, and the forms in the table are not found in it. A text with a character that the tool
+  does not write, such as `Build & test`, or with more than 200 characters, stays out even when it is listed. It is
+  counted too, and that holds for a rule id of a central scanner as well.
+
+  **Entry condition for real data and any feed.** Every line must be met:
+
+  | Condition | State |
+  |---|---|
+  | Job names only from a list the caller allows | Met |
+  | A repository's own rule ids only from that list | Met |
+  | The same for workflow file names | **Open.** The file name is part of the workflow's id, so leaving it out removes the workflow that failures share |
+  | The same for the scanner instance of a repository's own rulepack (`consumer-<name>`) | **Open.** Found in this lane: its name is free text too |
+  | One check of a real code scanning answer | **Open**, see below |
+  | The master's word | **Open** |
 - No real answer of code scanning was ever read: this session got HTTP 403 and took no other route. The fields are those
   that GitHub documents and Core reads, and this part is proven on synthetic data only. Before anyone relies on it, it
   needs one check on a real answer.
