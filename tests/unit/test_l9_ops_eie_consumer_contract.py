@@ -18,9 +18,10 @@ since pack 0.10.0, a durable ``sync_version``. This suite proves CEG's row
 contract admits those exact shapes -- observed and enriched -- refuses
 derived/evidence-only fields and bad companion values, and that the joint
 retraction Half B vocabulary (``withdrawn_fields``, conflict markers) does
-not apply to this endpoint: Repository declares per-field companions but no
-``line_provenance``, so it stays a one-row-shape endpoint and EIE's sender
-refuses withdrawals for ``l9-ops`` rather than emitting them.
+not apply while the withdrawal flags are off: pack 0.11.0 declares
+``line_provenance`` on Repository, so the endpoint is two-writer shaped,
+but the contract is writer-scoped only with the flags on, and a withdrawal
+row is refused here until the operator enables the chain in both engines.
 
 Offline: no graph, no network. The live two-writer admission path (flags on,
 writer attestation) is covered by ``tests/integration/test_unlive_contract_refusal.py``
@@ -110,12 +111,20 @@ def test_the_eie_observed_row_is_admitted() -> None:
 
 
 def test_the_eie_enriched_row_is_admitted_with_precedence_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An admitted derived value travels labelled ``enriched``; CEG admits it as such."""
+    """An enriched row is admitted under the full two-writer chain, not precedence alone.
+
+    Frozen contract v1: precedence on with writer-scoped off refuses the marked
+    endpoint at contract construction. With both on, the enriched row carrying
+    ``sync_version`` is admitted as labelled.
+    """
     spec = _spec()
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
+    with pytest.raises(ValueError, match="provenance companion of no storable property"):
+        _contract(spec)
+    monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", True)
     contract = _contract(spec)
     enriched = _eie_row(revision_provenance="enriched")
-    # With precedence on, a sync_version-declaring endpoint takes versioned rows.
+    # Under the two-writer chain, a sync_version-declaring endpoint takes versioned rows.
     assert contract.defects([enriched], refuse_undeclared=True) != []
     versioned = {**enriched, "sync_version": 3}
     assert contract.defects([versioned], refuse_undeclared=True) == []
@@ -170,29 +179,35 @@ def test_sync_version_is_declared_and_typed_int() -> None:
     assert _endpoint(spec).staleguard
 
 
-# ── Withdrawal / conflict markers do not apply to this endpoint ─────────────
+# ── Withdrawal vocabulary: declared marker, flags off, still refused ───────
 
 
-def test_repository_declares_no_line_provenance_so_half_b_cannot_apply() -> None:
+def test_repository_declares_line_provenance_but_half_b_stays_off() -> None:
     """Joint retraction Half B rides ``line_provenance: enriched`` rows only.
 
-    Repository declares per-field companions and no row marker, so an EIE
-    withdrawal for ``l9-ops`` is refused at the sender and, if ever sent,
-    ``withdrawn_fields`` is not a declared row key here.
+    Pack 0.11.0 declares the row marker, so the endpoint is two-writer shaped;
+    with every withdrawal flag off the contract is not writer-scoped and
+    ``withdrawn_fields`` is not a declared row key. The declared marker key
+    itself is admitted as an ordinary declared property; what refuses an
+    enriched row whole is the unlive-contract refusal at the handler, which
+    stays on until the operator enables precedence in both engines.
     """
     spec = _spec()
     by_label = {n.label: n for n in spec.ontology.nodes}
     names = {p.name for p in by_label["Repository"].properties}
-    assert LINE_PROVENANCE not in names
+    assert LINE_PROVENANCE in names
     assert WITHDRAWN_FIELDS not in names
     contract = _contract(spec)
+    assert contract.declares_line_provenance
     assert not contract.writer_scoped
     row = _eie_row(**{WITHDRAWN_FIELDS: ["revision"]})
     assert contract.defects([row], refuse_undeclared=True) != []
+    marked = _eie_row(**{LINE_PROVENANCE: "enriched", "sync_version": 3})
+    assert contract.defects([marked], refuse_undeclared=True) == []
 
 
 def test_conflict_marker_companions_are_not_declared_on_repository() -> None:
-    """``F_state``/``F_conflict`` markers require a writer-scoped endpoint; none here."""
+    """``F_state``/``F_conflict`` markers require a writer-scoped endpoint; flags off here."""
     spec = _spec()
     contract = _contract(spec)
     assert not contract.writer_scoped

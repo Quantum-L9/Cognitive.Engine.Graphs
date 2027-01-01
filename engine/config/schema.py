@@ -2481,16 +2481,28 @@ def _validate_fact_status(spec: DomainSpec) -> None:
 
 
 def _validate_stale_guards(spec: DomainSpec) -> None:
-    """``staleguard`` needs a node with an int ``sync_version``, and no second writer with a guard of its own."""
-    declared = {node.label: {p.name: p.type for p in node.properties} for node in spec.ontology.nodes}
+    """``staleguard`` needs a node with an int ``sync_version``.
+
+    A two-writer node may also declare ``staleguard``: the single-version stale
+    comparison is the guard while the two-writer flags are off, and with them
+    on the writer-scoped generator supersedes it with per-writer versions
+    (``sync_version_observed``/``sync_version_enriched``). A malformed marker
+    is not a two-writer declaration and stays refused here.
+    """
+    declared = {node.label: {p.name: p for p in node.properties} for node in spec.ontology.nodes}
     for endpoint in spec.sync.endpoints if spec.sync else []:
         if not endpoint.staleguard:
             continue
         found = declared.get(endpoint.targetnode or "", {})
-        if endpoint.targetedge or found.get("sync_version") is not PropertyType.INT or "line_provenance" in found:
+        sync_version = found.get("sync_version")
+        marker = found.get("line_provenance")
+        malformed_marker = marker is not None and (
+            marker.type is not PropertyType.ENUM or set(marker.values or []) != {"observed", "enriched"}
+        )
+        if endpoint.targetedge or sync_version is None or sync_version.type is not PropertyType.INT or malformed_marker:
             msg = (
                 f"Sync endpoint '{endpoint.path}': staleguard needs a node endpoint whose node declares an int "
-                "sync_version and no line_provenance"
+                "sync_version (a line_provenance marker, if declared, must be enum[observed|enriched])"
             )
             raise ValueError(msg)
 
