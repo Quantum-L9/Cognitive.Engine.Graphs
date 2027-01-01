@@ -74,8 +74,8 @@ and invented data: 54 PlasticOS matches with 716 rows, over both directions and 
   outcome is compared with the weights of successful ones. With weights on both, CEG can find one that was more than
   1.5 times as high, and did so in the test. With equal weights it found none. No ranking reads these scenarios.
 - **Strict readers.** Gate passes an answer on without reading it, and Enrichment takes it as an open mapping; neither
-  refuses a new key (read in their code). CEG's own schema of the answer names both keys. **The Odoo side: UNKNOWN.**
-  That repository was out of scope.
+  refuses a new key (read in their code). CEG's own schema of the answer names both keys. The Odoo side reads the
+  answer's fields by name and ignores others: read in code, not run.
 
 ### Measured: `l9-ops` from 0.8.0 to 0.12.0 and back
 
