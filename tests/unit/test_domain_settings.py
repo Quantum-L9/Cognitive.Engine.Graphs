@@ -9,7 +9,7 @@ owner: engine-team
 status: active
 --- /L9_META ---
 
-DOMAIN-SETTINGS: one domain runs with its own values for a closed list of four settings and every
+DOMAIN-SETTINGS: one domain runs with its own values for a closed list of settings and every
 other domain keeps the process values. The readers of the withdrawn-edge filter are covered one by
 one, per domain, in ``test_withdrawn_edges_excluded.py`` and ``test_withdrawn_edges_excluded_gds.py``.
 
@@ -41,6 +41,7 @@ pytestmark = pytest.mark.unit
 
 PACKS = Path(__file__).resolve().parents[1] / "fixtures" / "design_packs"
 WITHDRAWAL, EXCLUDED = "RELATIONSHIP_WITHDRAWAL_ENABLED", "WITHDRAWN_EDGES_EXCLUDED_ENABLED"
+MARKER = "SYNC_LINE_PROVENANCE_MARKER_ENABLED"
 STALE, FACTS = "SYNC_STALE_ROW_GUARD_ENABLED", "MATCH_FACT_STATUS_ENABLED"
 ALL_ON = {WITHDRAWAL: True, EXCLUDED: True, STALE: True, FACTS: True}
 PLASTICOS_STATEMENTS = "a2d7263f7a309f858ee2e3b88192ac3143d73142064f2cd3d7c0a12807b10752"
@@ -62,6 +63,14 @@ PLASTICOS_STATEMENTS = "a2d7263f7a309f858ee2e3b88192ac3143d73142064f2cd3d7c0a128
         ('{" ": {"MATCH_FACT_STATUS_ENABLED": true}}', "blank or padded"),
         ('{"l9-ops ": {"MATCH_FACT_STATUS_ENABLED": true}}', "blank or padded"),
         ('["l9-ops"]', "must be a JSON object"),
+        (
+            '{"l9-ops": {"MATCH_FACT_STATUS_ENABLED": true}, "l9-ops": {"RELATIONSHIP_WITHDRAWAL_ENABLED": true}}',
+            "Duplicate JSON key: l9-ops",
+        ),
+        (
+            '{"l9-ops": {"MATCH_FACT_STATUS_ENABLED": true, "MATCH_FACT_STATUS_ENABLED": false}}',
+            "Duplicate JSON key: MATCH_FACT_STATUS_ENABLED",
+        ),
         ('{"l9-ops": {"WITHDRAWN_EDGES_EXCLUDED_ENABLED": true}}', "l9-ops: WITHDRAWN_EDGES_EXCLUDED_ENABLED requires"),
     ],
 )
@@ -72,10 +81,8 @@ def test_anything_else_in_the_setting_stops_the_start(monkeypatch: pytest.Monkey
 
 
 def test_text_that_is_not_json_stops_the_start(monkeypatch: pytest.MonkeyPatch) -> None:
-    from pydantic_settings import SettingsError
-
     monkeypatch.setenv("DOMAIN_SETTING_OVERRIDES", "l9-ops=on")
-    with pytest.raises(SettingsError):
+    with pytest.raises(ValidationError, match="domain_setting_overrides"):
         Settings()
 
 
@@ -110,7 +117,7 @@ def test_a_domain_without_a_pack_directory_stops_the_boot(tmp_path: Path, monkey
 # ── The one reader function ──────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("name", sorted(ALL_ON))
+@pytest.mark.parametrize("name", sorted({*ALL_ON, MARKER}))
 def test_each_setting_has_the_domains_own_value_else_the_process_value(
     monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:

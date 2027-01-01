@@ -3477,14 +3477,17 @@ def _enriched_marker(row: Any) -> str | None:
     return None
 
 
-def _refuse_unlive_two_writer_batch(batch: list[Any], *, tenant: str) -> None:
-    """M16: refuse the whole batch when any row is enriched while precedence is off."""
+def _refuse_unlive_two_writer_batch(batch: list[Any], *, tenant: str, domain_id: str) -> None:
+    """M16: refuse the whole batch when any row is enriched while the two-writer contract is off for the domain."""
     from engine.config.settings import settings as _unlive_settings
 
-    if not _unlive_settings.sync_unlive_contract_refusal_enabled:
-        return
-    if _unlive_settings.sync_provenance_precedence_enabled:
-        return
+    # A domain that left the contract has one writer: nothing else would stop an enriched row, so this does
+    # not depend on the process-wide refusal setting.
+    if domain_setting("SYNC_LINE_PROVENANCE_MARKER_ENABLED", domain_id):
+        if not _unlive_settings.sync_unlive_contract_refusal_enabled:
+            return
+        if _unlive_settings.sync_provenance_precedence_enabled:
+            return
     for index, row in enumerate(batch):
         where = _enriched_marker(row)
         if where is not None:
@@ -3602,7 +3605,7 @@ def _admit_sync_batch(
     """Two-writer admission, namespace, provenance and typed-row checks."""
     from engine.sync.row_contract import extensions_ack, sync_ack, writer_admission
 
-    _refuse_unlive_two_writer_batch(batch, tenant=tenant)
+    _refuse_unlive_two_writer_batch(batch, tenant=tenant, domain_id=domain_spec.domain.id)
     admission = writer_admission(domain_spec, endpoint_spec, batch)
     batch = admission.admitted
     if admission.applies and not batch:
@@ -7909,11 +7912,11 @@ def _enrich_matchset_owned(domain_spec: DomainSpec, label: str, endpoint: SyncEn
     updated_fields = endpoint.fieldsupdated or []
     owned = {*updated_fields, "updated_at"}
     from engine.config.settings import settings as _provenance_settings
+    from engine.sync.row_contract import provenance_companion, provenance_governed, two_writer_domain
 
-    if not _provenance_settings.sync_provenance_precedence_enabled:
+    if not (_provenance_settings.sync_provenance_precedence_enabled and two_writer_domain(domain_spec)):
         return owned
     # A governed field's provenance companion is written with it (#351 revision).
-    from engine.sync.row_contract import provenance_companion, provenance_governed
 
     node = next((n for n in domain_spec.ontology.nodes if n.label == label), None)
     governed = provenance_governed(node.properties) if node is not None else frozenset()

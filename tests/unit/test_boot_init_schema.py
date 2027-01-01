@@ -102,6 +102,9 @@ class _Loader:
     def list_domains(self) -> list[str]:
         return list(self.domains)
 
+    def pack_directories(self) -> set[str]:
+        return {*self.domains, "withheld"}
+
     def load_domain(self, domain_id: str) -> Any:
         return _spec(domain_id)
 
@@ -606,3 +609,16 @@ async def test_ddl_itself_is_the_probe_when_no_edition_probe_runs() -> None:
     assert await _init_schema(driver, spec, strict=True) == 1  # type: ignore[arg-type]
     assert driver.statements == ["CREATE CONSTRAINT IF NOT EXISTS FOR (n:Station) REQUIRE n.station_id IS UNIQUE"]
     assert driver.circuit_breaker.is_closed
+
+
+@pytest.mark.asyncio
+async def test_startup_refuses_a_domain_setting_for_a_domain_it_does_not_carry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """DOMAIN-SETTINGS: through the real startup, before any schema is written; a withheld pack is no mistake."""
+    from engine.boot import DomainSettingOverridesError
+
+    on = {"MATCH_FACT_STATUS_ENABLED": True}
+    monkeypatch.setattr(settings, "domain_setting_overrides", {"alpha": on, "withheld": on})
+    assert await _startup(monkeypatch, enabled=True) == ["alpha", "beta"]
+    monkeypatch.setattr(settings, "domain_setting_overrides", {"alpha": on, "alhpa": on})
+    with pytest.raises(DomainSettingOverridesError, match="alhpa"):
+        await _startup(monkeypatch, enabled=True)
