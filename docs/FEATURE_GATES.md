@@ -5058,11 +5058,13 @@ declare `line_provenance` long before a second writer exists. With `SYNC_PROVENA
 `SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED` on for the process, such a domain then refuses every row of a writer that is not in
 `SYNC_WRITER_NODE_PROVENANCE`; with only the first on, its pack is not served. Switched off for the domain:
 
-- `line_provenance` is an ordinary optional field: the pack loads and unlabelled rows are written, whatever those settings are.
+- The domain has one writer, and everything is as with both settings off: `line_provenance` is an ordinary optional field,
+  the pack loads, unlabelled rows are written, nothing is ranked by provenance (node values and lines), and a row may come
+  without `sync_version`. `enrich` leaves to sync what it leaves to it then.
 - Extension capture, enriched withdrawal and the conflict marker do nothing there: they act on two-writer rows only.
-- A row labelled `enriched` is refused, as with the contract off (`SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED`).
-- Provenance precedence ranks nothing there, because that leaves one writer: no `<field>_provenance` is filled in, and a
-  row may come without `sync_version`. A row that has one and is older than the stored one is still skipped.
+- A row labelled `enriched`, as a whole or on one value, is refused. `SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED` does not switch
+  this off for such a domain, because nothing else would stop the row.
+- The domain's other settings work as before, `SYNC_STALE_ROW_GUARD_ENABLED` included.
 
 Switch it on again once the domain's writers are in the map and send the label.
 

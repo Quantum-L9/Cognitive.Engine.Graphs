@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from engine.config import loader as loader_module
@@ -28,7 +29,7 @@ from engine.config.loader import DomainNotFoundError, DomainPackLoader
 from engine.config.schema import DomainSpec
 from engine.config.settings import Settings, domain_declares_line_provenance, settings
 from engine.sync.generator import SyncGenerator
-from engine.sync.row_contract import SyncRowContract, writer_admission
+from engine.sync.row_contract import SyncRowContract, endpoint_shape_defects, writer_admission
 from engine.sync.writer_context import writer_node
 
 pytestmark = pytest.mark.unit
@@ -94,21 +95,48 @@ def test_the_named_domain_is_served_and_its_feed_admitted_in_every_state(
     assert "_withdrawn" not in SyncGenerator(spec).generate_sync_query(endpoint, [])
 
 
-@pytest.mark.parametrize("state", ["both", "both, map", "both, map, dependents"])
-def test_the_dependent_settings_change_nothing_for_the_named_domain(
-    packs: DomainPackLoader, monkeypatch: pytest.MonkeyPatch, state: str
+def _match_set(raw: dict[str, Any]) -> None:
+    """The repositories endpoint as one that updates named fields, one of them with a provenance companion."""
+    for endpoint in raw["sync"]["endpoints"]:
+        if endpoint["path"] == "/v1/sync/repositories":
+            endpoint |= {"batchstrategy": "UNWINDMATCHSET", "fieldsupdated": ["revision"]}
+
+
+@pytest.mark.parametrize("state", [name for name in STATES if name != "none"])
+@pytest.mark.parametrize("pack", ["l9-ops", "l9-ops, match set", "plasticos"])
+def test_a_domain_without_the_marker_is_what_it_is_in_none(
+    packs: DomainPackLoader, monkeypatch: pytest.MonkeyPatch, state: str, pack: str
 ) -> None:
-    """They act on two-writer rows only: every node statement is the one precedence alone gives."""
+    """Every place at once: node and line writes, what a row must name, what ``enrich`` leaves to sync, the load check.
 
-    def statements() -> list[str]:
-        spec = packs.load_domain("l9-ops")
-        assert spec.sync is not None
-        return [SyncGenerator(spec).generate_sync_query(e, []) for e in spec.sync.endpoints if not e.targetedge]
+    PlasticOS has the keyed lines and item provenance that the l9-ops pack lacks.
+    """
+    from engine.handlers import _enrich_sync_owned_properties
 
-    _state(monkeypatch, "first only", off_for="l9-ops")
-    alone = statements()
-    _state(monkeypatch, state, off_for="l9-ops")
-    assert statements() == alone
+    domain_id = pack.split(",", maxsplit=1)[0]
+    raw = yaml.safe_load((PACKS / domain_id / "spec.yaml").read_text())
+    if "match set" in pack:
+        _match_set(raw)
+    spec = DomainSpec(**raw)
+    assert spec.sync is not None
+    nodes = [e for e in spec.sync.endpoints if not e.targetedge]
+
+    def seen() -> dict[str, Any]:
+        contracts = [SyncRowContract.from_spec(spec, e) for e in nodes]
+        return {
+            "statements": [SyncGenerator(spec).generate_sync_query(e, []) for e in nodes],
+            "lines": [c.children for c in contracts],
+            "required": [c.version_defects([{c.idproperty: "x"}]) for c in contracts],
+            "owned": {n.label: _enrich_sync_owned_properties(spec, n.label) for n in spec.ontology.nodes},
+            "defects": [endpoint_shape_defects(spec, e) for e in nodes],
+        }
+
+    _state(monkeypatch, "none", off_for=domain_id)
+    none = seen()
+    _state(monkeypatch, state, off_for=domain_id)
+    assert seen() == none
+    _state(monkeypatch, state, off_for=None)  # the control: with the marker, the state is visible
+    assert any(endpoint_shape_defects(spec, e) for e in nodes) or seen() != none
 
 
 def test_without_it_the_marker_does_what_it_did(packs: DomainPackLoader, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -153,8 +181,25 @@ def test_a_labelled_row_is_refused_as_with_the_contract_off(monkeypatch: pytest.
     with pytest.raises(TwoWriterContractNotLiveError):
         _refuse_unlive_two_writer_batch(rows, tenant="l9-ops", domain_id="l9-ops")
     _refuse_unlive_two_writer_batch(rows, tenant="plasticos", domain_id="plasticos")
+    # Nothing else would stop such a row there, so the process-wide refusal setting does not switch it off.
+    monkeypatch.setattr(settings, "sync_unlive_contract_refusal_enabled", False)
+    with pytest.raises(TwoWriterContractNotLiveError):
+        _refuse_unlive_two_writer_batch(rows, tenant="l9-ops", domain_id="l9-ops")
+    monkeypatch.setattr(settings, PRECEDENCE, False)
+    _refuse_unlive_two_writer_batch(rows, tenant="plasticos", domain_id="plasticos")
 
 
 def test_only_a_domain_can_switch_it_off() -> None:
     with pytest.raises(ValidationError, match="only for a domain"):
         Settings(sync_line_provenance_marker_enabled=False)
+
+
+def test_the_two_writer_shape_is_asked_of_a_domain_with_the_marker_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    raw = yaml.safe_load((PACKS / "l9-ops" / "spec.yaml").read_text())
+    _match_set(raw)
+    spec = DomainSpec(**raw)
+    endpoint = _endpoint(spec, "Repository")
+    _state(monkeypatch, "both", off_for=None)
+    assert [d for d in endpoint_shape_defects(spec, endpoint) if "batchstrategy UNWINDMERGE only" in d]
+    _state(monkeypatch, "both", off_for="l9-ops")
+    assert endpoint_shape_defects(spec, endpoint) == []

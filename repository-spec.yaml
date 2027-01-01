@@ -211,7 +211,7 @@ packaging:
   - "uvicorn[standard]>=0.42,<0.59"
   - "neo4j>=5.25.0,<6.0.0"
   - "pydantic>=2.10.0,<3.0.0"
-  - "pydantic-settings>=2.6.0,<3.0.0"
+  - "pydantic-settings>=2.7.0,<3.0.0"
   - "pyyaml>=6.0,<7.0"
   - "types-PyYAML>=6.0"
   - "python-multipart>=0.0.9,<1.0.0"

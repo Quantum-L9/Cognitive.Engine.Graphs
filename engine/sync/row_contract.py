@@ -343,12 +343,16 @@ def _writer_scoped_enabled() -> bool:
     return settings.sync_writer_scoped_line_delete_enabled
 
 
-def _marker_counts(domain_spec: DomainSpec) -> bool:
-    """``line_provenance`` is the two-writer marker for this domain; otherwise it is an ordinary optional field."""
+def two_writer_domain(domain_spec: DomainSpec) -> bool:
+    """``line_provenance`` is the two-writer marker for this domain.
+
+    Otherwise it is an ordinary optional field, the domain has one writer, and everything here does what
+    it does with provenance precedence and the two-writer contract off.
+    """
     return domain_setting("SYNC_LINE_PROVENANCE_MARKER_ENABLED", domain_spec.domain.id)
 
 
-def provenance_defects(owner: str, properties: Sequence[PropertySpec], *, marker_counts: bool) -> list[str]:
+def provenance_defects(owner: str, properties: Sequence[PropertySpec]) -> list[str]:
     """Every ``*_provenance`` declaration is the enum companion of a storable property beside it."""
     by_name = {prop.name: prop for prop in properties}
     defects: list[str] = []
@@ -356,8 +360,6 @@ def provenance_defects(owner: str, properties: Sequence[PropertySpec], *, marker
         if not name.endswith(PROVENANCE_SUFFIX):
             continue
         base = by_name.get(name[: -len(PROVENANCE_SUFFIX)])
-        if name == LINE_PROVENANCE and base is None and not marker_counts:
-            continue
         # The row's writer marker (L5) is no companion: only its declaration is checked.
         marker = name == LINE_PROVENANCE and base is None and _writer_scoped_enabled()
         if not marker and (base is None or base.wire_only):
@@ -636,7 +638,7 @@ def endpoint_shape_defects(domain_spec: DomainSpec, endpoint: SyncEndpointSpec) 
             defects.extend(check(scope, entry))
     from engine.config.settings import settings
 
-    if settings.sync_provenance_precedence_enabled:
+    if settings.sync_provenance_precedence_enabled and two_writer_domain(domain_spec):
         defects.extend(_provenance_scope_defects(scope, endpoint))
     return defects
 
@@ -737,11 +739,7 @@ def _keyed_line_provenance_defects(scope: _EndpointScope, endpoint: SyncEndpoint
 
 def _provenance_scope_defects(scope: _EndpointScope, endpoint: SyncEndpointSpec) -> list[str]:
     """Provenance companions on the target node, each childsync item map, child node and edge."""
-    defects = provenance_defects(
-        f"{scope.where}: {scope.target.label}",
-        scope.target.properties,
-        marker_counts=_marker_counts(scope.domain_spec),
-    )
+    defects = provenance_defects(f"{scope.where}: {scope.target.label}", scope.target.properties)
     version = scope.props.get(SYNC_VERSION)
     if version is not None and version.type is not PropertyType.INT:
         defects.append(
@@ -768,7 +766,7 @@ def _writer_scoped_marker_defects(
     from engine.config.settings import settings
 
     defects: list[str] = []
-    marker = scope.props.get(LINE_PROVENANCE) if _marker_counts(scope.domain_spec) else None
+    marker = scope.props.get(LINE_PROVENANCE)
     if (
         settings.sync_writer_scoped_line_delete_enabled
         and marker is not None
@@ -1160,7 +1158,7 @@ class ChildProjection:
         fromrow = tuple(name for name in (child.fromrow or []) if name in edge_keys)
         static = child_node is not None and child_node.managedby is ManagedByType.STATIC
         # Item-level provenance: governs every non-identity key the item writes.
-        item_governed = item_provenance_declared(_item_properties(item))
+        item_governed = two_writer_domain(domain_spec) and item_provenance_declared(_item_properties(item))
         governed_node: frozenset[str] = frozenset()
         if item_governed and child_node is not None and item_provenance_declared(child_node.properties):
             if ITEM_PROVENANCE in writable:
@@ -1567,7 +1565,7 @@ class SyncRowContract:
             taxonomy_lists=frozenset(
                 edge.field for edge in endpoint.taxonomyedges or [] if props[edge.field].type is PropertyType.LIST
             ),
-            marker_counts=_marker_counts(domain_spec),
+            marker_counts=two_writer_domain(domain_spec),
             pii_fields=_pii_fields(domain_spec),
         )
 
@@ -1862,10 +1860,15 @@ class SyncRowContract:
         for key, value in row.items():
             self._walk_field(walk, index, key, value)
 
-    def _requires_version(self) -> bool:
+    @property
+    def precedence(self) -> bool:
+        """Provenance precedence applies: its flag is on and the domain has the two-writer contract."""
         from engine.config.settings import settings
 
-        return settings.sync_provenance_precedence_enabled and self.versioned and self.marker_counts
+        return settings.sync_provenance_precedence_enabled and self.marker_counts
+
+    def _requires_version(self) -> bool:
+        return self.precedence and self.versioned
 
     def _carried(self, key: str) -> PropertySpec | None:
         """A parent-row key a childsync copies onto its relationship, when line identity is on."""
