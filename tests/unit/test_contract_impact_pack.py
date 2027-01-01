@@ -30,7 +30,9 @@ PACK = Path(__file__).resolve().parents[1] / "fixtures/l9_facts/contracts/pack/s
 
 def test_the_pack_declares_what_the_tool_sends(tmp_path: Path) -> None:
     store = syn.Store(tmp_path)
-    for body in (syn.PROVIDER, syn.DIRECT, syn.THROUGH, syn.closure(syn.DIRECT), syn.receipt(syn.DIRECT)):
+    stated = syn.product_manifest("example/node", None, syn.record(syn.PROVIDER, syn.CONTRACT_V1))
+    bodies = (syn.PROVIDER, syn.DIRECT, syn.THROUGH, syn.closure(syn.DIRECT), syn.receipt(syn.DIRECT))
+    for body in (*bodies, stated, syn.node(stated, offers=[syn.OTHER_CONTRACT])):
         store.add(body)
     payloads, account = impact.lower(store.documents())
     spec = validate_native_bytes(PACK.read_bytes())
