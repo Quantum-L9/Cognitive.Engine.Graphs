@@ -12,6 +12,10 @@ status: active
 
 Ordered by the CTO as DIX-A96, DIX-A97, DIX-A102, DIX-A106 and DIX-A108.
 
+> **State on 2027-01-01, 20:37 UTC.** The pull request was merged and `v2.10.0` published before the conditions below were
+> met: the comment that the receipt of `l9-ops` 0.12.0 names is not confirmed as the approval, and the trial ran without
+> that pack. Do not deploy to production on the strength of this file.
+
 ## Objective
 
 Release 2.10.0 is ready to go out, and nothing of it has started. This lane changes the version, the changelog and this
@@ -140,6 +144,8 @@ All of it must be true. Nobody starts at night and looks for the rest later.
 - The candidate answered the three questions of step 4a on a local graph with the contract's own packs. The trial only builds
   and tests; it asks nothing.
 - The receipt of `l9-ops` 0.12.0 names the operator's approval, and every reader of `l9-ops` in use knows the new answers.
+- The relations already in production were lowered with the older reading. Whether the newer reading fits beside them is
+  tested. Measured so far: the load production holds, sent again to 2.10.0, stored every row and created nothing.
 - **These people are reachable until step 7a is done:**
 
 | Needed for | Who |
@@ -243,7 +249,16 @@ and a load can answer `success` and refuse every row. Every line must hold befor
 |---|---|
 | one PlasticOS match. Ask the same one **before step 1** and keep the answer | the same rows in the same order, and `evaluation.served_revision.version` is `1.11.1-reviewed` |
 | one `l9-ops` match | rows, each with `fact_status`, and the version is `0.12.0-reviewed` |
-| one load of today's `l9-ops` feed | in every batch `synced_count` is the number of rows sent, there is no `rows` list with refused ones, and `stale_count` is 0. If it is not, look first at the known limit of the stale-row guard, above |
+| one **plain** load of today's `l9-ops` feed, in the order below | in every batch `synced_count` is the number of rows sent, there is no `rows` list with refused ones, and `stale_count` is 0. If it is not, look first at the known limit of the stale-row guard, above |
+
+**The load, on each target:** backup; dry run (sending off, outcomes off); the load (sending on, outcomes off); the same
+load again, which must create 0 unless new packets were published in between. The dry run only reads and lowers: it asks
+neither Gate nor CEG. Its rows are kept for one day, so pass on the run ids at once. **In production the load needs the
+master's word of its own,** besides the all-clear for the deployment.
+
+**The reconciled load, which ends older relations, is not part of this release.** It is a later step without a simple
+way back. From then on, no plain load: CEG accepts one with newer packets and counts facts twice, and refuses one with
+older packets only after it has overwritten the nodes (measured).
 
 If nobody can ask PlasticOS, CEG's start log is the substitute: it holds one line `init_schema at boot for domain=…` for each
 pack it serves, so there must be one for `plasticos` and one for `l9-ops`. That shows that the pack is served, not what it
