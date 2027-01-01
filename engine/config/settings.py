@@ -19,12 +19,16 @@ Single source of truth for all L9_* configuration.
 import sys
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import Field, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-from engine.config.domain_settings import checked_domain_setting_overrides, domain_setting_dependency_defects
+from engine.config.domain_settings import (
+    checked_domain_setting_overrides,
+    domain_setting,
+    domain_setting_dependency_defects,
+)
 
 _DEFAULT_SECRETS = frozenset({"password", "change-me-in-production"})
 
@@ -53,14 +57,15 @@ def writer_scoped_line_delete_missing(config: object) -> list[str]:
 LINE_PROVENANCE_MARKER = "line_provenance"
 
 
-def domain_declares_line_provenance(spec: object) -> bool:
-    """Some ontology node of ``spec`` declares the writer marker ``line_provenance``."""
+def domain_declares_line_provenance(spec: Any) -> bool:
+    """Some ontology node of ``spec`` declares the writer marker ``line_provenance``, and it counts for the domain."""
     ontology = getattr(spec, "ontology", None)
-    return any(
+    declared = any(
         prop.name == LINE_PROVENANCE_MARKER
         for node in getattr(ontology, "nodes", None) or ()
         for prop in getattr(node, "properties", None) or ()
     )
+    return declared and domain_setting("SYNC_LINE_PROVENANCE_MARKER_ENABLED", spec.domain.id)
 
 
 def line_provenance_check_applies(config: "Settings") -> bool:
@@ -616,6 +621,11 @@ class Settings(BaseSettings):
     # sync_provenance_precedence_enabled, sync_declared_projection_enabled and
     # buyer_line_identity_enabled (refuses to start otherwise). Off: today's Cypher.
     sync_writer_scoped_line_delete_enabled: bool = False
+    # DOMAIN-SETTINGS: off for a domain named in DOMAIN_SETTING_OVERRIDES, a `line_provenance` its pack
+    # declares is an ordinary optional field and not the two-writer marker: the pack loads and its rows
+    # are written whatever the two settings above say, and a row labelled `enriched` is refused as
+    # with the contract off. Only a domain can switch it off. FEATURE_GATES "Domain settings".
+    sync_line_provenance_marker_enabled: bool = True
     # A1 writer attestation (FROZEN two-writer contract v1 addendum, Gate DG2 = C):
     # the verified packet's provenance.original_source_node -> the only
     # line_provenance that node may declare. Deployment identity, not domain pack:
@@ -865,13 +875,15 @@ class Settings(BaseSettings):
     # edge counts again. Requires relationship_withdrawal_enabled.
     # Off: every query is byte-identical. FEATURE_GATES "Withdrawn edges excluded".
     withdrawn_edges_excluded_enabled: bool = False
-    # DOMAIN-SETTINGS: a domain's own values for a closed list of four settings, as JSON
+    # DOMAIN-SETTINGS: a domain's own values for a closed list of settings, as JSON
     # `{"<domain id>": {"RELATIONSHIP_WITHDRAWAL_ENABLED": true}}`: RELATIONSHIP_WITHDRAWAL_ENABLED,
-    # WITHDRAWN_EDGES_EXCLUDED_ENABLED, SYNC_STALE_ROW_GUARD_ENABLED, MATCH_FACT_STATUS_ENABLED. Every
+    # WITHDRAWN_EDGES_EXCLUDED_ENABLED, SYNC_STALE_ROW_GUARD_ENABLED, MATCH_FACT_STATUS_ENABLED,
+    # SYNC_LINE_PROVENANCE_MARKER_ENABLED. Every
     # other domain keeps the process value. Any other name, a value that is not true/false, or a domain
     # with no pack directory stops the start. Read through engine/config/domain_settings.py only.
     # Empty (default): every domain has the process value. FEATURE_GATES "Domain settings".
-    domain_setting_overrides: dict[str, dict[str, bool]] = Field(default_factory=dict)
+    # NoDecode: the validator reads the JSON text itself, so a name given twice is refused, not dropped.
+    domain_setting_overrides: Annotated[dict[str, dict[str, bool]], NoDecode] = Field(default_factory=dict)
     # GATE-KEY-01: SDK /v1/execute accepts a Gate-claiming packet only when it is
     # signed under a key id in L9_GATE_SIGNING_KEY_IDS (required in staging/prod,
     # where hmac-sha256 is refused). Off: the claim-only gate-only check, under
@@ -1731,6 +1743,14 @@ class Settings(BaseSettings):
     def _check_domain_setting_overrides(cls, value: Any) -> dict[str, dict[str, bool]]:
         """DOMAIN-SETTINGS: only the closed list, only true/false; nothing is coerced."""
         return checked_domain_setting_overrides(value)
+
+    @model_validator(mode="after")
+    def _validate_line_provenance_marker(self) -> "Settings":
+        """DOMAIN-SETTINGS: the marker is part of the two-writer contract; only a named domain leaves it."""
+        if not self.sync_line_provenance_marker_enabled:
+            msg = "sync_line_provenance_marker_enabled can be false only for a domain (DOMAIN_SETTING_OVERRIDES)"
+            raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _validate_domain_setting_dependencies(self) -> "Settings":

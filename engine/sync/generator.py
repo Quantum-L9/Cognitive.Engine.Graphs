@@ -547,12 +547,10 @@ class SyncGenerator:
         the properties its item map and its node both declare; a
         ``managedby: static`` child is written only when the MERGE creates it.
         """
-        from engine.config.settings import settings
-
         contract = self.row_contract(spec)
         target = sanitize_label(contract.target_label)
         id_property = sanitize_label(contract.idproperty)
-        precedence = settings.sync_provenance_precedence_enabled
+        precedence = contract.precedence
         governed = contract.governed if precedence else frozenset()
         if contract.writer_scoped:
             return self._generate_writer_scoped_merge(spec, contract)
@@ -976,7 +974,7 @@ class SyncGenerator:
         if settings.sync_declared_projection_enabled:
             contract = self.row_contract(spec)  # refuses an endpoint whose fields are not declared
             row_source = _ROW_NODE
-            if settings.sync_provenance_precedence_enabled:
+            if contract.precedence:
                 governed = contract.governed
                 versioned = contract.versioned
             elif _stale_guarded(spec, self.domain_spec.domain.id):
