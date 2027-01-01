@@ -127,6 +127,7 @@ and `RAN_FOR` are the same in every read and carry none: they do not say that a 
 
 - A bare name that no read of the run names in a field of its own is not known to be a repository, and is written. So is
   a name that is spelled differently (`hidden client` for `hidden-client`), joined to other letters, or an owner alone.
+  No real data and no feed while this limit is open, unless the master accepts it.
 - No real answer of code scanning was ever read: this session got HTTP 403 and took no other route. The fields are those
   that GitHub documents and Core reads, and this part is proven on synthetic data only. Before anyone relies on it, it
   needs one check on a real answer.
