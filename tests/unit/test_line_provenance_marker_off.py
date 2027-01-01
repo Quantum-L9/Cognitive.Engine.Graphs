@@ -120,8 +120,9 @@ def test_without_it_the_marker_does_what_it_did(packs: DomainPackLoader, monkeyp
     assert [r.reason for r in refused.refusals] == ["writer_node_unmapped"]
     assert domain_declares_line_provenance(spec) is True
     _state(monkeypatch, "first only", off_for=None)
+    fresh = DomainPackLoader(str(packs._base_path))
     with pytest.raises(DomainNotFoundError, match="withheld"):
-        DomainPackLoader(str(packs._base_path)).load_domain("l9-ops")
+        fresh.load_domain("l9-ops")
 
 
 @pytest.mark.parametrize("state", ["none", "both", "both, map", "both, map, dependents"])

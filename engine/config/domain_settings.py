@@ -87,6 +87,19 @@ def unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return found
 
 
+def _own_value_defects(own: Any) -> list[str]:
+    """What one domain's entry holds that is not one of the closed list's names with a plain true or false."""
+    if not isinstance(own, dict) or not own:
+        return ["expected a non-empty object of settings"]
+    defects: list[str] = []
+    for name, setting in own.items():
+        if name not in DOMAIN_SCOPED_SETTINGS:
+            defects.append(f"{name!r} cannot be set per domain")
+        elif not isinstance(setting, bool):
+            defects.append(f"{name} must be true or false, got {setting!r}")
+    return defects
+
+
 def checked_domain_setting_overrides(value: Any) -> dict[str, dict[str, bool]]:
     """``value`` as the override map, or ``ValueError`` naming everything in it that is not allowed.
 
@@ -103,14 +116,7 @@ def checked_domain_setting_overrides(value: Any) -> dict[str, dict[str, bool]]:
     for domain_id, own in value.items():
         if not isinstance(domain_id, str) or not domain_id or domain_id != domain_id.strip():
             defects.append(f"domain id {domain_id!r} is blank or padded")
-        if not isinstance(own, dict) or not own:
-            defects.append(f"{domain_id}: expected a non-empty object of settings")
-            continue
-        for name, setting in own.items():
-            if name not in DOMAIN_SCOPED_SETTINGS:
-                defects.append(f"{domain_id}: {name!r} cannot be set per domain")
-            elif not isinstance(setting, bool):
-                defects.append(f"{domain_id}: {name} must be true or false, got {setting!r}")
+        defects.extend(f"{domain_id}: {defect}" for defect in _own_value_defects(own))
     if defects:
         msg = f"domain_setting_overrides: {'; '.join(defects)} (allowed: {', '.join(DOMAIN_SCOPED_SETTINGS)})"
         raise ValueError(msg)
