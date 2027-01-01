@@ -36,10 +36,15 @@ The test turns an endpoint that cannot be generated into an `ERR` line, and a pi
 
 ## Tests
 
-No pull-request check runs the unit or graph tests, so these are run by hand:
+No pull-request check runs the unit tests, so these were run by hand on the code of this change, based on main at `fe722b28`:
 
-- the two files of the tests above;
-- every test file that reads the design packs, directly or through the shared fixture modules, with the graph tests against Neo4j;
-- `tests/architecture`.
+| Run | Result |
+|---|---|
+| The two files of the tests above, before the change | 2 failed, 146 passed |
+| The same two files, after it | 148 passed |
+| Every test file outside `tests/integration` that reads the design packs, directly or through the shared fixture modules, and `tests/architecture` | 3638 passed, 9 skipped, 6 expected failures |
+| The graph tests that read the design packs, against Neo4j | **Stopped.** 113 of 292 had finished, and all of them passed |
 
-No other list misses the pack. The results are in the pull request.
+- No other list in these files misses the pack.
+- The skips and expected failures are older than this lane: eight packs that are declared dormant, one check that applies to no index file, and six gaps recorded as open.
+- The graph run was stopped because this change touches two lists in unit tests and a document, no pack and no engine code. The tests of `test_l9_interventions.py` are among those that had not run.
