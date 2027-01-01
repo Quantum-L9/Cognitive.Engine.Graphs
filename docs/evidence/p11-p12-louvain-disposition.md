@@ -56,7 +56,9 @@ deployment environment is readable from this repository.
 
 - **The Cypher projection** (`_run_projected_louvain`, `:1003`). It is used when
   `gds_tenant_scoped_projection_enabled`, `gds_projection_evidence_filter_enabled`
-  or `withdrawn_edges_excluded()` is true (`:865-868`).
+  or `withdrawn_edges_excluded()` is true (`:865-868`). Since 2027-01-01 the last one
+  counts only while a relationship the job projects is withdrawn, or that cannot be
+  established (`docs/FEATURE_GATES.md`, "Withdrawn edges excluded").
 - **The native projection** otherwise, which is the default.
 
 `withdrawn_edges_excluded()` is true only when both `withdrawn_edges_excluded_enabled`
