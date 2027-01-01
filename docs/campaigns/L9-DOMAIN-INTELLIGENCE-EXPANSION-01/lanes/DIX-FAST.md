@@ -36,7 +36,7 @@ Ten files, the most Core allows. Core runs them first, also when only documentat
 |---|---|---|
 | PlasticOS | `test_viability_plasticos_pack.py` | every statement, parameter and order of a match, byte for byte, in both directions |
 | PlasticOS | `test_scoring.py` | the declared dimensions and weights, and the one score that changed since pack 1.8.0 |
-| Tenants | `test_admin_tenant_binding.py` | an admin action reaches the caller's own domain only |
+| Tenants | `test_admin_tenant_binding.py` | an admin action reaches the caller's own domain only; a write needs a grant that names the tenant; a tenant revokes only its own capability |
 | Tenants | `test_packet_store_actor_scope.py` | stored packets are read and updated under the right actor and organization |
 | Pack contract | `test_domain_neutrality_acceptance.py` | which packs are served, and that each declares what it uses |
 | Pack contract | `test_extension_capture.py` | the compiled sync statements of every design pack |
@@ -47,7 +47,7 @@ Ten files, the most Core allows. Core runs them first, also when only documentat
 
 **Why the architecture guards are in it.** They read whole folders and name no file, so a selection by file name cannot find them. In the breaks below Core's selection found none of them.
 
-**What two other files would have added.** `test_scoring_assembler.py` checks that PlasticOS price scores divide as decimals and that a weight override changes the statement. `test_capability_tenant_binding.py` checks that one tenant can neither revoke nor list another tenant's capabilities. Both are in `PR_FAST_TESTS`, and Core selects them when a change reaches them directly.
+**What two other files would have added.** `test_scoring_assembler.py` checks that PlasticOS price scores divide as decimals and that a weight override changes the statement. `test_capability_tenant_binding.py` checks in full that one tenant can neither revoke nor list another tenant's capabilities. Both are in `PR_FAST_TESTS`, which runs when Core cannot tell what a change affects. Core's selection is no promise that they run: with a file that many tests reach, such as `engine/handlers.py`, the limit can leave the owning tests to the night. That is why the grant a write needs and the owner a revoke needs are also held by `test_admin_tenant_binding.py`.
 
 **Limit of the PlasticOS proof.** Neo4j calculates the scores, so a fast test can only hold the statement that calculates them. The real score values and their order are compared by the tests that need Neo4j, outside the pull request.
 
@@ -71,15 +71,20 @@ Ten files, the most Core allows. Core runs them first, also when only documentat
 | PlasticOS: one weight 0.25 to 0.2 | red | `test_scoring`, `test_viability_plasticos_pack` | – |
 | PlasticOS: order `DESC` to `ASC` | red | `test_viability_plasticos_pack` | `test_a6_match_acceptance` |
 | Tenants: the check of the caller's domain switched off | red | `test_admin_tenant_binding` | – |
+| Tenants: the grant check before a write admits everyone | red | `test_admin_tenant_binding` | – |
+| Tenants: the owner check before a revoke is gone | red | `test_admin_tenant_binding` | – |
+| Tenants: the allowlist admits everyone | red | – | `test_trust_boundary` |
+| Pack contract: a required field of `l9-ops` made optional | red | – | `test_l9_ops_value_provenance` |
 | Pack contract: a schema field without a new version | red | `test_domain_spec_schema_version_ledger` | `test_domain_spec_schema_export` |
 | Pack contract: a new pack folder | red | `test_domain_neutrality_acceptance`, `test_extension_capture` | – |
 | Owning test: the label check accepts everything | red | `test_domain_neutrality_acceptance`, `test_extension_capture` | `test_sanitize`, `test_cypher_utils`, `test_injection`, `test_contracts` |
 | Architecture: a product word in the engine | red | `test_core_vocabulary_guard` | – |
 | Architecture: the chassis imports `engine.intake` | red | `test_intake_unreachable` | – |
 | Architecture: a relationship reader that keeps withdrawn edges | red | `test_withdrawn_reader_coverage` | – |
+| Architecture: the engine imports the chassis | red | – | `test_contracts` |
 | Architecture: a new engine module that nobody imports | red | – | – (`test_contracts`, in `PR_FAST_TESTS`) |
 
-Made in a local scratch copy that was never pushed, with the selector of l9-ci-core pull request 866 at `f7246f5b` and this branch's `make test-fast`, on `main` at `bc904183`. The runs on GitHub follow when CEG is switched on.
+Made in a local scratch copy that was never pushed, with the selector of l9-ci-core pull request 866 at `f7246f5b` and this branch's `make test-fast`, on `main` at `bc904183` and, for the five rows that the audit brought, at `7fde5cc4`. The runs on GitHub follow when CEG is switched on.
 
 ## Times
 
@@ -101,12 +106,14 @@ Measured in a container with 4 cores, **not on GitHub**. They are the seconds of
 ## What this does not cover
 
 - **Tests that need Neo4j or PostgreSQL.** Core leaves out the folders `tests/integration` and `tests/performance`, which its list of exclusions names for CEG. They take no place under the limit.
+- **31 unit tests that need no database, in seven files of `tests/integration`:** `test_gate_client.py`, `test_gate_registration.py`, `test_handlers.py`, `test_hoprag_pipeline.py`, `test_null_semantics.py`, `test_packet_bridge.py` and `test_sync_handler.py`. The old `make test-fast` ran them. Now no pull request can, and `make test` runs them every night.
 - **Tests that read a folder and are not on the list.** A new pack folder also breaks `test_legacy_pack_serving_boundary.py` and `test_outcome_vocabulary_required.py`, and a new engine module that nobody imports breaks `test_contracts.py`. The first two are found at night; the third is in `PR_FAST_TESTS`. A change to the PlasticOS design pack that forgets its test-only copy breaks `test_pack_provenance.py` and `test_native_strict_compatibility.py`, which a limit of 20 files leaves to the night.
-- **A wide change.** When more files are affected than the limit allows, Core runs the nearest and leaves the rest to the night. It names their number.
+- **A wide change.** When more files are affected than the limit allows, Core runs the nearest and leaves the rest to the night. It names their number. Among them can be the tests that own the changed line.
 - **Selected tests that the time limit cuts off.** Core stops the run, says so and leaves them to the night; that alone does not fail the check. If an always-run test was cut off, the check is red and names it.
 
 ## Checks for this change
 
+- `tests/unit/test_audit_pr_always_run.py` switches each of the two tenant guards off and expects a listed file to go red.
 - Each listed file passes, `tools/l9_meta_injector.py check` passes, and so does `make test-fast`.
 - On `main` at `5c07ed78`, 66 unit test files were run: what the merges since `465e1a72` reach, every test that reads the pack folder, every test that names `l9-ops`, and the list. All passed but one, which was red on `main` itself since #979. #981 repaired it: it passes on `main` at `bc904183`.
 - The full unit suite was not run here. The nightly runs it.
