@@ -79,6 +79,12 @@ runtime:
     AUTO_CREATE_DOMAIN_DATABASE: "true"
     # The pack's distance limit by load weight is in force only with this on.
     MATCH_PARAMETER_GROUPS_ENABLED: "true"
+    # Whether old or withdrawn facts count is decided here: these values outrank the secret store.
+    MATCH_FACT_STATUS_ENABLED: "false"
+    MATCH_FACT_STATUS_LIMIT: "50"
+    SYNC_STALE_ROW_GUARD_ENABLED: "false"
+    RELATIONSHIP_WITHDRAWAL_ENABLED: "false"
+    WITHDRAWN_EDGES_EXCLUDED_ENABLED: "false"
   # Domain packs are not baked into the image; the operator owns the pack root
   # (docker-compose.prod.yml CEG_DOMAINS_DIR). Read-only. The deployment creates
   # the directory and the files declared for it under host.prerequisites; with no
