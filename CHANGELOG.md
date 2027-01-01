@@ -17,6 +17,60 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.9.0] - 2027-01-01 — Fact status and ended facts, switched off
+
+Minor release. New abilities for packs that track whether a fact is still true. All of them are off, and no
+served pack uses them: production and staging keep PlasticOS 1.10.0-reviewed and `l9-ops` 0.8.0-reviewed,
+byte for byte, and every setting. With the settings as they are, matches are queried, scored and ordered as
+in 2.8.0.
+
+### Before deploying this release
+
+- Nothing to set. The PacketStore's start script changed in form only, so a deployment places a new copy and
+  restarts that PostgreSQL server; its data stays. CEG does not use it yet.
+
+### Added, off by default
+
+- **Fact status in `match`** (`MATCH_FACT_STATUS_ENABLED`, #944). A pack may declare which facts an answer
+  rests on. Each row then says whether its facts are `confirmed`, `unconfirmed` or `retired`, and candidates
+  whose facts have all ended are listed apart. It stands beside the score and changes no ranking.
+- **Fact status in `subgraph`** (#961), with the same setting. Each edge has the status of its fact, a
+  retired fact is left out and counted, and the answer says when `max_hops` cut it. The action itself stays
+  off.
+- **Stale rows** (`SYNC_STALE_ROW_GUARD_ENABLED`, #944). A sync endpoint that asks for it skips a node row
+  older than the stored one and counts it in `stale_count`.
+- DomainSpec schema 2.3.0: the optional `factstatus` block and a sync endpoint's `staleguard`. Packs without
+  them load as before.
+
+### Changed
+
+- With `WITHDRAWN_EDGES_EXCLUDED_ENABLED` on, which it is not, the community and node similarity jobs keep
+  their usual way of reading the graph until a relation they read is withdrawn (#972). Before, turning the
+  setting on alone changed community ids, and with them scores and order.
+- A calibration run ranks its pairs much faster; its results are the same (#948).
+- Gate_SDK 1.4.0 to 1.4.1 (#954), telemetry only. Where tracing is on, an execution's attributes stand on the
+  span of its request, and a failed answer's span names the error code.
+- uvicorn 0.57.0 to 0.58.0 (#903), and the `python:3.12-slim` base image of 2026-12-19 (#921).
+
+### Fixed
+
+- Every PlasticOS match logged a warning that `>=` does not fit a yes/no property. The comparison is intended
+  and the warning is gone (#958). The results are unchanged.
+
+### Removed
+
+- Modules that no code used: `engine/diagnostics`, `engine/personas` and
+  `engine/scoring/belief_propagation.py` (#956). No action, setting or pack reached them.
+
+### Tools and packs outside the service
+
+- `tools/lower_topology_packets.py --reconcile` ends a fact that the newest complete reading no longer states
+  (#942), and reads a packet whose coverage names no source tree (#972). It needs settings that are off.
+- New offline tools: `tools/lower_deployment_receipts.py` (#943, #950), `tools/lower_contract_impact.py`
+  (#940, #951, #953) and `tools/lower_ci_findings.py` (#946, #949, #967). The last one is not meant for real
+  data yet.
+- Proposed pack `l9-ops` 0.10.0 (#938) and design pack `l9-interventions` (#960). Neither is served.
+
 ## [2.8.0] - 2026-12-30 — Production serves the L9 domain
 
 Minor release. The engine's code and image base are those of 2.7.0. Production gets the reviewed `l9-ops`

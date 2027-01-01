@@ -1,0 +1,158 @@
+<!-- L9_META
+l9_schema: 1
+origin: domain-specific
+engine: graph
+layer: [docs, campaign]
+tags: [release, changelog, run-sheet, rollback]
+owner: engine-team
+status: active
+/L9_META -->
+
+# CEG-RELEASE-290: release 2.9.0, prepared and held
+
+Brief-SHA256: e31dc7f53ca119e2789802a247f27551402142ea3dc4b6d9096a57a80fc1e132
+
+The CTO supplied this digest. The builder did not recompute it.
+
+## Objective
+
+Release 2.9.0 is ready to go out, and nothing of it has started. This lane changes the version, the changelog and this
+file. It releases, tags, merges, deploys and dispatches nothing.
+
+## The number
+
+2.9.0, a minor release.
+
+- **Not a patch:** it adds abilities and a DomainSpec schema version (2.3.0), all optional.
+- **Not a major:** nothing a caller, a pack or an operator uses is gone. The modules removed in #956 were not reached by
+  an action, a setting or a pack, and CEG is an application: no product installs the engine as a library.
+
+## What stays as it is
+
+- The served packs: PlasticOS 1.10.0-reviewed and `l9-ops` 0.8.0-reviewed (sha256 `0b5d5db2…`), on both targets.
+- Every setting. None of the new switches is named in `.l9/deployment.yaml`.
+- `.l9/deployment.yaml` needs no change for this release. Since 2.8.0 it differs in one thing: the PacketStore's start
+  script changed in form (#930), so its folder has a new name. A deployment starts that PostgreSQL server again; its
+  data volume stays.
+
+## The trial
+
+`l9 release DRY_RUN=1` runs the repository's own checks and tests in a clean clone and builds twice. It publishes
+nothing. Its result belongs to one exact commit, so it stands in the pull request's text and not here. **A later commit
+on the pull request needs a new trial.** Other merges into `main` do not void it, but the release run then repeats the
+checks on a commit the trial did not see.
+
+## Run sheet
+
+Every time was measured on 2.6.2, 2.7.0 and 2.8.0. In all: about 35 minutes.
+
+Before step 1: the order to release and deploy exists and is recorded, and `main` has had no merge since the trial.
+
+```bash
+GOV="$HOME/.cursor-governance"; GOV_PY="$GOV/.venv/bin/python"; REPO=Quantum-L9/Cognitive.Engine.Graphs
+DEPLOYER=<the repository docs/DEPLOYMENT.md names under "Deploy New Version">
+WS=<a checkout of this repository at main>
+```
+
+| # | Step | Takes |
+|---|---|---|
+| 1 | Merge | 1 min |
+| 2 | Release | 6 min |
+| 3 | Staging: image and request | 5 min |
+| 4 | Staging: deployment and check | 5 min |
+| 5 | Backup of production | 2 min |
+| 6 | Production: image and request | 5 min |
+| 7 | Production: deployment and check | 5 min |
+| 8 | Look again after an hour | 1 min |
+
+**1. Merge.** Mark the pull request ready, then merge its exact head.
+
+```bash
+"$GOV_PY" "$GOV/ops/autonomy/stack_safe_merge.py" --repo $REPO --pr <n> --head-sha <head> --run
+```
+
+It must print the merge and a line `RELEASE-DISPATCH … result=dispatched run=<url>`. **So this merge starts the
+release.** It deploys nothing. A merge made another way starts no release; step 2 then needs its second command.
+
+**2. Release.** Follow the run that step 1 printed. It repeats the checks, then writes the tag `v2.9.0` and the GitHub
+Release.
+
+```bash
+gh api repos/<owner>/<name>/actions/runs/<id> --jq '.status+" "+(.conclusion // "")'   # completed success
+make -C "$GOV" release WS="$WS" DISPATCH=1 WAIT=1   # only when step 1 dispatched nothing
+"$GOV_PY" "$GOV/skills/l9-release-publication/scripts/verify_release_tag.py" --remote $REPO --tag v2.9.0 --kind any --peeled-commit <commit of the run's plan> --require-remote   # MATCH
+"$GOV_PY" "$GOV/skills/l9-release-publication/scripts/verify_github_release.py" --remote $REPO --tag v2.9.0 --peeled-commit <the same commit>   # RELEASE_VERIFIED
+```
+
+**3. Staging, image and request.** The tag starts no deployment by itself.
+
+```bash
+gh api -X POST repos/$REPO/actions/workflows/l9-release.yml/dispatches -f ref=v2.9.0 -f "inputs[environment]=staging"
+```
+
+The run `L9 Release` on `v2.9.0` must end with `success`. That says only that the request was accepted.
+
+**4. Staging, deployment and check.**
+
+```bash
+make -C "$GOV" release WS="$WS" DEPLOY_RESULT=v2.9.0 DEPLOY_ENV=staging WAIT=1
+```
+
+It must print `DEPLOYED: Quantum-L9/Cognitive.Engine.Graphs v2.9.0 to staging`. The line `version not reported` is
+normal for CEG. Anything else: stop, production is untouched.
+
+**5. Backup of production**, while it still runs 2.8.0. The run and the digest are those of the 2.8.0 deployment.
+
+```bash
+RUN=52869105202; PLAN=sha256:12dbc14ff8b1a1f870e0fa9bfeacb7b0d1a54e62e09617f4c5bd81dc2ff98a46
+gh api -X POST repos/$DEPLOYER/actions/workflows/backup.yml/dispatches -f ref=main -f "inputs[run]=release" \
+  -f "inputs[environment]=production" -f "inputs[deployment-run-id]=$RUN" -f "inputs[expected-plan-digest]=$PLAN"
+```
+
+Two runs follow, a short one and the backup itself. Both must end with `success`.
+
+**6. Production, image and request.** As step 3, with `inputs[environment]=production`.
+
+**7. Production, deployment and check.** As step 4, with `DEPLOY_ENV=production`. It must print `DEPLOYED: … v2.9.0 to
+production`. The pack and every setting are those of 2.8.0, so nothing else has to be switched or loaded.
+
+**8. After an hour,** compare the first hour with the hour before. `worse` is a reason to look at the failed requests,
+not a reason to go back by itself.
+
+```bash
+make -C "$GOV" cc-read VIEW=health METRIC=infra.observability REPOSITORY=$REPO   # field since_deploy
+```
+
+### What else runs in that hour
+
+- The merge starts the usual checks on `main` and builds a container image for it. That image is deployed nowhere.
+- Scheduled: the deployer's nightly operations at about 07:13Z (1 to 2 minutes) and CEG's deep test run at about 07:20Z
+  (11 to 28 minutes). Neither deploys CEG. A deployment that meets the host's lock waits for it.
+
+### The way back to 2.8.0
+
+A deployment that fails its health check puts 2.8.0 back by itself, and its receipt says whether that worked. Going back
+later is a decision of its own and needs its own order. It takes about 1.5 minutes for each target:
+
+```bash
+RUN=<the 2.9.0 deployment run of that target, printed by DEPLOY_RESULT>
+ID=$(gh api repos/$DEPLOYER/actions/runs/$RUN/artifacts --jq ".artifacts[]|select(.name==\"validated-deployment-$RUN\")|.id")
+gh api repos/$DEPLOYER/actions/artifacts/$ID/zip > plan.zip && PLAN=$(unzip -p plan.zip plan.json | jq -r .plan_digest)
+gh api -X POST repos/$DEPLOYER/actions/workflows/rollback.yml/dispatches -f ref=main -f "inputs[environment]=<target>" \
+  -f "inputs[deployment-run-id]=$RUN" -f "inputs[incident-id]=<a name>" -f "inputs[expected-plan-digest]=$PLAN"
+make -C "$GOV" release WS="$WS" DEPLOY_RESULT=v2.8.0 DEPLOY_ENV=<target>
+```
+
+- It leads to the version that ran before, and to no other. That is 2.8.0 as long as 2.9.0 was deployed once.
+- It does not restore a database, and it need not: with the new switches off, 2.9.0 writes nothing that 2.8.0 cannot read.
+- The tag `v2.9.0` stays. A tag is never moved or deleted.
+
+## Acceptance criteria
+
+| # | Criterion | Where |
+|---|---|---|
+| 1 | The version is 2.9.0 in every file the repository ties to it | `test_repository_spec_dependencies.py`, `uv lock --check` |
+| 2 | The changelog has a dated section, true of every change since 2.8.0 that someone who runs or calls CEG notices | `CHANGELOG.md` |
+| 3 | The trial passed on the pull request's exact head, and published nothing | the pull request's text |
+| 4 | The served packs and the settings are those of 2.8.0 | `git diff v2.8.0 -- .l9/deployment.yaml` shows the start script only |
+| 5 | The run sheet has each command, its expected output, its time and the way back | above |
