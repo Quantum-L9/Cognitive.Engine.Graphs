@@ -39,11 +39,16 @@ in 2.8.0.
   off.
 - **Stale rows** (`SYNC_STALE_ROW_GUARD_ENABLED`, #944). A sync endpoint that asks for it skips a node row
   older than the stored one and counts it in `stale_count`.
-- DomainSpec schema 2.3.0: the optional `factstatus` block and a sync endpoint's `staleguard`. Packs without
-  them load as before.
+- DomainSpec schema 2.3.0: the optional `factstatus` block and a sync endpoint's `staleguard`, also on a node
+  that two writers fill (#978). Packs without them load as before.
 
 ### Changed
 
+- The deployment contract now states the settings that decide whether old or withdrawn facts count:
+  `MATCH_FACT_STATUS_ENABLED`, `SYNC_STALE_ROW_GUARD_ENABLED`, `RELATIONSHIP_WITHDRAWAL_ENABLED` and
+  `WITHDRAWN_EDGES_EXCLUDED_ENABLED` are `false`, and `MATCH_FACT_STATUS_LIMIT` is `50`. These are the
+  defaults. The contract outranks the secret store, so a value there no longer changes matching. It holds
+  for production and staging: trying `l9-ops` 0.10.0 on staging needs its own change to the contract.
 - With `WITHDRAWN_EDGES_EXCLUDED_ENABLED` on, which it is not, the community and node similarity jobs keep
   their usual way of reading the graph until a relation they read is withdrawn (#972). Before, turning the
   setting on alone changed community ids, and with them scores and order.
