@@ -27,6 +27,7 @@ from typing import Any
 import pytest
 import yaml
 
+from engine.config.settings import Settings
 from tools.declare_domain_pack import PACK_ROOTS
 
 pytestmark = pytest.mark.unit
@@ -73,6 +74,11 @@ PRODUCTION_SETTINGS = {
     "TENANT_ALLOWLIST": "plasticos,l9-ops",
     "AUTO_CREATE_DOMAIN_DATABASE": "true",
     "MATCH_PARAMETER_GROUPS_ENABLED": "true",
+    "MATCH_FACT_STATUS_ENABLED": "false",
+    "MATCH_FACT_STATUS_LIMIT": "50",
+    "SYNC_STALE_ROW_GUARD_ENABLED": "false",
+    "RELATIONSHIP_WITHDRAWAL_ENABLED": "false",
+    "WITHDRAWN_EDGES_EXCLUDED_ENABLED": "false",
 }
 
 
@@ -128,6 +134,27 @@ def test_production_container_gets_exactly_these_settings() -> None:
     pinned = PROFILE["runtime"]["environment"]
     assert not set(pinned) & set(ADDRESSES["production"])
     assert {**ADDRESSES["production"], **pinned} == PRODUCTION_SETTINGS
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+def test_the_secret_store_cannot_decide_whether_old_or_withdrawn_facts_count(
+    env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store that sets all five the other way, then the contract over it, as l9-deploy renders them."""
+    approved = {
+        "MATCH_FACT_STATUS_ENABLED": False,
+        "MATCH_FACT_STATUS_LIMIT": 50,
+        "SYNC_STALE_ROW_GUARD_ENABLED": False,
+        "RELATIONSHIP_WITHDRAWAL_ENABLED": False,
+        "WITHDRAWN_EDGES_EXCLUDED_ENABLED": False,
+    }
+    store = {name: "7" if name.endswith("_LIMIT") else "true" for name in approved}
+    assert "environment" not in PROFILE["targets"][env].get("runtime", {})
+    for name, value in {**store, **PROFILE["runtime"]["environment"]}.items():
+        if name in approved:
+            monkeypatch.setenv(name, value)
+    settings = Settings(_env_file=None)
+    assert {name: getattr(settings, name.lower()) for name in approved} == approved
 
 
 def test_staging_text_names_no_production_container_or_folder() -> None:
