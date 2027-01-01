@@ -143,7 +143,8 @@ async def test_outside_an_erasure_the_role_deletes_no_more_than_before(
         await transaction.start()
         await conn.fetchval("SELECT set_config('app.current_tenant', $1, true)", CALLER)
         own = await conn.fetchval("SELECT count(*) FROM packet_store WHERE actor_tenant = $1", CALLER)
-        assert await conn.execute("DELETE FROM packet_store") == f"DELETE {own}"
+        status = await conn.execute("DELETE FROM packet_store")
+        assert int(status.removeprefix("DELETE ")) == own
         await transaction.rollback()
     finally:
         await conn.close()
