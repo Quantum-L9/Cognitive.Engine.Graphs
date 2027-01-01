@@ -29,6 +29,7 @@ from engine.config.schema import (
     FeedbackLoopSpec,
     SignalWeightSpec,
 )
+from engine.config.settings import settings
 from engine.feedback.convergence import ConvergenceLoop
 
 pytestmark = pytest.mark.unit
@@ -141,7 +142,8 @@ class TestConvergenceLoopEnabled:
         assert "drift" in result
 
     @pytest.mark.asyncio
-    async def test_enabled_triggers_weight_recalculation(self):
+    async def test_enabled_triggers_weight_recalculation(self, monkeypatch):
+        monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
         spec = _minimal_spec(feedback_enabled=True)
         driver = _mock_driver()
 

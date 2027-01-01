@@ -107,6 +107,10 @@ async def test_gated_off_writes_the_outcome_and_moves_no_weight(feedback_graph, 
     from engine.handlers import handle_outcomes
 
     monkeypatch.setattr(settings, "feedback_enabled", False)
+    # Fingerprint-from-recorded-match is on by shipped default (founder D3,
+    # 2026-12-31) and adds scoring_context to the response; pin it off so this
+    # exact-response assertion keeps proving the gated-off write.
+    monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", False)
     result = await handle_outcomes(_TENANT, _payload("fbk-off-1"))
 
     assert result == {"status": "recorded", "outcome_id": "fbk-off-1"}

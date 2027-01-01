@@ -94,9 +94,10 @@ def _stored(**overrides: Any) -> dict[str, Any]:
 
 
 class TestOutcomeReplayKey:
-    async def test_caller_outcome_id_is_kept_and_written_with_merge_after_the_constraint(self) -> None:
+    async def test_caller_outcome_id_is_kept_and_written_with_merge_after_the_constraint(self, monkeypatch) -> None:
         from engine.handlers import handle_outcomes
 
+        monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", False)
         driver = _Driver()
         _wire(driver, _spec())
         result = await handle_outcomes(_TENANT, _payload(outcome_id="replay-1"))
@@ -135,9 +136,10 @@ class TestOutcomeReplayKey:
             await handle_outcomes(_TENANT, payload)
         assert driver.calls == []
 
-    async def test_constraint_failure_fails_closed_with_nothing_written(self) -> None:
+    async def test_constraint_failure_fails_closed_with_nothing_written(self, monkeypatch) -> None:
         from engine.handlers import ExecutionError, handle_outcomes
 
+        monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", False)
         driver = _Driver(constraint_error=RuntimeError("no schema rights"))
         _wire(driver, _spec())
         payload = _payload(outcome_id="replay-1")
@@ -148,6 +150,7 @@ class TestOutcomeReplayKey:
     async def test_replay_reports_replayed_and_skips_first_write_side_effects(self, monkeypatch) -> None:
         from engine import handlers
 
+        monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", False)
         compliance = MagicMock(enabled=True)
         monkeypatch.setattr(handlers, "_get_compliance_engine", lambda _spec: compliance)
         driver = _Driver(write_rows=[_stored()])

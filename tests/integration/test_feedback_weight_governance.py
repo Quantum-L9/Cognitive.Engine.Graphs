@@ -61,6 +61,10 @@ async def _clear(graph_driver: Any) -> None:
 @pytest.fixture
 async def governance_graph(graph_driver, plasticos_database, monkeypatch):
     monkeypatch.setattr(settings, "feedback_enabled", True)
+    # Presence-path governance (CEG-462): the shipped value-lift default (founder
+    # D2, 2026-12-31) would take the value-lift recalculation instead; pin it off
+    # so these tests keep proving the presence path they were written against.
+    monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
     await _clear(graph_driver)
     # Ten outcomes, 6 wins; geo_proximity scored on the first 5 (4 wins).
     await graph_driver.execute_query(

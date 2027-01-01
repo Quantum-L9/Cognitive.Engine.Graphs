@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 import yaml
 
+from engine.config.settings import settings
 from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
 
 pytestmark = pytest.mark.unit
@@ -681,8 +682,11 @@ async def _plasticos_match(query: dict, direction: str = "supply_opportunity_to_
 
 @pytest.mark.finding("CEG-COR-023")
 async def test_match_omitting_optional_density_succeeds_with_one_warning_per_null_gate(
-    caplog: pytest.LogCaptureFixture,
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Founder decision D1 (2026-12-31) ships feedback on; a learned-weights read would precede
+    # the match and break the one-call assertion. Pinned off; gate behaviour is the subject.
+    monkeypatch.setattr(settings, "feedback_enabled", False)
     with caplog.at_level("WARNING", logger="engine.gates.compiler"):
         driver = await _plasticos_match({"polymer_type": "HDPE"})
     assert len(driver.calls) == 1
@@ -707,6 +711,7 @@ async def test_strict_null_gates_off_runs_no_pre_pass(monkeypatch: pytest.Monkey
     from engine.config.settings import settings
 
     monkeypatch.setattr(settings, "strict_null_gates", False)
+    monkeypatch.setattr(settings, "feedback_enabled", False)  # D1 default-on; see above.
     driver = await _plasticos_match({"density": 0.95})
     assert len(driver.calls) == 1
 

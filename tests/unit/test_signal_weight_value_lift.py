@@ -235,7 +235,9 @@ def value_lift(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_flag_defaults_off() -> None:
-    assert type(settings).model_fields["signal_weight_value_lift_enabled"].default is False
+    assert (
+        type(settings).model_fields["signal_weight_value_lift_enabled"].default is True
+    )  # founder decision 2026-12-31
 
 
 def test_weight_application_switches_keep_their_defaults() -> None:
@@ -283,6 +285,7 @@ async def test_planted_signal_moves_each_weight_in_the_planted_direction(value_l
 
 async def test_flag_off_twin_learns_nothing_from_the_same_outcomes(monkeypatch: pytest.MonkeyPatch) -> None:
     """Today's result: presence equals the total for every dimension, so every lift is 1.0."""
+    monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
     monkeypatch.setattr(settings, "signal_weight_dimension_scores_enabled", True)
     graph = _Graph(_planted_outcomes())
     weights = await _recalculate(graph, _spec())
@@ -627,6 +630,7 @@ async def test_candidate_rows_carry_the_evidence(value_lift: None) -> None:
 
 
 async def test_flag_off_rows_and_statement_carry_no_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
     monkeypatch.setattr(settings, "signal_weight_dimension_scores_enabled", True)
     graph = _Graph(_planted_outcomes())
     await _recalculate(graph, _spec())
@@ -642,6 +646,8 @@ async def test_flag_off_rows_and_statement_carry_no_evidence(monkeypatch: pytest
 
 async def test_flag_off_sends_the_statements_it_sent_before(monkeypatch: pytest.MonkeyPatch) -> None:
     """Totals, one presence count per dimension, one write: no window read, no OutcomeFeedback."""
+    monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
+    monkeypatch.setattr(settings, "signal_weight_dimension_scores_enabled", False)
     graph = _Graph(_planted_outcomes())
     await _recalculate(graph, _spec())
 

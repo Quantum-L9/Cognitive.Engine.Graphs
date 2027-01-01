@@ -34,6 +34,7 @@ from engine.config.schema import (
     ScoringSpec,
     SignalWeightSpec,
 )
+from engine.config.settings import settings
 from engine.feedback.signal_weights import SignalWeightCalculator
 
 pytestmark = pytest.mark.unit
@@ -109,7 +110,10 @@ class TestConfidenceIntervals:
     """Tests for CI calculation and dampening."""
 
     @pytest.mark.asyncio
-    async def test_high_sample_size_high_confidence(self) -> None:
+    async def test_high_sample_size_high_confidence(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Founder decisions D1/D2 (2026-12-31) ship value-lift on; this test pins the
+        # presence path it was written against.
+        monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
         spec = _spec_with_confidence()
         driver = AsyncMock()
         calc = SignalWeightCalculator(driver, spec)
@@ -129,7 +133,10 @@ class TestConfidenceIntervals:
         # weight should be close to the lift value, not dampened much
 
     @pytest.mark.asyncio
-    async def test_low_sample_size_dampened_toward_one(self) -> None:
+    async def test_low_sample_size_dampened_toward_one(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Founder decisions D1/D2 (2026-12-31) ship value-lift on; this test pins the
+        # presence path it was written against.
+        monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
         spec = _spec_with_confidence()
         driver = AsyncMock()
         calc = SignalWeightCalculator(driver, spec)
@@ -152,7 +159,10 @@ class TestConfidenceIntervals:
         assert geo_weight >= 0.1  # Within bounds
 
     @pytest.mark.asyncio
-    async def test_dampening_disabled_returns_raw_weight(self) -> None:
+    async def test_dampening_disabled_returns_raw_weight(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Founder decisions D1/D2 (2026-12-31) ship value-lift on; this test pins the
+        # presence path it was written against.
+        monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
         spec = _spec_with_confidence(confidence_dampening=False)
         driver = AsyncMock()
         calc = SignalWeightCalculator(driver, spec)
@@ -175,7 +185,10 @@ class TestConfidenceIntervals:
         assert abs(geo_weight - 1.6) < 0.01
 
     @pytest.mark.asyncio
-    async def test_confidence_and_ci_width_stored_in_neo4j(self) -> None:
+    async def test_confidence_and_ci_width_stored_in_neo4j(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Founder decisions D1/D2 (2026-12-31) ship value-lift on; this test pins the
+        # presence path it was written against.
+        monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
         spec = _spec_with_confidence()
         driver = AsyncMock()
         calc = SignalWeightCalculator(driver, spec)

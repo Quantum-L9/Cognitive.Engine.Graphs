@@ -40,7 +40,9 @@ def _spec() -> Any:
 
 
 def test_flag_defaults_off() -> None:
-    assert type(settings).model_fields["signal_weight_dimension_scores_enabled"].default is False
+    assert (
+        type(settings).model_fields["signal_weight_dimension_scores_enabled"].default is True
+    )  # founder decision 2026-12-31
 
 
 def test_key_is_derived_from_the_codec() -> None:
@@ -90,7 +92,8 @@ async def _dimension_query(dimension: str) -> tuple[str, dict[str, Any]]:
     return driver.calls[0]
 
 
-async def test_flag_off_query_is_the_legacy_score_property_only() -> None:
+async def test_flag_off_query_is_the_legacy_score_property_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "signal_weight_dimension_scores_enabled", False)
     cypher, parameters = await _dimension_query("depot_reliability")
     assert "WHERE o.tenant = $tenant AND o.depot_reliability_score IS NOT NULL\n" in cypher
     assert "dimension_scores" not in cypher

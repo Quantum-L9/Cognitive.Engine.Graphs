@@ -83,7 +83,10 @@ def generate(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     return mock
 
 
-async def test_replay_reruns_the_counterfactual_stage(generate: AsyncMock) -> None:
+async def test_replay_reruns_the_counterfactual_stage(generate: AsyncMock, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Founder decision D3 (2026-12-31) ships fingerprint-from-recorded-match on, which adds a
+    # scoring_context key; pin it off so the exact replay response is asserted as written.
+    monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", False)
     from engine.handlers import handle_outcomes
 
     _wire(_Driver(replay=True))
@@ -115,7 +118,10 @@ async def test_dedupe_flag_off_keeps_skipping_on_replay(generate: AsyncMock, mon
     generate.assert_not_awaited()
 
 
-async def test_replay_stage_failure_is_logged_not_raised(generate: AsyncMock, caplog: pytest.LogCaptureFixture) -> None:
+async def test_replay_stage_failure_is_logged_not_raised(
+    generate: AsyncMock, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", False)  # D3 default-on; see above.
     from engine.handlers import handle_outcomes
 
     generate.side_effect = RuntimeError("still failing")

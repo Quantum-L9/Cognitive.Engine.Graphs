@@ -236,7 +236,7 @@ class Settings(BaseSettings):
     # --- Pareto / Multi-Objective ---
     pareto_enabled: bool = True
     pareto_n_samples: int = 50
-    pareto_weight_discovery_enabled: bool = False  # off until outcome data flows
+    pareto_weight_discovery_enabled: bool = True  # D5 (founder decision 2026-12-31): outcome data now flows; discover_weights also needs the pack's decision_arbitration section
     # NUM-N0: admin discover_weights read ``n_samples`` from the payload with no
     # bound (an O(n^2) Pareto filter in the thread pool) and an uncaught error
     # for a non-integer. On (hardening): the default is ``pareto_n_samples`` and
@@ -363,12 +363,12 @@ class Settings(BaseSettings):
     gds_cron_posix_weekday_enabled: bool = True
 
     # --- Wave 2: Refinement-Inspired Scoring ---
-    feedback_enabled: bool = False  # W2-02: outcome feedback loop (opt-in)
+    feedback_enabled: bool = True  # W2-02: outcome feedback loop. Default on per founder decision 2026-12-31 (D1); the pack's feedbackloop.enabled still gates per-domain
     confidence_check_enabled: bool = True  # W2-03: ensemble confidence bounds
     monoculture_threshold: float = 0.70  # W2-03: single-dimension dominance cap
     ensemble_max_divergence: float = 0.30  # W2-03: GDS/KGE divergence cap (Wave 6)
     score_normalize: bool = False  # W2-04: post-query min-max normalization (opt-in)
-    outcome_persistence_enabled: bool = False  # W2-02b: persist outcomes to PacketStore (opt-in)
+    outcome_persistence_enabled: bool = True  # W2-02b: persist outcomes to PacketStore. Default on per founder decision 2026-12-31 (D3); requires packet_store_enabled + DSN, failures are non-fatal
     # CEG-FIX-001: a RESULTED_IN edge that CausalEdgeRuntimeValidator (R3) rejects
     # is not written; the outcome node still is. Hardening that restores the R3
     # invariant, so it ships on. See docs/FEATURE_GATES.md §18.
@@ -429,7 +429,7 @@ class Settings(BaseSettings):
     # PACKET_STORE_POOL_MIN, PACKET_STORE_POOL_MAX): pydantic-settings matches
     # field names to env vars case-insensitively. Activation prerequisites for
     # production are in docs/FEATURE_GATES.md §7.
-    packet_store_enabled: bool = False
+    packet_store_enabled: bool = True  # Default on per founder decision 2026-12-31 (D3); DSN still required for a live store, persist failures are non-fatal warnings
     packet_store_dsn: str | None = None
     packet_store_pool_min: int = 2
     packet_store_pool_max: int = 10
@@ -771,7 +771,7 @@ class Settings(BaseSettings):
     # and the outcome linkage key on `actor_tenant = actor AND org_id = tenant` (RLS GUC =
     # actor); when they are equal, or no actor is bound, the key is `tenant` as before.
     # FEATURE_GATES "Outcome fingerprint from the recorded match".
-    outcome_fingerprint_from_recorded_match_enabled: bool = False
+    outcome_fingerprint_from_recorded_match_enabled: bool = True  # Default on per founder decision 2026-12-31 (D3, WP3 recorded-match binding); needs PacketStore rows, absence falls back to caller fingerprint
     # OUTCOME-UNATTACHED: both outcome writes also return `resulted_in_edges` (the
     # candidate-to-outcome edges the creating write made), and `outcomes` adds
     # `outcome_not_attached: true` when the causal gate allowed the edge but the
@@ -1059,7 +1059,7 @@ class Settings(BaseSettings):
     # {revert_recalculation_id, ...} writes the recorded prior back. Off
     # (default, C-21): both forms answer "disabled" and nothing is written; the
     # {current_weights, proposed_weights} form computes and never persists.
-    learned_weight_admission_enabled: bool = False
+    learned_weight_admission_enabled: bool = True  # Default on per founder decision 2026-12-31 (D2): human admission of evidence-backed candidates; learned_weight_auto_apply_enabled stays off
     # RU-029 / CEG-COR-118: DriftDetector treated only a both-empty window pair
     # as insufficient data, so an empty baseline (the first drift_window_days)
     # scored divergence 1.0 and raised alert=True. On: either window empty is
@@ -1567,7 +1567,7 @@ class Settings(BaseSettings):
     # also counts when its stored dimension_scores records the dimension. Off
     # (default, C-21): the legacy `<dim>_score` predicate only. Read-side only:
     # no stored outcome property changes.
-    signal_weight_dimension_scores_enabled: bool = False
+    signal_weight_dimension_scores_enabled: bool = True  # Default on per founder decision 2026-12-31: outcomes carry dimension_scores (RU-005), so the presence rule can see them
     # WP4 (FEATURE_GATES §36): counting the outcomes that RECORDED a dimension
     # says it was evaluated, not that it predicted success; once every outcome
     # records every dimension the lift is 1.0 for all of them. On: the
@@ -1577,7 +1577,7 @@ class Settings(BaseSettings):
     # (minimums, direction); the evidence is stored on each
     # DimensionWeightChange. Off (default, C-21): the presence count, byte for
     # byte. Moves no weight by itself: learned_weight_auto_apply_enabled does.
-    signal_weight_value_lift_enabled: bool = False
+    signal_weight_value_lift_enabled: bool = True  # Default on per founder decision 2026-12-31: value-lift candidates are the only admissible evidence (WP5); moves no weight by itself
     # CEG-FEEDBACK-1 (FEATURE_GATES §37): temporalproximity added
     # 0.25 * candidate.touch_count_30d / 30 and 0.15 * candidate.is_accelerating
     # to 0.6 * recency, reading properties no pack declares (declared-projection

@@ -387,7 +387,11 @@ async def _outcome(key: str) -> dict[str, Any]:
 
 
 @pytest.mark.usefixtures("memo_off")
-async def test_flag_off_every_keyed_outcome_ensures_before_its_write() -> None:
+async def test_flag_off_every_keyed_outcome_ensures_before_its_write(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Founder decisions D1/D3 (2026-12-31) ship feedback + fingerprint-from-recorded-match
+    # on; this test pins its subject flag's off-path in isolation, neighbours off.
+    monkeypatch.setattr(settings, "feedback_enabled", False)
+    monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", False)
     driver = _OutcomeDriver()
     _wire_outcomes(driver)
     for i in range(4):

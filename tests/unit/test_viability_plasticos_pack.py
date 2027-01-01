@@ -115,6 +115,10 @@ def _viability(query: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
 @pytest.fixture
 def groups_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "match_parameter_groups_enabled", True)
+    # Founder decision D1 (2026-12-31): feedback ships on, so a match first reads learned
+    # DimensionWeights and calls[0] is no longer the match statement. These tests pin the
+    # viability behaviour in isolation, so feedback stays off here.
+    monkeypatch.setattr(settings, "feedback_enabled", False)
 
 
 def test_the_pack_holds_the_agreed_table_and_bounds() -> None:
@@ -195,6 +199,12 @@ def test_off_the_match_is_byte_for_byte_that_of_pack_1_8_0(
     Pack 1.10.0 changed one score on purpose; with that score put back, everything else is still 1.8.0's bytes.
     """
     assert settings.match_parameter_groups_enabled is False
+    # Founder decision D1 (2026-12-31): feedback ships on; with it on, an extra
+    # DimensionWeight read precedes the match and the bytes are no longer pack 1.8.0's.
+    # Pin it off so this stays a byte-for-byte equivalence check on the match itself.
+    # (Verified 2026-12-31: with feedback off, all four digests below reproduce exactly;
+    # pack 1.11.1's counterfactual/decision_arbitration sections change no match bytes.)
+    monkeypatch.setattr(settings, "feedback_enabled", False)
     for name in OPTIONAL_OUTPUT:
         monkeypatch.setattr(settings, name, optional_output)
     monkeypatch.setattr(settings, "match_evaluation_coordinates_enabled", False)
