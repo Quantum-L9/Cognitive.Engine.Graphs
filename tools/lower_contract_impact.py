@@ -120,14 +120,12 @@ LIMITS = (
         "The compiler accepts two providers of one contract and one shared package at two digests. Both are listed under "
         "irregularities, not resolved here."
     ),
-    "node-build, implementation-build and repo-contracts take no consumed packages, so their products state none.",
+    (
+        "Since compiler 0.27.0 node-build takes consumed packages, and they stand in the product manifest of the same "
+        "build; an older node carries none. dependencies_not_read names every node whose records were not read: it may "
+        "use any contract. No document that only implementation-build or repo-contracts writes is read here."
+    ),
     "Compiler records do not cover version pins, workflows, templates or copied files that refer to a contract.",
-)
-_NO_RECORDS = 4  # its place in LIMITS
-NODE_LIMIT = (  # replaces it where a node manifest was supplied
-    "A node-build records its consumed packages in the product manifest, from compiler 0.27.0 on. dependencies_not_read "
-    "names the nodes whose records were not read: each may use any contract. No document of implementation-build or "
-    "repo-contracts that is read here states consumed packages."
 )
 NOT_READ = "dependencies not read"
 NOT_A_LINK = "stated in a product manifest, not used as a link"
@@ -800,9 +798,6 @@ def lower(documents: list[Document]) -> tuple[list[dict[str, Any]], dict[str, An
         }
         for d in work.documents
     }
-    limits = list(LIMITS)
-    if any(d.schema == NODE for d in documents):
-        limits[_NO_RECORDS] = NODE_LIMIT
     relations = [work.declared[key] for key in sorted(work.declared)]
     account = {
         "schema": SCHEMA,
@@ -812,7 +807,7 @@ def lower(documents: list[Document]) -> tuple[list[dict[str, Any]], dict[str, An
         "covers": work.coverage(),
         "product_manifests_of_no_supplied_package": sorted(set(work.unmatched)),
         "receipts_naming_no_package": sorted(set(work.receipts_without_package)),
-        "limits": limits,
+        "limits": list(LIMITS),
         "outside": OUTSIDE,
         "retirement": "Nothing is withdrawn. A missing record is unknown, never an end.",
         "content_sha256": sha256(canonical(payloads)),

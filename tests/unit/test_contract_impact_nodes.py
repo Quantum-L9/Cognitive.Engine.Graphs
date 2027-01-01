@@ -184,11 +184,12 @@ def test_a_node_manifest_without_its_fields_is_refused_by_name(store: syn.Store,
         _answer(store, {k: v for k, v in syn.node(STATED).items() if k != field})
 
 
-def test_only_a_run_with_a_node_carries_the_limit_about_nodes(store: syn.Store) -> None:
-    assert _answer(store, syn.PROVIDER)["limits"] == list(impact.LIMITS)
-    limits = _answer(store, syn.node(STATED))["limits"]
-    assert [new for new, old in zip(limits, impact.LIMITS, strict=True) if new != old] == [impact.NODE_LIMIT]
-    assert "node-build" in impact.LIMITS[limits.index(impact.NODE_LIMIT)]
+def test_every_answer_says_where_the_records_of_a_node_stand(store: syn.Store) -> None:
+    for body in (syn.PROVIDER, syn.node(STATED)):
+        (limit,) = [line for line in _answer(store, body)["limits"] if "node-build" in line]
+        assert "0.27.0 node-build takes consumed packages" in limit
+        assert "the product manifest of the same build" in limit
+        assert "an older node carries none" in limit
 
 
 # ── Relations a product manifest declares ────────────────────────────────────

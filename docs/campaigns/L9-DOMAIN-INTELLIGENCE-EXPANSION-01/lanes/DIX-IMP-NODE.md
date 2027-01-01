@@ -56,9 +56,10 @@ its files and were asked for the contract that the node uses:
 | Package, node, and the product manifest of a build without the package | Refused | Not touched; join refused, both digests |
 | The node and product manifest of a build without the package | Refused | Not touched; dependencies not read: no records; the contract is required and no package was seen |
 
-Answers from package manifests, closures and receipts are byte-identical: all 1,023 combinations of ten such documents,
-five contracts each, gave the same files before and after (rows, account, answers). To keep that, a run without a node
-manifest still carries the older sentence that node-build takes no consumed packages. A run with one carries the new sentence.
+Answers from package manifests, closures and receipts differ in exactly one sentence. All 1,023 combinations of ten such
+documents, five contracts each, were written before and after: the rows are byte-identical, and the account and the answers
+are byte-identical once that sentence is exchanged. It is the one under `limits` that said that node-build takes no consumed
+packages. That is wrong since compiler 0.27.0, so it was corrected everywhere.
 
 ## Limits
 
