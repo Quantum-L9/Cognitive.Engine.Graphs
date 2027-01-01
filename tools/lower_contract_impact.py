@@ -39,6 +39,11 @@ Rules, each one tested in ``tests/unit/test_lower_contract_impact.py``:
 * A receipt is evidence about one exact subject. Its grade is kept as stated and it adds no dependency.
 * An unmet requirement of a product manifest is shown in the account and the answer. It is never a stored link, and it
   names a capability and a contract, never the product that might provide them.
+* A node manifest states what the node offers, and not what it was built against. That is in the product manifest
+  whose digest the node manifest names, so a node has links only when that very product manifest was supplied and
+  carries the records. Otherwise the answer says that its dependencies were not read, never that it has none.
+* A relation between products that a product manifest declares is shown with its consumer and contract. It is a
+  declaration and carries no digest, so it is never a stored link.
 """
 
 from __future__ import annotations
@@ -70,6 +75,7 @@ TENANT = "l9-contract-impact"
 SCHEMA = "l9-contract-impact.lower/v1"
 EVIDENCE_TAG = "dix-fnd"
 PACKAGE = "l9.semantic-compiler.package-artifact-manifest/v1"
+NODE = "l9.semantic-compiler.node-artifact-manifest/v1"
 PRODUCT = "l9.product-manifest/v1"
 CLOSURE = "l9.conformance-closure/v3"
 RECEIPTS = tuple(f"l9-conformance/conformance-receipt@{n}" for n in range(1, 6))
@@ -97,6 +103,7 @@ EDGE_TYPES = {  # entity_type -> relationship type
 ATTESTED = 1.0
 GRAPH_HOPS = 3  # bindings one graph answer follows; the engine's own default bound (subgraph_max_hops)
 MICROSECOND_DIGITS = 6
+NODE_OFFERS = {"behavior": "behavior_contracts", "action": "actions", "port": "bound"}  # kind -> where it is stated
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 LIMITS = (
     (
@@ -116,6 +123,15 @@ LIMITS = (
     "node-build, implementation-build and repo-contracts take no consumed packages, so their products state none.",
     "Compiler records do not cover version pins, workflows, templates or copied files that refer to a contract.",
 )
+_NO_RECORDS = 4  # its place in LIMITS
+NODE_LIMIT = (  # replaces it where a node manifest was supplied
+    "A node-build records its consumed packages in the product manifest, from compiler 0.27.0 on. dependencies_not_read "
+    "names the nodes whose records were not read: each may use any contract. No document of implementation-build or "
+    "repo-contracts that is read here states consumed packages."
+)
+NOT_READ = "dependencies not read"
+NOT_A_LINK = "stated in a product manifest, not used as a link"
+PROVIDE_TO = "provide_to"  # the one relation that names the consumer; every other names what is consumed
 OUTSIDE = (
     "Only the compilations under covers were read. A product outside them is not observed; that does not say that "
     "the change leaves it unaffected."
@@ -163,6 +179,10 @@ def _package_digest(body: dict[str, Any], _raw: bytes) -> list[str]:
     return [sha256(canonical(body))]
 
 
+def _node_digest(body: dict[str, Any], _raw: bytes) -> list[str]:
+    return [sha256(canonical(body))]  # its manifest_digest is not its own: it names the product manifest
+
+
 def _product_digest(body: dict[str, Any], _raw: bytes) -> list[str]:
     return [sha256(canonical(_without(body, "manifest_digest"))), body["manifest_digest"]]
 
@@ -179,12 +199,14 @@ def _receipt_digest(body: dict[str, Any], _raw: bytes) -> list[str]:
 # Schema -> (how its text is parsed, every digest that must be the one the index states). Each rule is its producer's.
 READERS: dict[str, tuple[Callable[[bytes], Any], Callable[[dict[str, Any], bytes], list[str]]]] = {
     PACKAGE: (yaml.safe_load, _package_digest),
+    NODE: (yaml.safe_load, _node_digest),
     PRODUCT: (yaml.safe_load, _product_digest),
     CLOSURE: (json.loads, _closure_digest),
     **dict.fromkeys(RECEIPTS, (json.loads, _receipt_digest)),
 }
 _KIND = {
     PACKAGE: "package-manifest",
+    NODE: "node-manifest",
     PRODUCT: "product-manifest",
     CLOSURE: "closure",
     **dict.fromkeys(RECEIPTS, "conformance-receipt"),
@@ -248,7 +270,7 @@ class Contract:
     """A contract by its exact reference. ``digest`` is stated for a behavior contract only."""
 
     ref: str
-    kind: str  # "surface" or "behavior", as the record names it
+    kind: str  # "surface" or "behavior", as the record names it; a node also offers an "action" or a "port"
     digest: str = ""
 
 
@@ -283,6 +305,7 @@ class Compiled:
     product_manifest: str = ""
     properties: dict[str, Any] = field(default_factory=dict)
     needs: Document | None = None
+    node: bool = False
 
 
 def _contracts(surface: dict[str, Any]) -> tuple[Contract, ...]:
@@ -307,6 +330,32 @@ def _records(stated: list[dict[str, Any]] | None) -> tuple[Record, ...]:
             for record in stated or []
         )
     )
+
+
+def _declared(document: Document, product: str) -> list[dict[str, Any]]:
+    """The product relations that a product manifest declares, each with its consumer, its provider and its contracts.
+
+    ``requires`` holds the contracts that the manifest requires without saying of which product.
+    """
+    needs = (document.body.get("capabilities") or {}).get("requires") or []
+    requires = sorted({ref for n in needs if isinstance(n, dict) for ref in n.get("contract_refs") or []})
+    rows = []
+    for entry in (document.body.get("relationships") or {}).get("products") or []:
+        stated = entry if isinstance(entry, dict) else {"product_ref": entry}
+        other, relation = stated.get("product_ref") or stated.get("ref"), stated.get("relation")
+        consumer, provider = (other, product) if relation == PROVIDE_TO else (product, other)
+        named = stated.get("contract_refs") or stated.get("contract_ref") or []
+        rows.append(
+            {
+                "consumer": consumer,
+                "provider": provider,
+                "relation": relation,
+                "contract_refs": sorted({named} if isinstance(named, str) else set(named)),
+                "requires": requires if consumer == product else [],
+                "stated_by": document.ref,
+            }
+        )
+    return rows
 
 
 def _identity(value: Any) -> str:
@@ -349,6 +398,7 @@ class _Lowering:
         self.compiled: dict[str, Compiled] = {}
         self.reached: dict[str, dict[tuple[Contract, str], Route]] = {}
         self.unmatched: list[str] = []
+        self.declared: dict[str, dict[str, Any]] = {}
         self.receipts_without_package: list[str] = []
 
     # rows ---------------------------------------------------------------------
@@ -393,7 +443,7 @@ class _Lowering:
     def _state(self, document: Document, digest: str, product: str, records: tuple[Record, ...]) -> Compiled:
         """What *document* says of the package at *digest*; two documents must repeat the same records."""
         known = self.compiled.setdefault(digest, Compiled(product))
-        if known.product != product or known.records not in (None, records):
+        if known.product != product or known.node or known.records not in (None, records):
             raise ImpactError(f"{document.path}: states other consumed packages for {digest} than its manifest")
         known.records = records
         return known
@@ -404,6 +454,8 @@ class _Lowering:
             try:
                 if document.schema == PACKAGE:
                     self._package(document, body)
+                elif document.schema == NODE:
+                    self._node(document, body)
                 elif document.schema == CLOSURE:
                     records = _records(body["consumed_packages"])
                     self._state(document, body["package"]["manifest_digest"], body["product_ref"], records)
@@ -427,20 +479,47 @@ class _Lowering:
             }
         )
 
+    def _node(self, document: Document, body: dict[str, Any]) -> None:
+        """A node by its own manifest. Its records stay None until the product manifest that it names is read."""
+        offers = {Contract(c["ref"], "behavior", c["digest"]) for c in body["behavior_contracts"]}
+        offers |= {Contract(ref, "action") for ref in body["actions"]}
+        offers |= {Contract(port["port_ref"], "port") for port in body["bound"]}
+        properties = {k: body[k] for k in ("authority_revision", "target_binding")}
+        known = Compiled(body["product_ref"], None, tuple(sorted(offers)), body["manifest_digest"], properties)
+        known.node = True
+        self.compiled[document.digest] = known
+
     def _requirements(self, document: Document) -> None:
-        """Attach a product manifest to the packages whose own manifest names its digest."""
+        """Attach a product manifest to the packages and nodes whose own manifest names its digest."""
         matched = [c for c in self.compiled.values() if c.product_manifest == document.digest]
         if not matched:
             self.unmatched.append(document.ref)
         try:
-            stated = _records((document.body.get("provenance") or {}).get("consumed_packages"))
+            written = (document.body.get("provenance") or {}).get("consumed_packages")
+            stated = _records(written)
             product = document.body["product"]["id"]
+            declared = _declared(document, product)
         except (KeyError, TypeError, AttributeError) as exc:
             raise ImpactError(f"{document.path}: not a complete {document.schema}: {exc!r}") from exc
         for compiled in matched:
-            if (compiled.product, compiled.records) != (product, stated):
+            if compiled.node and compiled.product == product:
+                compiled.records = None if written is None else stated  # absent is not the same as none
+            elif (compiled.product, compiled.records) != (product, stated):
                 raise ImpactError(f"{document.path}: states other consumed packages than the package compiled from it")
             compiled.needs = document
+        used = {(r.product, c.ref) for compiled in matched for r in compiled.records or () for c in r.contracts}
+        for row in declared:
+            self._relation(row, used)
+
+    def _relation(self, row: dict[str, Any], used: set[tuple[str, str]]) -> None:
+        """Keep a declared relation, unless the records of the same build already are the link it declares."""
+        if row["relation"] != PROVIDE_TO:
+            linked = {ref for provider, ref in used if provider == row["provider"]}
+            left = [ref for ref in row["contract_refs"] if ref not in linked]
+            if linked and not left:
+                return
+            row = row | {"contract_refs": left}
+        self.declared[canonical(row).decode()] = row
 
     # facts of the packages ----------------------------------------------------
 
@@ -450,17 +529,25 @@ class _Lowering:
             for record in compiled.records or ():
                 self._package_node(record.product, record.manifest_digest, {})
         for document in self.documents:
-            if document.schema not in (PACKAGE, CLOSURE):
+            if document.schema not in (PACKAGE, NODE, CLOSURE):
                 continue
             digest = self._subject(document)
             compiled = self.compiled[digest]
             self._bindings(document, digest, compiled)
-            if document.schema == PACKAGE:
+            if document.schema != CLOSURE:
                 self._offers(document, digest, compiled)
 
+    @staticmethod
+    def _stating(document: Document, compiled: Compiled) -> tuple[Document, str]:
+        """The document that holds the records, and where: for a node the product manifest that it names."""
+        if compiled.node and compiled.needs:
+            return compiled.needs, "provenance/consumed_packages"
+        return document, "consumed_packages"
+
     def _bindings(self, document: Document, digest: str, compiled: Compiled) -> None:
+        document, where = self._stating(document, compiled)
         for record in compiled.records or ():
-            pointer = f"consumed_packages/{record.product}"
+            pointer = f"{where}/{record.product}"
             self.edge("bound-to", (digest, record.manifest_digest), document, pointer)
             for contract in record.contracts:
                 self.node("semantic-contracts", {"contract_id": contract.ref})
@@ -470,6 +557,8 @@ class _Lowering:
         for contract in compiled.offers:
             self.node("semantic-contracts", {"contract_id": contract.ref})
             pointer = f"emission/public_programmatic_surfaces/{contract.kind}"
+            if compiled.node:
+                pointer = NODE_OFFERS[contract.kind]
             self.edge("offers-contract", (digest, contract.ref), document, pointer)
 
     def _package_node(self, product: str, digest: str, properties: dict[str, Any]) -> None:
@@ -478,13 +567,13 @@ class _Lowering:
 
     @staticmethod
     def _subject(document: Document) -> str:
-        return document.digest if document.schema == PACKAGE else str(document.body["package"]["manifest_digest"])
+        return document.digest if document.schema != CLOSURE else str(document.body["package"]["manifest_digest"])
 
     # observations and what they state about contracts --------------------------
 
     def observations(self) -> None:
         for document in self.documents:
-            if document.schema not in (PACKAGE, CLOSURE):
+            if document.schema not in (PACKAGE, NODE, CLOSURE):
                 continue
             digest = self._subject(document)
             compiled = self.compiled[digest]
@@ -530,9 +619,10 @@ class _Lowering:
         # The key names no document: a manifest and a closure of one observation state one fact. The edges name them.
         self.node("dependence-statements", {"statement_id": identity, **body})
         status = "observed" if len(route.products) == 1 else "inferred"  # more than one: joined by digest
-        self.edge("on-contract", (identity, contract.ref), document, "contract_ref", status=status)
+        stating, where = self._stating(document, self.compiled[digests[0]])
+        self.edge("on-contract", (identity, contract.ref), stating, "contract_ref", status=status)
         by = (identity, observation["observation_id"])
-        self.edge("stated-by", by, document, "consumed_packages", status=status, revision=document.source_revision)
+        self.edge("stated-by", by, stating, where, status=status, revision=document.source_revision)
 
     def routes(self, digest: str) -> dict[tuple[Contract, str], Route]:
         """Every contract the package at *digest* rests on, per direct package it is reached through: the shortest way.
@@ -572,6 +662,20 @@ class _Lowering:
                 unmet.append({"capability_ref": capability, "contract_refs": missing})
         return unmet
 
+    def _unread(self, compiled: Compiled) -> str:
+        """Why the dependencies of a node were not read; empty where they were, or where it is no node."""
+        if not compiled.node or compiled.records is not None:
+            return ""
+        named = compiled.product_manifest
+        if compiled.needs:
+            return f"product manifest {named} holds no consumed_packages: an older compiler, or no package was given"
+        others = sorted(
+            d.digest for d in self.documents if d.schema == PRODUCT and d.body["product"]["id"] == compiled.product
+        )
+        if others:
+            return f"join refused: the node names product manifest {named}, supplied for this product: {others}"
+        return f"product manifest {named} was not supplied"
+
     def _below(self, digest: str) -> set[tuple[str, str]]:
         """``(product, digest)`` of every package under *digest* that a supplied document names."""
         found: set[tuple[str, str]] = set()
@@ -605,6 +709,7 @@ class _Lowering:
                     ],
                     "irregularities": self._irregularities(compiled, below),
                 }
+                | _set({"dependencies_not_read": self._unread(compiled)})
             )
         return out
 
@@ -695,6 +800,10 @@ def lower(documents: list[Document]) -> tuple[list[dict[str, Any]], dict[str, An
         }
         for d in work.documents
     }
+    limits = list(LIMITS)
+    if any(d.schema == NODE for d in documents):
+        limits[_NO_RECORDS] = NODE_LIMIT
+    relations = [work.declared[key] for key in sorted(work.declared)]
     account = {
         "schema": SCHEMA,
         "tenant": TENANT,
@@ -703,11 +812,11 @@ def lower(documents: list[Document]) -> tuple[list[dict[str, Any]], dict[str, An
         "covers": work.coverage(),
         "product_manifests_of_no_supplied_package": sorted(set(work.unmatched)),
         "receipts_naming_no_package": sorted(set(work.receipts_without_package)),
-        "limits": list(LIMITS),
+        "limits": limits,
         "outside": OUTSIDE,
         "retirement": "Nothing is withdrawn. A missing record is unknown, never an end.",
         "content_sha256": sha256(canonical(payloads)),
-    }
+    } | ({"product_relations": {"note": NOT_A_LINK, "stated": relations}} if relations else {})
     return payloads, account
 
 
@@ -763,13 +872,46 @@ def _offers(payloads: list[dict[str, Any]], contract: str, newest: dict[str, New
     ]
 
 
+def _relations(payloads: list[dict[str, Any]], account: dict[str, Any], contract: str) -> list[dict[str, Any]]:
+    """The declared relations that may be about *contract*.
+
+    One that names no contract is left out only when its provider is known to offer contracts and not this one.
+    ``contract_ref`` is None where the manifest does not name the contract at all.
+    """
+    products = {p["manifest_digest"]: p["product_id"] for p in _rows(payloads, "compiled-packages")}
+    offers: dict[str, set[str]] = {}
+    for edge in _rows(payloads, "offers-contract"):
+        offers.setdefault(products[edge["from_id"]], set()).add(edge["to_id"])
+    found = []
+    for row in account.get("product_relations", {}).get("stated", []):
+        if contract not in (row["contract_refs"] or offers.get(row["provider"]) or {contract}):
+            continue
+        where = "relationships" if row["contract_refs"] else None
+        if where is None and contract in row["requires"]:
+            where = "capabilities.requires"
+        found.append(
+            {"note": NOT_A_LINK, "consumer": row["consumer"], "contract_ref": contract if where else None}
+            | {"contract_stated_in": where}
+            | {k: row[k] for k in ("provider", "relation", "stated_by")}
+        )
+    return found
+
+
 def answer(payloads: list[dict[str, Any]], account: dict[str, Any], contract: str) -> dict[str, Any]:
     """What a change to *contract* touches, as far as the supplied compilations say.
 
     ``confirmed``: the newest observation of the product states it. ``unconfirmed``: an older one does and the newest
     does not; nothing shows that it ended. None: not known, because two builds are published at the newest time and only
-    one of them states it.
+    one of them states it, or because the dependencies of a newest node were not read.
     """
+    not_read = [
+        {k: c[k] for k in ("product_id", "manifest_digest", "observed_at")}
+        | {"note": NOT_READ, "reason": c["dependencies_not_read"]}
+        for c in account["covers"]
+        if "dependencies_not_read" in c
+    ]
+    unread = {row["manifest_digest"] for row in not_read}
+    relations = _relations(payloads, account, contract)
     newest = _newest(_rows(payloads, "compilation-observations"))
     stated = [s for s in _rows(payloads, "dependence-statements") if s["contract_id"] == contract]
     latest: dict[str, int] = {}
@@ -786,7 +928,9 @@ def answer(payloads: list[dict[str, Any]], account: dict[str, Any], contract: st
         | {
             "evidence_refs": sorted(evidence[s["path_digests"][0]]),
             "source_revisions": revisions[s["statement_id"]],
-            "status": _status(s["observed_micros"], stating[s["fact_id"]], newest[s["product_id"]]),
+            "status": None
+            if newest[s["product_id"]][0] > s["observed_micros"] and newest[s["product_id"]][1] & unread
+            else _status(s["observed_micros"], stating[s["fact_id"]], newest[s["product_id"]]),
             "provider": s["path"][-2],
             "conformance": _conformance(receipts, s["path_digests"][0]),
         }
@@ -808,7 +952,7 @@ def answer(payloads: list[dict[str, Any]], account: dict[str, Any], contract: st
         "covers": account["covers"],
         "outside": account["outside"],
         "limits": account["limits"],
-    }
+    } | {k: v for k, v in (("dependencies_not_read", not_read), ("product_relations", relations)) if v}
 
 
 # ── The same question to the graph ───────────────────────────────────────────
