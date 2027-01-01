@@ -118,7 +118,9 @@ async def test_dedupe_flag_off_keeps_skipping_on_replay(generate: AsyncMock, mon
     generate.assert_not_awaited()
 
 
-async def test_replay_stage_failure_is_logged_not_raised(generate: AsyncMock, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_replay_stage_failure_is_logged_not_raised(
+    generate: AsyncMock, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", False)  # D3 default-on; see above.
     from engine.handlers import handle_outcomes
 

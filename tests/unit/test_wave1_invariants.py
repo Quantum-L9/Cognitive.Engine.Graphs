@@ -27,8 +27,7 @@ from engine.config.schema import (
     GateType,
     NullBehavior,
 )
-from engine.config.settings import settings
-from engine.config.settings import Settings
+from engine.config.settings import Settings, settings
 from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
 
 pytestmark = pytest.mark.unit

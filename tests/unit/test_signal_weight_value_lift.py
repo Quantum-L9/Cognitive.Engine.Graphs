@@ -235,7 +235,9 @@ def value_lift(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_flag_defaults_off() -> None:
-    assert type(settings).model_fields["signal_weight_value_lift_enabled"].default is True  # founder decision 2026-12-31
+    assert (
+        type(settings).model_fields["signal_weight_value_lift_enabled"].default is True
+    )  # founder decision 2026-12-31
 
 
 def test_weight_application_switches_keep_their_defaults() -> None:

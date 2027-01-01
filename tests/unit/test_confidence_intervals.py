@@ -34,8 +34,8 @@ from engine.config.schema import (
     ScoringSpec,
     SignalWeightSpec,
 )
-from engine.feedback.signal_weights import SignalWeightCalculator
 from engine.config.settings import settings
+from engine.feedback.signal_weights import SignalWeightCalculator
 
 pytestmark = pytest.mark.unit
 

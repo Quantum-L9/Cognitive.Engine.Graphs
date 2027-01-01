@@ -26,10 +26,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from engine.config.settings import settings
-
 from engine.config.schema import (
-
     ComputationType,
     DomainSpec,
     FeedbackLoopSpec,
@@ -38,6 +35,7 @@ from engine.config.schema import (
     ScoringSpec,
     SignalWeightSpec,
 )
+from engine.config.settings import settings
 from engine.feedback.signal_weights import SignalWeightCalculator
 
 pytestmark = pytest.mark.unit

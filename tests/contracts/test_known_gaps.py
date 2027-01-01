@@ -333,11 +333,16 @@ def test_feedback_closure_rests_on_the_recorded_candidate_only_decision() -> Non
     # WP5: a candidate can now be admitted, but only by an approval, behind a flag that
     # ships off, and only when it is evidence-backed. As shipped nothing is persisted.
     caveat = decision["caveat"]
-    assert "admission exists behind learned_weight_admission_enabled (default true since founder decision D2, 2026-12-31)" in caveat
+    assert (
+        "admission exists behind learned_weight_admission_enabled (default true since founder decision D2, 2026-12-31)"
+        in caveat
+    )
     assert "only for evidence-backed candidates" in caveat
     assert "apply_weight_proposal persists nothing" in caveat
     assert "never an automatic step" in caveat
-    assert settings.learned_weight_admission_enabled is True, "admission ships on by default (founder D2, 2026-12-31); auto-apply stays off"
+    assert settings.learned_weight_admission_enabled is True, (
+        "admission ships on by default (founder D2, 2026-12-31); auto-apply stays off"
+    )
     assert Settings.model_fields["learned_weight_admission_enabled"].default is True
     flags = contract["activation"]["governance_flags"]
     assert flags["learned_weight_auto_apply_enabled"] is False

@@ -29,8 +29,8 @@ from engine.config.schema import (
     FeedbackLoopSpec,
     SignalWeightSpec,
 )
-from engine.feedback.convergence import ConvergenceLoop
 from engine.config.settings import settings
+from engine.feedback.convergence import ConvergenceLoop
 
 pytestmark = pytest.mark.unit
 

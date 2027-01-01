@@ -40,7 +40,9 @@ def _spec() -> Any:
 
 
 def test_flag_defaults_off() -> None:
-    assert type(settings).model_fields["signal_weight_dimension_scores_enabled"].default is True  # founder decision 2026-12-31
+    assert (
+        type(settings).model_fields["signal_weight_dimension_scores_enabled"].default is True
+    )  # founder decision 2026-12-31
 
 
 def test_key_is_derived_from_the_codec() -> None:

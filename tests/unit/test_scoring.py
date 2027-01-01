@@ -21,8 +21,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from engine.config.settings import settings
 from engine.config.schema import ComputationType, DomainSpec, ScoringDimensionSpec, ScoringSpec
+from engine.config.settings import settings
 from engine.scoring.assembler import ScoringAssembler
 
 
