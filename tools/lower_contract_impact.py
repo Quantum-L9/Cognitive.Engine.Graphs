@@ -330,6 +330,12 @@ def _records(stated: list[dict[str, Any]] | None) -> tuple[Record, ...]:
     )
 
 
+def _named(stated: dict[str, Any]) -> list[str]:
+    """The contracts that one declared relation names: a list, or one reference."""
+    named = stated.get("contract_refs") or stated.get("contract_ref") or []
+    return sorted({named} if isinstance(named, str) else set(named))
+
+
 def _declared(document: Document, product: str) -> list[dict[str, Any]]:
     """The product relations that a product manifest declares, each with its consumer, its provider and its contracts.
 
@@ -342,13 +348,12 @@ def _declared(document: Document, product: str) -> list[dict[str, Any]]:
         stated = entry if isinstance(entry, dict) else {"product_ref": entry}
         other, relation = stated.get("product_ref") or stated.get("ref"), stated.get("relation")
         consumer, provider = (other, product) if relation == PROVIDE_TO else (product, other)
-        named = stated.get("contract_refs") or stated.get("contract_ref") or []
         rows.append(
             {
                 "consumer": consumer,
                 "provider": provider,
                 "relation": relation,
-                "contract_refs": sorted({named} if isinstance(named, str) else set(named)),
+                "contract_refs": _named(stated),
                 "requires": requires if consumer == product else [],
                 "stated_by": document.ref,
             }

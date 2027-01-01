@@ -174,14 +174,16 @@ def test_after_a_newer_node_that_was_not_read_the_older_use_is_not_judged(store:
 
 
 def test_a_node_of_another_product_than_its_product_manifest_is_refused(store: syn.Store) -> None:
+    other = syn.node(STATED) | {"product_ref": "example/other"}
     with pytest.raises(impact.ImpactError, match="states other consumed packages"):
-        _answer(store, syn.node(STATED) | {"product_ref": "example/other"}, STATED)
+        _answer(store, other, STATED)
 
 
 @pytest.mark.parametrize("field", ["behavior_contracts", "actions", "bound", "manifest_digest"])
 def test_a_node_manifest_without_its_fields_is_refused_by_name(store: syn.Store, field: str) -> None:
+    short = {k: v for k, v in syn.node(STATED).items() if k != field}
     with pytest.raises(impact.ImpactError, match=r"^0\.yaml: not a complete"):
-        _answer(store, {k: v for k, v in syn.node(STATED).items() if k != field})
+        _answer(store, short)
 
 
 def test_every_answer_says_where_the_records_of_a_node_stand(store: syn.Store) -> None:
