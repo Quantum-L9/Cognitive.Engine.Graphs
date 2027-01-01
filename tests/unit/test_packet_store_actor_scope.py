@@ -17,8 +17,8 @@ packet under actor_tenant = its actor. With
 ``outcome_fingerprint_from_recorded_match_enabled`` and a bound ingress actor
 (engine/packet/actor_context.py) that differs from ``tenant``, both statements key
 on ``actor_tenant = actor AND org_id = tenant`` and set the RLS GUC to the actor.
-Flag off, no actor bound, or actor equal to tenant: the statements, arguments and
-GUC are exactly the organization-keyed ones.
+Flag off, no actor bound, or actor equal to tenant: the actor is the tenant, and the
+organization is compared all the same.
 
 The real-PostgreSQL proof through the chassis wrapper is
 tests/integration/test_outcome_recorded_match_gate_actor.py.
@@ -74,20 +74,20 @@ class TestScope:
         ("flag", "actor", "expected"),
         [
             (True, ACTOR, ACTOR),
-            (True, ORG, None),  # actor equal to the organization: unchanged
-            (True, None, None),  # reconstructed request: unchanged
-            (False, ACTOR, None),  # flag off: unchanged
+            (True, ORG, ORG),
+            (True, None, ORG),  # reconstructed request: both are the same value
+            (False, ACTOR, ORG),  # flag off: the actor is not used
         ],
     )
-    def test_scope(self, monkeypatch: pytest.MonkeyPatch, flag: bool, actor: str | None, expected: str | None) -> None:
+    def test_scope(self, monkeypatch: pytest.MonkeyPatch, flag: bool, actor: str | None, expected: str) -> None:
         monkeypatch.setattr(settings, FLAG, flag)
         with packet_actor(actor):
-            assert ps_mod._actor_scope(ORG) == expected
+            assert ps_mod._row_actor(ORG) == expected
 
 
 class TestMatchRead:
     def test_actor_statement_is_plain_column_equalities(self) -> None:
-        sql = _norm(ps_mod._SELECT_MATCH_RESPONSE_FOR_ACTOR_SQL)
+        sql = _norm(ps_mod._SELECT_MATCH_RESPONSE_SQL)
         assert "WHERE actor_tenant = $1 AND match_query_id = $2 AND org_id = $3 " in sql
         where = sql.split("WHERE", 1)[1]
         assert "->" not in where
@@ -100,11 +100,11 @@ class TestMatchRead:
             await ps_mod.PacketStore().get_match_response(ORG, QUERY_ID)
         assert _statements(events, "fetchval")[0][1] == (ACTOR,)
         ((sql, args),) = _statements(events, "fetch")
-        assert sql == _norm(ps_mod._SELECT_MATCH_RESPONSE_FOR_ACTOR_SQL)
+        assert sql == _norm(ps_mod._SELECT_MATCH_RESPONSE_SQL)
         assert args == (ACTOR, QUERY_ID, ORG)
 
     @pytest.mark.parametrize(("flag", "actor"), [(False, ACTOR), (True, ORG), (True, None)])
-    async def test_otherwise_the_organization_key_is_unchanged(
+    async def test_otherwise_the_organization_is_both_keys(
         self, monkeypatch: pytest.MonkeyPatch, flag: bool, actor: str | None
     ) -> None:
         monkeypatch.setattr(settings, FLAG, flag)
@@ -114,7 +114,7 @@ class TestMatchRead:
         assert _statements(events, "fetchval")[0][1] == (ORG,)
         ((sql, args),) = _statements(events, "fetch")
         assert sql == _norm(ps_mod._SELECT_MATCH_RESPONSE_SQL)
-        assert args == (ORG, QUERY_ID)
+        assert args == (ORG, QUERY_ID, ORG)
 
 
 class _UpdateConn:
@@ -192,11 +192,11 @@ class TestOutcomeLinkage:
         conn = await _record(monkeypatch, ACTOR)
         (guc, update) = conn.calls
         assert guc[2] == (ACTOR,)
-        assert update[1] == _norm(ps_mod._UPDATE_OUTCOME_FOR_ACTOR_SQL)
+        assert update[1] == _norm(ps_mod._UPDATE_OUTCOME_SQL)
         assert update[2][1:] == (PACKET_ID, ACTOR, ORG)
 
     @pytest.mark.parametrize(("flag", "actor"), [(False, ACTOR), (True, ORG), (True, None)])
-    async def test_otherwise_the_organization_key_is_unchanged(
+    async def test_otherwise_the_organization_is_both_keys(
         self, monkeypatch: pytest.MonkeyPatch, flag: bool, actor: str | None
     ) -> None:
         monkeypatch.setattr(settings, FLAG, flag)
@@ -204,4 +204,4 @@ class TestOutcomeLinkage:
         (guc, update) = conn.calls
         assert guc[2] == (ORG,)
         assert update[1] == _norm(ps_mod._UPDATE_OUTCOME_SQL)
-        assert update[2][1:] == (PACKET_ID, ORG)
+        assert update[2][1:] == (PACKET_ID, ORG, ORG)

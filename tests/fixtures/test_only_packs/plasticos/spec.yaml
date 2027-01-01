@@ -13,7 +13,7 @@
 # composed: Cognitive.Engine.Graphs tests/fixtures/design_packs/plasticos/spec.yaml
 #           @ 1.11.1 (founder decisions D4/D5, 2026-12-31: counterfactual +
 #           decision_arbitration sections enabled; same commit as this file)
-#           sha256 4f4875a33296d835f23bcbe95c86e9f4c61eaa05470afaf4caff23bad4f39a11
+#           sha256 cc1c9ca8b9dc228e9b52328bd350553683876f788e7355532a011a2736628f0c
 #           (bytes below this header verbatim, except its L9_META block, which C-18
 #           requires at the top of the file and which is retagged test-only) + appended blocks.
 #           EIE cartridge counterpart: Enrichment.Inference.Engine
@@ -28,6 +28,7 @@
 #           key is introduced. See TEST_ONLY.json for this file's sha256.
 #           (2) one more entry in the design pack's own capabilities list:
 #           admin:write for this tenant (see the first appended line).
+# --- end TEST_ONLY header ---
 #
 # PlasticOS Domain Specification — Plastics Recycling Marketplace
 # Primary test domain for the L9 Graph Cognitive Engine
@@ -958,3 +959,9 @@ outcome_signals:
 capabilities:
 - {name: tenant_match_read, actions: ["match:read"], allowed_subjects: [plasticos]}
 - {name: tenant_sync_write, actions: ["sync:write"], allowed_subjects: [plasticos]}
+# --- TEST_ONLY overlay (see header): admin for a staging-mode CEG ---
+# Continues the list above. score:read is deliberately NOT granted (P36 stays conditional).
+- {name: tenant_admin_write, actions: ["admin:write"], allowed_subjects: [plasticos]}
+plugins:
+  inference_rules:
+  - infer_geography_from_postal_code

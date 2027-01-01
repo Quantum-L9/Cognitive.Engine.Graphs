@@ -111,11 +111,12 @@ def test_test_only_manifest_records_the_r9_bytes() -> None:
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     entry = manifest["packs"]["synthneutral"]
     assert entry["ceg_spec_sha256"] == hashlib.sha256(SPEC.read_bytes()).hexdigest()
-    # r15 (plasticos contamination ranking) is the newest entry; r14 (ADR-115, plasticos distance
+    # r16 (plasticos 1.11.1) is the newest entry; r15 (plasticos contamination ranking), r14 (ADR-115, plasticos distance
     # limit), r13 (ADR-114, plasticos line
     # specification), r12 (LANE-D, plasticos relationship mapping), r11 (ADR-113, plasticos units)
     # and r10 (M2-L3, L3-9) follow it and the r9 entry stays, byte for byte.
-    assert manifest["revision_note"].startswith("r15:"), manifest["revision_note"][:40]
+    assert manifest["revision_note"].startswith("r16:"), manifest["revision_note"][:40]
+    assert " r15: plasticos 1.10.0 (founder decision 2026-12-24) scores" in manifest["revision_note"]
     assert " r14: plasticos 1.9.0 (ADR-115) declares the parameter group viability" in manifest["revision_note"]
     assert " r13: plasticos 1.8.0 (ADR-114) declares the specification a line accepts" in manifest["revision_note"]
     assert " r12: plasticos 1.7.0 declares the closed-load relationship mapping" in manifest["revision_note"]

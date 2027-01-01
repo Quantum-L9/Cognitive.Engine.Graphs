@@ -38,12 +38,16 @@ pytestmark = pytest.mark.unit
 
 
 class TestPacketStoreDisabled:
-    """Test PacketStore behavior when PACKET_STORE_ENABLED=false (default)."""
+    """Test PacketStore behavior when PACKET_STORE_ENABLED=false (the default until #977)."""
 
-    def test_persist_is_noop_when_disabled(self):
+    def test_persist_is_noop_when_disabled(self, monkeypatch):
+        pools = MagicMock()
+        monkeypatch.setattr("engine.packet.packet_store._PACKET_STORE_ENABLED", False)
+        monkeypatch.setattr("engine.packet.packet_store._pool_manager", pools)
         store = PacketStore()
         # Should not raise, just log debug
         asyncio.run(store.persist(MagicMock(), MagicMock()))
+        pools.get_pool.assert_not_called()
 
 
 # ── LLM Client (unit-level, no LLM) ─────────────────────────

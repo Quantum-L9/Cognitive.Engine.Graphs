@@ -35,31 +35,45 @@ New in this version:
 
 Configuration (PERSIST-01: read through ``engine.config.settings.Settings``,
 the settings SSOT, under the same environment variable names as before):
-  - PACKET_STORE_ENABLED  -> settings.packet_store_enabled   (default False)
+  - PACKET_STORE_ENABLED  -> settings.packet_store_enabled   (default True)
   - PACKET_STORE_DSN      -> settings.packet_store_dsn       (PostgreSQL DSN,
     shape "postgresql://<user>:<password>@<host>:5432/<db>"; required when enabled)
   - PACKET_STORE_POOL_MIN -> settings.packet_store_pool_min  (default 2)
   - PACKET_STORE_POOL_MAX -> settings.packet_store_pool_max  (default 10)
 Production activation prerequisites are in docs/FEATURE_GATES.md §7.
+
+Storing never costs an answer: each access on the request path ends after
+``_ACCESS_LIMIT_S``, see ``PacketStore._access``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from pydantic import BaseModel, ConfigDict
 
 from engine.config.settings import settings
+from engine.graph.circuit_breaker import CircuitBreaker, CircuitOpenError
 from engine.packet.actor_context import current_packet_actor
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from constellation_node_sdk import TransportPacket
 
 logger = logging.getLogger(__name__)
+
+# A request waits for the store, inside the limit the SDK gives the whole handler. So one access
+# gets this long in all: pool creation, connecting, waiting for a connection and every statement.
+_ACCESS_LIMIT_S = 2.0
+# After an access that found the store unreachable, the next ones are given up at once for this long;
+# then one access tries again.
+_RETRY_PAUSE_S = 10.0
 
 # Resolved once at import, as the os.environ read before it was. Kept as a
 # module attribute because it is the seam tests use to enable the store.
@@ -134,16 +148,10 @@ _SET_TENANT_SQL = """
     SELECT set_config('app.current_tenant', $1, true)
 """
 
-# NEW: Outcome feedback-loop linkage
+# Outcome feedback-loop linkage. A row belongs to an actor and to an organization, and an
+# actor of one organization may be named like another organization. So both statements below
+# always compare both; a row without an organization is nobody's and is never found.
 _UPDATE_OUTCOME_SQL = """
-    UPDATE packet_store
-    SET outcome_jsonb = $1
-    WHERE packet_id = $2::uuid
-      AND actor_tenant = $3
-"""
-# The same update for a Gate-routed request whose packet actor is not its
-# organization: the row is the actor's, and must also be the organization's.
-_UPDATE_OUTCOME_FOR_ACTOR_SQL = """
     UPDATE packet_store
     SET outcome_jsonb = $1
     WHERE packet_id = $2::uuid
@@ -168,16 +176,6 @@ _SELECT_MATCH_RESPONSE_SQL = """
     FROM packet_store
     WHERE actor_tenant = $1
       AND match_query_id = $2
-      AND action = 'match'
-      AND packet_type = 'response'
-    LIMIT 2
-"""
-# Gate-routed form (see _UPDATE_OUTCOME_FOR_ACTOR_SQL): still plain column equalities.
-_SELECT_MATCH_RESPONSE_FOR_ACTOR_SQL = """
-    SELECT packet_id, created_at, envelope->'payload'->'data' AS match_data
-    FROM packet_store
-    WHERE actor_tenant = $1
-      AND match_query_id = $2
       AND org_id = $3
       AND action = 'match'
       AND packet_type = 'response'
@@ -185,22 +183,17 @@ _SELECT_MATCH_RESPONSE_FOR_ACTOR_SQL = """
 """
 
 
-def _actor_scope(tenant: str) -> str | None:
-    """The ingress actor to key this request's own rows by, or None to key by ``tenant``.
+def _row_actor(tenant: str) -> str:
+    """The ``actor_tenant`` this request's own rows carry; their ``org_id`` is always ``tenant``.
 
     The SDK passes a handler ``tenant`` = the packet's ``org_id``; ``persist`` stores
     the packet under ``actor_tenant`` = its ``actor``. With
-    ``outcome_fingerprint_from_recorded_match_enabled`` and a bound actor that differs
-    from ``tenant``, rows are keyed by ``actor_tenant = actor AND org_id = tenant``.
-    Flag off, no actor bound (reconstructed request), or actor equal to ``tenant``:
-    None, and the key is ``tenant`` exactly as before.
+    ``outcome_fingerprint_from_recorded_match_enabled`` the bound actor is used. Flag off,
+    or no actor bound (reconstructed request, where both are the same value): ``tenant``.
     """
     if not settings.outcome_fingerprint_from_recorded_match_enabled:
-        return None
-    actor = current_packet_actor()
-    if actor is None or actor == tenant:
-        return None
-    return actor
+        return tenant
+    return current_packet_actor() or tenant
 
 
 # ── Pool Management ──────────────────────────────────────────
@@ -211,12 +204,17 @@ class _PoolManager:
 
     def __init__(self) -> None:
         self._pool: Any = None
+        # Requests that arrive together before the pool exists share one, instead of opening one each.
+        self._opening = asyncio.Lock()
 
     async def get_pool(self) -> Any:
         """Return the asyncpg pool, creating it on first call."""
         if self._pool is not None:
             return self._pool
+        async with self._opening:
+            return self._pool if self._pool is not None else await self._open()
 
+    async def _open(self) -> Any:
         try:
             import asyncpg
         except ImportError as exc:
@@ -329,20 +327,45 @@ def _insert_wrote_row(status: Any) -> bool:
 
 
 def _store_read_errors() -> tuple[type[Exception], ...]:
-    """The failures a store read answers with ``None`` instead of raising.
+    """The failures a store access can end with; a read answers them with ``None`` instead of raising.
 
     Everything the pool, the driver and the network raise: this module's
     ``RuntimeError`` (asyncpg absent, no DSN), ``OSError`` (connection refused
-    or reset, and timeouts, which are ``OSError`` subclasses) and asyncpg's
-    three exception roots (server errors, client-side errors, internal client
+    or reset, and timeouts, which are ``OSError`` subclasses), the pause after
+    a failure (``CircuitOpenError``) and asyncpg's three exception roots (server errors, client-side errors, internal client
     errors). asyncpg is imported lazily, as in ``_PoolManager.get_pool``.
     """
-    base: tuple[type[Exception], ...] = (RuntimeError, OSError)
+    base: tuple[type[Exception], ...] = (RuntimeError, OSError, CircuitOpenError)
     try:
         import asyncpg
     except ImportError:
         return base
     return (*base, asyncpg.PostgresError, asyncpg.InterfaceError, asyncpg.InternalClientError)
+
+
+def _store_unreachable(exc: BaseException) -> bool:
+    """Whether ``exc`` says the store is unreachable or overloaded, rather than that one row was refused.
+
+    Only the first is a reason to pause: a refused row says nothing about the next one.
+    """
+    if isinstance(exc, OSError):
+        return True
+    try:
+        import asyncpg
+    except ImportError:
+        return False
+    # asyncpg.DataError, a value the driver cannot encode, is an InterfaceError and a ValueError.
+    return isinstance(
+        exc,
+        (
+            asyncpg.PostgresConnectionError,
+            asyncpg.InvalidAuthorizationSpecificationError,
+            asyncpg.InsufficientResourcesError,
+            asyncpg.OperatorInterventionError,
+            asyncpg.InterfaceError,
+            asyncpg.InternalClientError,
+        ),
+    ) and not isinstance(exc, ValueError)
 
 
 def _decode_match_data(value: Any) -> dict[str, Any] | None:
@@ -468,6 +491,63 @@ class PacketStore:
     Otherwise operates in stub mode (debug log only).
     """
 
+    def __init__(self) -> None:
+        self._breaker = CircuitBreaker(
+            name="packet-store",
+            failure_threshold=1,
+            recovery_timeout=_RETRY_PAUSE_S,
+            half_open_max_calls=1,
+            is_failure=_store_unreachable,
+        )
+        self._pairs_lost = 0
+        self._given_up: set[asyncio.Task[Any]] = set()
+
+    async def _access[T](self, work: Callable[[Any], Awaitable[T]]) -> T:
+        """Run ``work`` on a pooled connection, for at most ``_ACCESS_LIMIT_S`` in all.
+
+        Every access on the request path goes through here, and every caller logs a failure and answers
+        without the store. While the store is unreachable, one access per ``_RETRY_PAUSE_S`` tries it
+        and the others are given up at once.
+        """
+        return await self._breaker.call(self._within_limit, work)
+
+    async def _within_limit[T](self, work: Callable[[Any], Awaitable[T]]) -> T:
+        connections: list[Any] = []
+
+        async def attempt() -> T:
+            pool = await _pool_manager.get_pool()
+            async with pool.acquire() as conn:
+                connections.append(conn)
+                result = await work(conn)
+                connections.clear()
+                return result
+
+        # Not asyncio.wait_for: it waits for the cancelled attempt, which waits for a rollback that a
+        # hanging server does not answer either.
+        task = asyncio.create_task(attempt())
+        try:
+            await asyncio.wait({task}, timeout=_ACCESS_LIMIT_S)
+            if not task.done():
+                msg = f"no answer from the packet store within {_ACCESS_LIMIT_S:g} s"
+                raise TimeoutError(msg)
+            return task.result()
+        finally:
+            if not task.done():
+                self._give_up(task, connections)
+
+    def _give_up(self, task: asyncio.Task[Any], connections: list[Any]) -> None:
+        """End an attempt without waiting for it. Closing its connection makes the server roll back."""
+        for conn in connections:
+            conn.terminate()
+        task.cancel()
+        self._given_up.add(task)  # the event loop keeps only a weak reference
+        task.add_done_callback(self._forget)
+
+    def _forget(self, task: asyncio.Task[Any]) -> None:
+        self._given_up.discard(task)
+        if not task.cancelled():
+            task.exception()  # read, so that asyncio does not report it as lost
+
     async def persist(
         self,
         request: TransportPacket,
@@ -498,15 +578,25 @@ class PacketStore:
             )
             return
 
-        pool = await _pool_manager.get_pool()
-
         identity_dedup = settings.packet_store_packet_identity_dedup_enabled
         insert_sql = _INSERT_PACKET_IDENTITY_SQL if identity_dedup else _INSERT_PACKET_SQL
 
-        async with pool.acquire() as conn, conn.transaction():
-            # Insert both packets
-            for packet in (request, response):
-                await _persist_one_packet(conn, packet, insert_sql, identity_dedup=identity_dedup)
+        async def write_pair(conn: Any) -> None:
+            async with conn.transaction():
+                for packet in (request, response):
+                    await _persist_one_packet(conn, packet, insert_sql, identity_dedup=identity_dedup)
+
+        try:
+            await self._access(write_pair)
+        except _store_read_errors() as exc:
+            self._pairs_lost += 1
+            logger.warning(
+                "PacketStore: pair not stored, request=%s error_class=%s pairs_lost_since_start=%d",
+                request.header.packet_id,
+                type(exc).__name__,
+                self._pairs_lost,
+            )
+            raise
 
         logger.info(
             "PacketStore persisted pair: request=%s response=%s",
@@ -536,7 +626,7 @@ class PacketStore:
         Args:
             match_packet_id: packet_id (UUID str) of the original match TransportPacket.
                              Provided by caller via payload.match_packet_id.
-            tenant:          actor_tenant for RLS scoping. Always in the WHERE clause.
+            tenant:          the organization (org_id). Always in the WHERE clause, beside the actor.
             outcome_id:      outcome node's outcome_id (Neo4j node id).
             outcome:         "success" | "failure" | "partial".
             match_id:        payload.match_id from the outcomes request.
@@ -550,7 +640,7 @@ class PacketStore:
 
         Contracts:
             Non-fatal: exceptions logged as warnings, never re-raised.
-            Tenant-scoped: actor_tenant always in SQL WHERE clause (Contract 3).
+            Tenant-scoped: actor_tenant and org_id always in SQL WHERE clause (Contract 3).
             Idempotent: repeated calls overwrite outcome_jsonb (UPDATE, not INSERT).
             Feature-gated: only called when settings.outcome_persistence_enabled=True
                            (callers enforce this; method itself does not re-check).
@@ -573,22 +663,19 @@ class PacketStore:
             "feedback": feedback_metadata,
         }
 
-        actor = _actor_scope(tenant)
-        args: tuple[str, ...]
-        if actor is None:
-            session_tenant, sql, args = tenant, _UPDATE_OUTCOME_SQL, (match_packet_id, tenant)
-        else:
-            session_tenant, sql, args = actor, _UPDATE_OUTCOME_FOR_ACTOR_SQL, (match_packet_id, actor, tenant)
+        actor = _row_actor(tenant)
+
+        args = (json.dumps(outcome_payload), match_packet_id, actor, tenant)
+
+        async def write_outcome(conn: Any) -> Any:
+            if settings.packet_store_rls_tenant_session_enabled:
+                async with conn.transaction():
+                    await _set_session_tenant(conn, actor)
+                    return await conn.execute(_UPDATE_OUTCOME_SQL, *args)
+            return await conn.execute(_UPDATE_OUTCOME_SQL, *args)
 
         try:
-            pool = await _pool_manager.get_pool()
-            async with pool.acquire() as conn:
-                if settings.packet_store_rls_tenant_session_enabled:
-                    async with conn.transaction():
-                        await _set_session_tenant(conn, session_tenant)
-                        result = await conn.execute(sql, json.dumps(outcome_payload), *args)
-                else:
-                    result = await conn.execute(sql, json.dumps(outcome_payload), *args)
+            result = await self._access(write_outcome)
             rows_affected = int(result.split()[-1]) if result else 0
             if rows_affected == 1:
                 logger.info(
@@ -626,9 +713,9 @@ class PacketStore:
         """Return CEG's own audited response to the match ``query_id`` of ``tenant``.
 
         ``query_id`` is the id handle_match returned (and an outcome cites as
-        ``match_id``). The row is found by ``actor_tenant`` and
+        ``match_id``). The row is found by ``actor_tenant``, ``org_id`` and
         ``match_query_id``; with ``packet_store_rls_tenant_session_enabled`` the
-        SELECT runs after a transaction-local ``app.current_tenant`` = ``tenant``,
+        SELECT runs after a transaction-local ``app.current_tenant`` = the actor,
         which the DDL's RLS policies require for an ``l9_product`` connection.
 
         Returns None, with a warning naming the reason, when the store is
@@ -650,22 +737,18 @@ class PacketStore:
             _log_no_recorded_match("invalid_query_id", tenant)
             return None
 
-        actor = _actor_scope(tenant)
-        args: tuple[str, ...]
-        if actor is None:
-            session_tenant, sql, args = tenant, _SELECT_MATCH_RESPONSE_SQL, (tenant, query_id)
-        else:
-            session_tenant, sql, args = actor, _SELECT_MATCH_RESPONSE_FOR_ACTOR_SQL, (actor, query_id, tenant)
+        actor = _row_actor(tenant)
+        args = (actor, query_id, tenant)
+
+        async def read_match(conn: Any) -> list[Any]:
+            if settings.packet_store_rls_tenant_session_enabled:
+                async with conn.transaction():
+                    await _set_session_tenant(conn, actor)
+                    return cast("list[Any]", await conn.fetch(_SELECT_MATCH_RESPONSE_SQL, *args))
+            return cast("list[Any]", await conn.fetch(_SELECT_MATCH_RESPONSE_SQL, *args))
 
         try:
-            pool = await _pool_manager.get_pool()
-            async with pool.acquire() as conn:
-                if settings.packet_store_rls_tenant_session_enabled:
-                    async with conn.transaction():
-                        await _set_session_tenant(conn, session_tenant)
-                        rows = await conn.fetch(sql, *args)
-                else:
-                    rows = await conn.fetch(sql, *args)
+            rows = await self._access(read_match)
         except _store_read_errors() as exc:
             _log_no_recorded_match("store_error", tenant, query_id, error_class=type(exc).__name__)
             return None

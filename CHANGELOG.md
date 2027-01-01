@@ -17,6 +17,96 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.9.0] - 2027-01-01 — The outcome loop is on; fact status is there, switched off
+
+Minor release with two parts. **CEG starts to store what it answers and to learn from outcomes** (#977): eight
+settings are now on by default and PlasticOS is served as 1.11.1-reviewed instead of 1.10.0-reviewed. And packs
+can track whether a fact is still true; that part is off and no served pack uses it. `l9-ops` stays
+0.8.0-reviewed, byte for byte.
+
+### Before deploying this release
+
+- **Deploying it starts storing, from the first minute.** Every request CEG handles and its answer go whole into the PacketStore, the
+  PostgreSQL server that has stood unused since 2.6.2. That covers every tenant and every action, sync batches
+  included, and any personal data in them. Nothing deletes old rows, so the database and its backups grow; treat
+  both as sensitive. To switch it off, set `PACKET_STORE_ENABLED: "false"` in `.l9/deployment.yaml`.
+- **Storing never costs an answer** (#981). It adds about 5 ms to a request and at most 2 seconds when the
+  database does not answer; then CEG leaves it alone for 10 seconds. What is not stored in that time is lost.
+  Each loss is logged with a running number: `PacketStore: pair not stored … pairs_lost_since_start=…`.
+  Known limit: 200 requests at the same moment were all stored; of 1,000, about 300 were not.
+- The PacketStore's start script changed in form only, so a deployment places a new copy and restarts that
+  PostgreSQL server; its data stays.
+
+### On by default now (#977)
+
+- **Learning from outcomes** (`FEEDBACK_ENABLED`). For a pack that asks for it, as PlasticOS does, `match`
+  multiplies the scoring weights by the learned ones in the graph. Where none is stored, scores and order are
+  those of 2.8.0.
+- **Stored packets and outcomes** (`PACKET_STORE_ENABLED`, `OUTCOME_PERSISTENCE_ENABLED`). An outcome that names
+  its match is also noted beside that match in the PacketStore.
+- **An outcome keeps the scores CEG recorded for its match** (`OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED`),
+  not those the caller sends. Without a stored match the caller's are used, as before.
+- **Proposals for new weights** (`SIGNAL_WEIGHT_VALUE_LIFT_ENABLED`, `SIGNAL_WEIGHT_DIMENSION_SCORES_ENABLED`).
+  They compare the scores of good and bad outcomes. A proposal is stored and changes no weight.
+- **A person decides on each proposal** (`LEARNED_WEIGHT_ADMISSION_ENABLED`). The admin action
+  `apply_weight_proposal` puts one into force, and matches change from then on. It can be taken back. It needs
+  the right `admin:write`, which the served PlasticOS pack gives to nobody. No weight moves by itself: `LEARNED_WEIGHT_AUTO_APPLY_ENABLED` and `FEEDBACK_BOOST_PROPAGATION_ENABLED` stay off.
+- **Weight discovery** (`PARETO_WEIGHT_DISCOVERY_ENABLED`). The admin action `discover_weights` answers once ten
+  scored outcomes exist.
+- **PlasticOS 1.11.1** adds two sections and changes nothing else. After a failed outcome CEG stores up to three
+  scenarios of what might have gone better (`counterfactual`). `decision_arbitration` names the nine scores that
+  weight discovery weighs; it does not order matches. Each match answer gains one key, `pareto.arbitration`.
+
+### Added, off by default
+
+- **Fact status in `match`** (`MATCH_FACT_STATUS_ENABLED`, #944). A pack may declare which facts an answer
+  rests on. Each row then says whether its facts are `confirmed`, `unconfirmed` or `retired`, and candidates
+  whose facts have all ended are listed apart. It stands beside the score and changes no ranking.
+- **Fact status in `subgraph`** (#961), with the same setting. Each edge has the status of its fact, a
+  retired fact is left out and counted, and the answer says when `max_hops` cut it. The action itself stays
+  off.
+- **Stale rows** (`SYNC_STALE_ROW_GUARD_ENABLED`, #944). A sync endpoint that asks for it skips a node row
+  older than the stored one and counts it in `stale_count`.
+- DomainSpec schema 2.3.0: the optional `factstatus` block and a sync endpoint's `staleguard`. Packs without
+  them load as before.
+- `staleguard` may stand on a node that two writers fill (#978).
+
+### Changed
+
+- The deployment contract now states the settings that decide whether old or withdrawn facts count:
+  `MATCH_FACT_STATUS_ENABLED`, `SYNC_STALE_ROW_GUARD_ENABLED`, `RELATIONSHIP_WITHDRAWAL_ENABLED` and
+  `WITHDRAWN_EDGES_EXCLUDED_ENABLED` are `false`, and `MATCH_FACT_STATUS_LIMIT` is `50`. These are the
+  defaults. The contract outranks the secret store, so a value there no longer changes matching. It holds
+  for production and staging: trying the proposed `l9-ops` pack on staging needs its own change to the contract.
+- With `WITHDRAWN_EDGES_EXCLUDED_ENABLED` on, which it is not, the community and node similarity jobs keep
+  their usual way of reading the graph until a relation they read is withdrawn (#972). Before, turning the
+  setting on alone changed community ids, and with them scores and order.
+- A calibration run ranks its pairs much faster; its results are the same (#948).
+- Gate_SDK 1.4.0 to 1.4.1 (#954), telemetry only. Where tracing is on, an execution's attributes stand on the
+  span of its request, and a failed answer's span names the error code.
+- uvicorn 0.57.0 to 0.58.0 (#903), and the `python:3.12-slim` base image of 2026-12-19 (#921).
+
+### Fixed
+
+- A stored match is found only for its own organization, also when an organization has the name of another
+  one's caller (#981). Erasing a person's packets does not compare the organization yet; it is off.
+- Every PlasticOS match logged a warning that `>=` does not fit a yes/no property. The comparison is intended
+  and the warning is gone (#958). The results are unchanged.
+
+### Removed
+
+- Modules that no code used: `engine/diagnostics`, `engine/personas` and
+  `engine/scoring/belief_propagation.py` (#956). No action, setting or pack reached them.
+
+### Tools and packs outside the service
+
+- `tools/lower_topology_packets.py --reconcile` ends a fact that the newest complete reading no longer states
+  (#942), and reads a packet whose coverage names no source tree (#972). It needs settings that are off.
+- New offline tools: `tools/lower_deployment_receipts.py` (#943, #950), `tools/lower_contract_impact.py`
+  (#940, #951, #953) and `tools/lower_ci_findings.py` (#946, #949, #967). The last one is not meant for real
+  data yet.
+- Proposed pack `l9-ops` 0.12.0 (#938, #978, #979). It is not served.
+
 ## [2.8.0] - 2026-12-30 — Production serves the L9 domain
 
 Minor release. The engine's code and image base are those of 2.7.0. Production gets the reviewed `l9-ops`

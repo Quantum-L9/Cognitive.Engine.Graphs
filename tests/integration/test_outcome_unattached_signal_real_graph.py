@@ -185,6 +185,12 @@ async def test_flag_off_an_unattached_outcome_looks_as_before(
     from engine.handlers import handle_outcomes
 
     monkeypatch.setattr(settings, FLAG, False)
+    # On by default since #977: it adds `scoring_context` to the reply, whatever FLAG says.
+    monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", False)
     unattached = await handle_outcomes(_DB, _payload(tag, f"{tag}_no_such_candidate"))
     assert await _edges(graph_driver, unattached["outcome_id"]) == 0
     assert set(unattached) == {"status", "outcome_id"}
+
+    monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", True)
+    with_context = await handle_outcomes(_DB, _payload(tag, f"{tag}_no_such_candidate"))
+    assert set(with_context) == {"status", "outcome_id", "scoring_context"}
