@@ -21,6 +21,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from engine.config.settings import settings
 from engine.config.schema import ComputationType, DomainSpec, ScoringDimensionSpec, ScoringSpec
 from engine.scoring.assembler import ScoringAssembler
 
@@ -462,7 +463,11 @@ def _buyer_query() -> dict[str, Any]:
 class TestPlasticosMatchScoringProof:
     """Active PlasticOS dimensions, hard gates, and the feature-on scoring paths."""
 
-    def test_declared_dimensions_and_weight_ceiling(self) -> None:
+    def test_declared_dimensions_and_weight_ceiling(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Founder decision D1 (2026-12-31) ships feedback on; with learned weights the compiled
+        # expression is caller-weight x learned multiplier, not the literal caller weight.
+        # Pinned off so the ceiling/validation behaviour is asserted as written.
+        monkeypatch.setattr(settings, "feedback_enabled", False)
         spec = _plasticos()
         buyer = _active(spec, BUYER)
         supply = _active(spec, SUPPLY)

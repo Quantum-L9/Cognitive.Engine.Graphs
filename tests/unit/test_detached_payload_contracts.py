@@ -17,6 +17,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from engine.config.settings import settings
 from engine.models.payloads import (
     FORBIDDEN_TRANSPORT_FIELDS,
     CanonicalProjection,
@@ -327,7 +328,10 @@ def _example_match_request() -> dict:
 
 
 @pytest.mark.finding("CEG-COR-063")
-async def test_match_request_example_is_admitted_and_mapped() -> None:
+async def test_match_request_example_is_admitted_and_mapped(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Founder decision D1 (2026-12-31) ships feedback on, so a learned-weights read precedes
+    # the match statement; pinned off here where the match statement itself is the subject.
+    monkeypatch.setattr(settings, "feedback_enabled", False)
     """repro I/match_contract: the verbatim example returns candidates under default flags.
 
     query.facts becomes the pack query, so the example's facts use the plasticos
@@ -379,7 +383,8 @@ async def test_match_request_admission_failures_are_validation_errors(mutate, ne
     assert driver.calls == []
 
 
-async def test_legacy_match_payload_is_unaffected() -> None:
+async def test_legacy_match_payload_is_unaffected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "feedback_enabled", False)  # D1 default-on; see above.
     from engine.handlers import handle_match
 
     driver = _wire_plasticos()

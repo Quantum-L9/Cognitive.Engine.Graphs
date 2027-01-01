@@ -232,9 +232,11 @@ until the duplicates are repaired (by the operator; no tool here merges them).
 ### Switch
 
 A proposal to admit needs `FEEDBACK_ENABLED=true` and
-`SIGNAL_WEIGHT_VALUE_LIFT_ENABLED=true` (both default off), and a pack with
+`SIGNAL_WEIGHT_VALUE_LIFT_ENABLED=true` (both default on since founder decisions
+D1/D2, 2026-12-31), and a pack with
 `feedbackloop.enabled` and `feedbackloop.signal_weights.enabled`.
-`SIGNAL_WEIGHT_DIMENSION_SCORES_ENABLED` (default off) governs only the older presence
+`SIGNAL_WEIGHT_DIMENSION_SCORES_ENABLED` (default on since founder decisions
+D1/D2, 2026-12-31) governs only the older presence
 rule: value lift reads the recorded scores without it, and a presence candidate is
 never admissible (`no_evidence`).
 

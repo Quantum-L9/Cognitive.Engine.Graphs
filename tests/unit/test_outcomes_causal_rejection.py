@@ -104,7 +104,10 @@ def _compiler_edge_writes(calls: list[tuple[str, dict]]) -> list[dict]:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("extra", [_LATE, _WEAK], ids=["temporal", "confidence"])
-async def test_rejected_edge_is_gated_out_of_both_write_paths(extra: dict[str, Any]) -> None:
+async def test_rejected_edge_is_gated_out_of_both_write_paths(extra: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    # Founder decision D3 (2026-12-31) ships fingerprint-from-recorded-match on, which adds a
+    # scoring_context key; pin it off so the exact response is asserted as written.
+    monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", False)
     result, calls = await _run(extra, _spec())
 
     assert _outcome_write(calls)["create_resulted_in"] is False

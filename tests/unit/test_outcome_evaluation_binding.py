@@ -157,6 +157,11 @@ def _payload(*, keyed: bool, **extra: Any) -> dict[str, Any]:
 
 async def _record(monkeypatch: pytest.MonkeyPatch, *, keyed: bool, **extra: Any) -> tuple[dict[str, Any], _Recorder]:
     monkeypatch.setattr(settings, "outcome_idempotency_enabled", True)
+    # Pin the neighbouring outcome flags off: their shipped defaults changed (founder
+    # decisions 2026-12-31), and this file's golden transcripts isolate the binding flag.
+    monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", False)
+    monkeypatch.setattr(settings, "outcome_unattached_signal_enabled", False)
+    monkeypatch.setattr(settings, "feedback_enabled", False)
     driver = _outcome_driver(keyed=keyed)
     response = await handle_outcomes(OUTCOME_TENANT, _payload(keyed=keyed, **extra))
     return response, driver

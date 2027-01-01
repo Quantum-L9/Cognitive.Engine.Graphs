@@ -334,6 +334,8 @@ async def test_feedback_default_off_denies_and_nan_does_not_propose_a_weight(mon
     from engine.handlers import _feedback_effective
     from tests.fixtures.orbital_match import with_feedback_loop
 
+    # The shipped default is on (founder D1, 2026-12-31); pin it off to exercise the denial.
+    monkeypatch.setattr(settings, "feedback_enabled", False)
     driver = _wire()
     denied = await handle_admin(ORBITAL, {"subaction": "score_feedback"})
     assert denied["status"] == "disabled"
@@ -440,9 +442,10 @@ def test_pareto_integrator_zero_is_kept_and_nan_is_dominated() -> None:
 
 @pytest.mark.asyncio
 async def test_weight_discovery_default_off_and_null_history_stays_finite(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert settings.pareto_weight_discovery_enabled is False
+    # Ships on since founder decision D5 (2026-12-31); the refusal now comes from the pack lacking decision_arbitration.
+    assert settings.pareto_weight_discovery_enabled is True
     driver = _wire()
-    with pytest.raises(FeatureNotEnabled, match="PARETO_WEIGHT_DISCOVERY_ENABLED"):
+    with pytest.raises(ValidationError, match="Decision arbitration not enabled"):
         await handle_admin(ORBITAL, {"subaction": "discover_weights", "domain_id": ORBITAL})
     assert driver.calls == []
 

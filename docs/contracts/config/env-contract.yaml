@@ -228,10 +228,11 @@ variables:
   - name: FEEDBACK_ENABLED
     type: boolean
     required: false
-    default: false
+    default: true
     description: |
       W2-02: Enable outcome feedback loop for score calibration.
-      Opt-in — disabled by default for safety.
+      Default on since founder decision D1 (2026-12-31). Still requires the domain
+      pack's feedbackloop.enabled=true; set false to disable the loop globally.
     source: env
     sensitive: false
 
@@ -408,9 +409,10 @@ variables:
   - name: PARETO_WEIGHT_DISCOVERY_ENABLED
     type: boolean
     required: false
-    default: false
+    default: true
     description: |
       Enable automated Pareto weight discovery from outcome history.
-      Off until outcome data flows (requires FEEDBACK_ENABLED=true first).
+      Default on since founder decision D5 (2026-12-31). Still requires the pack's
+      decision_arbitration.enabled=true with objectives, and >=10 scored outcomes.
     source: env
     sensitive: false

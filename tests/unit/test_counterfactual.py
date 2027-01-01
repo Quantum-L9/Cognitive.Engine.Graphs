@@ -371,6 +371,8 @@ class TestStoredDimensionWeights:
             "fingerprint": {"dimension_weights": {"geo_proximity": 0.25, "credit_score": 0.15}},
         }
 
+        monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", False)
+        monkeypatch.setattr(settings, "feedback_enabled", False)
         init_dependencies(driver, loader)
         await handle_outcomes("plasticos", dict(payload))
         written = driver.execute_query.call_args.kwargs["parameters"]["dimension_weights"]

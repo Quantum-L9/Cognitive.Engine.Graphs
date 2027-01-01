@@ -26,7 +26,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from engine.config.settings import settings
+
 from engine.config.schema import (
+
     ComputationType,
     DomainSpec,
     FeedbackLoopSpec,
@@ -141,8 +144,9 @@ class TestWeightFormula:
         assert weights["price_score"] == 1.0
 
     @pytest.mark.asyncio
-    async def test_high_correlation_boosts_weight(self):
+    async def test_high_correlation_boosts_weight(self, monkeypatch):
         """If dimension is correlated with wins, weight > baseline."""
+        monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
         spec = _spec_with_dimensions()
         driver = _mock_driver()
         # Total: 100 outcomes, 50 wins (50% base rate)
@@ -167,7 +171,8 @@ class TestWeightFormula:
         assert weights["price_score"] == 1.0
 
     @pytest.mark.asyncio
-    async def test_max_weight_clamping(self):
+    async def test_max_weight_clamping(self, monkeypatch):
+        monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
         spec = _spec_with_dimensions(max_weight=2.0)
         driver = _mock_driver()
         # Very high correlation -> lift should be clamped
@@ -187,7 +192,8 @@ class TestWeightFormula:
         assert weights["geo_score"] == 2.0  # clamped to max
 
     @pytest.mark.asyncio
-    async def test_min_weight_clamping(self):
+    async def test_min_weight_clamping(self, monkeypatch):
+        monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
         spec = _spec_with_dimensions(min_weight=0.2)
         driver = _mock_driver()
         # Negative correlation -> lift < 1
@@ -207,8 +213,9 @@ class TestWeightFormula:
         assert weights["geo_score"] == 0.2  # clamped to min
 
     @pytest.mark.asyncio
-    async def test_frequency_adjustment_penalizes_rare(self):
+    async def test_frequency_adjustment_penalizes_rare(self, monkeypatch):
         """Rare signals (low frequency) get penalized."""
+        monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
         spec = _spec_with_dimensions(frequency_adjustment=True)
         driver = _mock_driver()
         # Rare dimension: only in 2/100 outcomes

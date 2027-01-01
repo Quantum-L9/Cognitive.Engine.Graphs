@@ -125,6 +125,12 @@ def _write(driver: _Recorder) -> dict[str, Any]:
 @pytest.mark.parametrize("mode", sorted(GOLDEN_OFF))
 async def test_flag_off_is_byte_identical(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     monkeypatch.setattr(settings, FLAG, False)
+    # Neighbouring outcome flags ship on since founder decisions 2026-12-31; pin them off
+    # so this file's golden transcripts isolate the flag under test.
+    monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", False)
+    monkeypatch.setattr(settings, "outcome_evaluation_binding_enabled", False)
+    monkeypatch.setattr(settings, "feedback_enabled", False)
+
     if mode == "rejected":
         _reject_edges(monkeypatch)
     keyed = mode == "idempotent"

@@ -73,6 +73,10 @@ def _wire(spec: DomainSpec) -> _OutcomeGraph:
 @pytest.fixture
 def feedback_on(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "feedback_enabled", True)
+    # The recorded-match binding (on by default since founder D3, 2026-12-31) adds
+    # scoring-context fields the sync writer does not emit; pin it off here so the
+    # one-vocabulary comparison stays about the shared outcome shape.
+    monkeypatch.setattr(settings, "outcome_fingerprint_from_recorded_match_enabled", False)
     monkeypatch.setattr(settings, "unvalidated_domain_packs_enabled", True)
     monkeypatch.delenv("TENANT_ALLOWLIST", raising=False)
     # The post-write convergence loop (signal weights, propagation) is not the
