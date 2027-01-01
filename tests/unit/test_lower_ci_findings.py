@@ -43,6 +43,7 @@ NIGHT_1, NIGHT_2, NIGHT_3 = (f"2026-12-{day}T09:30:00Z" for day in (28, 29, 30))
 REV = "a" * 40
 SENTINEL = "SENTINEL-TEXT"
 APP = ci.ITEM_CREATOR
+LISTED = ("nightly / build", "lint", "synthetic.rule.one")  # what these tests let the caller allow to be written
 
 
 def visible(repository: str, **body: Any) -> dict[str, Any]:
@@ -172,21 +173,21 @@ def test_a_shared_workflow_is_the_surface_of_exactly_the_failures_it_holds() -> 
 def test_a_called_workflow_that_the_run_does_not_name_alone_is_not_guessed(called: list[str]) -> None:
     names = [f"{SHARED}/.github/workflows/{name}.yml@v1" for name in called]
     document = read(ALPHA, items=[run_item(ALPHA, 1)], runs=[a_run(ALPHA, 1, *names)])
-    payloads, manifest = ci.lower([document])
+    payloads, manifest = ci.lower([document], allowed=LISTED)
     assert [row["to_id"] for row in rows(payloads, "job-failure-ran-in")] == [f"workflow:{ALPHA}/{OWN}"]
     assert manifest["left_out"] == {"called workflow not named by the run alone": 1}
 
 
 def test_a_job_that_no_caller_names_is_in_no_called_workflow() -> None:
     run = a_run(ALPHA, 1, f"{SHARED}/.github/workflows/build.yml@v1")
-    payloads, manifest = ci.lower([read(ALPHA, items=[run_item(ALPHA, 1, "build")], runs=[run])])
+    payloads, manifest = ci.lower([read(ALPHA, items=[run_item(ALPHA, 1, "build")], runs=[run])], allowed=["build"])
     assert [row["to_id"] for row in rows(payloads, "job-failure-ran-in")] == [f"workflow:{ALPHA}/{OWN}"]
     assert manifest["left_out"] == {}
 
 
 def test_a_run_recorded_twice_with_different_content_names_no_called_workflow() -> None:
     runs = [a_run(ALPHA, 1, f"{SHARED}/.github/workflows/{name}.yml@v1") for name in ("one", "two")]
-    payloads, manifest = ci.lower([read(ALPHA, items=[run_item(ALPHA, 1)], runs=runs)])
+    payloads, manifest = ci.lower([read(ALPHA, items=[run_item(ALPHA, 1)], runs=runs)], allowed=LISTED)
     assert [row["to_id"] for row in rows(payloads, "job-failure-ran-in")] == [f"workflow:{ALPHA}/{OWN}"]
     assert manifest["left_out"] == {"called workflow not named by the run alone": 1}
 
@@ -213,14 +214,14 @@ def test_a_leg_of_a_core_nightly_keeps_cores_key_and_workflow_wherever_it_ran() 
     in_core = run_item(ALPHA, 4, leg, source=ci.CORE_REPOSITORY, path=sink)
     in_own_night = run_item(ALPHA, 4, f"night / {leg}", key=key)
     for issue in (in_core, in_own_night):
-        payloads, _ = ci.lower([read(ALPHA, NIGHT_1, ci.CORE_REPOSITORY, items=[issue])])
+        payloads, _ = ci.lower([read(ALPHA, NIGHT_1, ci.CORE_REPOSITORY, items=[issue])], allowed=[leg])
         (finding,) = rows(payloads, "job-failures")
         assert (finding["item_key"], finding["check"]) == (key, leg)
         assert [r["to_id"] for r in rows(payloads, "job-failure-ran-in")] == [f"workflow:{ci.CORE_REPOSITORY}/{sink}"]
 
 
 def test_a_body_that_does_not_reproduce_the_key_gives_no_job_name_and_no_workflow() -> None:
-    payloads, manifest = ci.lower([read(ALPHA, items=[run_item(ALPHA, 1, key="d" * 64)])])
+    payloads, manifest = ci.lower([read(ALPHA, items=[run_item(ALPHA, 1, key="d" * 64)])], allowed=LISTED)
     (finding,) = rows(payloads, "job-failures")
     assert finding["item_key"] == "d" * 64
     assert "check" not in finding
@@ -273,17 +274,17 @@ def _shuffled(value: Any, chance: random.Random) -> Any:
 
 def test_the_same_reads_in_any_order_or_twice_give_identical_facts() -> None:
     reads = full_reads()
-    expected = ci.lower(reads)
-    assert ci.lower([*reads, *copy.deepcopy(reads)]) == expected
+    expected = ci.lower(reads, allowed=LISTED)
+    assert ci.lower([*reads, *copy.deepcopy(reads)], allowed=LISTED) == expected
     for seed in range(5):
-        assert ci.lower(_shuffled(reads, random.Random(seed))) == expected
+        assert ci.lower(_shuffled(reads, random.Random(seed)), allowed=LISTED) == expected
 
 
 def test_an_older_night_does_not_replace_a_newer_one() -> None:
     old, new = failing(ALPHA, 1, NIGHT_1), read(ALPHA, NIGHT_2, items=[closed(run_item(ALPHA, 1))])
     assert last(ci.lower([new, old])[1]) == ["CLOSED_AT"]
     # Loaded apart and in either order, no row of one load changes a row of the other.
-    (first, _), (second, _) = ci.lower([old]), ci.lower([new])
+    (first, _), (second, _) = ci.lower([old], allowed=LISTED), ci.lower([new], allowed=LISTED)
     for entity_type, (_, key) in ci.NODE_TYPES.items():
         held = {row[key]: row for row in rows(first, entity_type)}
         for row in rows(second, entity_type):
@@ -350,7 +351,7 @@ def test_an_incomplete_failed_or_missing_scan_closes_nothing(change: str) -> Non
             place = place[step]
         place[end] = value
     before = read(ALPHA, "2026-12-27T09:30:00Z", alerts=[alert(ALPHA)])
-    payloads, manifest = ci.lower([before, read(ALPHA, alerts=[_fixed()], scans=scans)])
+    payloads, manifest = ci.lower([before, read(ALPHA, alerts=[_fixed()], scans=scans)], allowed=LISTED)
     assert last(manifest) == ["OPEN_AT"]
     assert not rows(payloads, "scanner-finding-closed-at")
     assert manifest["left_out"] == {"fixed alert without a complete scan": 1}
@@ -473,7 +474,7 @@ ALLOWED = {
 
 
 def test_no_text_of_a_finding_becomes_a_property() -> None:
-    payloads, manifest = ci.lower(full_reads())
+    payloads, manifest = ci.lower(full_reads(), allowed=LISTED)
     assert SENTINEL not in json.dumps([payloads, manifest])
     for entity_type in ci.NODE_TYPES:
         assert rows(payloads, entity_type)
@@ -526,7 +527,7 @@ def test_one_answer_that_denies_it_wins_over_one_that_proves_it() -> None:
 def test_a_job_name_with_an_unproven_pair_is_withheld_and_stops_nothing(job: str, state: str) -> None:
     issue = run_item(ALPHA, 1, job)
     first = read(ALPHA, items=[closed(issue) if state == "closed" else issue])
-    payloads, manifest = ci.lower([first, failing(BETA, 2)])
+    payloads, manifest = ci.lower([first, failing(BETA, 2)], allowed=[job, *LISTED])
     findings_of = {row["repository_id"]: row for row in rows(payloads, "job-failures")}
     withheld = findings_of[f"repo:{ALPHA}"]
     assert withheld["item_key"] in issue["body"]
@@ -545,14 +546,15 @@ def test_audit_a_leg_of_a_hidden_repository_of_another_owner_keeps_no_name(core_
     where = {"source": ci.CORE_REPOSITORY, "path": ci.CORE_LEGS["Nightly "]} if core_leg else {}
     document = read(ALPHA, NIGHT_1, ci.CORE_REPOSITORY, items=[run_item(ALPHA, 1, leg, **where)])
     try:
-        said = json.dumps(ci.lower([document]))
+        said = json.dumps(ci.lower([document], allowed=[leg]))
     except ci.LoweringError as refusal:
         said = str(refusal)
     assert "hidden" not in said
 
 
 def test_audit_a_core_leg_that_does_not_reproduce_the_key_gives_no_name_and_no_workflow() -> None:
-    payloads, _ = ci.lower([read(ALPHA, NIGHT_1, ci.CORE_REPOSITORY, items=[run_item(ALPHA, 1, f"Nightly {ALPHA}")])])
+    document = read(ALPHA, NIGHT_1, ci.CORE_REPOSITORY, items=[run_item(ALPHA, 1, f"Nightly {ALPHA}")])
+    payloads, _ = ci.lower([document], allowed=[f"Nightly {ALPHA}"])
     assert "check" not in rows(payloads, "job-failures")[0]
     assert not rows(payloads, "job-failure-ran-in")
 
@@ -564,7 +566,7 @@ def test_audit_a_name_withheld_in_one_read_is_not_written_from_another(answer: l
     before, after = read(ALPHA, NIGHT_1, HIDDEN, items=items), read(ALPHA, NIGHT_2, items=items)
     after["visibility"] += answer
     try:
-        said = json.dumps(ci.lower([before, after]))
+        said = json.dumps(ci.lower([before, after], allowed=[f"Compare {HIDDEN}"]))
     except ci.LoweringError as refusal:
         said = str(refusal)
     assert "hidden" not in said
@@ -587,8 +589,9 @@ def test_what_one_read_cannot_prove_public_no_read_of_the_run_names(later: str, 
         after["visibility"].append(DENIED)
     elif later == "no item":
         after = read(BETA, NIGHT_2, items=[]) | {"visibility": [visible(BETA), DENIED]}
-    assert f"Compare {HIDDEN}" in json.dumps(ci.lower([before]))
-    payloads, manifest = ci.lower([after, before] if newest_first else [before, after])
+    listed = [f"Compare {HIDDEN}", f"Scan {HIDDEN}", *LISTED]
+    assert f"Compare {HIDDEN}" in json.dumps(ci.lower([before], allowed=listed))
+    payloads, manifest = ci.lower([after, before] if newest_first else [before, after], allowed=listed)
     assert "hidden" not in json.dumps([payloads, manifest])
     assert manifest["left_out"]["job name withheld"] == (2 if later == "another item" else 1)  # once per item
     kept = {row["item_key"]: row for row in rows(payloads, "job-failures")}
@@ -620,7 +623,7 @@ def test_audit_a_run_of_a_hidden_repository_is_no_source_reference(answer: list[
 
 
 def test_a_called_workflow_of_a_hidden_repository_is_left_out_without_the_name() -> None:
-    payloads, manifest = ci.lower([failing(ALPHA, 1, called=f"{HIDDEN}/.github/workflows/x.yml@v1")])
+    payloads, manifest = ci.lower([failing(ALPHA, 1, called=f"{HIDDEN}/.github/workflows/x.yml@v1")], allowed=LISTED)
     assert "hidden" not in json.dumps([payloads, manifest])
     assert manifest["left_out"] == {"workflow of a repository not proven public": 1}
 
@@ -691,7 +694,7 @@ def test_a_security_item_is_counted_and_not_lowered_beside_the_alerts_it_groups(
 
 def test_the_newest_issue_of_one_key_wins_as_it_does_at_the_producer() -> None:
     items = [run_item(ALPHA, 9), closed(run_item(ALPHA, 10))]
-    _, manifest = ci.lower([read(ALPHA, items=items)])
+    _, manifest = ci.lower([read(ALPHA, items=items)], allowed=LISTED)
     assert last(manifest) == ["CLOSED_AT"]
     assert manifest["left_out"] == {"older issue of one item": 1}
 
@@ -754,7 +757,7 @@ def test_every_batch_has_an_endpoint_of_the_pack_and_every_edge_row_is_admitted(
         assert (declared.fromnode, declared.targetedge, declared.tonode) == (source, edge, target)
     assert set(endpoints) == {*ci.NODE_TYPES, *ci.EDGE_TYPES}
     properties = {node.label: {p.name for p in node.properties} for node in spec.ontology.nodes}
-    payloads, _ = ci.lower(full_reads())
+    payloads, _ = ci.lower(full_reads(), allowed=LISTED)
     for payload in payloads:
         name = payload["entity_type"]
         if name in ci.EDGE_TYPES:
@@ -808,8 +811,8 @@ def test_a_document_of_another_shape_is_refused(change: dict[str, Any], message:
 )
 def test_a_job_name_that_names_a_hidden_repository_of_an_unknown_owner_is_withheld(job: str) -> None:
     document = read(ALPHA, items=[run_item(ALPHA, 1, job)])
-    payloads, manifest = ci.lower([document])
+    payloads, manifest = ci.lower([document], allowed=[job])
     assert "hidden" not in json.dumps([payloads, manifest])
     assert manifest["left_out"] == {"job name withheld": 1}
     proven = document | {"visibility": [*document["visibility"], visible("other-org/hidden-client")]}
-    assert [row["check"] for row in rows(ci.lower([proven])[0], "job-failures")] == [job]
+    assert [row["check"] for row in rows(ci.lower([proven], allowed=[job])[0], "job-failures")] == [job]
