@@ -17,18 +17,35 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [2.10.0] - 2027-01-01 — A match answer says how it was evaluated, and traces are sent
+## [2.10.0] - 2027-01-01 — L9 answers say whether a fact still holds, and outcomes reach L9
 
-Minor release. Candidates, scores and order are those of 2.9.0. Both served packs, PlasticOS 1.11.1-reviewed and
-`l9-ops` 0.8.0-reviewed, stay byte for byte.
+Minor release. For PlasticOS, candidates, scores and order are those of 2.9.0, and its pack stays 1.11.1-reviewed
+byte for byte. `l9-ops` is served as 0.12.0-reviewed instead of 0.8.0-reviewed, with four settings of its own.
 
 ### Before deploying this release
 
+- **`l9-ops` needs a reader that knows the new answers.** A reference no longer has the score part
+  `current_statement`, and a reader that asks for it refuses the answer.
+- **Going back to 2.9.0 makes ended facts of `l9-ops` look current again,** because 2.9.0 does not leave them out.
+  The run sheet names a milder way back.
 - **Every match answer gains two keys, for every tenant** (#986). A reader that refuses unknown keys would refuse
   the answer. Gate and Enrichment do not.
 - **The PacketStore's PostgreSQL server restarts once,** because its schema file changed (#983). Its data stays,
   and 2.9.0 runs on the changed database too.
 - **CEG starts to send traces** to the collector the deployment names (#984).
+
+### `l9-ops` 0.12.0, and settings for one domain (#988)
+
+- **One domain can have its own values for four settings** (`DOMAIN_SETTING_OVERRIDES`): withdrawal of relations,
+  leaving out withdrawn ones, the guard against older rows, and fact status. Every other domain keeps the
+  process values. CEG refuses to start on an unknown domain, setting or value.
+- **The contract switches all four on for `l9-ops` and for no other domain.** Each row then says whether its facts
+  are `confirmed`, `unconfirmed` or `retired`. Ended ones are not ranked and are listed apart.
+- **The breadth score of `l9-ops` counts confirmed capabilities only,** and the score of a reference no longer
+  says whether the newest packet states it. The status beside it does. Where nothing has changed since the load,
+  rows and order stay, and the score of each reference is 0.4 lower.
+- **`l9-ops` accepts outcomes** and proposes weights from 20 of them on. No weight moves by itself.
+- No fact of `l9-ops` ends until the published packets say how completely a source was read.
 
 ### On now, in the deployment contract (#986)
 
@@ -39,7 +56,6 @@ Minor release. Candidates, scores and order are those of 2.9.0. Both served pack
   and digest and an id for this request. `scoring_meta.weights_used` holds the weight of each score; it was empty.
 - With both on, an outcome is stored with the weights CEG used for its match, not with those the caller sent or
   with none. For PlasticOS, CEG may then name a higher weight as what might have gone better after a failure.
-- `l9-ops` still refuses outcomes: the served pack declares none.
 - `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` and `MATCH_KNOWNNESS_ABSTAIN_ENABLED` are stated as `false`, their default.
   The contract outranks the secret store, so a value there no longer puts rows marked not eligible into an answer.
 

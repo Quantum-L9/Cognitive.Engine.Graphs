@@ -10,24 +10,24 @@ status: active
 
 # CEG-RELEASE-2100: release 2.10.0, prepared and held
 
-Ordered by the CTO as DIX-A96 and DIX-A97.
+Ordered by the CTO as DIX-A96, DIX-A97, DIX-A102, DIX-A106 and DIX-A108.
 
 ## Objective
 
 Release 2.10.0 is ready to go out, and nothing of it has started. This lane changes the version, the changelog and this
-file. It states two settings at their defaults. It releases, tags, merges, deploys and dispatches nothing.
+file. It puts three settings and a pack into the deployment contract. It releases, tags, merges, deploys and dispatches nothing.
 
 ## The number
 
 2.10.0, a minor release.
 
-- **Not a patch:** every match answer gains two keys, an outcome may name its evaluation, and traces are sent.
+- **Not a patch:** one domain can have its own settings, `l9-ops` gets a new pack, every match answer gains two keys.
 - **Not a major:** nothing a caller, a pack or an operator uses is gone. One value changes its content:
   `scoring_meta.weights_used` was `{}` and now holds the weights that scoring used.
 
 ## What changes in the running service
 
-`.l9/deployment.yaml` differs from 2.9.0 in three things. The first two were merged before this lane:
+`.l9/deployment.yaml` differs from 2.9.0 in five things. The first two were merged before this lane:
 
 - **Two settings are on** for the whole process, so for PlasticOS too (#986): `OUTCOME_EVALUATION_BINDING_ENABLED` and
   `MATCH_EVALUATION_COORDINATES_ENABLED`.
@@ -36,13 +36,19 @@ file. It states two settings at their defaults. It releases, tags, merges, deplo
 - **Two settings are written down at their default, `"false"`:** `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` and
   `MATCH_KNOWNNESS_ABSTAIN_ENABLED`. With either one on, an answer can hold rows marked not eligible, and readers
   refuse such an answer. The contract outranks the secret store, so the store can no longer switch them on.
+- **`l9-ops` has four settings of its own** (`DOMAIN_SETTING_OVERRIDES`, #988). Every other domain keeps the process
+  values, which stay off.
+- **`l9-ops` is 0.12.0-reviewed** (sha256 `55b6369d…`) instead of 0.8.0-reviewed (`0b5d5db2…`), on both targets.
 
-The image also installs OpenTelemetry (#984). Both served packs and every other setting are those of 2.9.0. #980, #982
+**The pack and its four settings go live in one deployment, never the pack first.** Without the settings the pack shows no
+status, and a reference that is no longer stated looks like one that is.
+
+The image also installs OpenTelemetry (#984). PlasticOS's pack and every other setting are those of 2.9.0. #980, #982
 and #985 touch tests and offline tools only: the image holds `engine/`, `chassis/` and the entry script.
 
 ### Measured: match answers and outcomes
 
-2.9.0 and the candidate each ran with their own contract's settings on one graph, with the two packs production serves
+2.9.0 and the candidate each ran with their own contract's settings on one graph, with the packs that 2.9.0 serves
 and invented data: 54 PlasticOS matches with 716 rows, over both directions and with callers' own weights, and 3
 `l9-ops` matches. All ran again with learned weights in the graph. Requests came as Gate sends them, with an actor that is not the organization.
 
@@ -54,15 +60,29 @@ and invented data: 54 PlasticOS matches with 716 rows, over both directions and 
 | Outcome without the new coordinates | accepted as before, same answer, also when repeated |
 | What is stored in addition | the outcome holds the weights CEG used for its match. Before: none, or those the caller sent |
 | Outcome whose match is not known | stored as before |
-| Outcome for `l9-ops` | **refused, before and now:** the served pack 0.8.0 declares no outcomes |
 
-- **#986 alone does not start the `l9-ops` feedback loop.** That needs a served pack with outcomes, which is a release of its own.
 - **PlasticOS may store a what-if scenario it did not store before.** When a caller names the match direction, a failed
   outcome is compared with the weights of successful ones. With weights on both, CEG can find one that was more than
   1.5 times as high, and did so in the test. With equal weights it found none. No ranking reads these scenarios.
 - **Strict readers.** Gate passes an answer on without reading it, and Enrichment takes it as an open mapping; neither
   refuses a new key (read in their code). CEG's own schema of the answer names both keys. **The Odoo side: UNKNOWN.**
   That repository was out of scope.
+
+### Measured: `l9-ops` from 0.8.0 to 0.12.0 and back
+
+One graph, invented packets, 2.9.0 and the candidate's engine in turn:
+
+| Step | What a reader sees |
+|---|---|
+| 2.10.0, pack and settings, data loaded by 2.9.0 | the same rows and order, each `confirmed`; a reference scores 0.4 instead of 0.8 |
+| after two loads that say how completely each source was read | confirmed and unconfirmed ones ranked, ended ones listed apart |
+| outcomes | accepted; weights are proposed and none moves |
+| 2.10.0, only the status off for `l9-ops` | no status shown, **ended facts stay left out** |
+| back on 2.9.0 with pack 0.8.0 | no status shown, **ended facts are ranked again as if they held**, also after today's feed has run |
+| forward again | the answers of before; nothing stored was lost |
+
+- **Feed.** Today's feed loads with the settings on. The feed that reports ended facts is refused wherever they are off, by 2.9.0 too. So it is switched on after the deployment, and off before a way back to 2.9.0.
+- While a deployment places its files, 2.9.0 may read the new pack for a moment. It can: it answers without a status.
 
 ### Measured: the packet database
 
@@ -96,7 +116,8 @@ checks on a commit the trial did not see.
 
 The times are those of the 2.9.0 sheet, measured on earlier releases. In all: about 35 minutes.
 
-Before step 1: the order to release and deploy exists and is recorded, and the trial passed on the pull request's head.
+Before step 1: the order to release and deploy exists and is recorded, the trial passed on the pull request's head, the
+receipt of `l9-ops` 0.12.0 names the operator's approval, and every reader of `l9-ops` in use knows the new answers.
 
 ### Which commit becomes the release
 
@@ -179,6 +200,19 @@ make -C "$GOV" release WS="$WS" DEPLOY_RESULT=v2.10.0 DEPLOY_ENV=staging WAIT=1
 It must print `DEPLOYED: Quantum-L9/Cognitive.Engine.Graphs v2.10.0 to staging`. The line `version not reported` is
 normal for CEG. Anything else: stop, production is untouched.
 
+**4a. Two questions to staging, before production.** The health check stays green when a pack is not served, and a load can
+answer `success` and refuse every row. So look at the content:
+
+| Ask staging, through Gate | Must show | Otherwise |
+|---|---|---|
+| one PlasticOS match that had rows before | rows | `withheld` or `not found`: a setting in the secret store stops the pack. Stop. |
+| one load of today's `l9-ops` feed | `synced_count` above 0 in every batch and no entry in `rows` | a refusal that names `sync_version`, or refused rows: the same cause. Stop. |
+| one `l9-ops` question | `fact_status` on each row | the four settings are not on. Stop. |
+
+Stop means: production is untouched, and staging goes back or gets 2.10.1. The likely cause is
+`SYNC_PROVENANCE_PRECEDENCE_ENABLED` or `SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED` in the secret store. The contract does not
+state them, on purpose. Each target has secrets of its own, so repeat the first and the third question in production after step 7.
+
 **5. Backup of production**, while it still runs 2.9.0. The run and the digest are those of the 2.9.0 deployment.
 
 ```bash
@@ -211,6 +245,14 @@ make -C "$GOV" cc-read VIEW=health METRIC=infra.observability REPOSITORY=$REPO  
 - Scheduled: the deployer's nightly operations at about 07:13Z (1 to 2 minutes) and CEG's deep test run at about 07:20Z
   (11 to 28 minutes). Neither deploys CEG. A deployment that meets the host's lock waits for it.
 
+### The way back
+
+**First choice: stay on 2.10.0 and switch off `MATCH_FACT_STATUS_ENABLED` for `l9-ops` alone.** Ended facts stay left out. The
+value stands in the deployment contract, so this is a release of its own, 2.10.1: change the one word, trial, steps 1 to 7.
+
+**Second choice: back to 2.9.0,** when PlasticOS got worse. Only together with the feed: first the feed goes back to today's
+form, then the release. Ended facts of `l9-ops` look current again until 2.10.x returns.
+
 ### The way back to 2.9.0
 
 A deployment that fails its health check puts 2.9.0 back by itself, and its receipt says whether that worked. Going back
@@ -228,6 +270,7 @@ make -C "$GOV" release WS="$WS" DEPLOY_RESULT=v2.9.0 DEPLOY_ENV=<target>
 - It leads to the version that ran before, and to no other. That is 2.9.0 as long as 2.10.0 was deployed once.
 - It does not restore a database. What 2.10.0 stored stays: packets in PostgreSQL; outcomes, weight proposals and scenarios
   in the graph. 2.9.0 reads them as before; the weights stored with an outcome and the two new policies do not disturb it (measured).
+  Outcomes and weights of `l9-ops` stay stored and unused. The pack goes back to 0.8.0 with the release.
 - The tag `v2.10.0` stays. A tag is never moved or deleted.
 
 ## Acceptance criteria
@@ -237,5 +280,5 @@ make -C "$GOV" release WS="$WS" DEPLOY_RESULT=v2.9.0 DEPLOY_ENV=<target>
 | 1 | The version is 2.10.0 in every file the repository ties to it | `test_repository_spec_dependencies.py`, `uv lock --check` |
 | 2 | The changelog has a dated section, true of every change since 2.9.0 that someone who runs or calls CEG notices | `CHANGELOG.md` |
 | 3 | The trial passed on the pull request's exact head, and published nothing | the pull request's text |
-| 4 | Every difference in the deployment contract is named above | `git diff v2.9.0 -- .l9/deployment.yaml` shows the four settings and the PacketStore's folder, schema file and digest; `test_deployment_staging.py` holds the four |
+| 4 | Every difference in the deployment contract is named above | `git diff v2.9.0 -- .l9/deployment.yaml` shows the five settings, the `l9-ops` pack, and the PacketStore's folder, schema file and digest; `test_deployment_staging.py` holds the settings and the pack |
 | 5 | The run sheet has each command, its expected output, its time and the way back | above |

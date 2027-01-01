@@ -88,6 +88,10 @@ runtime:
     # Either one on makes match answer with rows marked not eligible. Readers refuse such an answer.
     MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED: "false"
     MATCH_KNOWNNESS_ABSTAIN_ENABLED: "false"
+    # l9-ops says of each fact whether it is confirmed, unconfirmed or ended; every other domain keeps
+    # the values above. It goes live in the same deployment as pack l9-ops 0.12.0. To go back, switch off
+    # MATCH_FACT_STATUS_ENABLED alone: without the exclusion, facts that have ended count again.
+    DOMAIN_SETTING_OVERRIDES: '{"l9-ops": {"RELATIONSHIP_WITHDRAWAL_ENABLED": true, "WITHDRAWN_EDGES_EXCLUDED_ENABLED": true, "SYNC_STALE_ROW_GUARD_ENABLED": true, "MATCH_FACT_STATUS_ENABLED": true}}'
     # The l9-ops feed-verification loop (CEG #979 pack, CG #2542 producer):
     # match answers must carry match_id + evaluation coordinates so verify
     # verdicts can be recorded as outcomes bound to the match that produced
