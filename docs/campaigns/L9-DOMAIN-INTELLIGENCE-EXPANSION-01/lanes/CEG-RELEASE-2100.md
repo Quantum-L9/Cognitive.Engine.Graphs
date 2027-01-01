@@ -116,10 +116,26 @@ checks on a commit the trial did not see.
 
 The times are those of the 2.9.0 sheet, measured on earlier releases. In all: about 40 minutes.
 
-Before step 1: the order to release and deploy exists and is recorded, the trial passed on the pull request's head, the
-same questions as in step 4a were answered by the candidate on a local graph with the contract's own packs (the trial only
-builds and tests, it asks nothing), the
-receipt of `l9-ops` 0.12.0 names the operator's approval, and every reader of `l9-ops` in use knows the new answers.
+### Before step 1
+
+All of it must be true. Nobody starts at night and looks for the rest later.
+
+- The order to release and to deploy to both targets exists and is recorded.
+- The trial passed on the pull request's head.
+- The candidate answered the three questions of step 4a on a local graph with the contract's own packs. The trial only builds
+  and tests; it asks nothing.
+- The receipt of `l9-ops` 0.12.0 names the operator's approval, and every reader of `l9-ops` in use knows the new answers.
+- **These people are reachable until step 7a is done:**
+
+| Needed for | Who |
+|---|---|
+| The all-clear before steps 1 and 5, and any way back | whoever gave the order |
+| The PlasticOS question (4a, 7a) | someone whose Gate key may `match` for `plasticos`. The keys for `l9-ops` may not |
+| The `l9-ops` question (4a, 7a) | any session with the `l9-ops` session key of that target |
+| The load (4a, 7a) | whoever may start the feed's job. It takes the target as an input and sends only when told to |
+
+- The feed's job does not run by itself during the release. If its daily run is on, keep clear of it. Nobody changes its pinned
+  versions until step 7a is done.
 
 ### Which commit becomes the release
 
@@ -209,9 +225,13 @@ and a load can answer `success` and refuse every row. Every line must hold befor
 
 | Ask, through Gate | Must show |
 |---|---|
-| one PlasticOS match that had rows before | rows, and `evaluation.served_revision.version` is `1.11.1-reviewed` |
+| one PlasticOS match. Ask the same one **before step 1** and keep the answer | the same rows in the same order, and `evaluation.served_revision.version` is `1.11.1-reviewed` |
 | one `l9-ops` match | rows, each with `fact_status`, and the version is `0.12.0-reviewed` |
 | one load of today's `l9-ops` feed | in every batch `synced_count` is the number of rows sent, and there is no `rows` list with refused ones |
+
+If nobody can ask PlasticOS, CEG's start log is the substitute: it holds one line `init_schema at boot for domain=…` for each
+pack it serves, so there must be one for `plasticos` and one for `l9-ops`. That shows that the pack is served, not what it
+answers; say so in the report.
 
 If one does not hold, stop: production is untouched, and staging goes back or gets 2.10.1. `withheld` or `not found` means the
 pack is not served; a refusal that names `sync_version` means the feed is not accepted. For both, look first whether the secret
@@ -221,7 +241,9 @@ on purpose. A row without `fact_status` means that the settings for `l9-ops` are
 **5. Backup of production**, while it still runs 2.9.0. The run and the digest are those of the 2.9.0 deployment.
 
 ```bash
-RUN=<the 2.9.0 deployment run of production, printed by DEPLOY_RESULT=v2.9.0 DEPLOY_ENV=production>
+cd "$(mktemp -d)"
+make -C "$GOV" release WS="$WS" DEPLOY_RESULT=v2.9.0 DEPLOY_ENV=production   # its last line, `run`, ends in the number
+RUN=<that number>
 ID=$(gh api repos/$DEPLOYER/actions/runs/$RUN/artifacts --jq ".artifacts[]|select(.name==\"validated-deployment-$RUN\")|.id")
 gh api repos/$DEPLOYER/actions/artifacts/$ID/zip > plan.zip && PLAN=$(unzip -p plan.zip plan.json | jq -r .plan_digest)
 gh api -X POST repos/$DEPLOYER/actions/workflows/backup.yml/dispatches -f ref=main -f "inputs[run]=release" \
@@ -229,7 +251,8 @@ gh api -X POST repos/$DEPLOYER/actions/workflows/backup.yml/dispatches -f ref=ma
 ```
 
 Two runs follow, a short one and the backup itself. Both must end with `success`. The second one also restores the
-backup into throwaway servers, both databases. Without that success, stop before step 6.
+backup into throwaway servers, both databases. Without that success, stop before step 6. Packets and facts that arrive after
+the backup are not in it, so go on to step 6 at once.
 
 **6. Production, image and request.** As step 3, with `inputs[environment]=production`.
 
@@ -255,11 +278,17 @@ make -C "$GOV" cc-read VIEW=health METRIC=infra.observability REPOSITORY=$REPO  
 
 ### The way back
 
-**First choice: stay on 2.10.0 and switch off `MATCH_FACT_STATUS_ENABLED` for `l9-ops` alone.** Ended facts stay left out. The
-value stands in the deployment contract, so this is a release of its own, 2.10.1: change the one word, trial, steps 1 to 7.
+| What is wrong | Way back | Takes |
+|---|---|---|
+| **PlasticOS:** not served, other rows or order, failed requests | **2.9.0 at once,** below | about 1.5 minutes for each target |
+| **Only `l9-ops`:** its status, its rows, its feed | **stay on 2.10.0;** 2.10.1 switches `MATCH_FACT_STATUS_ENABLED` off for `l9-ops` alone | trial 8 minutes, then steps 1 to 7a |
+| Both | 2.9.0 at once | |
+| CEG does not start | nothing to do: the deployment puts 2.9.0 back by itself. Read its receipt | |
 
-**Second choice: back to 2.9.0,** when PlasticOS got worse. Only together with the feed: first the feed goes back to today's
-form, then the release. Ended facts of `l9-ops` look current again until 2.10.x returns.
+- **With 2.10.1 ended facts stay left out.** The value stands in the deployment contract, so it cannot be changed without a release.
+- **With 2.9.0 ended facts of `l9-ops` look current again** until 2.10.x returns. That is the price, and it is accepted for
+  PlasticOS. Today's feed works with 2.9.0. A feed that reports ended facts does not: stop it, and do not start it again on 2.9.0.
+- Tell the readers of `l9-ops` which version answers.
 
 ### The way back to 2.9.0
 
