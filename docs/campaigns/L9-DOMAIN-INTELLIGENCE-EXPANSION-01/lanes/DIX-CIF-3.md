@@ -102,16 +102,9 @@ and `RAN_FOR` are the same in every read and carry none: they do not say that a 
   anything, so without proof the run is refused. The rules of Core's other scanners are fixed and public, and some have
   that form (`actions/code-injection`): the words they are made of are listed in `RULE_WORDS`. An id of theirs with
   another word is withheld and counted once per finding; the finding stays.
-- **A bare name counts too.** In the four fields of free text (job name, rule id, scanner instance, workflow file) the
-  name of a hidden repository without its owner is found as a whole word, in any letter case and after any separator.
-  The run knows the names that its reads name in fields of their own or were asked for. The text is withheld, or the
-  workflow left out, and counted. A repository called `tests` therefore costs the job names with that word, no read.
-- **One last look at everything that is written.** `require_public_names` searches every text of the payloads and
-  the manifest, from which the command's output comes, for a repository that the run does not prove public, also
-  inside an address or a key and in any letter case, and refuses the run without naming it. Before it, each field
-  has its own rule: a job name is withheld; a workflow, or a called workflow whose run is in such a repository, is
-  left out; a workflow path must be a file in `.github/workflows/`. The forms that hold a word pair and no name are
-  listed in one place, `_FORMS`. A refusal over a wrong path or option repeats what the caller typed.
+- **The names of hidden repositories** are kept out as [DIX-CIF-2](DIX-CIF-2.md) says, here also in rule ids, scanner
+  instances and the workflow of a suite run. The run also learns names from receipts and from the leg and the
+  aggregate of a scan.
 - **Proof of a public name is decided once per run.** What one read met, in an open or a closed item, and could
   not prove public, or an answer in it denies, no read of the run names, in any order. One name stays: the
   repository that a read is about, which that read proves, is named there as its own home even if another read has
@@ -125,9 +118,21 @@ and `RAN_FOR` are the same in every read and carry none: they do not say that a 
 
 ## Known limits
 
-- A bare name that no read of the run names in a field of its own is not known to be a repository, and is written. So is
-  a name that is spelled differently (`hidden client` for `hidden-client`), joined to other letters, or an owner alone.
-  No real data and no feed while this limit is open, unless the master accepts it.
+- **Names that are still written.** The likelihood is the auditor's judgment from the job names of 20 public
+  repositories, not a measurement. Rule ids of a repository's own rulepack and workflow files can hold the same.
+
+  | Form in a job name | Likely? |
+  |---|---|
+  | The bare name of a hidden repository that the run names nowhere else | Yes |
+  | Its name spelled differently (`hidden client`) | Yes, about as often |
+  | The owner alone, or a short form of it | Yes, most often; harmless where the owner is public |
+  | Owner and name with another separator, named nowhere else; or the name joined to other letters | Rare |
+  | A private word that is no repository: a client, a host, a person | Cannot be excluded |
+  | A name computed at run time, from a matrix or an input | Unknown: the files do not show it |
+
+  **Entry condition.** No real data and no feed until job names, a repository's own rule ids and workflow file names
+  are written only from a list the caller allows, or are left out. That is a lane of its own and needs the master's
+  word.
 - No real answer of code scanning was ever read: this session got HTTP 403 and took no other route. The fields are those
   that GitHub documents and Core reads, and this part is proven on synthetic data only. Before anyone relies on it, it
   needs one check on a real answer.

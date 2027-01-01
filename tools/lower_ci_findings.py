@@ -160,7 +160,6 @@ RULE_WORDS = re.compile(  # rule ids of Core's own scanners are paths of fixed, 
     "|assist|lint|a11y|complexity|correctness|nursery|performance|security|source|style|suspicious"  # Biome
 )
 FREE_TEXTS = frozenset({"check", "rule_id", "instance", "path"})  # every other text is built by this reader
-_NO_NAME = re.compile(r"(?!)")
 
 
 class LoweringError(ValueError):
@@ -244,33 +243,42 @@ def public_repositories(answers: Iterable[Any]) -> dict[str, Mapping[str, Any]]:
     return {name: body for name, body in proven.items() if name not in refused}
 
 
-def word_pairs(text: str) -> list[tuple[str, str]]:
-    """Every ``a/b`` in a text that could be ``owner/name``, also inside an address or a longer path."""
+def word_pairs(text: str) -> list[str]:
+    """Every ``a/b`` in a text that could be ``owner/name``, in lower case, also inside an address or a longer path."""
     word = f"{ascii_letters}{digits}-"
-    ends = [
-        (a[len(a.rstrip(word)) :].lstrip("-"), b[: len(b) - len(b.lstrip(f"{word}._"))])
-        for a, b in pairwise(text.split("/"))
-    ]
-    return [(owner, name) for owner, name in ends if owner and name]
+    ends = [(a[len(a.rstrip(word)) :], b[: len(b) - len(b.lstrip(f"{word}._"))]) for a, b in pairwise(text.split("/"))]
+    return [f"{owner.lstrip('-')}/{name}".lower() for owner, name in ends if owner.lstrip("-") and name]
 
 
-def _rule_word(owner: str, name: str) -> bool:
-    return bool(RULE_WORDS.fullmatch(owner) or RULE_WORDS.fullmatch(name))
+def bare_names(repositories: Iterable[str]) -> frozenset[str]:
+    """The names of these repositories without their owners, in lower case."""
+    names = {name.partition("/")[2].lower().removesuffix(".git").rstrip(".") for name in repositories}
+    return frozenset(name for name in names if name.strip("._-"))
 
 
-def bare_names(repositories: Iterable[str]) -> re.Pattern[str]:
-    """Finds the name of one of these repositories without its owner, as a whole word: ``-``, ``.``, ``_`` end one."""
-    names = {name.partition("/")[2].removesuffix(".git").rstrip(".") for name in repositories}
-    found = "|".join(re.escape(name) for name in sorted(names) if name.strip("._-"))
-    return re.compile(rf"(?<![A-Za-z0-9])(?:{found})(?![A-Za-z0-9])", re.IGNORECASE) if found else _NO_NAME
+def has_bare_name(text: str, bare: Iterable[str]) -> bool:
+    """Whether a text holds one of these names as a whole word. Only a letter or a digit beside it makes it none."""
+    text = text.removeprefix(".github/workflows/").removesuffix(".yml").removesuffix(".yaml").lower()
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(name)}(?![a-z0-9])", text) for name in bare)
 
 
-def _has_bare_name(text: str, bare: re.Pattern[str], rule: bool = False) -> bool:
-    text = text.removeprefix(".github/workflows/").removesuffix(".yml").removesuffix(".yaml")
-    return any(not (rule and RULE_WORDS.fullmatch(found[0])) for found in bare.finditer(text))
+def _rule_word(pair: str) -> bool:
+    return any(map(RULE_WORDS.fullmatch, pair.split("/")))
 
 
-def require_public_names(value: Any, public: frozenset[str], bare: re.Pattern[str], field: str = "") -> None:
+def no_rule_words(bare: frozenset[str]) -> frozenset[str]:
+    return frozenset(name for name in bare if not RULE_WORDS.fullmatch(name))
+
+
+def _names_hidden(text: str, field: str, public: frozenset[str], bare: frozenset[str]) -> bool:
+    form = _FORMS.fullmatch(text)
+    pairs = word_pairs(text if form is None else form[1] or form[2] or "")
+    if field == "rule_id":
+        pairs, bare = [pair for pair in pairs if not _rule_word(pair)], no_rule_words(bare)
+    return not public.issuperset(pairs) or (field in FREE_TEXTS and has_bare_name(text, bare))
+
+
+def require_public_names(value: Any, public: frozenset[str], bare: frozenset[str], field: str = "") -> None:
     """Refuse to write a text that names a repository outside ``public``, whatever field it is in."""
     if isinstance(value, Mapping):
         for key, entry in value.items():
@@ -279,16 +287,8 @@ def require_public_names(value: Any, public: frozenset[str], bare: re.Pattern[st
     elif isinstance(value, list):
         for entry in value:
             require_public_names(entry, public, bare, field)
-    elif isinstance(value, str):
-        if field in FREE_TEXTS and _has_bare_name(value, bare, field == "rule_id"):
-            raise LoweringError("a text to be written names a repository that is not proven public")
-        form = _FORMS.fullmatch(value)
-        pairs = word_pairs(value if form is None else form[1] or form[2] or "")
-        if any(
-            f"{owner}/{name}".lower() not in public and not (field == "rule_id" and _rule_word(owner, name))
-            for owner, name in pairs
-        ):
-            raise LoweringError("a text to be written names a repository that is not proven public")
+    elif isinstance(value, str) and _names_hidden(value, field, public, bare):
+        raise LoweringError("a text to be written names a repository that is not proven public")
 
 
 def item_key(*parts: str) -> str:
@@ -335,7 +335,7 @@ class _Read:
         self.denied = {str(_map(a).get("repository", "")).lower() for a in lists["visibility"]} - set(self.public)
         self.unproven: set[str] = set()  # names that this read was asked for and could not prove
         self.withheld: frozenset[str] = frozenset()  # names that another read of the run could not prove
-        self.bare = _NO_NAME  # the same names and all other hidden ones that the run holds, without their owners
+        self.bare: frozenset[str] = frozenset()  # of every hidden repository that the run knows
         home = self.public.get(str(clean.get("repository", "")).lower())
         if home is None:
             raise LoweringError("an input's repository is not proven public by GitHub's answer in the same read")
@@ -364,23 +364,25 @@ class _Read:
         Any ``owner/name`` counts: nothing tells a repository from another word pair, and a wrong guess would publish
         the name. The remedy is an answer about that repository, or a name of another form.
         """
-        pairs = [pair for pair in word_pairs(text) if not (central_rule and _rule_word(*pair))]
-        return "" in {self.name_of(f"{owner}/{name}") for owner, name in pairs}  # asks for each one
+        pairs = [pair for pair in word_pairs(text) if not (central_rule and _rule_word(pair))]
+        return "" in set(map(self.name_of, pairs))  # asks for each one
 
-    def names_bare(self, text: str, central_rule: bool = False) -> bool:
-        return _has_bare_name(text, self.bare, central_rule)
-
-    def mentioned(self) -> set[str]:
-        """Every repository that this read names in a field of its own, asked for or not."""
-        runs, bodies = list(map(_map, self.lists["runs"])), [str(_map(i).get("body")) for i in self.lists["items"]]
+    def mentioned(self, creators: frozenset[str]) -> set[str]:
+        """Every repository named in a field of its own. Of the issues only accepted ones: anyone can write one."""
+        runs = list(map(_map, self.lists["runs"]))
+        called = [_map(entry).get("path") for run in runs for entry in run.get("referenced_workflows") or []]
         names = [_map(run.get("repository")).get("full_name") for run in runs]
+        names += [str(path).partition("/.github/")[0] for path in called]
         names += [_map(receipt).get("repository") for receipt in self.lists["receipts"]]
-        names += [
-            str(_map(c).get("path")).partition("/.github/")[0]
-            for r in runs
-            for c in r.get("referenced_workflows") or []
-        ]
-        names += [found[1] for body in bodies for form in (_BODY_WORKFLOW, _BODY_RUN) for found in form.finditer(body)]
+        for scan in map(_map, self.lists["scans"]):
+            names += [
+                _map(scan.get("aggregate")).get("repository"),
+                *LEG.findall(str(_map(scan.get("job")).get("name"))),
+            ]
+        for issue in map(_map, self.lists["items"]):
+            body = str(issue.get("body"))
+            if str(_map(issue.get("user")).get("login")) in creators and MARKER.search(body):
+                names += [found[1] for form in (_BODY_WORKFLOW, _BODY_RUN) for found in form.finditer(body)]
         return {str(name).lower() for name in names if _REPOSITORY.fullmatch(str(name))}
 
     def run(self, repository: str, run_id: str) -> Mapping[str, Any]:
@@ -530,7 +532,8 @@ class _Lowering:
 
     def withhold(self, what: str, finding_id: str) -> str:
         """The empty text to write instead; counted once per finding, however many reads hold it."""
-        self.left_out[f"{what} withheld"] += (what, finding_id) not in self.kept_back
+        if (what, finding_id) not in self.kept_back:
+            self.left_out[f"{what} withheld"] += 1
         self.kept_back.add((what, finding_id))
         return ""
 
@@ -630,9 +633,9 @@ class _Lowering:
         if stated is None:
             self.left_out["alert in an unknown state"] += 1
             return
-        if withheld or read.names_bare(rule, central):
+        if withheld or has_bare_name(rule, no_rule_words(read.bare) if central else read.bare):
             rule = self.withhold("rule id", record)
-        if read.names_bare(instance):
+        if has_bare_name(instance, read.bare):
             instance = self.withhold("scanner instance", record)
         row = {"finding_id": f"ci-finding:{record}", "kind": "scanner_finding", "instance": instance, "rule_id": rule}
         finding_id = self.finding(read, "scanner-finding", row, record, alert.get("created_at"))
@@ -674,7 +677,7 @@ class _Lowering:
         check = job[0] if job and _CHECK.fullmatch(job[0]) else ""
         record = f"github:{read.slug}/issues/{issue['number']}"
         finding_id = f"ci-finding:{read.slug}:{key}"
-        withheld = read.names_unproven(check) or read.names_bare(check)
+        withheld = read.names_unproven(check) or has_bare_name(check, read.bare)
         if job:  # a closed item only asks, like the line above: what it cannot prove holds for the whole run
             for repository, path in job[1]:
                 self.workflow(read, finding_id, repository, path, record, keep=stated == "open-at")
@@ -702,7 +705,7 @@ class _Lowering:
         if not _WORKFLOW_PATH.fullmatch(path):
             self.left_out["workflow with an unusable path"] += 1
             return
-        if read.names_bare(path):
+        if has_bare_name(path, read.bare):
             self.left_out["workflow whose file has the name of a repository not proven public"] += 1
             return
         row = {"workflow_id": f"workflow:{name}/{path}", "kind": "workflow", "repository_id": f"repo:{name}"}
@@ -763,7 +766,7 @@ class _Lowering:
             self.left_out["receipt without a revision, result or leg"] += 1
             return
         record = f"github:{home.lower()}/actions/runs/{run_id}/attempts/{attempt}"
-        path = self.withhold("workflow of a suite run", record) if read.names_bare(path) else path
+        path = self.withhold("workflow of a suite run", record) if has_bare_name(path, read.bare) else path
         row = {
             "suite_run_id": f"ci-suite-run:{sha256(canonical([record, leg, read.slug]))}",
             "kind": "suite_run",
@@ -828,8 +831,8 @@ def lower(
     work = _lower(reads, accepted)
     unproven = set().union(*(read.denied | read.unproven for read in reads.values()))
     public = frozenset(set().union(*(r.public for r in reads.values())) - unproven | {r.slug for r in reads.values()})
-    bare = bare_names(unproven.union(*(read.mentioned() for read in reads.values())) - public)
-    if unproven or bare is not _NO_NAME:  # the first pass only asked: one missing proof holds for the whole run
+    bare = bare_names(unproven.union(*(read.mentioned(work.accepted(read)) for read in reads.values())) - public)
+    if unproven or bare:  # the first pass only asked: one missing proof holds for the whole run
         if {read.slug for read in reads.values()} & set().union(*(read.denied for read in reads.values())):
             raise LoweringError("an input's repository is not proven public by every read of this run")
         for read in reads.values():

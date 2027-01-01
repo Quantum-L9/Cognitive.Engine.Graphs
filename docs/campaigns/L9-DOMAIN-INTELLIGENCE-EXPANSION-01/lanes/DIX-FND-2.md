@@ -53,7 +53,8 @@ verified. None of it is committed here.
 - **Status**, in the words of answer format v1: `confirmed` when the product's newest observation states it,
   `unconfirmed` when only an older one does. Nothing shows that an unconfirmed one ended. Nothing is `retired` here,
   because no compilation declares its list complete. "Newest" goes by `observed_micros`, the stated time in full.
-  `offered_by` uses the same two words: an offer that the newest build no longer makes is `unconfirmed`.
+  `offered_by` uses the same two words: an offer that the newest build no longer makes is `unconfirmed`. It
+  names every package that offers the contract at the last time one did, so two when two builds state that time.
 - **An unmet requirement is no dependence.** It is shown in the account and the answer and is never stored as a link. It
   reads "requires this capability under this contract, no package seen", holds for that build only, and names no
   provider. `relationships.products` is not read. Without a product manifest, or without its `capabilities`, it is unknown.

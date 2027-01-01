@@ -749,14 +749,17 @@ def _status(micros: int, stating: set[str], newest: Newest) -> str | None:
 
 
 def _offers(payloads: list[dict[str, Any]], contract: str, newest: dict[str, Newest]) -> list[dict[str, Any]]:
-    """The last observation of each product whose package offers *contract*, in the words of ``touched``."""
+    """The packages of each product that offered *contract* last, in the words of ``touched``: two for two at one time."""
     offering = {e["from_id"] for e in _rows(payloads, "offers-contract") if e["to_id"] == contract}
     seen = [o for o in _rows(payloads, "compilation-observations") if o["manifest_digest"] in offering]
-    last = {o["product_id"]: o for o in sorted(seen, key=lambda o: (o["observed_micros"], o["observation_id"]))}
+    last = _newest(seen)
+    packages = {
+        (o["product_id"], o["manifest_digest"]): o for o in seen if o["observed_micros"] == last[o["product_id"]][0]
+    }
     return [
         {k: o[k] for k in ("product_id", "manifest_digest", "observed_at")}
         | {"status": _status(o["observed_micros"], offering, newest[product])}
-        for product, o in sorted(last.items())
+        for (product, _), o in sorted(packages.items())
     ]
 
 

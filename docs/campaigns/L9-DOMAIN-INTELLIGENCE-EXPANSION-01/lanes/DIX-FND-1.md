@@ -39,7 +39,8 @@ consumes, and the contracts it offers. It does not state lower layers, requireme
 - **Order is publication time**, given in the index, because the producer states none. A late rebuild of old source
   therefore counts as newer. The account says so under `limits` and shows the source revision beside the time where the
   index states it. The stated time is kept to the microsecond: `observed_micros` gives the order, `observed_epoch` stays whole
-  seconds. A finer time, or two compilations of one product at one time, is refused.
+  seconds. A finer time is refused. Two compilations of one product at one time are both kept: neither is
+  known as the newer, and DIX-FND-3 says what that means for a status.
 - **Nodes are immutable.** Properties follow from the key, so load order cannot matter.
 - **A contract is its exact reference.** Nothing parses a version. The digest of a behavior contract is not read here;
   DIX-FND-2 reads and stores it, and also what a package offers.

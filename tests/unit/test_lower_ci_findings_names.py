@@ -160,34 +160,59 @@ def test_a_repository_is_proven_by_its_own_read_unless_another_answer_denies_it(
         ci.lower([own, other])
 
 
-@pytest.mark.parametrize(
-    "text", ["Hidden-Client", "other-org / hidden-client", "other-org:hidden-client", "x.hidden-client_2"]
-)
-def test_a_bare_name_of_a_hidden_repository_is_withheld_in_every_free_text(text: str) -> None:
-    """The run knows the name only from a run that no item is about."""
-    items = [run_item(ALPHA, 1, f"scan {text}"), run_item(ALPHA, 2, "lint", path=".github/workflows/hidden-client.yml")]
-    alerts = [alert(ALPHA, category="consumer-hidden-client", rule={"id": f"own.{text.replace(' / ', '.')}"})]
-    receipts = [receipt(ALPHA, workflow_path=".github/workflows/x-hidden-client.yaml")]
-    lists = {"items": items, "alerts": alerts, "receipts": receipts, "runs": [a_run(ALPHA, 50), a_run(HIDDEN, 9)]}
-    payloads, manifest = ci.lower([read(ALPHA, **lists)])
+def test_a_bare_name_is_withheld_in_the_texts_of_alerts_and_receipts_and_known_from_a_receipt() -> None:
+    alerts = [alert(ALPHA, category="consumer-hidden-client", rule={"id": "own.Hidden-Client_2"})]
+    path = ".github/workflows/x-hidden-client.yaml"
+    receipts = [receipt(ALPHA, workflow_path=path), receipt(HIDDEN, 9)]
+    payloads, manifest = ci.lower([read(ALPHA, alerts=alerts, receipts=receipts, runs=[a_run(ALPHA, 50)])])
     assert "hidden" not in json.dumps([payloads, manifest]).lower()
-    assert [len(rows(payloads, kind)) for kind in ("job-failures", "scanner-findings", "suite-runs")] == [2, 1, 1]
-    assert [n for what, n in manifest["left_out"].items() if "called" not in what] == [1] * 5  # each text, once
+    assert [len(rows(payloads, kind)) for kind in ("scanner-findings", "suite-runs")] == [1, 1]
+    withheld = {"rule id withheld": 1, "scanner instance withheld": 1, "workflow of a suite run withheld": 1}
+    assert manifest["left_out"] == withheld | {"receipt of another repository": 1}
 
 
-@pytest.mark.parametrize(
-    "name", ["tests", "github", ".github", "workflows", "runs", "repo", "yml", "security", "issues"]
-)
+def test_a_hidden_repository_called_like_a_word_of_central_rules_costs_none_of_them() -> None:
+    document = every_field() | {"alerts": [alert(ALPHA, category="biome", rule={"id": "lint/security/noX"})]}
+    document["runs"].append(a_run("other-org/security", 9))
+    assert [row["rule_id"] for row in rows(ci.lower([document])[0], "scanner-findings")] == ["lint/security/noX"]
+
+
+SPELLINGS = ["Hidden-Client", "other-org / hidden-client", "other-org:hidden-client", "x.hidden-client_2"]
+
+
+@pytest.mark.parametrize("text", SPELLINGS)
+@pytest.mark.parametrize("known_from", ["run", "called workflow", "item", "answer"])
+def test_a_bare_name_of_a_hidden_repository_is_withheld_in_every_free_text(text: str, known_from: str) -> None:
+    """The run knows the name only from one field, which is about another job."""
+    items = [run_item(ALPHA, 1, f"scan {text}"), run_item(ALPHA, 2, "lint", path=".github/workflows/hidden-client.yml")]
+    runs = {"run": [a_run(HIDDEN, 9)], "called workflow": [a_run(ALPHA, 9, f"{HIDDEN}/.github/workflows/x.yml@v1")]}
+    if known_from == "item":  # its key is not its own, so nobody asks about the repository in it
+        items.append(run_item(ALPHA, 3, source=HIDDEN, key="0" * 64))
+    document = read(ALPHA, items=items, runs=runs.get(known_from, []))
+    document["visibility"] += [DENIED] if known_from == "answer" else []
+    payloads, manifest = ci.lower([document])
+    assert "hidden" not in json.dumps([payloads, manifest]).lower()
+    assert len(rows(payloads, "job-failures")) == len(items)
+    assert manifest["left_out"]["job name withheld"] == 1
+    assert manifest["left_out"]["workflow whose file has the name of a repository not proven public"] == 1
+
+
+@pytest.mark.parametrize("name", ["tests", "github", ".github", "workflows", "runs", "repo", "yml", "issues"])
 def test_a_hidden_repository_with_an_ordinary_name_refuses_no_read(name: str) -> None:
-    document = every_field()
-    document["runs"].append(a_run(f"other-org/{name}", 9))
-    document["items"].append(run_item(ALPHA, 4, f"unit{name}s"))  # part of a word is no name
-    (payloads, manifest), (plain, expected) = (
-        ci.lower([document]),
-        ci.lower([document | {"runs": every_field()["runs"]}]),
+    plain = every_field()
+    plain["items"].append(run_item(ALPHA, 4, f"unit{name}s"))  # part of a word is no name
+    (payloads, manifest), (expected, account) = (
+        ci.lower([plain | {"runs": [*plain["runs"], *more]}]) for more in ([a_run(f"other-org/{name}", 9)], [])
     )
-    assert (manifest["counts"], manifest["left_out"]) == (expected["counts"], expected["left_out"])
-    assert rows(payloads, "job-failures") == rows(plain, "job-failures")
+    assert (manifest["counts"], manifest["left_out"]) == (account["counts"], account["left_out"])
+    assert rows(payloads, "job-failures") == rows(expected, "job-failures")
+
+
+@pytest.mark.parametrize("login", ["someone", ci.ITEM_CREATOR])
+def test_only_an_accepted_creators_item_teaches_the_run_a_name(login: str) -> None:
+    issue = run_item(ALPHA, 2, source="someone/build", key="0" * 64, user={"login": login})
+    payloads, _ = ci.lower([read(ALPHA, items=[run_item(ALPHA, 1), issue])])
+    assert ("nightly / build" in json.dumps(payloads)) == (login == "someone")
 
 
 @pytest.mark.parametrize(
@@ -198,13 +223,24 @@ def test_a_hidden_repository_with_an_ordinary_name_refuses_no_read(name: str) ->
         f"workflow:{HIDDEN}/.github/workflows/x.yml",
         f"github:{HIDDEN}/actions/runs/7",
         f"github:{ALPHA}/issues/7/{HIDDEN}",
-        f"--{HIDDEN}",
         {"check": "hidden-client"},
     ],
 )
 def test_the_last_look_searches_keys_addresses_and_what_follows_them(value: Any) -> None:
+    bare = ci.bare_names([f"{HIDDEN}.git"])
     with pytest.raises(ci.LoweringError, match="a text to be written"):
-        ci.require_public_names(value, frozenset({ALPHA}), ci.bare_names([HIDDEN]))
+        ci.require_public_names(value, frozenset({ALPHA}), bare)
+
+
+def test_a_leading_hyphen_is_no_part_of_an_owner() -> None:
+    assert ci.word_pairs(f"--{ALPHA}") == [ALPHA]
+
+
+def test_the_last_look_searches_the_manifest(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ci, "NO_RETIREMENT", f"about {HIDDEN}")
+    document = every_field()
+    with pytest.raises(ci.LoweringError, match="a text to be written"):
+        ci.lower([document])
 
 
 @pytest.mark.parametrize("rule", ["name_of", "names_unproven"])
