@@ -398,7 +398,7 @@ class TestRecordOutcomeRlsTenantSession:
         assert set_args == ("rls-tenant",)
         _, update_sql, update_args = events[2]
         assert update_sql is ps_mod._UPDATE_OUTCOME_SQL
-        assert update_args[2] == "rls-tenant"  # C-3: tenant still in the WHERE clause
+        assert update_args[2:] == ("rls-tenant", "rls-tenant")  # C-3: actor and organization in the WHERE clause
 
     @pytest.mark.asyncio
     async def test_flag_off_no_set_config_no_transaction(self, monkeypatch: pytest.MonkeyPatch) -> None:

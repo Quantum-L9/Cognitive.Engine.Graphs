@@ -713,14 +713,14 @@ async def test_get_match_response_never_returns_another_tenants_row(
     assert await product_store.get_match_response(tenant_a, query_id) is not None
 
     # A row RLS shows tenant B (it is the originator) is still tenant A's match:
-    # the lookup is scoped to actor_tenant, not to what the session may see.
+    # the lookup is scoped to actor and organization, not to what the session may see.
     shared_query_id = _query_id()
     conn = await asyncpg.connect(packet_db)
     try:
         await conn.execute(
             "INSERT INTO packet_store (packet_type, action, source_node, actor_tenant,"
-            " originator_tenant, on_behalf_of, envelope, content_hash, trace_id)"
-            " VALUES ('response', 'match', 'n', $1, $2, $2, $3::jsonb, $4, 't-h2')",
+            " org_id, originator_tenant, on_behalf_of, envelope, content_hash, trace_id)"
+            " VALUES ('response', 'match', 'n', $1, $1, $2, $2, $3::jsonb, $4, 't-h2')",
             tenant_a,
             tenant_b,
             json.dumps({"payload": {"data": _match_body(shared_query_id)}}),
@@ -813,7 +813,9 @@ async def test_match_lookup_is_an_index_condition_under_rls(
             await conn.fetchval(ps_mod._SET_TENANT_SQL, tenant)
             await conn.execute("SET LOCAL enable_seqscan = off")
             await conn.execute("SET LOCAL enable_bitmapscan = off")
-            plan_rows = await conn.fetch("EXPLAIN (COSTS OFF) " + ps_mod._SELECT_MATCH_RESPONSE_SQL, tenant, query_id)
+            plan_rows = await conn.fetch(
+                "EXPLAIN (COSTS OFF) " + ps_mod._SELECT_MATCH_RESPONSE_SQL, tenant, query_id, tenant
+            )
     finally:
         await conn.close()
     plan = "\n".join(row[0] for row in plan_rows)

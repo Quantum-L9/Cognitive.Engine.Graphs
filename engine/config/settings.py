@@ -769,7 +769,7 @@ class Settings(BaseSettings):
     # stored under actor_tenant = packet actor. With the flag on, when the chassis bound an
     # ingress actor that differs from `tenant` (engine/packet/actor_context.py), both the read
     # and the outcome linkage key on `actor_tenant = actor AND org_id = tenant` (RLS GUC =
-    # actor); when they are equal, or no actor is bound, the key is `tenant` as before.
+    # actor). Equal, no actor bound, or flag off: the actor is `tenant`. `org_id = tenant` always holds.
     # FEATURE_GATES "Outcome fingerprint from the recorded match".
     outcome_fingerprint_from_recorded_match_enabled: bool = True  # Default on per founder decision 2026-12-31 (D3, WP3 recorded-match binding); needs PacketStore rows, absence falls back to caller fingerprint
     # OUTCOME-UNATTACHED: both outcome writes also return `resulted_in_edges` (the
