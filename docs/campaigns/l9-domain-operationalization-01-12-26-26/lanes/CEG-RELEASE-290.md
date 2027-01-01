@@ -46,7 +46,24 @@ checks on a commit the trial did not see.
 
 Every time was measured on 2.6.2, 2.7.0 and 2.8.0. In all: about 35 minutes.
 
-Before step 1: the order to release and deploy exists and is recorded, and `main` has had no merge since the trial.
+Before step 1: the order to release and deploy exists and is recorded, and the trial passed on the pull request's head.
+
+### Which commit becomes the release
+
+**The release takes the tip of `main` at the moment it runs, not the merge commit of this pull request.** Other work may
+reach `main` at any time, so there are two gaps:
+
+- **Between the trial and the merge.** GitHub merges a branch that lacks the newest `main`, so nothing stops this.
+  Look right before step 1; it must print 0. Any other number means that `main` moved: merge it in, run the trial again.
+
+  ```bash
+  gh api repos/Quantum-L9/Cognitive.Engine.Graphs/compare/main...<head> --jq .behind_by
+  ```
+
+- **Between the merge and the release run,** usually one to two minutes.
+
+What arrives in a gap is released as 2.9.0 without a trial of ours and without a line in the changelog. The run does
+repeat all checks and tests on it. Step 2 shows whether that happened, before staging.
 
 ```bash
 GOV="$HOME/.cursor-governance"; GOV_PY="$GOV/.venv/bin/python"; REPO=Quantum-L9/Cognitive.Engine.Graphs
@@ -83,6 +100,17 @@ make -C "$GOV" release WS="$WS" DISPATCH=1 WAIT=1   # only when step 1 dispatche
 "$GOV_PY" "$GOV/skills/l9-release-publication/scripts/verify_release_tag.py" --remote $REPO --tag v2.9.0 --kind any --peeled-commit <commit of the run's plan> --require-remote   # MATCH
 "$GOV_PY" "$GOV/skills/l9-release-publication/scripts/verify_github_release.py" --remote $REPO --tag v2.9.0 --peeled-commit <the same commit>   # RELEASE_VERIFIED
 ```
+
+Then compare the tag with `<head>`, the head the trial ran on. This covers both gaps:
+
+```bash
+git -C "$WS" fetch origin main --tags && git -C "$WS" log --oneline --no-merges <head>..v2.9.0
+git -C "$WS" diff --stat <head> v2.9.0   # of these, engine/, chassis/, scripts/, tools/deps/, Dockerfile, uv.lock and .l9/deployment.yaml reach the service
+```
+
+The second prints nothing when the release is what the trial tested; the first names what came in, and a squashed merge
+also shows itself there. Anything in the second: read it before staging. A change to the served
+packs, a setting or a default stops the release here; the tag stays, nothing is deployed, and the repair is 2.9.1.
 
 **3. Staging, image and request.** The tag starts no deployment by itself.
 
