@@ -69,7 +69,7 @@ in 2.8.0.
 - New offline tools: `tools/lower_deployment_receipts.py` (#943, #950), `tools/lower_contract_impact.py`
   (#940, #951, #953) and `tools/lower_ci_findings.py` (#946, #949, #967). The last one is not meant for real
   data yet.
-- Proposed pack `l9-ops` 0.10.0 (#938) and design pack `l9-interventions` (#960). Neither is served.
+- Proposed pack `l9-ops` 0.10.0 (#938). It is not served.
 
 ## [2.8.0] - 2026-12-30 — Production serves the L9 domain
 
