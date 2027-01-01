@@ -99,9 +99,7 @@ def test_the_connection_string_goes_to_the_script_and_makes_no_owner(target: str
 def test_the_database_changes_nothing_until_an_operator_turns_it_on() -> None:
     """No flag and no address in the contract, and no release refused because this server is down."""
     pinned = PROFILE["runtime"]["environment"]
-    # Names the evaluation an outcome answers, in the graph. It stores nothing in this database (#986).
-    others = set(pinned) - {"OUTCOME_EVALUATION_BINDING_ENABLED"}
-    assert not {name for name in others if name.startswith(("PACKET_STORE", "POSTGRES", "OUTCOME", "FEEDBACK"))}
+    assert not {name for name in pinned if name.startswith(("PACKET_STORE", "POSTGRES", "OUTCOME", "FEEDBACK"))}
     assert set(PROFILE["services"]) == {"neo4j"}
 
 
