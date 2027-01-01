@@ -37,11 +37,13 @@ from tests.unit.test_lower_ci_findings import (
     NIGHT_3,
     OWN,
     SHARED_WORKFLOW,
+    alert,
     closed,
     failing,
     full_reads,
     read,
     run_item,
+    scan,
     world,
 )
 from tools import lower_ci_findings as ci
@@ -172,6 +174,21 @@ async def test_a_failure_that_moved_to_another_workflow_is_not_on_the_first_one(
     assert await _shared() == []
 
 
+async def test_a_scanner_finding_closes_only_on_a_complete_scan(driver: Any) -> None:
+    async def still_open() -> int:
+        return len(await _match("open_scanner_findings", kind="scanner_finding"))
+
+    def fixed(at: str, **lists: Any) -> dict[str, Any]:
+        return read(ALPHA, at, alerts=[alert(ALPHA, state="fixed", fixed_at="2026-12-29T09:06:00Z")], **lists)
+
+    await _load([read(ALPHA, NIGHT_1, alerts=[alert(ALPHA)])])
+    assert await still_open() == 1
+    await _load([fixed(NIGHT_2)])
+    assert await still_open() == 1
+    await _load([fixed(NIGHT_3, scans=[scan(ALPHA, "python", day=29)])])
+    assert await still_open() == 0
+
+
 async def test_the_graph_tells_a_confirmed_failure_from_an_unconfirmed_one(driver: Any) -> None:
     """Read from stored edges and observations, never from a score."""
     await _load(world(NIGHT_1))
@@ -184,6 +201,18 @@ async def test_the_graph_tells_a_confirmed_failure_from_an_unconfirmed_one(drive
     rows = await driver.execute_query(cypher=unconfirmed, parameters={}, database=TENANT)
     assert [(row["repository"], row["last"]) for row in rows] == [(f"repo:{BETA}", NIGHT_1)]
     assert f"repo:{BETA}" in await _failing()  # last stated open: nothing shows that it ended
+
+
+async def test_three_kinds_of_fact_are_three_labels(driver: Any) -> None:
+    await _load(full_reads())
+    kinds = "MATCH (n) WHERE n.kind IS NOT NULL RETURN DISTINCT labels(n) AS l, n.kind AS k ORDER BY k"
+    rows = await driver.execute_query(cypher=kinds, parameters={}, database=TENANT)
+    assert [(row["l"], row["k"]) for row in rows] == [
+        (["JobFailure"], "failing_job"),
+        (["ScannerFinding"], "scanner_finding"),
+        (["SuiteRun"], "suite_run"),
+        (["CiWorkflow"], "workflow"),
+    ]
 
 
 async def test_plasticos_answers_are_equal_before_and_after(driver: Any) -> None:

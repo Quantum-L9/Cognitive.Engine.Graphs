@@ -22,7 +22,7 @@ domain:
   id: l9-ci-facts
   name: CI findings of public repositories
   version: 0.1.0-proposed
-  description: Failing jobs as their producer states them, with the reads that state them and the workflows they share.
+  description: Scanner findings, failing jobs and suite runs as their producers state them, with the reads that state them.
 ontology:
   nodes:
     - label: Repository
@@ -51,6 +51,16 @@ ontology:
       properties:
         - {name: record_ref, type: string, required: true, nullable: false}
         - {name: opened_at, type: string}
+    - label: ScannerFinding
+      managedby: sync
+      candidate: true
+      properties:
+        - {name: finding_id, type: string, required: true, nullable: false}
+        - {name: kind, type: string}
+        - {name: producer, type: string}
+        - {name: repository_id, type: string}
+        - {name: instance, type: string}
+        - {name: rule_id, type: string}
     - label: JobFailure
       managedby: sync
       candidate: true
@@ -61,24 +71,44 @@ ontology:
         - {name: repository_id, type: string}
         - {name: item_key, type: string}
         - {name: check, type: string}
+    - label: SuiteRun
+      managedby: sync
+      properties:
+        - {name: suite_run_id, type: string, required: true, nullable: false}
+        - {name: kind, type: string}
+        - {name: producer, type: string}
+        - {name: repository_id, type: string}
+        - {name: revision, type: string}
+        - {name: check, type: string}
+        - {name: outcome, type: enum, values: [pass, fail, incomplete, cancelled, unknown]}
+        - {name: started_at, type: string}
+        - {name: record_ref, type: string}
   edges:
+    - {type: OPEN_AT, from: ScannerFinding, to: CiObservation, direction: DIRECTED, category: context, managedby: sync}
+    - {type: CLOSED_AT, from: ScannerFinding, to: CiObservation, direction: DIRECTED, category: context, managedby: sync}
+    - {type: SET_ASIDE_AT, from: ScannerFinding, to: CiObservation, direction: DIRECTED, category: context, managedby: sync}
+    - {type: FOUND_IN, from: ScannerFinding, to: Repository, direction: DIRECTED, category: context, managedby: sync}
+    - {type: RECORDED_AS, from: ScannerFinding, to: CiRecord, direction: DIRECTED, category: context, managedby: sync}
     - {type: OPEN_AT, from: JobFailure, to: CiObservation, direction: DIRECTED, category: context, managedby: sync}
     - {type: CLOSED_AT, from: JobFailure, to: CiObservation, direction: DIRECTED, category: context, managedby: sync}
     - {type: SET_ASIDE_AT, from: JobFailure, to: CiObservation, direction: DIRECTED, category: context, managedby: sync}
     - {type: FOUND_IN, from: JobFailure, to: Repository, direction: DIRECTED, category: context, managedby: sync}
     - {type: RECORDED_AS, from: JobFailure, to: CiRecord, direction: DIRECTED, category: context, managedby: sync}
     - {type: RAN_IN, from: JobFailure, to: CiWorkflow, direction: DIRECTED, category: context, managedby: sync}
+    - {type: RAN_FOR, from: SuiteRun, to: Repository, direction: DIRECTED, category: context, managedby: sync}
 matchentities:
   candidate:
     - {label: JobFailure, matchdirection: open_failures}
+    - {label: ScannerFinding, matchdirection: open_scanner_findings}
     - {label: CiWorkflow, matchdirection: shared_workflows}
     - {label: JobFailure, matchdirection: failures_on_workflow}
   queryentity:
     - {label: Repository, matchdirection: open_failures}
+    - {label: Repository, matchdirection: open_scanner_findings}
     - {label: Repository, matchdirection: shared_workflows}
     - {label: CiWorkflow, matchdirection: failures_on_workflow}
 queryschema:
-  matchdirections: [open_failures, shared_workflows, failures_on_workflow]
+  matchdirections: [open_failures, open_scanner_findings, shared_workflows, failures_on_workflow]
   fields:
     - {name: kind, type: string, required: true}
     - {name: workflow_id, type: string, required: true}
@@ -95,7 +125,7 @@ gates:
     queryparam: kind
     operator: '='
     nullbehavior: fail
-    matchdirections: [open_failures, shared_workflows]
+    matchdirections: [open_failures, open_scanner_findings, shared_workflows]
   - name: ran_in_named_workflow
     type: traversal
     edgetype: RAN_IN
@@ -116,7 +146,7 @@ scoring:
         THEN 1.0 ELSE 0.0 END
       weightkey: w_open
       defaultweight: 1.0
-      matchdirections: [open_failures]
+      matchdirections: [open_failures, open_scanner_findings]
       evidence_edges:
         paths:
           - - {type: OPEN_AT, direction: out, to_label: CiObservation}
@@ -165,13 +195,21 @@ sync:
     - {path: /v1/sync/ci-observations, targetnode: CiObservation, idproperty: observation_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/ci-workflows, targetnode: CiWorkflow, idproperty: workflow_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/ci-records, targetnode: CiRecord, idproperty: record_ref, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/scanner-findings, targetnode: ScannerFinding, idproperty: finding_id, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/job-failures, targetnode: JobFailure, idproperty: finding_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/suite-runs, targetnode: SuiteRun, idproperty: suite_run_id, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/scanner-finding-open-at, targetedge: OPEN_AT, fromnode: ScannerFinding, tonode: CiObservation, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/scanner-finding-closed-at, targetedge: CLOSED_AT, fromnode: ScannerFinding, tonode: CiObservation, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/scanner-finding-set-aside-at, targetedge: SET_ASIDE_AT, fromnode: ScannerFinding, tonode: CiObservation, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/scanner-finding-found-in, targetedge: FOUND_IN, fromnode: ScannerFinding, tonode: Repository, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/scanner-finding-recorded-as, targetedge: RECORDED_AS, fromnode: ScannerFinding, tonode: CiRecord, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/job-failure-open-at, targetedge: OPEN_AT, fromnode: JobFailure, tonode: CiObservation, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/job-failure-closed-at, targetedge: CLOSED_AT, fromnode: JobFailure, tonode: CiObservation, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/job-failure-set-aside-at, targetedge: SET_ASIDE_AT, fromnode: JobFailure, tonode: CiObservation, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/job-failure-found-in, targetedge: FOUND_IN, fromnode: JobFailure, tonode: Repository, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/job-failure-recorded-as, targetedge: RECORDED_AS, fromnode: JobFailure, tonode: CiRecord, batchstrategy: UNWINDMERGE}
     - {path: /v1/sync/job-failure-ran-in, targetedge: RAN_IN, fromnode: JobFailure, tonode: CiWorkflow, batchstrategy: UNWINDMERGE}
+    - {path: /v1/sync/suite-run-ran-for, targetedge: RAN_FOR, fromnode: SuiteRun, tonode: Repository, batchstrategy: UNWINDMERGE}
 capabilities:
   - {name: l9_ci_facts_match, actions: ['match:read'], allowed_subjects: [l9-ci-facts]}
   - {name: l9_ci_facts_sync, actions: ['sync:write'], allowed_subjects: [l9-ci-facts]}

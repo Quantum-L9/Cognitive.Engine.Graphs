@@ -36,8 +36,8 @@ A body that does not reproduce its key gives no job name and no workflow; the fi
 nightly keeps Core's key and Core's workflow wherever it ran.
 
 A job name may name only repositories that the same read proves public. Any `owner/name` in it counts, whoever the
-owner is, and one without proof stops the run. A workflow of such a repository is left out and counted. No message
-names it.
+owner is. Without proof the name is withheld and counted; the finding stays, open or closed, and the run goes on. A
+workflow of such a repository is left out and counted. No message names it.
 
 ## No hidden name in any output (DIX-CIF-LEAK)
 
@@ -49,9 +49,9 @@ was not proven public. Such a called workflow is now left out and counted. A wor
 comes, also inside an address or a key and in any letter case. If it finds a repository that some read of the run
 was asked for and could not prove public, or that no read proves, it refuses the run and names nothing. A
 repository that a read is about is proven by that read, unless another read's answer denies it. The forms
-that hold a word pair and no name are listed in one place, `_FORMS`. So one read without an answer about a shared
-workflow's repository, beside a read that proves it, stops the run: the feed must ask about every repository it
-meets. A refusal over a wrong path or option repeats what the caller typed.
+that hold a word pair and no name are listed in one place, `_FORMS`. A refusal over a wrong path or option repeats
+what the caller typed. Since DIX-CIF-3 a workflow that some read cannot prove is left out of the whole run and
+counted before this check, so it no longer stops the run.
 
 A bare name counts too (DIX-CIF-NAMES). In a job name and in the name of a workflow file, the name of a hidden
 repository without its owner is found as a whole word, in any letter case and after any separator. The run knows the
@@ -59,8 +59,7 @@ names from its visibility answers, its run records and the items of accepted cre
 teaches it nothing. The job name is withheld, or the workflow left out, and counted; the finding stays. A hidden
 repository called `tests` therefore costs the job names with that word, and no read.
 
-Still written: a bare name that the run knows from none of these, a name spelled differently or joined to other
-letters, an owner alone, and a private word that is no repository.
+What is still written is listed in [DIX-CIF-3](DIX-CIF-3.md#known-limits).
 
 ## The pack
 
@@ -88,15 +87,15 @@ with every engine flag at its default.
 | AC-1 | Three open findings; the shared workflow is the common surface of exactly the first two; no word about cause | G `test_three_open_failures...`, U `test_a_shared_workflow_is_the_surface...`, `test_a_called_workflow_that_the_run_does_not_name_alone...` |
 | AC-2 | One node over two nights that says since when | G `test_one_failure_on_two_nights...` |
 | AC-4 | Nights loaded in either order, or again, leave the same graph | G `test_nights_loaded_in_any_order...` |
-| AC-7 | A job name or a workflow of a repository not proven public is not kept, and no message names it | U `test_a_job_name_that_names_a_hidden...` (also for an unknown owner), `test_a_called_workflow_of_a_hidden...` |
+| AC-7 | A job name or a workflow of a repository not proven public is not kept, and no message names it | U `test_a_job_name_with_an_unproven_pair...` (open and closed), `test_a_job_name_that_names_a_hidden...`, `test_a_called_workflow_of_a_hidden...` |
 | AC-8 | Loaded through `sync` under a separate pack; PlasticOS answers and content equal before and after | G, the whole file; `test_plasticos_answers_are_equal...` |
 
 Left for the last part: AC-5, scans under AC-3, and the three kinds under AC-10.
 
 ## Known limits
 
-- A job name with another word pair of the form `a/b`, such as a platform, stops the run too: nothing tells it from a
-  repository, and a wrong guess would publish a name.
+- A job name with another word pair of the form `a/b`, such as a platform, is withheld too: nothing tells it from a
+  repository, and a wrong guess would publish a name. The finding then shows its item but not its job.
 - Core's rule for the key and its two leg names are restated in the tool with their origin. If Core changes them, jobs
   and workflows are no longer named, and that is counted; no wrong name is given.
 - The graph tests need Neo4j. The pull request's required checks run on plain runners, so they are run by hand and by
