@@ -62,6 +62,10 @@ class SchemaInitAtBootError(RuntimeError):
         )
 
 
+class DomainSettingOverridesError(RuntimeError):
+    """DOMAIN-SETTINGS: an override names a domain this deployment does not carry."""
+
+
 class LineProvenanceConfigurationError(RuntimeError):
     """D37 (M-P22): the flag combination would let one writer delete another's lines."""
 
@@ -105,6 +109,9 @@ class GraphLifecycle(LifecycleHook):
             msg = "GraphLifecycle.startup requires a graph driver and domain loader"
             raise RuntimeError(msg)
         init_dependencies(graph_driver, domain_loader, db_pool=self._db_pool)
+
+        # DOMAIN-SETTINGS: an override for a domain this deployment does not carry is a mistake.
+        self._check_domain_setting_overrides(domain_loader)
 
         # D37 (M-P22): refuse the precedence-only half-configuration over a line_provenance domain.
         self._check_line_provenance_configuration()
@@ -218,6 +225,20 @@ class GraphLifecycle(LifecycleHook):
                 domain_id,
                 exc,
             )
+
+    @staticmethod
+    def _check_domain_setting_overrides(domain_loader: DomainPackLoader) -> None:
+        """DOMAIN-SETTINGS: fail startup when ``DOMAIN_SETTING_OVERRIDES`` names a domain with no pack directory.
+
+        A misspelled id would otherwise switch nothing on and say nothing. A pack that is there but
+        withheld does not stop the process: the other domains are still served.
+        """
+        if not settings.domain_setting_overrides:
+            return
+        unknown = sorted(set(settings.domain_setting_overrides) - domain_loader.pack_directories())
+        if unknown:
+            msg = f"DOMAIN_SETTING_OVERRIDES names domains without a pack directory: {', '.join(unknown)}"
+            raise DomainSettingOverridesError(msg)
 
     def _check_line_provenance_configuration(self) -> None:
         """D37 (M-P22): fail startup on precedence on, writer-scoped line delete off, and a

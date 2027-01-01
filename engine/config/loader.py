@@ -1370,6 +1370,12 @@ class DomainPackLoader:
                         return cached_spec
             return await asyncio.to_thread(self.load_domain, domain_id)
 
+    def pack_directories(self) -> set[str]:
+        """Names of every domain directory, admitted or not."""
+        if not self._base_path.is_dir():
+            return set()
+        return {d.name for d in self._base_path.iterdir() if d.is_dir()}
+
     def list_domains(self) -> list[str]:
         """Discover admitted domain directories containing spec.yaml.
 

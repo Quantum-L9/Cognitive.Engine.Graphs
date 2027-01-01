@@ -139,7 +139,7 @@ def test_the_facility_similarity_job_is_runnable_as_declared(pack: str) -> None:
 
     spec = _spec(pack)
     job = next(job for job in spec.gdsjobs if job.name == "facility_similarity")
-    plan = build_node_similarity_plan(job)
+    plan = build_node_similarity_plan(job, domain_id="plasticos")
     assert (plan.write_edge, plan.write_property) == ("SIMILAR_TO", "similarity")
     assert plan.node_labels == ["Facility", "PolymerFamily"]
     assert plan.edge_types == ["PROCESSES"]

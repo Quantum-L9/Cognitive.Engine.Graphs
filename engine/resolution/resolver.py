@@ -489,8 +489,8 @@ class EntityResolver:
         label = sanitize_label(entity_label)
         id_prop = sanitize_label(self._scorer.id_property(label))
         # WITHDRAWN-READERS: a withdrawn edge adds nothing to an entity's degree.
-        live_and = f"AND {live_edge('r')}\n        " if withdrawn_edges_excluded() else ""
-        live_where = f" WHERE {live_edge('r')}" if withdrawn_edges_excluded() else ""
+        live_and = f"AND {live_edge('r')}\n        " if withdrawn_edges_excluded(self._db) else ""
+        live_where = f" WHERE {live_edge('r')}" if withdrawn_edges_excluded(self._db) else ""
         if _merge_integrity():
             cypher = f"""
         UNWIND $entity_ids AS eid

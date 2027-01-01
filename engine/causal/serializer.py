@@ -60,13 +60,13 @@ def _causal_rel_pattern(causal_spec: Any, max_depth: int) -> tuple[str, int]:
     return "[r]", max_depth
 
 
-def _neighborhood_cypher(safe_label: str, safe_id: str, rel_pattern: str, path_node_id: str) -> str:
+def _neighborhood_cypher(safe_label: str, safe_id: str, rel_pattern: str, path_node_id: str, *, domain_id: str) -> str:
     """Cypher for the causal neighborhood; labels and properties are already sanitized."""
     # WITHDRAWN-READERS: a path over a withdrawn edge is dropped before the $max_nodes cut.
     safe_label = sanitize_label(safe_label)
     safe_id = sanitize_label(safe_id)
     depth_filter = "depth <= $max_depth"
-    if withdrawn_edges_excluded():
+    if withdrawn_edges_excluded(domain_id):
         depth_filter = f"{depth_filter} AND {live_path('path')}"
     return f"""
         MATCH (start:{safe_label})
@@ -170,7 +170,7 @@ class CausalSubgraphSerializer:
         safe_id = sanitize_label(id_property)
         rel_pattern, max_depth = _causal_rel_pattern(self._spec.causal, max_depth)
         path_node_id = self._path_node_id_expression(safe_label, safe_id)
-        cypher = _neighborhood_cypher(safe_label, safe_id, rel_pattern, path_node_id)
+        cypher = _neighborhood_cypher(safe_label, safe_id, rel_pattern, path_node_id, domain_id=self._db)
 
         try:
             results = await self._driver.execute_query(

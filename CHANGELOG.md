@@ -17,6 +17,13 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **One domain can have its own values for four settings.** `DOMAIN_SETTING_OVERRIDES` maps a domain id to its own
+  `RELATIONSHIP_WITHDRAWAL_ENABLED`, `WITHDRAWN_EDGES_EXCLUDED_ENABLED`, `SYNC_STALE_ROW_GUARD_ENABLED` and
+  `MATCH_FACT_STATUS_ENABLED`; every other domain keeps the process values. Anything else in the map stops the start.
+  Empty by default: nothing changes. See "Domain settings" in `docs/FEATURE_GATES.md`.
+
 ## [2.9.0] - 2027-01-01 — The outcome loop is on; fact status is there, switched off
 
 Minor release with two parts. **CEG starts to store what it answers and to learn from outcomes** (#977): eight

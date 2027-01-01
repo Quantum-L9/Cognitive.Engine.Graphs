@@ -216,7 +216,7 @@ def test_singleton_flag_on_routes_a_one_member_community_to_unknown(monkeypatch:
 
 
 def test_tenant_projection_scopes_both_endpoints_and_the_relationship() -> None:
-    cypher = louvain_projection_cypher(_job(), tenant_scoped=True, evidence_filter=False)
+    cypher = louvain_projection_cypher(_job(), domain_id="example-domain", tenant_scoped=True, evidence_filter=False)
     assert cypher == (
         "MATCH (source) WHERE (source:Facility) AND source._tenant = $tenant\n"
         "OPTIONAL MATCH (source)-[r]->(target) WHERE type(r) IN $edge_types AND (target:Facility)"
@@ -231,7 +231,7 @@ def test_tenant_projection_scopes_both_endpoints_and_the_relationship() -> None:
 def test_evidence_filter_is_one_predicate_list_on_the_relationship() -> None:
     predicates = projection_evidence_predicates("r")
     assert predicates == ["(r.expires_at IS NULL OR datetime(r.expires_at) > datetime($as_of))"]
-    cypher = louvain_projection_cypher(_job(), tenant_scoped=False, evidence_filter=True)
+    cypher = louvain_projection_cypher(_job(), domain_id="example-domain", tenant_scoped=False, evidence_filter=True)
     assert predicates[0] in cypher
     assert "$tenant" not in cypher
 
@@ -239,9 +239,9 @@ def test_evidence_filter_is_one_predicate_list_on_the_relationship() -> None:
 def test_labels_are_sanitized_and_wildcards_mean_any() -> None:
     injected = _job(nodelabels=["Facility) DETACH DELETE (x"])
     with pytest.raises(ValueError):
-        louvain_projection_cypher(injected, tenant_scoped=True, evidence_filter=False)
+        louvain_projection_cypher(injected, domain_id="example-domain", tenant_scoped=True, evidence_filter=False)
     cypher = louvain_projection_cypher(
-        _job(nodelabels=["*"], edgetypes=["*"]), tenant_scoped=False, evidence_filter=True
+        _job(nodelabels=["*"], edgetypes=["*"]), domain_id="example-domain", tenant_scoped=False, evidence_filter=True
     )
     assert "type(r) IN" not in cypher
     assert "sourceNodeLabels: labels(source)" in cypher

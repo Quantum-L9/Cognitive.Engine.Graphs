@@ -89,7 +89,7 @@ class TestPlan:
         assert NODE_SIMILARITY_ALGORITHM == "nodeSimilarity"
 
     def test_default_bounds_are_parameters(self):
-        plan = build_node_similarity_plan(_job())
+        plan = build_node_similarity_plan(_job(), domain_id="example-domain")
         assert plan.config == {
             "writeRelationshipType": STAGE,
             "writeProperty": "similarity_score",
@@ -108,14 +108,14 @@ class TestPlan:
 
     def test_declared_bounds_reach_the_config(self):
         bounds = GDSNodeSimilaritySpec(topk=5, similaritycutoff=0.5, degreecutoff=2, similaritymetric="OVERLAP")
-        plan = build_node_similarity_plan(_job(nodesimilarity=bounds))
+        plan = build_node_similarity_plan(_job(nodesimilarity=bounds), domain_id="example-domain")
         assert plan.config["topK"] == 5
         assert plan.config["similarityCutoff"] == 0.5
         assert plan.config["degreeCutoff"] == 2
         assert plan.config["similarityMetric"] == "OVERLAP"
 
     def test_write_statement_interpolates_nothing(self):
-        plan = build_node_similarity_plan(_job())
+        plan = build_node_similarity_plan(_job(), domain_id="example-domain")
         for cypher in (plan.pre_drop_cypher, plan.project_cypher, plan.write_cypher, plan.drop_cypher):
             assert "SIMILAR_TO" not in cypher
             assert "similarity_score" not in cypher
@@ -124,14 +124,14 @@ class TestPlan:
         assert "gds.graph.project($graph_name, $node_labels, $edge_types)" in plan.project_cypher
 
     def test_gds_writes_into_the_jobs_own_staging_type(self):
-        plan = build_node_similarity_plan(_job())
+        plan = build_node_similarity_plan(_job(), domain_id="example-domain")
         assert plan.staging_edge == STAGE
         assert plan.config["writeRelationshipType"] == STAGE != "SIMILAR_TO"
         assert staging_edge_for("other_job") != STAGE
         assert staging_edge_for("x" * 500).startswith("GDS_STAGING_")  # bounded for any job name
 
     def test_swap_deletes_only_relationships_this_job_owns(self):
-        plan = build_node_similarity_plan(_job())
+        plan = build_node_similarity_plan(_job(), domain_id="example-domain")
         assert "MATCH ()-[old:SIMILAR_TO]->()" in plan.swap_cypher
         assert f"WHERE old.{OWNER_PROPERTY} = $job_id" in plan.swap_cypher
         assert f"MATCH (a)-[s:{STAGE}]->(b)" in plan.swap_cypher
@@ -154,18 +154,18 @@ class TestPlan:
     def test_unsafe_identifiers_are_rejected(self, overrides):
         job = _job(**overrides)
         with pytest.raises(ValueError, match="Invalid label"):
-            build_node_similarity_plan(job)
+            build_node_similarity_plan(job, domain_id="example-domain")
 
     @pytest.mark.parametrize("missing", ["writeedge", "writeproperty"])
     def test_missing_write_target_fails_explicitly(self, missing):
         job = _job(**{missing: None})
         with pytest.raises(ValueError, match=f"requires {missing!r}"):
-            build_node_similarity_plan(job)
+            build_node_similarity_plan(job, domain_id="example-domain")
 
     def test_empty_projection_fails_explicitly(self):
         job = _job(projection=GDSProjectionSpec(nodelabels=[], edgetypes=["USES"]))
         with pytest.raises(ValueError, match="requires a projection"):
-            build_node_similarity_plan(job)
+            build_node_similarity_plan(job, domain_id="example-domain")
 
 
 # ── Scheduler ────────────────────────────────────────────

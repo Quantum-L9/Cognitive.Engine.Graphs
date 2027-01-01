@@ -44,6 +44,7 @@ from engine.auth.capabilities import (
     get_capability_validator,
 )
 from engine.compliance.engine import ComplianceEngine
+from engine.config.domain_settings import domain_setting
 from engine.config.loader import DomainPackLoader, ServedRevision
 from engine.config.schema import DomainSpec, SyncEndpointSpec, SyncStrategy
 from engine.feedback.match_scoring_context import EVALUATION_ID_PATTERN, SPEC_DIGEST_PATTERN
@@ -984,7 +985,7 @@ def _feature_evidence_required(domain_spec: DomainSpec) -> dict[str, bool]:
     return required
 
 
-def _evidence_path_branch(path: list[Any], prefix: str, params: dict[str, Any]) -> str:
+def _evidence_path_branch(path: list[Any], prefix: str, params: dict[str, Any], *, domain_id: str) -> str:
     """GR-EVREF B: one declared evidence path as a ``MATCH`` from the candidate; binds its ``where`` values."""
     pattern = "(candidate)"
     conditions: list[str] = []
@@ -999,7 +1000,7 @@ def _evidence_path_branch(path: list[Any], prefix: str, params: dict[str, Any]) 
             param = f"{prefix}_s{step_index}_{key_index}"
             params[param] = value
             conditions.append(f"n{step_index}.{sanitize_label(prop)} = ${sanitize_label(param)}")
-    if withdrawn_edges_excluded():
+    if withdrawn_edges_excluded(domain_id):
         conditions.append(live_path("p"))  # WITHDRAWN-READERS: no ref from a path over a withdrawn edge
     where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     return f"WITH candidate MATCH p = {pattern}{where} UNWIND relationships(p) AS rel RETURN rel.evidence_ref AS ref"
@@ -1039,7 +1040,7 @@ def _dimension_evidence_query(
             f"WITH candidate RETURN candidate.{sanitize_label(prop)} AS ref" for prop in declared.properties
         ]
         branches.extend(
-            _evidence_path_branch(path, f"ev_d{index}_p{path_index}", params)
+            _evidence_path_branch(path, f"ev_d{index}_p{path_index}", params, domain_id=domain_spec.domain.id)
             for path_index, path in enumerate(declared.paths)
         )
         entries.append(
@@ -1173,12 +1174,12 @@ def _blocking_node_expressions(
     return result
 
 
-def _blocking_where_clause(gate: Any, compiler: GateCompiler) -> str:
+def _blocking_where_clause(gate: Any, compiler: GateCompiler, *, domain_id: str) -> str:
     """The exclusion-gate WHERE fragment, including withdrawn-edge filtering."""
     where = ""
     if gate.queryparam is not None and gate.candidateprop:
         where = f" WHERE excluded.{sanitize_label(gate.candidateprop)} = {compiler._operand(gate)}"
-    if withdrawn_edges_excluded():
+    if withdrawn_edges_excluded(domain_id):
         # WITHDRAWN-READERS: a node reached only over a withdrawn edge blocks nothing (as the gate).
         where = f"{where} AND {live_edge()}" if where else f" WHERE {live_edge()}"
     return where
@@ -1202,8 +1203,8 @@ def _blocking_expression_for_gate(
     if not targets:
         return None
     pairs = [[label, _candidate_id_property(domain_spec, label)] for label in targets]
-    where = _blocking_where_clause(gate, compiler)
-    blocking_rel = WITHDRAWN_REL if withdrawn_edges_excluded() else ""
+    where = _blocking_where_clause(gate, compiler, domain_id=domain_spec.domain.id)
+    blocking_rel = WITHDRAWN_REL if withdrawn_edges_excluded(domain_spec.domain.id) else ""
     expression = (
         f"CASE WHEN {index} IN failed THEN COLLECT {{ "
         f"MATCH (candidate)-[{blocking_rel}:{edge_type}]->(excluded){where} "
@@ -1273,7 +1274,7 @@ def _fact_plan(
     """FACT-STATUS: the fact the pack declares for this direction, bound through ``compiler``; None without one."""
     from engine.config.settings import settings as _fact_settings
 
-    if not _fact_settings.match_fact_status_enabled or not domain_spec.factstatus:
+    if not domain_setting("MATCH_FACT_STATUS_ENABLED", domain_spec.domain.id) or not domain_spec.factstatus:
         return None
     gates = {gate.name: gate for gate in _excluded_gate_list(domain_spec, match_direction)}
     for entry in domain_spec.factstatus:
@@ -1297,7 +1298,7 @@ def _fact_plan(
             prefix_head=head,
             prefix_tail=tail,
             limit=int(_fact_settings.match_fact_status_limit),
-            live_only=withdrawn_edges_excluded(),
+            live_only=withdrawn_edges_excluded(domain_spec.domain.id),
         )
     return None
 
@@ -1342,11 +1343,13 @@ async def _match_fact_status(
     return added | ({facts.GAPS_KEY: gaps} if gaps else {})
 
 
-def _step_evidence_branch(traversal_clauses: list[str], where_clause: str, step_filters: list[str]) -> str:
+def _step_evidence_branch(
+    traversal_clauses: list[str], where_clause: str, step_filters: list[str], *, domain_id: str
+) -> str:
     """GR-EVREF: the traversal steps re-bound under path variables, filtered by the match's own gates."""
     matches: list[str] = []
     relationships: list[str] = []
-    live = withdrawn_edges_excluded()
+    live = withdrawn_edges_excluded(domain_id)
     for index, clause in enumerate(traversal_clauses):
         keyword, pattern = (
             ("OPTIONAL MATCH", clause[len("OPTIONAL MATCH ") :])
@@ -1399,9 +1402,13 @@ def _edge_evidence_summary_expression(
     step_filters, gate_edges = _traversal_gate_evidence(domain_spec, compiler, match_direction)
     branches: list[str] = []
     if traversal_clauses:
-        branches.append(_step_evidence_branch(traversal_clauses, where_clause, step_filters))
+        branches.append(
+            _step_evidence_branch(traversal_clauses, where_clause, step_filters, domain_id=domain_spec.domain.id)
+        )
     for edge_type, label_clause, target_filter in gate_edges:
-        conditions = [c for c in (target_filter, live_edge("rel") if withdrawn_edges_excluded() else "") if c]
+        conditions = [
+            c for c in (target_filter, live_edge("rel") if withdrawn_edges_excluded(domain_spec.domain.id) else "") if c
+        ]
         where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
         branches.append(
             f"WITH candidate MATCH (candidate)-[rel:{sanitize_label(edge_type)}]->(t{label_clause}){where} "
@@ -2631,12 +2638,12 @@ def _match_knownness_columns(
     return return_line.rstrip("\n") + columns + "\n", final_order, knownness_params, knownness_on
 
 
-def _match_gate_row_boundary(traversal_clauses: list[str]) -> str:
+def _match_gate_row_boundary(traversal_clauses: list[str], *, domain_id: str) -> str:
     """``WITH *`` so gates filter rows after OPTIONAL MATCH / withdrawn-edge WHEREs."""
     from engine.config.settings import settings as _match_settings
 
     gate_row_boundary = "WITH *\n" if _match_settings.gate_where_row_scope else ""
-    if not gate_row_boundary and traversal_clauses and withdrawn_edges_excluded():
+    if not gate_row_boundary and traversal_clauses and withdrawn_edges_excluded(domain_id):
         gate_row_boundary = "WITH *\n"
     return gate_row_boundary
 
@@ -2704,7 +2711,7 @@ def _match_compile_query(ctx: dict[str, Any]) -> dict[str, Any]:
     return_line, final_order, knownness_params, knownness_on = _match_knownness_columns(
         ctx, projection, return_line, final_order
     )
-    gate_row_boundary = _match_gate_row_boundary(ctx["traversal_clauses"])
+    gate_row_boundary = _match_gate_row_boundary(ctx["traversal_clauses"], domain_id=ctx["domain_spec"].domain.id)
     precut_active, fetch_limit = _match_precut_limit(ctx["domain_spec"], ctx["top_n"])
     arbitration_in_cypher, arbitration_clause, arbitration_params = _match_arbitration_clause(ctx)
     edge_evidence = (
@@ -8290,9 +8297,7 @@ def _subgraph_identities(domain_spec: DomainSpec) -> list[list[str]]:
 
 def _subgraph_fact_plans(domain_spec: DomainSpec) -> list[facts.FactPlan]:
     """FACT-STATUS: every fact the pack declares, without a request; empty with the flag off or no block."""
-    from engine.config.settings import settings as _sg
-
-    if not _sg.match_fact_status_enabled or not domain_spec.factstatus:
+    if not domain_setting("MATCH_FACT_STATUS_ENABLED", domain_spec.domain.id) or not domain_spec.factstatus:
         return []
     gates = {gate.name: gate for gate in domain_spec.gates}
     plans: dict[tuple[str, str, str], facts.FactPlan] = {}
@@ -8666,9 +8671,7 @@ async def _sync_relationships(
     re-reads the winner's edge and answers replay or conflict like any other.
     Endpoints must already exist under this tenant; no node is created here.
     """
-    from engine.config.settings import settings as _withdrawal_settings
-
-    if _withdrawal_settings.relationship_withdrawal_enabled:
+    if domain_setting("RELATIONSHIP_WITHDRAWAL_ENABLED", domain_spec.domain.id):
         return await _sync_relationships_versioned(
             graph_driver, domain_spec, endpoint_spec, entity_type=entity_type, batch=batch, tenant=tenant
         )

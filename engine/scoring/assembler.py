@@ -1150,7 +1150,7 @@ class ScoringAssembler:
         # Labels and relationship type above passed sanitize_label() (C-9).
         success_path = f"(qe)-[:{outcome_rel}]->({outcome_var}:{outcome_node})"
         success_where = f"{outcome_var}.{success_prop} = ${success_key}"
-        if withdrawn_edges_excluded():
+        if withdrawn_edges_excluded(self.domain_spec.domain.id):
             # WITHDRAWN-READERS: a withdrawn history edge takes no sample slot (filtered before the LIMIT).
             success_path = f"(qe)-[{WITHDRAWN_REL}:{outcome_rel}]->({outcome_var}:{outcome_node})"
             success_where = f"{success_where} AND {live_edge()}"
