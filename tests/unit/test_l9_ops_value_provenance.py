@@ -65,15 +65,15 @@ def _committed(entity_type: str) -> list[dict[str, Any]]:
     return rows
 
 
-def test_pack_is_the_proposed_0_11_0() -> None:
-    assert _spec().domain.version == "0.11.0-proposed"
+def test_pack_is_the_proposed_0_12_0() -> None:
+    assert _spec().domain.version == "0.12.0-proposed"
 
 
-def test_the_0_11_review_packet_names_the_exact_bytes_to_approve() -> None:
+def test_the_0_12_review_packet_names_the_exact_bytes_to_approve() -> None:
     """The digest in the review packet is that of this source with its two lines relabelled, and those bytes load."""
     source = PACK.read_bytes()
     relabel = {
-        b"\n  version: 0.11.0-proposed\n": b"\n  version: 0.11.0-reviewed\n",
+        b"\n  version: 0.12.0-proposed\n": b"\n  version: 0.12.0-reviewed\n",
         b'\n# "-proposed" is deliberate and must not be relabelled reviewed/production.\n': (
             b'\n# "-reviewed" means a named reviewer approved these exact bytes; see its receipt.\n'
         ),
@@ -83,12 +83,12 @@ def test_the_0_11_review_packet_names_the_exact_bytes_to_approve() -> None:
         assert reviewed.count(old) == 1
         reviewed = reviewed.replace(old, new)
     campaign = ROOT / "docs/campaigns/l9-domain-operationalization-01-12-26-26"
-    packet = (campaign / "PACK-REVIEW-0.11.0.md").read_text(encoding="utf-8")
+    packet = (campaign / "PACK-REVIEW-0.12.0.md").read_text(encoding="utf-8")
     assert packet.count(hashlib.sha256(source).hexdigest()) == 1
     assert packet.count(hashlib.sha256(reviewed).hexdigest()) == 2
     assert (
         validate_native_bytes(reviewed, "l9-ops", complete=True, require_reviewed=True).domain.version
-        == "0.11.0-reviewed"
+        == "0.12.0-reviewed"
     )
 
 
