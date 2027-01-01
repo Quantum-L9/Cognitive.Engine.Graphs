@@ -187,6 +187,11 @@ def test_a_complete_comparable_newer_observation_retires_exactly_the_absent_fact
 FULL = [family("manifest"), family("workflow")]
 
 
+def unbound(**extra: Any) -> dict[str, Any]:
+    """Complete in every family, over no source tree: Topology leaves the key out rather than writing null."""
+    return {key: value for key, value in coverage(ALPHA, **extra).items() if key != "tracked_tree_oid"}
+
+
 @pytest.mark.parametrize(
     ("first", "second", "because"),
     [
@@ -211,6 +216,8 @@ FULL = [family("manifest"), family("workflow")]
         ),
         pytest.param({}, {"record": coverage(ALPHA, family("route", excluded=1), *FULL)}, "more files", id="grown-exclusions"),
         pytest.param({}, {"record": coverage(ALPHA, tracked_tree_oid=None)}, "no source tree", id="unbound-tree"),
+        pytest.param({}, {"record": unbound()}, "newest packet's coverage is bound to no source tree", id="no-tree-key"),
+        pytest.param({"record": unbound()}, {}, "stated it is bound to no source tree", id="stated-over-no-tree"),
         pytest.param(
             {"record": coverage(ALPHA, family("route"), family("other") | {"extractor_ids": ["route/v1"]}, *FULL)},
             {},

@@ -876,6 +876,29 @@ def test_a_1_4_0_packet_lowers_as_1_3_0_and_its_coverage_is_kept_per_family(tmp_
     assert "scope_coverage" not in lowering.manifest_rows(earlier, batches, before)[0]["inputs"][0]
 
 
+@pytest.mark.parametrize("families", [{"prose": "complete", "workflow": "not_consulted"}, {}], ids=["stated", "none"])
+def test_coverage_over_no_source_tree_is_lowered_and_reported_as_partial(
+    tmp_path: Path, families: dict[str, str]
+) -> None:
+    """Topology leaves ``tracked_tree_oid`` out when the producer bound none; the packet is lowered as any other."""
+    bound = _coverage(ALPHA, **families) | {"coverage": "complete"}
+    unbound = {key: value for key, value in bound.items() if not key.startswith("tracked_")}
+    roots = (tmp_path / "bound", tmp_path / "unbound")
+    with_tree, without = (
+        lowering.read_index(_index_with_coverage(root, [record]), root)
+        for root, record in zip(roots, (bound, unbound), strict=True)
+    )
+    (expected, _), (batches, account) = lowering.lower(with_tree), lowering.lower(without)
+    edges = [[p for p in run if p["entity_type"] in lowering.EDGE_TYPES] for run in (expected, batches)]
+    assert [len(p["batch"]) for p in edges[1]] == [len(p["batch"]) for p in edges[0]] != []
+    (kept,) = lowering.manifest_rows(without, batches, account)[0]["inputs"][0]["scope_coverage"]
+    assert kept["tracked_tree_oid"] is None
+    assert kept["coverage"] == "partial"
+    assert kept["families"] == {**families, **({"prose": "partial"} if families else {})}
+    (stated,) = lowering.manifest_rows(with_tree, expected, account)[0]["inputs"][0]["scope_coverage"]
+    assert (stated["coverage"], stated["families"]) == ("complete", families)  # bound to a tree: as stated
+
+
 @pytest.mark.parametrize(
     ("version", "coverage", "reason"),
     [

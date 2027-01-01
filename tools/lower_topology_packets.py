@@ -35,6 +35,7 @@ Rules, each one tested in ``tests/unit/test_lower_topology_packets.py``:
 * A 1.4.0 packet also states, per repository and per extractor family, how much of the source was read
   (``scope_coverage_records``, Topology ADR-0076). ``manifest.jsonl`` keeps that statement beside the packet that made it.
   Only ``--reconcile`` withdraws on it, and an older packet's manifest entry says nothing about coverage.
+  A statement bound to no source tree is kept as ``partial``, never ``complete``, and nothing is withdrawn on it.
 * Ids are the packet's own: ``repo:<owner>/<name>`` and ``capability:<kind>:<hash>``. No repository
   is named in this file; whatever the supplied packets describe is lowered.
 * Lowered: one Repository per repository record, ``PROVIDES`` from ``EXPOSES`` / ``IMPLEMENTS`` edges
@@ -109,6 +110,7 @@ PACKET_TYPE = "l9.topology"
 # Accepted packet version -> whether its payload files are compact, as Topology's ``uses_compact_payloads`` says.
 PACKET_VERSIONS = {"1.2.0": False, "1.3.0": True, "1.4.0": True}
 COVERAGE = "scope_coverage_records"
+COMPLETE, PARTIAL = "complete", "partial"  # Topology's words for how much of a scope was read.
 COVERAGE_VERSIONS = frozenset({"1.4.0"})  # Always declares the domain, empty or not; an older packet never does.
 MAX_BATCH = 500  # engine/sync/generator.py MAX_RELATIONSHIP_BATCH
 MAX_EVIDENCE_REF = 256  # engine/sync/generator.py MAX_EVIDENCE_REF_LENGTH
@@ -289,8 +291,19 @@ def _excluded(family: dict[str, Any]) -> int | None:
     return None if excluded is None else int(excluded["secret_path"])
 
 
+def _tree(record: dict[str, Any]) -> str | None:
+    """The source tree a coverage record is bound to. Topology leaves the key out when the producer bound none."""
+    tree = record.get("tracked_tree_oid")
+    return None if tree is None else str(tree)
+
+
+def _status(record: dict[str, Any], stated: str) -> str:
+    """A coverage as its producer stated it, but never ``complete`` over no source tree: nobody can check that one."""
+    return PARTIAL if stated == COMPLETE and _tree(record) is None else stated
+
+
 def _coverage_statement(bundle: Bundle) -> dict[str, Any]:
-    """The packet's coverage per repository and family as its producer stated it, or nothing for an older packet."""
+    """The packet's coverage per repository and family (``_status``), or nothing for an older packet."""
     if COVERAGE not in bundle.payloads:
         return {}
     statement = [
@@ -298,9 +311,9 @@ def _coverage_statement(bundle: Bundle) -> dict[str, Any]:
             "repository_id": record["scope_id"],
             "source_packet_id": record["source_packet_id"],
             "coverage_policy": record["coverage_policy"],
-            "coverage": record["coverage"],
-            "tracked_tree_oid": record["tracked_tree_oid"],
-            "families": {family["family_id"]: family["scope_status"] for family in record["families"]},
+            "coverage": _status(record, record["coverage"]),
+            "tracked_tree_oid": _tree(record),
+            "families": {f["family_id"]: _status(record, f["scope_status"]) for f in record["families"]},
             **_exclusions(record),
         }
         for record in bundle.payloads[COVERAGE]
@@ -752,6 +765,8 @@ class _Observation:
         record = self.coverage
         if record is None:
             return {"family": None, "because": "the packet that stated it carries no coverage"}
+        if _tree(record) is None:
+            return {"family": None, "because": "the coverage of the packet that stated it is bound to no source tree"}
         extractors, statements = set(), set()
         for ref in refs:
             found = self.evidence.get(ref) or {}
@@ -785,7 +800,7 @@ class _Observation:
             return str(seen["because"])
         if record is None:
             return "the newest packet carries no coverage"
-        if record["tracked_tree_oid"] is None:
+        if _tree(record) is None:
             return "the newest packet's coverage is bound to no source tree"
         if (record["coverage_policy"], record.get("exclusion_policy")) != (
             family["coverage_policy"],
@@ -795,7 +810,7 @@ class _Observation:
         now = [f for f in record["families"] if f["family_id"] == family["family_id"]]
         if len(now) != 1 or not set(family["extractor_ids"]) <= set(now[0]["extractor_ids"]):
             return "the extractor that stated it is not in the newest packet's family"
-        if now[0]["scope_status"] != "complete":
+        if now[0]["scope_status"] != COMPLETE:
             return f"the family was read {now[0]['scope_status']}"
         before, after = family["files_excluded"], _excluded(now[0])
         if (before is None) != (after is None) or (before is not None and after is not None and after > before):
