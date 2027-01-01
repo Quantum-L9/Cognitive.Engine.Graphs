@@ -25,7 +25,7 @@
 #   make check     repo-check     ruff check, ruff format --check,
 #                                 mypy engine/ chassis/ scripts/,
 #                                 C-009 cypher-lint (non-mutating)
-#   make test-fast repo-test-fast PR pytest owner: the literal PR_FAST_TESTS folder list
+#   make test-fast repo-test-fast pull-request fallback: the short literal PR_FAST_TESTS list
 #   make test      repo-test      whole unit suite: pytest tests/ -m unit (local, nightly)
 #   make test-deep                one full plan, not a make-v2 phase. A missing
 #                                 Neo4j or Postgres fails it.
@@ -119,39 +119,35 @@ repo-check:	## Non-mutating static gate: ruff check, ruff format --check, mypy e
 repo-test:	## Unit suite (pytest -m unit): no Docker, no Neo4j
 	@PYTHONPATH="$${PYTHONPATH:-}:." $(REPO_PY) -m pytest tests/ -m unit --tb=short -q
 
-# make-v2 pull-request selection (`make test-fast`). Core's expense judge accepts
-# only a literal, bounded list (folders allowed, never `tests/` itself), so every
-# folder and top-level module that holds `-m unit` tests is written out below.
-# A new test in one of these folders is selected with no edit here; a new test
-# folder or top-level module must be added. tests/e2e, tests/performance and
-# tests/fixtures hold no unit tests and are not listed. An empty selection or a
-# missing path fails before pytest runs. `repo-test` above stays the whole unit
-# suite (schedule and workflow_dispatch only; never on pull_request or push).
+# make-v2 pull-request fallback (`make test-fast`). On a pull request Core itself picks the
+# tests a change can affect (l9-ci-core docs/pr-test-scope.md) and runs the files of
+# .l9/pr-always-run.json first. This list is what runs when Core cannot tell what a change
+# affects, so it is short: what must never break, and the tests that read whole folders, which
+# no selection by file name can find. It is not the unit suite; `repo-test` above is, and it
+# runs every night. Why each file is here: docs/campaigns/L9-DOMAIN-INTELLIGENCE-EXPANSION-01/
+# lanes/DIX-FAST.md. Core's expense judge accepts only a literal, bounded list. A missing path
+# fails before pytest runs.
 PR_FAST_TESTS := \
-	tests/unit \
-	tests/contracts \
 	tests/architecture \
-	tests/compliance \
-	tests/invariants \
-	tests/integration \
-	tests/security \
-	tests/property \
-	tests/gap_fixes \
-	tests/scoring \
-	tests/test_algorithmic_upgrades.py \
-	tests/test_boot_and_registry.py \
-	tests/test_compliance_engine.py \
-	tests/test_config_loader.py \
-	tests/test_enrich.py \
-	tests/test_handlers.py \
-	tests/test_health_check.py \
-	tests/test_pareto_wiring.py \
-	tests/test_scoring_extended.py
+	tests/contracts/test_contracts.py \
+	tests/contracts/test_domain_spec_schema_version_ledger.py \
+	tests/contracts/test_rbac_gate_binding.py \
+	tests/unit/test_admin_tenant_binding.py \
+	tests/unit/test_capability_tenant_binding.py \
+	tests/unit/test_domain_neutrality_acceptance.py \
+	tests/unit/test_extension_capture.py \
+	tests/unit/test_node_app.py \
+	tests/unit/test_packet_store_actor_scope.py \
+	tests/unit/test_rbac_required_proofs.py \
+	tests/unit/test_scoring.py \
+	tests/unit/test_scoring_assembler.py \
+	tests/unit/test_viability_plasticos_pack.py \
+	tests/unit/test_wave3_capabilities.py
 
-repo-test-fast:	## Bounded pull-request selection: the literal PR_FAST_TESTS folders (unit, no Docker, no Neo4j)
+repo-test-fast:	## Short pull-request fallback: the literal PR_FAST_TESTS list, 4 workers (unit, no Docker, no Neo4j)
 	@test -n "$(strip $(PR_FAST_TESTS))" || { echo "repo-test-fast: PR_FAST_TESTS selects nothing" >&2; exit 1; }
 	@for path in $(PR_FAST_TESTS); do test -e "$$path" || { echo "repo-test-fast: missing $$path" >&2; exit 1; }; done
-	@PYTHONPATH="$${PYTHONPATH:-}:." $(REPO_PY) -m pytest $(PR_FAST_TESTS) -m unit --tb=short -q
+	@PYTHONPATH="$${PYTHONPATH:-}:." $(REPO_PY) -m pytest $(PR_FAST_TESTS) -m unit -n 4 --tb=short -q
 
 # ── Governance ─────────────────────────────────────────────
 

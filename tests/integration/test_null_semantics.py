@@ -151,8 +151,8 @@ class TestNullSemanticsPassBehavior:
 class TestNullSemanticsUnit:
     """Unit-level validation of NullHandler clause generation.
 
-    No Neo4j: marked ``unit`` so the pull-request selection (`make test-fast`,
-    ``-m unit`` over ``tests/integration``) runs it (DEEP-GUARD CEG).
+    No Neo4j: marked ``unit``, so ``make test`` runs it, every night. No pull request does: Core leaves out
+    ``tests/integration``, and ``make test-fast`` does not name it (lane DIX-FAST).
     """
 
     def test_pass_wraps_with_or_is_null(self):

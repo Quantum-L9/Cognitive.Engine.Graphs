@@ -1,0 +1,15 @@
+{
+  "schema": "l9.pr-always-run/v1",
+  "tests": [
+    "tests/unit/test_viability_plasticos_pack.py",
+    "tests/unit/test_scoring.py",
+    "tests/unit/test_admin_tenant_binding.py",
+    "tests/unit/test_packet_store_actor_scope.py",
+    "tests/unit/test_domain_neutrality_acceptance.py",
+    "tests/unit/test_extension_capture.py",
+    "tests/contracts/test_domain_spec_schema_version_ledger.py",
+    "tests/architecture/test_core_vocabulary_guard.py",
+    "tests/architecture/test_withdrawn_reader_coverage.py",
+    "tests/architecture/test_intake_unreachable.py"
+  ]
+}
