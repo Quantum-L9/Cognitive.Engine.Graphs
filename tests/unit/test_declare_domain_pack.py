@@ -219,8 +219,8 @@ def test_a_tenant_never_claims_the_pack_of_one_whose_name_it_begins(target: str)
 
 
 def test_both_targets_serve_the_same_plasticos_pack() -> None:
-    """The digest approved on #880, in both folders. A new PlasticOS pack changes this line knowingly."""
-    approved = "efa76cc3913cbf600753e112424519d82a19cd8d05587fbfae8d31ea338e510d"
+    """The digest of the served PlasticOS pack, in both folders. A new PlasticOS pack changes this line knowingly. (1.11.1: founder D4/D5 decision 2026-12-31 - counterfactual + decision_arbitration sections; approval_ref is PR #977; supersedes the #880 approval.)"""
+    approved = "7928e0c4a850565685cc1f07c072402cc8691256d02701ba61a6294cd7e3c4b9"
     served = {}
     for target in TARGETS:
         root = PACK_ROOTS[target]

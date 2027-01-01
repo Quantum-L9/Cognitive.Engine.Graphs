@@ -27,7 +27,7 @@ from engine.config.schema import (
     GateType,
     NullBehavior,
 )
-from engine.config.settings import Settings
+from engine.config.settings import Settings, settings
 from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
 
 pytestmark = pytest.mark.unit
@@ -916,7 +916,10 @@ class _MatchCypherCapture:
 _DOMAINS_DIR = DESIGN_PACKS_ROOT
 
 
-async def _plasticos_dir1_match_cypher() -> str:
+async def _plasticos_dir1_match_cypher(monkeypatch: pytest.MonkeyPatch) -> str:
+    # Founder decision D1 (2026-12-31) ships feedback on; the learned-weights read would be
+    # cyphers[0]. Pinned off where the match Cypher shape is the subject.
+    monkeypatch.setattr(settings, "feedback_enabled", False)
     from unittest.mock import MagicMock
 
     from engine.config.loader import DomainPackLoader
@@ -960,7 +963,7 @@ class TestMatchCollapsesTraversalRows:
         # CEG-13's knownness map rides the same collapse (tests/unit/test_dimension_knownness.py);
         # pinned off here, where the collapse order is the subject.
         monkeypatch.setattr(settings, "dimension_knownness_projection_enabled", False)
-        cypher = await _plasticos_dir1_match_cypher()
+        cypher = await _plasticos_dir1_match_cypher(monkeypatch)
         # The required multi-valued step that multiplies rows:
         assert "MATCH (candidate:Facility)-[:PROCESSES]->(polymer:PolymerFamily)" in cypher
         collapse = (
@@ -982,7 +985,7 @@ class TestMatchCollapsesTraversalRows:
         from engine.config.settings import settings
 
         monkeypatch.setattr(settings, "match_dimension_projection", False)
-        cypher = await _plasticos_dir1_match_cypher()
+        cypher = await _plasticos_dir1_match_cypher(monkeypatch)
         assert "WITH candidate, head(collect({score: score})) AS best\n" in cypher
         assert re.search(
             re.escape("RETURN candidate, best.score AS score\nORDER BY score DESC") + _TIEBREAK_TAIL, cypher
@@ -992,7 +995,7 @@ class TestMatchCollapsesTraversalRows:
         from engine.config.settings import settings
 
         monkeypatch.setattr(settings, "match_collapse_traversal_rows", False)
-        cypher = await _plasticos_dir1_match_cypher()
+        cypher = await _plasticos_dir1_match_cypher(monkeypatch)
         assert "collect(" not in cypher
         assert "best" not in cypher
         assert (

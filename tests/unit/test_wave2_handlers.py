@@ -115,7 +115,7 @@ class TestScoreFeedbackSubaction:
         loader = _make_domain_loader()
         init_dependencies(driver, loader)
 
-        with patch("engine.handlers._fb_settings", create=True):
+        with patch.object(settings, "feedback_enabled", False), patch("engine.handlers._fb_settings", create=True):
             with patch("engine.config.settings.Settings") as mock_cls:
                 result = await handle_admin(
                     "test_domain",
@@ -151,10 +151,11 @@ class TestApplyWeightProposal:
     """Test the apply_weight_proposal admin subaction."""
 
     @pytest.mark.asyncio
-    async def test_apply_disabled(self):
+    async def test_apply_disabled(self, monkeypatch):
         driver = _make_graph_driver()
         loader = _make_domain_loader()
         init_dependencies(driver, loader)
+        monkeypatch.setattr(settings, "feedback_enabled", False)
 
         result = await handle_admin(
             "test_tenant",
@@ -164,7 +165,7 @@ class TestApplyWeightProposal:
                 "current_weights": {"geo": 0.25},
             },
         )
-        # Default: feedback_enabled=False
+        # feedback_enabled pinned off above (ships on since founder D1, 2026-12-31)
         assert result["status"] == "disabled"
 
     @pytest.mark.asyncio
@@ -192,8 +193,9 @@ class TestOutcomeSyncType:
     """Test the outcome sync type (W2-02)."""
 
     @pytest.mark.asyncio
-    async def test_outcome_sync_disabled(self):
+    async def test_outcome_sync_disabled(self, monkeypatch):
         """When feedback_enabled=False, outcome sync should fall through to normal sync."""
+        monkeypatch.setattr(settings, "feedback_enabled", False)
         driver = _make_graph_driver()
         spec = MagicMock()
         spec.domain.id = "test_domain"
@@ -312,8 +314,9 @@ class TestFeedbackPredicate:
                 )
 
     @pytest.mark.asyncio
-    async def test_global_off_domain_on_is_still_disabled(self) -> None:
+    async def test_global_off_domain_on_is_still_disabled(self, monkeypatch) -> None:
         """The domain pack cannot switch the loop on by itself; the operator flag stays authoritative."""
+        monkeypatch.setattr(settings, "feedback_enabled", False)
         init_dependencies(_make_graph_driver(), _make_domain_loader(domain_feedback=True))
         result = await handle_admin("test_domain", {"subaction": "score_feedback", "domain_id": "test_domain"})
         assert result["status"] == "disabled"

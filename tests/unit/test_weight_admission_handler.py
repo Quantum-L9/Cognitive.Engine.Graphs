@@ -66,7 +66,8 @@ def graph(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Graph]:
 
 
 def test_the_flag_ships_off() -> None:
-    assert Settings.model_fields["learned_weight_admission_enabled"].default is False
+    # Admission ships on since founder decision D2 (2026-12-31); auto-apply and boost stay off.
+    assert Settings.model_fields["learned_weight_admission_enabled"].default is True
     assert Settings.model_fields["learned_weight_auto_apply_enabled"].default is False
     assert Settings.model_fields["feedback_boost_propagation_enabled"].default is False
 

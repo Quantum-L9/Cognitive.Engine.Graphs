@@ -154,7 +154,8 @@ class TestUnappliedCandidateByDefault:
         assert settings.learned_weight_auto_apply_enabled is False
         assert learned_weights_applied() is False
 
-    async def test_recalculation_records_candidates_and_never_writes_the_weight(self) -> None:
+    async def test_recalculation_records_candidates_and_never_writes_the_weight(self, monkeypatch) -> None:
+        monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
         driver = _Driver()
         metadata = await ConvergenceLoop(driver, _spec()).on_outcome_recorded(_OUTCOME)  # type: ignore[arg-type]
 
@@ -219,6 +220,7 @@ class TestUnappliedCandidateByDefault:
 class TestApprovedAutomaticRecalculation:
     async def test_each_applied_write_is_recorded_in_the_same_statement(self, monkeypatch) -> None:
         monkeypatch.setattr(settings, "learned_weight_auto_apply_enabled", True)
+        monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
         assert learned_weights_applied() is True
         driver = _Driver()
         metadata = await ConvergenceLoop(driver, _spec()).on_outcome_recorded(_OUTCOME)  # type: ignore[arg-type]

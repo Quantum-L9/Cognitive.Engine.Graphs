@@ -39,7 +39,7 @@ QUERY = {"polymer_type": "HDPE", "lat": 35.0, "lon": -80.0, "quantity_per_load_l
 def _publish(tmp_path: Path) -> Path:
     """A store holding the pack's own bytes; only the version gains the stage a publication needs."""
     data = (DESIGN_PACKS_ROOT / "plasticos" / "spec.yaml").read_bytes()
-    reviewed = data.replace(b"\n  version: 1.10.0\n", b"\n  version: 1.10.0-reviewed\n")
+    reviewed = data.replace(b"\n  version: 1.11.1\n", b"\n  version: 1.11.1-reviewed\n")
     assert reviewed != data
     spec = tmp_path / "input" / "plasticos" / "spec.yaml"
     spec.parent.mkdir(parents=True)
@@ -85,11 +85,15 @@ def test_the_published_pack_loads_and_matches(
     store = _publish(tmp_path)
     monkeypatch.setattr(settings, "domain_pack_receipts_enabled", True)
     monkeypatch.setattr(settings, "match_parameter_groups_enabled", groups_on)
+    # Founder decision D1 (2026-12-31): feedback ships on, so the match first reads learned
+    # DimensionWeights and calls[0] is that read, not the match statement. Pin it off so this
+    # test keeps asserting the published pack's match Cypher and parameter-group behaviour.
+    monkeypatch.setattr(settings, "feedback_enabled", False)
     if extra is not None:
         monkeypatch.setattr(settings, extra, True)
 
     spec = DomainPackLoader(str(store)).load_domain("plasticos")
-    assert spec.domain.version == "1.10.0-reviewed"
+    assert spec.domain.version == "1.11.1-reviewed"
 
     cypher, parameters, response = _match(store)
     assert ("pg_viability_limit" in cypher) is groups_on
@@ -113,5 +117,6 @@ def test_every_parameter_the_served_match_names_is_bound(tmp_path: Path, monkeyp
     store = _publish(tmp_path)
     monkeypatch.setattr(settings, "domain_pack_receipts_enabled", True)
     monkeypatch.setattr(settings, "match_parameter_groups_enabled", True)
+    monkeypatch.setattr(settings, "feedback_enabled", False)  # D1 ships it on; see above.
     cypher, parameters, _response = _match(store)
     assert set(re.findall(r"\$([A-Za-z_]\w*)", cypher)) <= set(parameters)

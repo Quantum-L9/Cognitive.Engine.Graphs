@@ -55,7 +55,7 @@ source_refs:
   revision: WP5 change on branch claude/closed-loop-wp5-ceg
 activation:
   global_setting: feedback_enabled
-  global_default: false
+  global_default: true  # D1 founder decision 2026-12-31: feedback ships on; pack feedbackloop.enabled still gates per-domain
   domain_spec_setting: feedbackloop.enabled
   rule: both must be true; neither flag individually activates
   closure_flags:
@@ -66,7 +66,7 @@ activation:
     feedback_boost_propagation_enabled: false
     learned_weight_change_record_enabled: true
     learned_weight_auto_apply_enabled: false
-    learned_weight_admission_enabled: false
+    learned_weight_admission_enabled: true  # D2 founder decision 2026-12-31: human admission on by default; auto-apply stays off
     reference: docs/FEATURE_GATES.md §34
 observed:
   handler_invokes_convergence_when_both_enabled: true
@@ -143,8 +143,8 @@ weight_governance:
     decision: candidate_only
     date: '2026-11-30'
     decider: operator (via master CTO, campaign LAST-MILE-MATCHING-2026-11-30, objective ceg-known-gaps-01, decision D1)
-    effect: learned_weight_auto_apply_enabled stays false (default); a recalculation stays an append-only, unapplied DimensionWeightChange record and DimensionWeight.weight does not move
-    caveat: admission exists behind learned_weight_admission_enabled (default false) and only for evidence-backed candidates (evidence_status value_lift); with the flag off, as shipped, apply_weight_proposal persists nothing and no recorded candidate is admitted into DimensionWeight.weight. An admission is a human approval of one recorded candidate, never an automatic step (weight_governance.admission)
+    effect: learned_weight_auto_apply_enabled stays false (default); a recalculation stays an append-only, unapplied DimensionWeightChange record and DimensionWeight.weight does not move. Amended 2026-12-31 (founder D2) - learned_weight_admission_enabled now defaults true, so an approved evidence-backed candidate can be admitted without an env flip; auto-apply remains off and candidate_only stands
+    caveat: admission exists behind learned_weight_admission_enabled (default true since founder decision D2, 2026-12-31) and only for evidence-backed candidates (evidence_status value_lift); with the flag off apply_weight_proposal persists nothing and no recorded candidate is admitted into DimensionWeight.weight. An admission is a human approval of one recorded candidate, never an automatic step (weight_governance.admission)
     decision_owner: operator (issue #462 Decision 1, deferred 2026-11-11, decided 2026-11-30)
     options:
       approved_automatic_recalculation: set learned_weight_auto_apply_enabled=true (issue option b); each write appends an applied DimensionWeightChange
@@ -152,7 +152,7 @@ weight_governance:
   mechanism: docs/FEATURE_GATES.md §34 (append-only DimensionWeightChange per dimension; one transaction per recalculation; only learned_weight_auto_apply_enabled writes a weight)
   admission:
     status: verified_local
-    flag: learned_weight_admission_enabled (default false); independent of learned_weight_auto_apply_enabled, which stays false
+    flag: learned_weight_admission_enabled (default true since founder decision D2, 2026-12-31); independent of learned_weight_auto_apply_enabled, which stays false
     surface: admin subaction apply_weight_proposal (admin:write; never Gate-advertised). Three forms; a recalculation key together with caller-supplied weights, or both recalculation keys, is a ValidationError. Without a recalculation key the payload is the computed form, as before
     requires: the feedback predicate (feedback_enabled and the pack's feedbackloop.enabled; otherwise the existing disabled return). The admit form also needs feedbackloop.signal_weights.enabled, because the scorer loads learned weights only then; a revert does not
     forms:

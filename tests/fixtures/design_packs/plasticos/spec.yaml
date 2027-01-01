@@ -20,7 +20,7 @@
 domain:
   id: plasticos
   name: PlasticOS Recycling Marketplace
-  version: 1.10.0
+  version: 1.11.1
   description: 'Domain specification for matching material that suppliers offer
     to the buyer facilities that can take it, based on polymer compatibility,
     geographic proximity, capacity, certifications, and historical transaction success.
@@ -819,6 +819,32 @@ feedbackloop:
   outcome_node_label: TransactionOutcome
   drift_threshold: 0.15
   drift_window_days: 30
+counterfactual:
+  # D4 (founder decision 2026-12-31): failure outcomes generate what-if scenarios
+  # against similar successes. Values are the schema defaults, stated explicitly.
+  enabled: true
+  max_scenarios_per_outcome: 3
+  min_confidence: 0.3
+  comparison_pool_size: 10
+decision_arbitration:
+  # D5 (founder decision 2026-12-31): Pareto objectives over the scoring dimensions
+  # so admin discover_weights can rank outcomes. optimization_method and
+  # policy_weights stay at their unset defaults (strict validation refuses values
+  # no reader consumes). The precut stays off (pareto_precut_enabled), so match
+  # ordering is unchanged; the front is used for weight discovery only.
+  enabled: true
+  pareto_config:
+    front_size_limit: 50
+    objectives:
+    - {dimension: geo_proximity, direction: maximize}
+    - {dimension: credit_score, direction: maximize}
+    - {dimension: contamination_tolerance_score, direction: maximize}
+    - {dimension: community_match, direction: maximize}
+    - {dimension: rate_score, direction: maximize}
+    - {dimension: price_alignment, direction: maximize}
+    - {dimension: recency, direction: maximize}
+    - {dimension: active_supply_geo, direction: maximize}
+    - {dimension: active_supply_price, direction: maximize}
 feature_catalog:
 - feature_id: geo_proximity
   owner: ceg

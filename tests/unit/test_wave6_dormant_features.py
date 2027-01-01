@@ -269,7 +269,8 @@ class TestFeatureStatus:
 
         # Default OFF
         assert gates["kge_enabled"] is False
-        assert gates["feedback_enabled"] is False
+        # Default ON since founder decision D1 (2026-12-31)
+        assert gates["feedback_enabled"] is True
         assert gates["score_normalize"] is False
         assert gates["gdpr_erasure_enabled"] is False
         # Default ON

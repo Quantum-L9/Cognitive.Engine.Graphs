@@ -59,6 +59,9 @@ async def handler_outcomes(design_pack_deps, graph_driver, monkeypatch) -> Any:
     from engine.handlers import handle_outcomes
 
     monkeypatch.setattr(settings, "feedback_enabled", False)
+    # Presence-path counting is this suite's subject; the shipped value-lift
+    # default (founder D2, 2026-12-31) would route recalculation to value lift.
+    monkeypatch.setattr(settings, "signal_weight_value_lift_enabled", False)
     assert settings.outcome_schema_unified, "dimension_scores is written only by the unified outcome schema"
     for i in range(1, 11):
         fingerprint: dict[str, Any] = {"active_dimensions": [_DIM, _OTHER_DIM], "candidate_count": 3}

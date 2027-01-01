@@ -55,10 +55,10 @@ independently of the code default.
 | GDS Scheduler | `GDS_ENABLED` | `True` | `True` | active |
 | GDS Staleness Probe | `GDS_MAX_STALENESS_HOURS` | `25` | `25` | active |
 | Score Normalization | `SCORE_NORMALIZE` | `False` | `True` | active (opt-in) |
-| Outcome Feedback | `FEEDBACK_ENABLED` | `False` | `True` | active (opt-in; two-level gate — see §5) |
+| Outcome Feedback | `FEEDBACK_ENABLED` | `True` | `True` | active (default on since founder decision D1, 2026-12-31; two-level gate — see §5) |
 | Confidence Checking | `CONFIDENCE_CHECK_ENABLED` | `True` | `True` | active |
 | Pareto Ensemble | `PARETO_ENABLED` | `True` | `True` | active |
-| Pareto Weight Discovery | `PARETO_WEIGHT_DISCOVERY_ENABLED` | `False` | `True` | active (opt-in) |
+| Pareto Weight Discovery | `PARETO_WEIGHT_DISCOVERY_ENABLED` | `True` | `True` | active (default on since founder decision D5, 2026-12-31; still requires pack decision_arbitration + ≥10 scored outcomes — see §36) |
 | Weight Discovery Sample Bounds | `PARETO_N_SAMPLES_BOUNDS_ENABLED` (`pareto_n_samples_bounds_enabled`) | `True` | unset | active (hardening, NUM-N0); admin `discover_weights` defaults `n_samples` to `pareto_n_samples` (50) and refuses anything but an integer in `[1, pareto_n_samples_max]` (`PARETO_N_SAMPLES_MAX`, 1000) with a `ValidationError`; off restores `int(payload.get("n_samples", 50))` — see §36 |
 | Weight Discovery Objective Direction | `PARETO_WEIGHT_DISCOVERY_DIRECTION_ENABLED` (`pareto_weight_discovery_direction_enabled`) | `True` | unset | active (correctness, NUM-DIR); `discover_weights` ranks outcomes with each `decision_arbitration` objective's `direction`, negating a `minimize` objective's score as `_dominates` does; off restores maximise-all — see §36 |
 | Pareto Pre-cut Arbitration | `PARETO_PRECUT_ENABLED` (`pareto_precut_enabled`) | `False` | unset | dormant (opt-in, SI-06); with declared `decision_arbitration` objectives, match orders a bounded pool by Pareto front before the `top_n` cut; see §36 |
@@ -79,13 +79,13 @@ independently of the code default.
 | Param Strict Mode | `PARAM_STRICT_MODE` | `True` | `True` | active |
 | Scoring Compiler Defaults (L7) | `ZERO_WEIGHT_DIMENSION_EXCLUDED_ENABLED`, `ABSENT_SOURCES_COMPILER_RESOLUTION_ENABLED`, `WEIGHTEDRATE_UNKNOWN_CONFIDENCE_ENABLED`, `SCORING_EXPLICIT_NUMERIC_DEFAULTS_ENABLED`, `DIMENSION_KNOWNNESS_PROJECTION_ENABLED` | `True` (each) | unset | active (correctness, CEG scoring audit L7 SCR-01/07/08/09); a 0 pre-learning weight excludes its dimension, `absent_sources` resolves the property each compiler reads, weightedrate with a missing confidence takes its null strategy, compilers read a declared numeric 0 as declared and a lognormalized value <= -1 as unknown; each flag off restores its legacy behaviour. See "Scoring compiler defaults" before §38 |
 | LLM Security (ValidatedLLMClient) | `LLM_PROVIDER` | `openai` (implicit) | `openai` | active — fully implemented, requires `OPENAI_API_KEY` |
-| PacketStore Persistence | `PACKET_STORE_ENABLED` (`packet_store_enabled`), `PACKET_STORE_DSN` (`packet_store_dsn`) | `False` | `True` | active (opt-in; read through `Settings` since PERSIST-01 — see §7) |
+| PacketStore Persistence | `PACKET_STORE_ENABLED` (`packet_store_enabled`), `PACKET_STORE_DSN` (`packet_store_dsn`) | `True` | `True` | active (default on since founder decision D3, 2026-12-31; a live store still needs `PACKET_STORE_DSN` — without it persistence is a non-fatal no-op; read through `Settings` since PERSIST-01 — see §7) |
 | Health Commercial Mode | `HEALTH_COMMERCIAL_MODE_ENABLED` (`health_commercial_mode_enabled`), `HEALTH_ENTITLED_TIER` | `False`, `seed` | unset | dormant; tier entitlements, upgrade prompts and conversion events — see §22 |
 | Health Batch Ceilings | `HEALTH_BATCH_MAX_ENTITIES`, `HEALTH_BATCH_COST_CEILING_USD`, `HEALTH_BATCH_ENTITY_COST_USD` | `100`, `10.0`, `0.05` | unset | active; server-owned caps a request may lower but not raise, and the server-owned per-entity cost model — see §22 |
 | Tenant Allowlist Required in Prod | `TENANT_ALLOWLIST_REQUIRED_IN_PROD` (`tenant_allowlist_required_in_prod`) | `True` | unset | active (hardening); an unset `TENANT_ALLOWLIST` denies every tenant under `L9_ENV=prod` — see §11 |
 | Gate Declared Bounds | `GATE_DECLARED_BOUNDS_ENABLED` (`gate_declared_bounds_enabled`) | `True` | unset | active; range honours `queryparam_min`/`queryparam_max`, temporalrange honours `candidateprop_start`/`candidateprop_end` — see §21 |
 | Strict Tenant Database | `STRICT_TENANT_DATABASE` (`strict_tenant_database`) | `True` | unset | active (hardening); an omitted `database=` on `GraphDriver` raises — see §23 |
-| Outcome Persistence | `OUTCOME_PERSISTENCE_ENABLED` | `False` | `True` | active (opt-in; requires PacketStore — see §5) |
+| Outcome Persistence | `OUTCOME_PERSISTENCE_ENABLED` | `True` | `True` | active (default on since founder decision D3, 2026-12-31; requires a reachable PacketStore — see §5) |
 | Tenant Auth (JWT allowed_tenants) | `TENANT_AUTH_ENABLED` | `True` | `True` | active in the chassis only — claim decoded, not enforced; `TENANT_ALLOWLIST` is the enforced control — see §11 |
 | Capability Auth (domain-spec model) | `CAPABILITY_AUTH_ENABLED` | `True` | `True` | active |
 | PostgreSQL Audit Pool | `POSTGRES_DSN` | unset (`None`) | set | active (opt-in, soft dependency — see §7) |
@@ -161,14 +161,14 @@ independently of the code default.
 | Pricealignment Float Division | `PRICEALIGNMENT_FLOAT_DIVISION` (`pricealignment_float_division`) | `True` | unset | active (correctness); both ratio operands are cast with `toFloat()` so INTEGER-stored prices are not truncated (450/500 scored 0.0); `false` restores the legacy expression (RU-017 / CEG-COR-006) |
 | Arbitration Zero Score Present | `ARBITRATION_ZERO_SCORE_PRESENT` (`arbitration_zero_score_present`) | `True` | unset | active (correctness); a dimension value of 0.0 is evaluated by hard/soft constraints and Pareto dominance instead of being skipped or replaced by `<d>_score`; `false` restores legacy truthiness (RU-018 / CEG-COR-025) |
 | Arbitration Objective Direction | `ARBITRATION_OBJECTIVE_DIRECTION` (`arbitration_objective_direction`) | `True` | unset | active (correctness); the arbitration front honours `direction: minimize` (unknown strings maximise with a warning) and keeps at most `front_size_limit` ids, highest composite `score` first, reporting the rest as `trimmed` (`pareto.arbitration.trimmed_ids` in the match response); a missing or non-numeric minimised value ranks as the worst cost (`inf`), not `0.0`; `false` restores maximise-all, unbounded (RU-019 / CEG-COR-026) |
-| Learned Weights Tenant Keyed | `LEARNED_WEIGHTS_TENANT_KEYED` (`learned_weights_tenant_keyed`) | `True` | unset | active (correctness) for feedback-enabled domains only (`FEEDBACK_ENABLED` defaults `False`); learned DimensionWeight multipliers are read by the writer's `{dimension, tenant}` keys; `false` restores the inert legacy reader (RU-022 / CEG-COR-030) |
+| Learned Weights Tenant Keyed | `LEARNED_WEIGHTS_TENANT_KEYED` (`learned_weights_tenant_keyed`) | `True` | unset | active (correctness) for feedback-enabled domains only (`FEEDBACK_ENABLED` defaults `True` since founder decision D1, 2026-12-31); learned DimensionWeight multipliers are read by the writer's `{dimension, tenant}` keys; `false` restores the inert legacy reader (RU-022 / CEG-COR-030) |
 | Learned Weight Renormalization | `LEARNED_WEIGHT_RENORMALIZATION` (`learned_weight_renormalization`) | `True` | unset | active (correctness) for feedback-enabled domains; learning redistributes weight among non-penalised dimensions without raising their sum above the pre-learning (C-22) value, and a learned `0.0` is honoured; `false` restores multiply-only (RU-023 / CEG-COR-083) |
 | Signal Weight Proportion CI | `SIGNAL_WEIGHT_PROPORTION_CI` (`signal_weight_proportion_ci`) | `True` | unset | active (correctness) for feedback-enabled domains; stored DimensionWeight `ci_width`/`confidence` come from the win-rate proportion, so an early positive lift is dampened; `false` restores the lift-based formula (RU-027 / CEG-COR-116) |
 | Propagation Single Application | `PROPAGATION_SINGLE_APPLICATION` (`propagation_single_application`) | `True` | unset | active (correctness); one outcome event updates each tenant DimensionWeight `boost_factor` once, bounded, and `candidates_affected` counts DimensionWeights; `false` restores the row-multiplying query (RU-028 / CEG-COR-117) |
 | Feedback Boost Propagation | `FEEDBACK_BOOST_PROPAGATION_ENABLED` (`feedback_boost_propagation_enabled`) | `False` | unset | retired (CEG-462); the convergence loop writes no `DimensionWeight.boost_factor` and reports `propagation.reason = "boost_propagation_disabled"`; `true` restores the legacy stage for rollback. No engine code reads `boost_factor`, so ranking is identical either way — see §34 |
 | Learned Weight Change Record | `LEARNED_WEIGHT_CHANGE_RECORD_ENABLED` (`learned_weight_change_record_enabled`) | `True` | unset | active (governance, CEG-462) for feedback-enabled domains only; every recalculation appends one `DimensionWeightChange` per dimension, never updated or deleted; `false` keeps no history and never moves a weight by itself (with auto-apply on it is the legacy overwrite) — see §34 |
 | Learned Weight Auto Apply | `LEARNED_WEIGHT_AUTO_APPLY_ENABLED` (`learned_weight_auto_apply_enabled`) | `False` | unset | dormant (operator decision, issue #462 Decision 1); off: a recalculation is an unapplied candidate and `DimensionWeight.weight` is not written; on: approved automatic recalculation, each write recorded; the only switch under which a recalculation writes a weight — see §34 |
-| Learned Weight Admission | `LEARNED_WEIGHT_ADMISSION_ENABLED` (`learned_weight_admission_enabled`) | `False` | unset | dormant (WP5, operator approval per candidate); off: admin `apply_weight_proposal` persists nothing and its `{recalculation_id, ...}` / `{revert_recalculation_id, ...}` forms answer `disabled`; on: an approved, evidence-backed recorded candidate is admitted into `DimensionWeight.weight` as a new applied `DimensionWeightChange`, and an admission can be reverted; independent of auto-apply — see §34 "Approved admission" |
+| Learned Weight Admission | `LEARNED_WEIGHT_ADMISSION_ENABLED` (`learned_weight_admission_enabled`) | `True` | unset | active (default on since founder decision D2, 2026-12-31; human admission per candidate); off: admin `apply_weight_proposal` persists nothing and its `{recalculation_id, ...}` / `{revert_recalculation_id, ...}` forms answer `disabled`; on: an approved, evidence-backed recorded candidate is admitted into `DimensionWeight.weight` as a new applied `DimensionWeightChange`, and an admission can be reverted; independent of auto-apply — see §34 "Approved admission" |
 | Drift Requires Both Windows | `DRIFT_REQUIRES_BOTH_WINDOWS` (`drift_requires_both_windows`) | `True` | unset | active (correctness); outcomes `metadata.drift` raises no alert unless both a recent and a baseline distribution exist; `false` restores the one-sided divergence (RU-029 / CEG-COR-118) |
 | Drift Canonical Signals | `DRIFT_CANONICAL_SIGNALS_ENABLED` (`drift_canonical_signals_enabled`) | `False` | unset | dormant (correctness, SI-29); score-distribution drift has one canonical signal (`calibration.score_distribution_drift`) that `ScoreCalibrator.detect_score_drift` and `hgkr_utils.check_score_drift` delegate to, and `DriftDetector` results are labelled `outcome_dimension_mix` — see §4 |
 | Neo4j Driver Bounds | `NEO4J_QUERY_TIMEOUT_ENABLED` (`neo4j_query_timeout_enabled`), `NEO4J_QUERY_TIMEOUT_S` | `True`, `25` | unset | active (hardening, D8); every query, read and write carries a server-enforced transaction timeout in (0, 30) s, and the driver pool comes from `neo4j_pool_size` / `neo4j_max_connection_lifetime` / `neo4j_connection_acquisition_timeout` — see "Neo4j Driver Bounds" |
@@ -490,11 +490,11 @@ Off, both handlers are byte-identical and the two keys are ignored. Witness:
 `tests/unit/test_outcome_evaluation_binding.py` (goldens taken before the change) and
 `tests/integration/test_outcome_evaluation_binding_real_graph.py`.
 
-### Outcome fingerprint from the recorded match (WP3, `OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED`, default off)
+### Outcome fingerprint from the recorded match (WP3, `OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED`, default on since founder decision D3, 2026-12-31)
 
 | Feature | Flag | Default | Compose | Status |
 |---|---|---|---|---|
-| Outcome fingerprint from the recorded match (WP3) | `OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED` (`outcome_fingerprint_from_recorded_match_enabled`) | `False` | unset | inactive; on, `outcomes` writes the outcome with the scores CEG itself recorded for the cited match and candidate. Off: byte-identical, no store read |
+| Outcome fingerprint from the recorded match (WP3) | `OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED` (`outcome_fingerprint_from_recorded_match_enabled`) | `True` | unset | active (default on since founder decision D3, 2026-12-31); on, `outcomes` writes the outcome with the scores CEG itself recorded for the cited match and candidate. Off: byte-identical, no store read |
 
 `outcome_fingerprint_from_recorded_match_enabled` is `False` by default. A consumer reports an
 outcome with `match_id`, `candidate_id` and `outcome`, and no scores. The outcome node then holds
@@ -1312,11 +1312,11 @@ Enabling persistence in production requires, in this order:
    deployment's secret store, never from a committed file.
 3. `asyncpg` installed in the image (`PacketStore` raises `RuntimeError`
    naming the package otherwise).
-4. `PACKET_STORE_ENABLED=true`. With it on and the DSN unset, the first persist
+4. `PACKET_STORE_ENABLED=true` (the default since founder decision D3, 2026-12-31). With it on and the DSN unset, the first persist
    raises `RuntimeError("PACKET_STORE_DSN ... is required")` — the store does
    not degrade silently to disabled.
-5. Only then `OUTCOME_PERSISTENCE_ENABLED=true` (§10), which depends on this
-   store.
+5. `OUTCOME_PERSISTENCE_ENABLED=true` (§10; also default on since founder decision
+   D3, 2026-12-31), which depends on this store.
 
 Compose changes that provision or wire the store are infrastructure and belong
 to a separately approved change (`CONTRACT-05`); this section documents the
@@ -1498,7 +1498,7 @@ never a cross-node hop.
 
 ## 10. Outcome Persistence (W2-02b)
 
-**State**: Dormant by default; on in `docker-compose.prod.yml` (2026-11-08)
+**State**: On by default since founder decision D3 (2026-12-31); on in `docker-compose.prod.yml` (2026-11-08)
 **Flag**: `OUTCOME_PERSISTENCE_ENABLED=True`
 **Prerequisites**: PacketStore reachable (`PACKET_STORE_ENABLED`, `PACKET_STORE_DSN`).
 
@@ -2855,7 +2855,7 @@ then guarded by `admin:write`) is pinned in `tests/unit/test_node_app.py`.
 
 ## 36. Learned weights read the outcome handler's dimension scores (CEG-FEEDBACK-1)
 
-### `signal_weight_dimension_scores_enabled` (default `False`)
+### `signal_weight_dimension_scores_enabled` (default `True` since founder decision D1/D2 loop completion, 2026-12-31)
 
 `SignalWeightCalculator._compute_dimension_weight` counted an outcome for a
 dimension only when the outcome node carried `<dim>_score`. No engine writer
@@ -2893,7 +2893,7 @@ recalculation records `DimensionWeightChange` candidates and only
 Tests: `tests/unit/test_signal_weight_dimension_scores.py`,
 `tests/integration/test_feedback_dimension_scores.py`.
 
-### `signal_weight_value_lift_enabled` (default `False`)
+### `signal_weight_value_lift_enabled` (default `True` since founder decision D1/D2 loop completion, 2026-12-31)
 
 Presence says a dimension was evaluated, not that it predicted success. Once
 every outcome records every active dimension, the presence count above equals
@@ -2964,7 +2964,8 @@ Turning the flag on moves no weight by itself. A recalculation still records
 unapplied `DimensionWeightChange` candidates. One is applied only by
 `learned_weight_auto_apply_enabled` (§34, default off by the operator decision
 of 2026-11-30) or by an approved admission through `apply_weight_proposal`
-(§34 "Approved admission", `learned_weight_admission_enabled`, default off),
+(§34 "Approved admission", `learned_weight_admission_enabled`, default on since
+founder decision D2, 2026-12-31),
 which admits only a candidate whose `evidence_status` is `value_lift`. Off: the
 presence count above and the statements it sends, byte for byte; no evidence
 property is written. The flag is independent of
