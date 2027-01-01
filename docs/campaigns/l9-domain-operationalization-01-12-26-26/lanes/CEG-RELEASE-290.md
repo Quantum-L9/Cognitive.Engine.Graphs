@@ -17,7 +17,8 @@ The CTO supplied this digest. The builder did not recompute it.
 ## Objective
 
 Release 2.9.0 is ready to go out, and nothing of it has started. This lane changes the version, the changelog and this
-file. It releases, tags, merges, deploys and dispatches nothing.
+file, and states five settings in the deployment contract (below). It releases, tags, merges, deploys and
+dispatches nothing.
 
 ## The number
 
@@ -30,10 +31,17 @@ file. It releases, tags, merges, deploys and dispatches nothing.
 ## What stays as it is
 
 - The served packs: PlasticOS 1.10.0-reviewed and `l9-ops` 0.8.0-reviewed (sha256 `0b5d5db2…`), on both targets.
-- Every setting. None of the new switches is named in `.l9/deployment.yaml`.
-- `.l9/deployment.yaml` needs no change for this release. Since 2.8.0 it differs in one thing: the PacketStore's start
-  script changed in form (#930), so its folder has a new name. A deployment starts that PostgreSQL server again; its
-  data volume stays.
+- Every setting the contract named in 2.8.0.
+
+Since 2.8.0 `.l9/deployment.yaml` differs in two things:
+
+- The PacketStore's start script changed in form (#930), so its folder has a new name. A deployment starts that
+  PostgreSQL server again; its data volume stays.
+- The settings that decide whether old or withdrawn facts count are written down at their defaults:
+  `MATCH_FACT_STATUS_ENABLED`, `SYNC_STALE_ROW_GUARD_ENABLED`, `RELATIONSHIP_WITHDRAWAL_ENABLED` and
+  `WITHDRAWN_EDGES_EXCLUDED_ENABLED` are `false`, `MATCH_FACT_STATUS_LIMIT` is `50`. Nobody here can see whether the
+  secret store sets one of them. The contract outranks the store, so after the deployment the store cannot change
+  matching. It holds for both targets: trying `l9-ops` 0.10.0 on staging needs its own change to the contract.
 
 ## The trial
 
@@ -142,7 +150,8 @@ Two runs follow, a short one and the backup itself. Both must end with `success`
 **6. Production, image and request.** As step 3, with `inputs[environment]=production`.
 
 **7. Production, deployment and check.** As step 4, with `DEPLOY_ENV=production`. It must print `DEPLOYED: … v2.9.0 to
-production`. The pack and every setting are those of 2.8.0, so nothing else has to be switched or loaded.
+production`. The packs are those of 2.8.0 and the settings are in the contract, so nothing else has to be switched or
+loaded.
 
 **8. After an hour,** compare the first hour with the hour before. `worse` is a reason to look at the failed requests,
 not a reason to go back by itself.
@@ -182,5 +191,5 @@ make -C "$GOV" release WS="$WS" DEPLOY_RESULT=v2.8.0 DEPLOY_ENV=<target>
 | 1 | The version is 2.9.0 in every file the repository ties to it | `test_repository_spec_dependencies.py`, `uv lock --check` |
 | 2 | The changelog has a dated section, true of every change since 2.8.0 that someone who runs or calls CEG notices | `CHANGELOG.md` |
 | 3 | The trial passed on the pull request's exact head, and published nothing | the pull request's text |
-| 4 | The served packs and the settings are those of 2.8.0 | `git diff v2.8.0 -- .l9/deployment.yaml` shows the start script only |
+| 4 | The served packs are those of 2.8.0; the settings too, with five defaults written down | `git diff v2.8.0 -- .l9/deployment.yaml` shows the start script and the five lines; `test_deployment_staging.py` holds the five |
 | 5 | The run sheet has each command, its expected output, its time and the way back | above |
