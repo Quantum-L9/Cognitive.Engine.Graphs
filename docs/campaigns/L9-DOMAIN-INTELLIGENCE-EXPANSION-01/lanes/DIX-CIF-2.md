@@ -53,6 +53,15 @@ that hold a word pair and no name are listed in one place, `_FORMS`. So one read
 workflow's repository, beside a read that proves it, stops the run: the feed must ask about every repository it
 meets. A refusal over a wrong path or option repeats what the caller typed.
 
+A bare name counts too (DIX-CIF-NAMES). In a job name and in the name of a workflow file, the name of a hidden
+repository without its owner is found as a whole word, in any letter case and after any separator. The run knows the
+names from its visibility answers, its run records and the items of accepted creators; an issue that anyone else wrote
+teaches it nothing. The job name is withheld, or the workflow left out, and counted; the finding stays. A hidden
+repository called `tests` therefore costs the job names with that word, and no read.
+
+Still written: a bare name that the run knows from none of these, a name spelled differently or joined to other
+letters, an owner alone, and a private word that is no repository.
+
 ## The pack
 
 [`l9-ci-facts`](../../../../tests/fixtures/l9_facts/ci_findings/l9-ci-facts/spec.yaml) is a test fixture, separate from
