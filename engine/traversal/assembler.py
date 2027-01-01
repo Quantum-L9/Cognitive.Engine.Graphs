@@ -207,7 +207,7 @@ class TraversalAssembler:
             # Build MATCH or OPTIONAL MATCH
             match_keyword = "MATCH" if step.required else "OPTIONAL MATCH"
             clause = f"{match_keyword} {validated_pattern}"
-            if withdrawn_edges_excluded():
+            if withdrawn_edges_excluded(self.domain_spec.domain.id):
                 # WITHDRAWN-READERS: bind the step's path and attach the filter to this (OPTIONAL)
                 # MATCH, so a path over a withdrawn edge is not matched (an optional step yields nulls
                 # and keeps the row). Spec patterns carry no WHERE or variables of their own.

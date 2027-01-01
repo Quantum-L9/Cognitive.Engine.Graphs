@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from neo4j.exceptions import ClientError, ServiceUnavailable, SessionExpired, TransientError
 from pydantic import ValidationError as PydanticValidationError
 
+from engine.config.domain_settings import domain_setting
 from engine.config.schema import DomainSpec
 from engine.config.tenant_mapping import relevance_is_active
 from engine.graph.circuit_breaker import CircuitOpenError
@@ -350,7 +351,7 @@ class GraphEvidenceBinding:
         # SCR-06: a malformed edge is reported, so its entity abstains instead of
         # reading as having no evidence. Off: the edge is dropped (legacy).
         track_malformed = bool(settings.score_malformed_evidence_abstention_enabled)
-        honour_withdrawal = bool(settings.relationship_withdrawal_enabled)
+        honour_withdrawal = domain_setting("RELATIONSHIP_WITHDRAWAL_ENABLED", database)
         now = datetime.now(tz=UTC)
         observations, malformed = _classify_evidence_rows(
             rows,

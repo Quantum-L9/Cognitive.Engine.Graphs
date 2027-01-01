@@ -151,7 +151,7 @@ def test_the_packs_louvain_job_reads_that_edge_and_only_qualified_evidence_with_
     assert job.writeproperty == "community_id"
 
     monkeypatch.setattr(settings, "gds_projection_qualified_evidence_enabled", True)
-    cypher = louvain_projection_cypher(job, tenant_scoped=True, evidence_filter=True)
+    cypher = louvain_projection_cypher(job, domain_id="plasticos", tenant_scoped=True, evidence_filter=True)
     for predicate in qualified_evidence_predicates("r"):
         assert predicate in cypher
     assert "source._tenant = $tenant" in cypher

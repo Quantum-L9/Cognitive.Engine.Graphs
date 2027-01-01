@@ -111,7 +111,7 @@ async def extract_graph_triples(
     if tenant != domain_id:
         raise KGERuntimeError(f"KGE extraction refused: tenant {tenant!r} does not match domain {domain_id!r}")
     selected = set(spec.kge.trainingrelations if spec.kge else ())
-    live = f"AND {live_edge('r')} " if withdrawn_edges_excluded() else ""
+    live = f"AND {live_edge('r')} " if withdrawn_edges_excluded(domain_id) else ""
     requests: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
     for edge in sorted(spec.ontology.edges, key=lambda e: (e.type, e.from_, e.to)):
         if selected and edge.type not in selected:

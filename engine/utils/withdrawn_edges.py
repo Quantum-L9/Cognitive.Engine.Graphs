@@ -15,13 +15,14 @@ never deletes it; a strictly newer re-assertion removes the mark, so a reinstate
 again. An edge that was never marked has no ``_withdrawn`` property and always passes.
 
 The filter applies only with both ``withdrawn_edges_excluded_enabled`` and
-``relationship_withdrawal_enabled`` on (the settings validator refuses the first without the
-second). Off, callers emit exactly the Cypher they did before. Every variable name here is a
+``relationship_withdrawal_enabled`` on for the domain being read (``engine/config/domain_settings.py``;
+the settings validator refuses the first without the second). Off, callers emit exactly the Cypher they did before. Every variable name here is a
 code constant or a caller's own variable, passed through ``sanitize_label`` (C-009).
 """
 
 from __future__ import annotations
 
+from engine.config.domain_settings import domain_setting
 from engine.utils.security import sanitize_label
 
 # Reserved names for the relationship / path variables the readers bind only to test the mark.
@@ -30,11 +31,11 @@ WITHDRAWN_REL = "_wd"
 WITHDRAWN_ITEM = "_wx"
 
 
-def withdrawn_edges_excluded() -> bool:
-    """Whether readers skip withdrawn edges (both flags on)."""
-    from engine.config.settings import settings
-
-    return bool(settings.withdrawn_edges_excluded_enabled and settings.relationship_withdrawal_enabled)
+def withdrawn_edges_excluded(domain_id: str) -> bool:
+    """Whether readers of the domain ``domain_id`` skip withdrawn edges (both flags on for it)."""
+    return domain_setting("WITHDRAWN_EDGES_EXCLUDED_ENABLED", domain_id) and domain_setting(
+        "RELATIONSHIP_WITHDRAWAL_ENABLED", domain_id
+    )
 
 
 def live_edge(variable: str = WITHDRAWN_REL) -> str:

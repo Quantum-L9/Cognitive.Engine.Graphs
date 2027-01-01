@@ -297,3 +297,24 @@ def test_the_flag_requires_the_withdrawal_contract() -> None:
     with pytest.raises(ValueError, match="requires relationship_withdrawal_enabled"):
         Settings(withdrawn_edges_excluded_enabled=True, relationship_withdrawal_enabled=False)
     assert Settings(withdrawn_edges_excluded_enabled=True, relationship_withdrawal_enabled=True)
+
+
+DOMAIN = {"match_profile": "match-profile", "preference": "orbital-preference"}
+OWN = {BASE.upper(): True, FLAG.upper(): True}
+
+
+@pytest.mark.parametrize("name", sorted(GOLDEN))
+async def test_a_domains_own_values_reach_its_readers_and_no_other_domains(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """DOMAIN-SETTINGS: on for the domain is the process-wide on; on for another domain is off."""
+    _flags(monkeypatch, base=False, flag=False)
+    monkeypatch.setattr(settings, "domain_setting_overrides", {"another-domain": OWN})
+    beside, _ = await _transcript(name, tmp_path / "beside", monkeypatch)
+    assert beside == GOLDEN[name]
+    monkeypatch.setattr(settings, "domain_setting_overrides", {DOMAIN.get(name, "match-profile"): OWN})
+    own, _ = await _transcript(name, tmp_path / "own", monkeypatch)
+    monkeypatch.setattr(settings, "domain_setting_overrides", {})
+    _flags(monkeypatch, base=True, flag=True)
+    process, _ = await _transcript(name, tmp_path / "process", monkeypatch)
+    assert own == process != GOLDEN[name]

@@ -338,3 +338,37 @@ async def test_on_every_reinforcement_query_is_filtered(monkeypatch: pytest.Monk
     reads = [call["cypher"] for call in driver.calls if "-[t:LINKS]->" in call["cypher"]]
     assert len(reads) == 2  # positive and negative
     assert all(LIVE.format(var="t") in cypher for cypher in reads)
+
+
+@pytest.mark.parametrize("name", sorted(GOLDEN))
+async def test_a_domains_own_values_reach_its_readers_and_no_other_domains(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """DOMAIN-SETTINGS: a scheduled job asks for its own domain; on there is the process-wide on, elsewhere off."""
+    own_values = {BASE.upper(): True, FLAG.upper(): True}
+    _flags(monkeypatch, base=False, flag=False)
+    monkeypatch.setattr(settings, "domain_setting_overrides", {"another-domain": own_values})
+    beside, _ = await _transcript(name, monkeypatch)
+    assert beside == GOLDEN[name]
+    monkeypatch.setattr(settings, "domain_setting_overrides", {"withdrawn-gds": own_values})
+    own, _ = await _transcript(name, monkeypatch)
+    monkeypatch.setattr(settings, "domain_setting_overrides", {})
+    _flags(monkeypatch, base=True, flag=True)
+    process, _ = await _transcript(name, monkeypatch)
+    assert own == process != GOLDEN[name]
+
+
+async def test_one_process_runs_both_forms_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two domains' schedulers in one process: each job keeps its own form, whichever ran before it."""
+    from engine.gds.scheduler import GDSScheduler
+
+    _flags(monkeypatch, base=False, flag=False)
+    monkeypatch.setattr(settings, "domain_setting_overrides", {"named": {BASE.upper(): True, FLAG.upper(): True}})
+    seen: list[tuple[str, bool]] = []
+    for domain_id in ("named", "other", "named", "other"):
+        spec = _spec()
+        spec.domain.id = domain_id
+        driver = _Recorder()
+        await GDSScheduler(spec, driver)._run_louvain(_job("louvain"))  # type: ignore[arg-type]
+        seen.append((domain_id, "_withdrawn" in _cypher(driver)))
+    assert seen == [("named", True), ("other", False)] * 2
