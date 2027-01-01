@@ -567,6 +567,7 @@ def test_served_packs_declare_every_structural_property_they_use() -> None:
     loader = DomainPackLoader(config_path=str(DESIGN_PACKS_ROOT))
     assert loader.list_domains() == [
         "freight-matching",
+        "l9-interventions",
         "l9-ops",
         "l9-org",
         "l9-org-r",
