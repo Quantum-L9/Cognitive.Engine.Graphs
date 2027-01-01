@@ -23,7 +23,7 @@ Environment variables are case-insensitive (`engine/config/settings.py`,
   and outcome linkage) and #837 (`outcome_id` constraint ensure). Without #836 a
   Gate-routed outcome whose packet actor is not its organization finds no recorded
   match (`scoring_context: none`). Verify on the deployed image:
-  `grep -c _SELECT_MATCH_RESPONSE_FOR_ACTOR_SQL engine/packet/packet_store.py` prints a
+  `grep -c "def _row_actor" engine/packet/packet_store.py` (from 2.9.0 on, #981) prints a
   non-zero count, and `grep -c outcome_id_constraint_ensure_enabled engine/config/settings.py`
   prints a non-zero count.
 - The PacketStore's PostgreSQL 16. A release brings it: the container
@@ -33,7 +33,7 @@ Environment variables are case-insensitive (`engine/config/settings.py`,
   `postgresql://ceg_app:<password>@<container>:5432/packet_store`, with a password of
   32 to 128 letters, digits, `_` or `-` (`openssl rand -hex 32`), different per
   environment. `ceg_app` is a member of `l9_product`, owns nothing and is no superuser.
-  The string alone turns nothing on. "As the owner" below means the superuser
+  From 2.9.0 on the string is enough to start storing: `PACKET_STORE_ENABLED` is on by default. "As the owner" below means the superuser
   `postgres` over the socket inside that container (`psql -U postgres -d packet_store`);
   it has no usable password.
 - Neo4j 5.18. The admission and outcome constraints are node property uniqueness

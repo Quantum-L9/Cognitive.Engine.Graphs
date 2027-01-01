@@ -35,7 +35,7 @@ New in this version:
 
 Configuration (PERSIST-01: read through ``engine.config.settings.Settings``,
 the settings SSOT, under the same environment variable names as before):
-  - PACKET_STORE_ENABLED  -> settings.packet_store_enabled   (default False)
+  - PACKET_STORE_ENABLED  -> settings.packet_store_enabled   (default True)
   - PACKET_STORE_DSN      -> settings.packet_store_dsn       (PostgreSQL DSN,
     shape "postgresql://<user>:<password>@<host>:5432/<db>"; required when enabled)
   - PACKET_STORE_POOL_MIN -> settings.packet_store_pool_min  (default 2)
