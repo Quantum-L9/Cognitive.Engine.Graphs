@@ -15,18 +15,25 @@ RU-003 / CEG-COR-003: every admin subaction's domain is the packet tenant's.
 load_domain and the database of every query, so an allowlisted tenant could
 read, write, schedule or erase in any other tenant's domain. The identity
 contract binds tenant and domain id (as HEALTH-05 does for health).
+
+The last two tests hold the two other tenant guards of ``engine/handlers.py``: the grant a write needs, and the owner a
+revoke needs. Their own test files hold them in full. They are here as well because this file runs on every pull request
+(``.l9/pr-always-run.json``), and those files do not when a change reaches more tests than the limit allows.
 """
 
 from __future__ import annotations
 
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from engine.auth.capabilities import Capability, get_capability_validator, reset_capability_validator
 from engine.config.loader import DomainPackLoader
+from engine.config.schema import CapabilitySpec
 from engine.config.settings import settings
-from engine.handlers import ValidationError, handle_admin, init_dependencies
+from engine.handlers import ValidationError, handle_admin, handle_resolve, init_dependencies
+from engine.state import get_state
 from tests.fixtures.domain_contracts import DESIGN_PACKS_ROOT
 
 DOMAINS = DESIGN_PACKS_ROOT
@@ -147,3 +154,47 @@ async def test_flag_off_restores_caller_chosen_domain(wired, monkeypatch: pytest
     await handle_admin(TENANT, {"subaction": "domain_density_report", "domain_id": OTHER})
     assert loader.load_domain.call_args.args[0] == OTHER
     assert driver.calls[0]["database"] == loader.load_domain.return_value.domain.id
+
+
+@pytest.mark.unit
+async def test_a_write_needs_a_grant_that_names_the_tenant(wired, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "l9_env", "prod")  # dev, local and test let every write through
+    monkeypatch.setattr(settings, "capability_auth_enabled", True)
+    monkeypatch.setattr(get_state(), "_tenant_allowlist", {TENANT})
+    driver, loader = wired
+    spec = DomainPackLoader(config_path=str(DOMAINS)).load_domain(TENANT)
+    payload = {"entity_type": spec.ontology.nodes[0].label, "source_id": "a", "target_id": "b"}
+
+    def grant(subject: str) -> None:
+        writers = CapabilitySpec(name="writers", actions=["sync:write"], allowed_subjects=[subject])
+        loader.load_domain.return_value = spec.model_copy(update={"capabilities": [writers]})
+
+    grant(OTHER)
+    with pytest.raises(ValidationError, match="lacks capability 'sync:write'"):
+        await handle_resolve(TENANT, payload)
+    assert driver.calls == []
+    grant(TENANT)
+    driver.execute_query = AsyncMock(return_value=[{"resolution_id": "r"}])
+    assert (await handle_resolve(TENANT, payload))["status"] == "resolved"
+
+
+@pytest.mark.unit
+async def test_a_tenant_revokes_its_own_capability_and_no_other(wired) -> None:
+    _driver, loader = wired
+    loader.load_domain.return_value = DomainPackLoader(config_path=str(DOMAINS)).load_domain(TENANT)
+    reset_capability_validator()
+    try:
+        own, foreign = (
+            Capability(tenant_id=tenant, domain_id="*", allowed_actions=frozenset({"sync:write"}))
+            for tenant in (TENANT, OTHER)
+        )
+        for capability in (own, foreign):
+            get_capability_validator().register(capability)
+        payload = {"subaction": "revoke_capability", "capability_id": foreign.capability_id}
+        with pytest.raises(ValidationError, match="not found in registry"):
+            await handle_admin(TENANT, payload)
+        assert get_capability_validator()._registry[foreign.capability_id].is_active()
+        result = await handle_admin(TENANT, payload | {"capability_id": own.capability_id})
+        assert result["status"] == "revoked"
+    finally:
+        reset_capability_validator()

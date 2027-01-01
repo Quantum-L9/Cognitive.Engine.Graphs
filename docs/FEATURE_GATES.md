@@ -892,12 +892,26 @@ Tests: `tests/unit/test_kge_dimension_admission.py`.
 
 ### Validation
 - Dry-run returns `{"dry_run": true, "would_affect": {...}}`.
-- Real run returns `{"status": "erased", "summary": {...}}`.
+- Real run returns `{"status": "erased", "summary": {...}, "remains": [...]}`. When no packet was
+  deleted the status is `no_packets_erased`, whatever happened in the graph: see "What remains".
 - Audit trail contains `PII_ERASURE` entry at CRITICAL severity.
+- `packet_audit_log` holds one `GDPR_DELETE` row for each packet that was deleted, and no other.
+
+### What remains after an erasure
+An erasure is not complete by itself. Every answer lists this under `remains`:
+- **Packets that name the person only in their content.** Only packets whose header carries
+  `governance.data_subject_id` are found. The Gate SDK's `create_transport_packet` leaves that field
+  empty, so an erasure can find nothing although packets speak of the person. **Open gap:** nothing in
+  CEG finds them, and nobody should be told that their packets are erased on this answer alone.
+- **Graph nodes that do not carry the id** in the pack's `compliance.gdpr_subject_id_field`.
+- **Backups made before the erasure.** They still hold everything.
+- **The person's id** in `packet_audit_log`, in the compliance audit trail, and in whatever the
+  service's own log recorded.
 
 ### Rollback
 - Set `GDPR_ERASURE_ENABLED=False`. Endpoint returns disabled status.
-- Erasure is irreversible — restore from backup if needed.
+- Erasure is irreversible. A backup made before it brings the person back: after restoring one,
+  run every erasure made since that backup again.
 
 ---
 
@@ -3557,9 +3571,13 @@ before the admin tenant-binding fix (RU-003, CEG-COR-003) is deployed with it �
 then `domain_id` is caller-supplied.
 
 **Tenant-scoped packet erasure (RU-066 follow-up, PR #352 review).** The packet step
-erases only the requesting tenant's packets: `gdpr_erase_subject(subject_id,
-performed_by, tenant)` filters both its audit insert and its delete on
-`actor_tenant = tenant`, and `PIIHandler.erase_subject` runs it in one transaction
+erases only the requesting organization's packets: `gdpr_erase_subject(subject_id,
+performed_by, tenant)` deletes where `org_id = tenant`, whichever actor stored the packet,
+and logs what that delete returns, in one statement. The actor is not the key: an
+organization's packets carry whichever actor called for it, and another organization's actor
+may have this one's name. The policies `erasure_select` and `erasure_delete` show these rows to
+`l9_product` while the function runs, and nowhere else. A packet without an organization stays.
+`PIIHandler.erase_subject` runs it in one transaction
 after `set_config('app.current_tenant', tenant, true)` (while
 `PACKET_STORE_RLS_TENANT_SESSION_ENABLED`, as `PacketStore` does since RU-079). Before,
 the two-argument function filtered on the subject id only, so on an owner/admin DSN a
@@ -3580,9 +3598,9 @@ buffered for the periodic flush). Before, the soft request-path flush logged the
 and the packet and graph deletes ran with no durable audit entry. Operator consequence:
 live erasure now requires `POSTGRES_DSN` (the audit pool) in addition to
 `PACKET_STORE_DSN`. The dry run also reports `would_affect.packets`: the requesting
-tenant's PacketStore rows for the subject id (`actor_tenant = tenant`, read in one
-transaction with the tenant GUC set, so the `l9_product` role counts the rows it would
-erase), `null` while `PACKET_STORE_ENABLED` is off (not erasable), `-1` when the count
+tenant's PacketStore rows for the subject id (`org_id = tenant`, whichever actor stored
+them; `gdpr_count_subject` reads what `gdpr_erase_subject` would delete, also as
+`l9_product`), `null` while `PACKET_STORE_ENABLED` is off (not erasable), `-1` when the count
 fails. No new flag: both changes sit on the same off-by-default path
 (`GDPR_ERASURE_ENABLED=False`) and restore the "audited before deleted" invariant §2
 already states. Verified by `tests/unit/test_wave6_dormant_features.py`

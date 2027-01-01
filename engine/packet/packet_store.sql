@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS packet_audit_log (
     action              TEXT NOT NULL,                 -- AuditAction enum value
     severity            TEXT NOT NULL DEFAULT 'info', -- info | warning | critical
     actor               TEXT NOT NULL,                 -- who performed the action
-    tenant              TEXT NOT NULL,                 -- org isolation key (actor_tenant)
+    tenant              TEXT NOT NULL,                 -- isolation key (actor_tenant; an erasure: the organization)
     trace_id            TEXT,                          -- W3C trace context
     resource            TEXT,                          -- e.g., "<NodeLabel>:42"
     resource_type       TEXT,                          -- e.g., the domain's node label
@@ -268,6 +268,25 @@ CREATE POLICY tenant_isolation_delete ON packet_store
     FOR DELETE USING (
         actor_tenant = app_current_tenant()
     );
+
+-- Erasing a person: an organization's packets are stored under the actor that
+-- called for it, so the policies above hide them from a session of the
+-- organization. Only the two erasure functions below name the organization
+-- here, for their own statements; anywhere else the setting is empty and these
+-- policies show nothing.
+CREATE OR REPLACE FUNCTION app_erasing_organization()
+RETURNS TEXT
+LANGUAGE sql
+STABLE
+AS $$ SELECT NULLIF(current_setting('app.erasing_organization', true), '') $$;
+
+DROP POLICY IF EXISTS erasure_select ON packet_store;
+CREATE POLICY erasure_select ON packet_store
+    FOR SELECT USING (org_id = app_erasing_organization());
+
+DROP POLICY IF EXISTS erasure_delete ON packet_store;
+CREATE POLICY erasure_delete ON packet_store
+    FOR DELETE USING (org_id = app_erasing_organization());
 
 -- Packets are immutable except for the outcome_jsonb annotation (RU-081,
 -- DEC-31 option 1). The l9_product UPDATE grant is column-level on
@@ -491,14 +510,15 @@ BEGIN
 END;
 $$;
 
--- GDPR right-to-delete: removes one tenant's packets for a data subject.
--- Tenant-scoped (RU-066 follow-up, PR #352 review): a data subject id is not
--- unique across tenants, so both the audit insert and the delete filter on
--- actor_tenant = p_tenant. The old two-argument form filtered on the subject
--- id only (an owner/admin connection deleted every tenant's packets for a
--- reused id); it is dropped so nothing can still call it. Callers on the
--- RLS-enforced l9_product role also set the transaction-local
--- app.current_tenant to p_tenant, or the policies hide every row.
+-- GDPR right-to-delete: removes one organization's packets for a data subject.
+-- A data subject id is not unique across organizations, so both the audit
+-- insert and the delete filter on org_id = p_tenant. The actor is not the key:
+-- an organization's packets carry whichever actor called for it, and an actor
+-- of another organization may be named like this one. A packet without an
+-- organization is nobody's and stays; CEG stores none. The old two-argument
+-- form filtered on the subject id only; it is dropped so nothing can still
+-- call it. The policies erasure_select and erasure_delete let the
+-- RLS-enforced l9_product role reach these rows inside this function only.
 DROP FUNCTION IF EXISTS gdpr_erase_subject(TEXT, TEXT);
 CREATE OR REPLACE FUNCTION gdpr_erase_subject(p_subject_id TEXT, p_performed_by TEXT, p_tenant TEXT)
 RETURNS INT LANGUAGE plpgsql AS $$
@@ -508,16 +528,41 @@ BEGIN
     IF p_tenant IS NULL OR p_tenant = '' THEN
         RAISE EXCEPTION 'gdpr_erase_subject requires a tenant';
     END IF;
+    PERFORM set_config('app.erasing_organization', p_tenant, true);
 
-    -- Log before delete (audit survives)
+    -- One statement: the log names what this call deleted, no more and no less.
+    -- Two statements each see the table as it is when they start, so a packet
+    -- stored between them went without a line, and two erasures at once logged
+    -- the same packet twice.
+    WITH gone AS (
+        DELETE FROM packet_store WHERE data_subject_id = p_subject_id AND org_id = p_tenant
+        RETURNING packet_id, actor_tenant
+    )
     INSERT INTO packet_audit_log (packet_id, tenant, action, actor, detail, metadata)
-    SELECT packet_id, actor_tenant, 'GDPR_DELETE', p_performed_by,
+    SELECT packet_id, p_tenant, 'GDPR_DELETE', p_performed_by,
            'Right to erasure request',
-           jsonb_build_object('data_subject_id', p_subject_id, 'reason', 'right_to_erasure')
-    FROM packet_store WHERE data_subject_id = p_subject_id AND actor_tenant = p_tenant;
-
-    DELETE FROM packet_store WHERE data_subject_id = p_subject_id AND actor_tenant = p_tenant;
+           jsonb_build_object('data_subject_id', p_subject_id, 'reason', 'right_to_erasure',
+                              'actor_tenant', actor_tenant)
+    FROM gone;
     GET DIAGNOSTICS v_count = ROW_COUNT;
+    PERFORM set_config('app.erasing_organization', '', true);
+    RETURN v_count;
+END;
+$$;
+
+-- The dry run: how many packets gdpr_erase_subject would delete.
+CREATE OR REPLACE FUNCTION gdpr_count_subject(p_subject_id TEXT, p_tenant TEXT)
+RETURNS INT LANGUAGE plpgsql AS $$
+DECLARE
+    v_count INT;
+BEGIN
+    IF p_tenant IS NULL OR p_tenant = '' THEN
+        RAISE EXCEPTION 'gdpr_count_subject requires a tenant';
+    END IF;
+    PERFORM set_config('app.erasing_organization', p_tenant, true);
+    SELECT count(*) INTO v_count
+    FROM packet_store WHERE data_subject_id = p_subject_id AND org_id = p_tenant;
+    PERFORM set_config('app.erasing_organization', '', true);
     RETURN v_count;
 END;
 $$;
