@@ -569,11 +569,12 @@ does not take the record.
   `handle_outcomes` receives the packet's `org_id`. For a Gate-routed packet the two differ when
   Gate names an actor other than the organization (reproduced 2026-12-21,
   `tests/integration/test_outcome_recorded_match_gate_actor.py`). Under this flag the chassis
-  binds the verified packet's actor (`engine/packet/actor_context.py`) and, when it differs from
-  the tenant, the read and the outcome linkage key on `actor_tenant = actor AND org_id = tenant`
-  with the RLS GUC set to the actor; when they are equal, or no actor is bound (reconstructed
-  request), the key is the tenant as before. It never returns another organization's row, even
-  under a shared actor.
+  binds the verified packet's actor (`engine/packet/actor_context.py`), and the read and the
+  outcome linkage key on `actor_tenant = actor AND org_id = tenant` with the RLS GUC set to the
+  actor. With the flag off, or no actor bound (reconstructed request), the actor is the tenant.
+  The organization is compared in every case, so another organization's row is never found, even
+  under a shared actor or one named like the organization. A row without an `org_id` is found by
+  nobody; CEG stores none, every packet names its organization.
 - The stored response is the redacted one. A pack whose `compliance.pii` transforms the
   candidate's id property stores a value `candidate_id` does not equal, so nothing resolves.
 - An outcome without an evaluation binding is not checked against the served revision: scores

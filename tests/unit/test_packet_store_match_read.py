@@ -133,7 +133,7 @@ class TestSelectStatement:
         assert sql == (
             "SELECT packet_id, created_at, envelope->'payload'->'data' AS match_data "
             "FROM packet_store "
-            "WHERE actor_tenant = $1 AND match_query_id = $2 "
+            "WHERE actor_tenant = $1 AND match_query_id = $2 AND org_id = $3 "
             "AND action = 'match' AND packet_type = 'response' "
             "LIMIT 2"
         )
@@ -151,7 +151,7 @@ class TestSelectStatement:
 
         _kind, sql, args = next(e for e in events if e[0] == "fetch")
         assert sql is ps_mod._SELECT_MATCH_RESPONSE_SQL
-        assert args == (TENANT, QUERY_ID)
+        assert args == (TENANT, QUERY_ID, TENANT)
         assert TENANT not in sql
         assert QUERY_ID not in sql
 
@@ -177,7 +177,7 @@ class TestRlsTenantSession:
         assert await _read() is not None
 
         assert [kind for kind, _sql, _args in events] == ["fetch"]
-        assert events[0][2] == (TENANT, QUERY_ID)
+        assert events[0][2] == (TENANT, QUERY_ID, TENANT)
 
 
 class TestRecordedMatch:

@@ -148,16 +148,10 @@ _SET_TENANT_SQL = """
     SELECT set_config('app.current_tenant', $1, true)
 """
 
-# NEW: Outcome feedback-loop linkage
+# Outcome feedback-loop linkage. A row belongs to an actor and to an organization, and an
+# actor of one organization may be named like another organization. So both statements below
+# always compare both; a row without an organization is nobody's and is never found.
 _UPDATE_OUTCOME_SQL = """
-    UPDATE packet_store
-    SET outcome_jsonb = $1
-    WHERE packet_id = $2::uuid
-      AND actor_tenant = $3
-"""
-# The same update for a Gate-routed request whose packet actor is not its
-# organization: the row is the actor's, and must also be the organization's.
-_UPDATE_OUTCOME_FOR_ACTOR_SQL = """
     UPDATE packet_store
     SET outcome_jsonb = $1
     WHERE packet_id = $2::uuid
@@ -182,16 +176,6 @@ _SELECT_MATCH_RESPONSE_SQL = """
     FROM packet_store
     WHERE actor_tenant = $1
       AND match_query_id = $2
-      AND action = 'match'
-      AND packet_type = 'response'
-    LIMIT 2
-"""
-# Gate-routed form (see _UPDATE_OUTCOME_FOR_ACTOR_SQL): still plain column equalities.
-_SELECT_MATCH_RESPONSE_FOR_ACTOR_SQL = """
-    SELECT packet_id, created_at, envelope->'payload'->'data' AS match_data
-    FROM packet_store
-    WHERE actor_tenant = $1
-      AND match_query_id = $2
       AND org_id = $3
       AND action = 'match'
       AND packet_type = 'response'
@@ -199,22 +183,17 @@ _SELECT_MATCH_RESPONSE_FOR_ACTOR_SQL = """
 """
 
 
-def _actor_scope(tenant: str) -> str | None:
-    """The ingress actor to key this request's own rows by, or None to key by ``tenant``.
+def _row_actor(tenant: str) -> str:
+    """The ``actor_tenant`` this request's own rows carry; their ``org_id`` is always ``tenant``.
 
     The SDK passes a handler ``tenant`` = the packet's ``org_id``; ``persist`` stores
     the packet under ``actor_tenant`` = its ``actor``. With
-    ``outcome_fingerprint_from_recorded_match_enabled`` and a bound actor that differs
-    from ``tenant``, rows are keyed by ``actor_tenant = actor AND org_id = tenant``.
-    Flag off, no actor bound (reconstructed request), or actor equal to ``tenant``:
-    None, and the key is ``tenant`` exactly as before.
+    ``outcome_fingerprint_from_recorded_match_enabled`` the bound actor is used. Flag off,
+    or no actor bound (reconstructed request, where both are the same value): ``tenant``.
     """
     if not settings.outcome_fingerprint_from_recorded_match_enabled:
-        return None
-    actor = current_packet_actor()
-    if actor is None or actor == tenant:
-        return None
-    return actor
+        return tenant
+    return current_packet_actor() or tenant
 
 
 # ── Pool Management ──────────────────────────────────────────
@@ -647,7 +626,7 @@ class PacketStore:
         Args:
             match_packet_id: packet_id (UUID str) of the original match TransportPacket.
                              Provided by caller via payload.match_packet_id.
-            tenant:          actor_tenant for RLS scoping. Always in the WHERE clause.
+            tenant:          the organization (org_id). Always in the WHERE clause, beside the actor.
             outcome_id:      outcome node's outcome_id (Neo4j node id).
             outcome:         "success" | "failure" | "partial".
             match_id:        payload.match_id from the outcomes request.
@@ -661,7 +640,7 @@ class PacketStore:
 
         Contracts:
             Non-fatal: exceptions logged as warnings, never re-raised.
-            Tenant-scoped: actor_tenant always in SQL WHERE clause (Contract 3).
+            Tenant-scoped: actor_tenant and org_id always in SQL WHERE clause (Contract 3).
             Idempotent: repeated calls overwrite outcome_jsonb (UPDATE, not INSERT).
             Feature-gated: only called when settings.outcome_persistence_enabled=True
                            (callers enforce this; method itself does not re-check).
@@ -684,19 +663,16 @@ class PacketStore:
             "feedback": feedback_metadata,
         }
 
-        actor = _actor_scope(tenant)
-        args: tuple[str, ...]
-        if actor is None:
-            session_tenant, sql, args = tenant, _UPDATE_OUTCOME_SQL, (match_packet_id, tenant)
-        else:
-            session_tenant, sql, args = actor, _UPDATE_OUTCOME_FOR_ACTOR_SQL, (match_packet_id, actor, tenant)
+        actor = _row_actor(tenant)
+
+        args = (json.dumps(outcome_payload), match_packet_id, actor, tenant)
 
         async def write_outcome(conn: Any) -> Any:
             if settings.packet_store_rls_tenant_session_enabled:
                 async with conn.transaction():
-                    await _set_session_tenant(conn, session_tenant)
-                    return await conn.execute(sql, json.dumps(outcome_payload), *args)
-            return await conn.execute(sql, json.dumps(outcome_payload), *args)
+                    await _set_session_tenant(conn, actor)
+                    return await conn.execute(_UPDATE_OUTCOME_SQL, *args)
+            return await conn.execute(_UPDATE_OUTCOME_SQL, *args)
 
         try:
             result = await self._access(write_outcome)
@@ -737,9 +713,9 @@ class PacketStore:
         """Return CEG's own audited response to the match ``query_id`` of ``tenant``.
 
         ``query_id`` is the id handle_match returned (and an outcome cites as
-        ``match_id``). The row is found by ``actor_tenant`` and
+        ``match_id``). The row is found by ``actor_tenant``, ``org_id`` and
         ``match_query_id``; with ``packet_store_rls_tenant_session_enabled`` the
-        SELECT runs after a transaction-local ``app.current_tenant`` = ``tenant``,
+        SELECT runs after a transaction-local ``app.current_tenant`` = the actor,
         which the DDL's RLS policies require for an ``l9_product`` connection.
 
         Returns None, with a warning naming the reason, when the store is
@@ -761,19 +737,15 @@ class PacketStore:
             _log_no_recorded_match("invalid_query_id", tenant)
             return None
 
-        actor = _actor_scope(tenant)
-        args: tuple[str, ...]
-        if actor is None:
-            session_tenant, sql, args = tenant, _SELECT_MATCH_RESPONSE_SQL, (tenant, query_id)
-        else:
-            session_tenant, sql, args = actor, _SELECT_MATCH_RESPONSE_FOR_ACTOR_SQL, (actor, query_id, tenant)
+        actor = _row_actor(tenant)
+        args = (actor, query_id, tenant)
 
         async def read_match(conn: Any) -> list[Any]:
             if settings.packet_store_rls_tenant_session_enabled:
                 async with conn.transaction():
-                    await _set_session_tenant(conn, session_tenant)
-                    return cast("list[Any]", await conn.fetch(sql, *args))
-            return cast("list[Any]", await conn.fetch(sql, *args))
+                    await _set_session_tenant(conn, actor)
+                    return cast("list[Any]", await conn.fetch(_SELECT_MATCH_RESPONSE_SQL, *args))
+            return cast("list[Any]", await conn.fetch(_SELECT_MATCH_RESPONSE_SQL, *args))
 
         try:
             rows = await self._access(read_match)
