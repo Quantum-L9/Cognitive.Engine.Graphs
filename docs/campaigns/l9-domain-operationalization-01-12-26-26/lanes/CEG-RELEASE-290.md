@@ -24,24 +24,29 @@ dispatches nothing.
 
 2.9.0, a minor release.
 
-- **Not a patch:** it adds abilities and a DomainSpec schema version (2.3.0), all optional.
+- **Not a patch:** it adds abilities and a DomainSpec schema version (2.3.0), and eight settings are on by default.
 - **Not a major:** nothing a caller, a pack or an operator uses is gone. The modules removed in #956 were not reached by
   an action, a setting or a pack, and CEG is an application: no product installs the engine as a library.
 
-## What stays as it is
+## What changes in the running service
 
-- The served packs: PlasticOS 1.10.0-reviewed and `l9-ops` 0.8.0-reviewed (sha256 `0b5d5db2…`), on both targets.
-- Every setting the contract named in 2.8.0.
+Since 2.8.0 eight defaults in `engine/config/settings.py` are on (#977). The contract names none of them, so the code's
+default holds unless the secret store says otherwise. The changelog lists them. The one that acts at once:
+`PACKET_STORE_ENABLED`. Both targets already have `PACKET_STORE_DSN`, which a deployment requires, so every request
+and answer is stored from the first one on. Nothing deletes them.
 
-Since 2.8.0 `.l9/deployment.yaml` differs in two things:
+`l9-ops` stays 0.8.0-reviewed (sha256 `0b5d5db2…`), and so does every setting the contract named in 2.8.0.
 
+`.l9/deployment.yaml` differs in three things:
+
+- PlasticOS is 1.11.1-reviewed (sha256 `7928e0c4…`) instead of 1.10.0-reviewed (`efa76cc3…`), on both targets (#977).
 - The PacketStore's start script changed in form (#930), so its folder has a new name. A deployment starts that
   PostgreSQL server again; its data volume stays.
 - The settings that decide whether old or withdrawn facts count are written down at their defaults:
   `MATCH_FACT_STATUS_ENABLED`, `SYNC_STALE_ROW_GUARD_ENABLED`, `RELATIONSHIP_WITHDRAWAL_ENABLED` and
   `WITHDRAWN_EDGES_EXCLUDED_ENABLED` are `false`, `MATCH_FACT_STATUS_LIMIT` is `50`. Nobody here can see whether the
   secret store sets one of them. The contract outranks the store, so after the deployment the store cannot change
-  matching. It holds for both targets: trying `l9-ops` 0.10.0 on staging needs its own change to the contract.
+  matching. It holds for both targets: trying the proposed `l9-ops` pack on staging needs its own change to the contract.
 
 ## The trial
 
@@ -150,8 +155,8 @@ Two runs follow, a short one and the backup itself. Both must end with `success`
 **6. Production, image and request.** As step 3, with `inputs[environment]=production`.
 
 **7. Production, deployment and check.** As step 4, with `DEPLOY_ENV=production`. It must print `DEPLOYED: … v2.9.0 to
-production`. The packs are those of 2.8.0 and the settings are in the contract, so nothing else has to be switched or
-loaded.
+production`. Nothing else has to be switched or loaded. The container's log must not show `PacketStore.persist failed`:
+then requests are answered, but not stored, and each one waits for the failed attempt.
 
 **8. After an hour,** compare the first hour with the hour before. `worse` is a reason to look at the failed requests,
 not a reason to go back by itself.
@@ -181,7 +186,8 @@ make -C "$GOV" release WS="$WS" DEPLOY_RESULT=v2.8.0 DEPLOY_ENV=<target>
 ```
 
 - It leads to the version that ran before, and to no other. That is 2.8.0 as long as 2.9.0 was deployed once.
-- It does not restore a database, and it need not: with the new switches off, 2.9.0 writes nothing that 2.8.0 cannot read.
+- It does not restore a database. What 2.9.0 stored stays: packets in PostgreSQL; outcomes, weight proposals and scenarios
+  in the graph. 2.8.0 does not read them with its own defaults. To delete them is a decision of its own.
 - The tag `v2.9.0` stays. A tag is never moved or deleted.
 
 ## Acceptance criteria
@@ -191,5 +197,5 @@ make -C "$GOV" release WS="$WS" DEPLOY_RESULT=v2.8.0 DEPLOY_ENV=<target>
 | 1 | The version is 2.9.0 in every file the repository ties to it | `test_repository_spec_dependencies.py`, `uv lock --check` |
 | 2 | The changelog has a dated section, true of every change since 2.8.0 that someone who runs or calls CEG notices | `CHANGELOG.md` |
 | 3 | The trial passed on the pull request's exact head, and published nothing | the pull request's text |
-| 4 | The served packs are those of 2.8.0; the settings too, with five defaults written down | `git diff v2.8.0 -- .l9/deployment.yaml` shows the start script and the five lines; `test_deployment_staging.py` holds the five |
+| 4 | Every difference in the deployment contract is named above | `git diff v2.8.0 -- .l9/deployment.yaml` shows the start script, the PlasticOS pack and the five lines; `test_deployment_staging.py` holds the five |
 | 5 | The run sheet has each command, its expected output, its time and the way back | above |

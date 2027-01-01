@@ -17,17 +17,42 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [2.9.0] - 2027-01-01 — Fact status and ended facts, switched off
+## [2.9.0] - 2027-01-01 — The outcome loop is on; fact status is there, switched off
 
-Minor release. New abilities for packs that track whether a fact is still true. All of them are off, and no
-served pack uses them: production and staging keep PlasticOS 1.10.0-reviewed and `l9-ops` 0.8.0-reviewed,
-byte for byte, and every setting. With the settings as they are, matches are queried, scored and ordered as
-in 2.8.0.
+Minor release with two parts. **CEG starts to store what it answers and to learn from outcomes** (#977): eight
+settings are now on by default and PlasticOS is served as 1.11.1-reviewed instead of 1.10.0-reviewed. And packs
+can track whether a fact is still true; that part is off and no served pack uses it. `l9-ops` stays
+0.8.0-reviewed, byte for byte.
 
 ### Before deploying this release
 
-- Nothing to set. The PacketStore's start script changed in form only, so a deployment places a new copy and
-  restarts that PostgreSQL server; its data stays. CEG does not use it yet.
+- **Deploying it starts storing.** Every request CEG handles and its answer go whole into the PacketStore, the
+  PostgreSQL server that has stood unused since 2.6.2. That covers every tenant and every action, sync batches
+  included, and any personal data in them. Nothing deletes old rows, so the database and its backups grow; treat
+  both as sensitive. To keep it off, set `PACKET_STORE_ENABLED=false`.
+- A request waits for that write. If the write fails, CEG logs `PacketStore.persist failed` and answers anyway.
+- The PacketStore's start script changed in form only, so a deployment places a new copy and restarts that
+  PostgreSQL server; its data stays.
+
+### On by default now (#977)
+
+- **Learning from outcomes** (`FEEDBACK_ENABLED`). For a pack that asks for it, as PlasticOS does, `match`
+  multiplies the scoring weights by the learned ones in the graph. Where none is stored, scores and order are
+  those of 2.8.0.
+- **Stored packets and outcomes** (`PACKET_STORE_ENABLED`, `OUTCOME_PERSISTENCE_ENABLED`). An outcome that names
+  its match is also noted beside that match in the PacketStore.
+- **An outcome keeps the scores CEG recorded for its match** (`OUTCOME_FINGERPRINT_FROM_RECORDED_MATCH_ENABLED`),
+  not those the caller sends. Without a stored match the caller's are used, as before.
+- **Proposals for new weights** (`SIGNAL_WEIGHT_VALUE_LIFT_ENABLED`, `SIGNAL_WEIGHT_DIMENSION_SCORES_ENABLED`).
+  They compare the scores of good and bad outcomes. A proposal is stored and changes no weight.
+- **A person decides on each proposal** (`LEARNED_WEIGHT_ADMISSION_ENABLED`). The admin action
+  `apply_weight_proposal` puts one into force, and matches change from then on. It can be taken back. No weight
+  moves by itself: `LEARNED_WEIGHT_AUTO_APPLY_ENABLED` and `FEEDBACK_BOOST_PROPAGATION_ENABLED` stay off.
+- **Weight discovery** (`PARETO_WEIGHT_DISCOVERY_ENABLED`). The admin action `discover_weights` answers once ten
+  scored outcomes exist.
+- **PlasticOS 1.11.1** adds two sections and changes nothing else. After a failed outcome CEG stores up to three
+  scenarios of what might have gone better (`counterfactual`). `decision_arbitration` names the nine scores that
+  weight discovery weighs; it does not order matches.
 
 ### Added, off by default
 
@@ -39,8 +64,9 @@ in 2.8.0.
   off.
 - **Stale rows** (`SYNC_STALE_ROW_GUARD_ENABLED`, #944). A sync endpoint that asks for it skips a node row
   older than the stored one and counts it in `stale_count`.
-- DomainSpec schema 2.3.0: the optional `factstatus` block and a sync endpoint's `staleguard`, also on a node
-  that two writers fill (#978). Packs without them load as before.
+- DomainSpec schema 2.3.0: the optional `factstatus` block and a sync endpoint's `staleguard`. Packs without
+  them load as before.
+- `staleguard` may stand on a node that two writers fill (#978).
 
 ### Changed
 
@@ -48,7 +74,7 @@ in 2.8.0.
   `MATCH_FACT_STATUS_ENABLED`, `SYNC_STALE_ROW_GUARD_ENABLED`, `RELATIONSHIP_WITHDRAWAL_ENABLED` and
   `WITHDRAWN_EDGES_EXCLUDED_ENABLED` are `false`, and `MATCH_FACT_STATUS_LIMIT` is `50`. These are the
   defaults. The contract outranks the secret store, so a value there no longer changes matching. It holds
-  for production and staging: trying `l9-ops` 0.10.0 on staging needs its own change to the contract.
+  for production and staging: trying the proposed `l9-ops` pack on staging needs its own change to the contract.
 - With `WITHDRAWN_EDGES_EXCLUDED_ENABLED` on, which it is not, the community and node similarity jobs keep
   their usual way of reading the graph until a relation they read is withdrawn (#972). Before, turning the
   setting on alone changed community ids, and with them scores and order.
@@ -74,7 +100,7 @@ in 2.8.0.
 - New offline tools: `tools/lower_deployment_receipts.py` (#943, #950), `tools/lower_contract_impact.py`
   (#940, #951, #953) and `tools/lower_ci_findings.py` (#946, #949, #967). The last one is not meant for real
   data yet.
-- Proposed pack `l9-ops` 0.10.0 (#938). It is not served.
+- Proposed pack `l9-ops` 0.11.0 (#938, #978). It is not served.
 
 ## [2.8.0] - 2026-12-30 — Production serves the L9 domain
 
