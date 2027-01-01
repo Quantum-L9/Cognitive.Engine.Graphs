@@ -85,6 +85,13 @@ runtime:
     SYNC_STALE_ROW_GUARD_ENABLED: "false"
     RELATIONSHIP_WITHDRAWAL_ENABLED: "false"
     WITHDRAWN_EDGES_EXCLUDED_ENABLED: "false"
+    # The l9-ops feed-verification loop (CEG #979 pack, CG #2542 producer):
+    # match answers must carry match_id + evaluation coordinates so verify
+    # verdicts can be recorded as outcomes bound to the match that produced
+    # them. Both default off in settings; without them the producer emits
+    # nothing and says so. No weight moves by itself: admission stays human.
+    OUTCOME_EVALUATION_BINDING_ENABLED: "true"
+    MATCH_EVALUATION_COORDINATES_ENABLED: "true"
   # Domain packs are not baked into the image; the operator owns the pack root
   # (docker-compose.prod.yml CEG_DOMAINS_DIR). Read-only. The deployment creates
   # the directory and the files declared for it under host.prerequisites; with no

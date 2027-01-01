@@ -79,6 +79,10 @@ PRODUCTION_SETTINGS = {
     "SYNC_STALE_ROW_GUARD_ENABLED": "false",
     "RELATIONSHIP_WITHDRAWAL_ENABLED": "false",
     "WITHDRAWN_EDGES_EXCLUDED_ENABLED": "false",
+    # l9-ops feed-verification loop: match answers carry match_id/evaluation
+    # coordinates so verify verdicts bind to the match (CG #2542 producer).
+    "OUTCOME_EVALUATION_BINDING_ENABLED": "true",
+    "MATCH_EVALUATION_COORDINATES_ENABLED": "true",
 }
 
 
