@@ -5061,7 +5061,8 @@ declare `line_provenance` long before a second writer exists. With `SYNC_PROVENA
 - `line_provenance` is an ordinary optional field: the pack loads and unlabelled rows are written, whatever those settings are.
 - Extension capture, enriched withdrawal and the conflict marker do nothing there: they act on two-writer rows only.
 - A row labelled `enriched` is refused, as with the contract off (`SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED`).
-- Provenance precedence still applies to the pack's other `<field>_provenance` fields, and its version guard to its rows.
+- Provenance precedence ranks nothing there, because that leaves one writer: no `<field>_provenance` is filled in, and a
+  row may come without `sync_version`. A row that has one and is older than the stored one is still skipped.
 
 Switch it on again once the domain's writers are in the map and send the label.
 

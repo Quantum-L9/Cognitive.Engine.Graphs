@@ -1584,7 +1584,13 @@ class SyncRowContract:
 
     @property
     def governed(self) -> frozenset[str]:
-        """Stored target-node properties whose provenance companion is declared (never the id)."""
+        """Stored target-node properties whose provenance companion is declared (never the id).
+
+        None where the marker does not count: every ``enriched`` row is refused there, so there is one
+        writer, nothing to rank, and no label to write for it.
+        """
+        if not self.marker_counts:
+            return frozenset()
         governed = provenance_governed(list(self.properties.values())) - {self.idproperty}
         return frozenset(name for name in governed if provenance_companion(name) in self.stored)
 
@@ -1859,7 +1865,7 @@ class SyncRowContract:
     def _requires_version(self) -> bool:
         from engine.config.settings import settings
 
-        return settings.sync_provenance_precedence_enabled and self.versioned
+        return settings.sync_provenance_precedence_enabled and self.versioned and self.marker_counts
 
     def _carried(self, key: str) -> PropertySpec | None:
         """A parent-row key a childsync copies onto its relationship, when line identity is on."""

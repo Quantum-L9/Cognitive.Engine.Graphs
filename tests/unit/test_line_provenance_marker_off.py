@@ -88,6 +88,8 @@ def test_the_named_domain_is_served_and_its_feed_admitted_in_every_state(
     assert domain_declares_line_provenance(spec) is False  # nor does it stop the start
     contract = SyncRowContract.from_spec(spec, endpoint)
     assert (contract.writer_scoped, contract.captures_extensions, contract._carries_markers()) == (False, False, False)
+    assert contract.governed == frozenset()  # one writer: nothing is ranked or labelled
+    assert contract.version_defects([{"repository_id": "o/r"}]) == []  # a feed without versions loads too
     assert "line_provenance" in contract.stored  # still a declared field, kept when a row names it
     assert "_withdrawn" not in SyncGenerator(spec).generate_sync_query(endpoint, [])
 
