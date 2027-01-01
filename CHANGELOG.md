@@ -26,13 +26,14 @@ can track whether a fact is still true; that part is off and no served pack uses
 
 ### Before deploying this release
 
-- **Deploying it starts storing.** Every request CEG handles and its answer go whole into the PacketStore, the
+- **Deploying it starts storing, from the first minute.** Every request CEG handles and its answer go whole into the PacketStore, the
   PostgreSQL server that has stood unused since 2.6.2. That covers every tenant and every action, sync batches
   included, and any personal data in them. Nothing deletes old rows, so the database and its backups grow; treat
   both as sensitive. To switch it off, set `PACKET_STORE_ENABLED: "false"` in `.l9/deployment.yaml`.
 - **Storing never costs an answer** (#981). It adds about 5 ms to a request and at most 2 seconds when the
   database does not answer; then CEG leaves it alone for 10 seconds. What is not stored in that time is lost.
   Each loss is logged with a running number: `PacketStore: pair not stored … pairs_lost_since_start=…`.
+  Known limit: 200 requests at the same moment were all stored; of 1,000, about 300 were not.
 - The PacketStore's start script changed in form only, so a deployment places a new copy and restarts that
   PostgreSQL server; its data stays.
 
