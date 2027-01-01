@@ -67,6 +67,10 @@ ADMITTED_SINCE_SHA256 = {
     # l9-org revision whose Intervention also carries reach_modelled / reach_modelled_ref, and whose
     # interventions endpoint no longer writes the ADVANCES taxonomy edge (synced as evidence instead).
     "l9-org-r": "f181386b48e692f6ee8b68a343be57924c4cf4866b2e5bcedc7fda9cacfcaf5a",
+    # L9-DOMAIN-INTELLIGENCE-EXPANSION-01 lane DIX-ITV (tests/fixtures/design_packs/l9-interventions): the
+    # seven node endpoints of 0.1.0-proposed. Its eleven relationship endpoints are not in this digest, as in
+    # every pack: another function writes their Cypher.
+    "l9-interventions": "1c6b42b7cf8ac835cade988a9c006a07b0f9d121c9ea892c9147cc49a851cf2b",
 }
 
 
