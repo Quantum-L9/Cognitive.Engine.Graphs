@@ -167,8 +167,9 @@ async def test_each_setting_does_what_the_feature_list_says(
 def test_excluding_ended_relations_without_withdrawal_is_refused_at_start() -> None:
     from engine.config.settings import Settings
 
+    alone = _own(EXCLUDED)
     with pytest.raises(ValueError, match=f"{L9_OPS}: {EXCLUDED} requires {WITHDRAWAL}"):
-        Settings(**_own(EXCLUDED))
+        Settings(**alone)
 
 
 # ── All four ─────────────────────────────────────────────────────────────────
