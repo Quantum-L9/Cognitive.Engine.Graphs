@@ -84,11 +84,7 @@ def with_hidden_name() -> list[tuple[str, dict[str, Any]]]:
             cases.append(
                 (f"{field} of a body: {text}", read(ALPHA, items=[run_item(ALPHA, 1, **{field: text})], runs=runs))
             )
-    for text in (
-        HIDDEN,
-        f"js/{HIDDEN}",
-        f"lint/{HIDDEN}/x",
-    ):  # in each scanner category that names its rules differently
+    for text in (HIDDEN, f"js/{HIDDEN}", f"lint/{HIDDEN}/x"):
         for category in ("codeql-go", "biome", "python"):
             one = alert(ALPHA, category=category, rule={"id": text})
             cases.append((f"rule id of {category}: {text}", read(ALPHA, alerts=[one])))
@@ -190,29 +186,32 @@ def test_a_bare_name_of_a_hidden_repository_is_withheld_in_every_free_text(text:
         items.append(run_item(ALPHA, 3, source=HIDDEN, key="0" * 64))
     document = read(ALPHA, items=items, runs=runs.get(known_from, []))
     document["visibility"] += [DENIED] if known_from == "answer" else []
-    payloads, manifest = ci.lower([document])
+    payloads, manifest = ci.lower([document, document | {"read_at": NIGHT_2}])
     assert "hidden" not in json.dumps([payloads, manifest]).lower()
     assert len(rows(payloads, "job-failures")) == len(items)
-    assert manifest["left_out"]["job name withheld"] == 1
-    assert manifest["left_out"]["workflow whose file has the name of a repository not proven public"] == 1
+    assert manifest["left_out"]["job name withheld"] == 1  # on two nights, and counted once
+    assert manifest["left_out"]["workflow whose file has the name of a repository not proven public"] == 2
 
 
 @pytest.mark.parametrize("name", ["tests", "github", ".github", "workflows", "runs", "repo", "yml", "issues"])
 def test_a_hidden_repository_with_an_ordinary_name_refuses_no_read(name: str) -> None:
     plain = every_field()
-    plain["items"].append(run_item(ALPHA, 4, f"unit{name}s"))  # part of a word is no name
+    jobs = [f"unit{name}", f"{name}suite", "scan alpha", "scan shared-ci"]  # parts of words, and public names
+    plain["items"] += [run_item(ALPHA, number, job) for number, job in enumerate(jobs, 4)]
     (payloads, manifest), (expected, account) = (
         ci.lower([plain | {"runs": [*plain["runs"], *more]}]) for more in ([a_run(f"other-org/{name}", 9)], [])
     )
     assert (manifest["counts"], manifest["left_out"]) == (account["counts"], account["left_out"])
+    assert "job name withheld" not in manifest["left_out"]
     assert rows(payloads, "job-failures") == rows(expected, "job-failures")
 
 
-@pytest.mark.parametrize("login", ["someone", ci.ITEM_CREATOR])
-def test_only_an_accepted_creators_item_teaches_the_run_a_name(login: str) -> None:
+@pytest.mark.parametrize(("login", "end"), [("someone", ""), (ci.ITEM_CREATOR, ""), (ci.ITEM_CREATOR, "<!--")])
+def test_only_an_accepted_creators_item_teaches_the_run_a_name(login: str, end: str) -> None:
     issue = run_item(ALPHA, 2, source="someone/build", key="0" * 64, user={"login": login})
+    issue["body"] = issue["body"].split(end)[0] if end else issue["body"]  # without its marker it is no item
     payloads, _ = ci.lower([read(ALPHA, items=[run_item(ALPHA, 1), issue])])
-    assert ("nightly / build" in json.dumps(payloads)) == (login == "someone")
+    assert ("nightly / build" in json.dumps(payloads)) == (login == "someone" or bool(end))
 
 
 @pytest.mark.parametrize(
@@ -227,9 +226,9 @@ def test_only_an_accepted_creators_item_teaches_the_run_a_name(login: str) -> No
     ],
 )
 def test_the_last_look_searches_keys_addresses_and_what_follows_them(value: Any) -> None:
-    bare = ci.bare_names([f"{HIDDEN}.git"])
+    public, bare = frozenset({ALPHA}), ci.bare_names([f"{HIDDEN}.git"])
     with pytest.raises(ci.LoweringError, match="a text to be written"):
-        ci.require_public_names(value, frozenset({ALPHA}), bare)
+        ci.require_public_names(value, public, bare)
 
 
 def test_a_leading_hyphen_is_no_part_of_an_owner() -> None:

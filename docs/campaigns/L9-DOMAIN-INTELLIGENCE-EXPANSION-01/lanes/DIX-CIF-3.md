@@ -103,14 +103,11 @@ and `RAN_FOR` are the same in every read and carry none: they do not say that a 
   that form (`actions/code-injection`): the words they are made of are listed in `RULE_WORDS`. An id of theirs with
   another word is withheld and counted once per finding; the finding stays.
 - **The names of hidden repositories** are kept out as [DIX-CIF-2](DIX-CIF-2.md) says, here also in rule ids, scanner
-  instances and the workflow of a suite run. The run also learns names from receipts and from the leg and the
-  aggregate of a scan.
+  instances and the workflow of a suite run. Receipts and the leg and aggregate of a scan teach the run names too.
 - **Proof of a public name is decided once per run.** What one read met, in an open or a closed item, and could
-  not prove public, or an answer in it denies, no read of the run names, in any order. One name stays: the
-  repository that a read is about, which that read proves, is named there as its own home even if another read has
-  no answer about it. If an answer denies it, the run is refused. The finding stays, and a withheld job name is
-  counted once per item. The price: one read without an answer about a shared workflow's repository leaves that
-  workflow out of the whole run, so the feed must ask about every repository it meets. It is counted.
+  not prove public, or an answer in it denies, no read of the run names, in any order. So one read without an answer
+  about a shared workflow's repository leaves that workflow out of the whole run, counted: the feed must ask about
+  every repository it meets. A read's own repository stays named; an answer that denies it refuses the run.
 - **Security items are not lowered.** They regroup alerts, and the alert is the fact.
 - **Status words.** They are those of the fact status contract v1, pinned at
   `docs/campaigns/l9-domain-operationalization-01-12-26-26/lanes/CEG-PACK-CURRENTNESS.md`, commit
