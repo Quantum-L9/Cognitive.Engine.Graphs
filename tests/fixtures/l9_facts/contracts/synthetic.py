@@ -95,17 +95,39 @@ def package(
     }
 
 
-def product_manifest(product: str, requires: list[Any] | None, *consumed: dict[str, Any]) -> dict[str, Any]:
-    """A product manifest. *requires* None leaves ``capabilities`` out."""
+def product_manifest(
+    product: str, requires: list[Any] | None, *consumed: dict[str, Any], relations: list[Any] | None = None
+) -> dict[str, Any]:
+    """A product manifest. *requires* None leaves ``capabilities`` out; *consumed* empty leaves the records out."""
     body: dict[str, Any] = {
         "schema": impact.PRODUCT,
         "product": {"id": product, "kind": "dependency"},
-        "relationships": {"products": [{"product_ref": "example/pricing", "relation": "compose"}]},
+        "relationships": {
+            "products": [{"product_ref": "example/pricing", "relation": "compose"}] if relations is None else relations
+        },
         "provenance": {"consumed_packages": list(consumed)} if consumed else {},
     }
     if requires is not None:
         body["capabilities"] = {"provides": [], "requires": requires}
     return body | {"manifest_digest": sha256(canonical(body))}
+
+
+def node(needs: dict[str, Any], *, offers: Iterable[str] = (), build: str = "1") -> dict[str, Any]:
+    """The manifest of the node built from the product manifest *needs*. Its ``manifest_digest`` names that one."""
+    return {
+        "schema": impact.NODE,
+        "product_ref": needs["product"]["id"],
+        "target_binding": "example.binding/node@1",
+        "authority_revision": AUTHORITY,
+        "implementation_ir_digest": sha256(build.encode()),
+        "manifest_digest": needs["manifest_digest"],
+        "behavior_contracts": [
+            {"ref": surface(c)["behavior_contract_ref"], "digest": surface(c)["behavior_contract_digest"]}
+            for c in offers
+        ],
+        "actions": ["order.place"],
+        "bound": [{"port_ref": "example.port/orders", "actions": ["order.place"]}],
+    }
 
 
 def closure(of: dict[str, Any], revision: str = "example-org/repo@1") -> dict[str, Any]:
@@ -157,11 +179,16 @@ class Store:
     def add(self, body: dict[str, Any], at: str = FIRST, run: str = "1", revision: str = "") -> dict[str, Any]:
         """Write *body* as its producer does and return its index line, whose digest is by the producer's rule."""
         schema = body["schema"]
-        text = json.dumps(body, indent=1) if schema not in (impact.PACKAGE, impact.PRODUCT) else yaml.safe_dump(body)
+        text = (
+            json.dumps(body, indent=1)
+            if schema not in (impact.PACKAGE, impact.PRODUCT, impact.NODE)
+            else yaml.safe_dump(body)
+        )
         name = f"{len(self.entries)}.{'json' if text[0] == '{' else 'yaml'}"
         (self.root / name).write_text(text, encoding="utf-8")
         digest = {
             impact.PACKAGE: lambda: sha256(canonical(body)),
+            impact.NODE: lambda: sha256(canonical(body)),
             impact.PRODUCT: lambda: body["manifest_digest"],
             impact.CLOSURE: lambda: "sha256:" + hashlib.sha256(text.encode()).hexdigest(),
         }.get(schema, lambda: body.get("receipt_digest", ""))()
