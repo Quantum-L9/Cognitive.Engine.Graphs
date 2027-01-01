@@ -130,7 +130,9 @@ and `RAN_FOR` are the same in every read and carry none: they do not say that a 
   **Since DIX-CIF-JOBNAMES** a job name and a rule id of a repository's own rulepack are written only if the caller's
   list `allowed` (`--allow`) holds exactly that text. The list is empty by default and no entry is delivered. What is
   left out is counted; the finding, its state and its workflow stay. What the caller lists is the caller's judgment: the
-  rules above still apply to it, and the forms in the table are not found in it.
+  rules above still apply to it, and the forms in the table are not found in it. A text with a character that the tool
+  does not write, such as `Build & test`, or with more than 200 characters, stays out even when it is listed. It is
+  counted too, and that holds for a rule id of a central scanner as well.
 
   **Entry condition for real data and any feed.** Every line must be met:
 

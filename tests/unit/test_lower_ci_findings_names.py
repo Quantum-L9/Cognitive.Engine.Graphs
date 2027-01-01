@@ -309,3 +309,29 @@ def test_the_last_look_refuses_what_a_field_rule_lets_through(rule: str, monkeyp
     with pytest.raises(ci.LoweringError, match="a text to be written") as refusal:
         lower([document])
     assert "hidden" not in str(refusal.value)
+
+
+NOT_WRITTEN = "with a character or length that is not written"
+
+
+@pytest.mark.parametrize("text", ["Build & test", "x" * 201, f"Build & {HIDDEN}"], ids=["character", "length", "name"])
+def test_a_text_that_is_not_written_is_counted_once_per_finding_and_repeated_nowhere(text: str) -> None:
+    alerts = [alert(ALPHA, 1, rule={"id": text}), alert(ALPHA, 2, category="consumer-own", rule={"id": text})]
+    first = read(ALPHA, items=[run_item(ALPHA, 1, text)], alerts=alerts)
+    nights = [first, first | {"read_at": NIGHT_2}]
+    for allowed in ([], [text]):
+        payloads, manifest = ci.lower(nights, allowed=allowed)
+        assert manifest["left_out"] == {f"job name {NOT_WRITTEN}": 1, f"rule id {NOT_WRITTEN}": 2}
+        assert len(manifest["findings"]) == 3
+        assert text not in json.dumps([payloads, manifest])
+
+
+def test_a_finding_that_states_no_rule_has_no_text_left_out() -> None:
+    _, manifest = ci.lower([read(ALPHA, alerts=[alert(ALPHA, 1, rule={"id": None}), alert(ALPHA, 2, rule={})])])
+    assert manifest["left_out"] == {}
+
+
+@pytest.mark.parametrize("given", [{"allowed": "nightly / build"}, {"allowed": ""}, {"creators": {ALPHA: "someone"}}])
+def test_one_text_in_place_of_a_list_is_refused_without_repeating_it(given: dict[str, Any]) -> None:
+    with pytest.raises(ci.LoweringError, match="^one text stands where a list of texts belongs$"):
+        ci.lower([failing(ALPHA, 1)], **given)

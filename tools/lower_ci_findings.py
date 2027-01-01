@@ -42,7 +42,8 @@ Rules, each one tested in ``tests/unit/test_lower_ci_findings.py``. Core means `
   own repository is proven by that read, and an answer that denies it refuses the run.
 * A job name, and a rule id of a repository's own rulepack, can hold any word. It is written only if the caller's
   list ``allowed`` holds exactly that text; the list is empty by default. What is left out is counted, and the
-  finding stays. The list opens no other rule: a name that is not proven public stays out although it is listed.
+  finding stays. The list opens no other rule: a name that is not proven public stays out although it is listed, and
+  so does a text with a character this tool does not write (``_CHECK``, ``_RULE``).
 * Before anything leaves ``lower``, every text in it is searched for a repository that the run does not prove
   public (``require_public_names``). It is the last look: each field has its own rule before it. In the fields of
   free text the bare name of such a repository counts too, as a whole word.
@@ -141,6 +142,7 @@ _REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+")
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _CHECK = re.compile(r"[\w .,:/()\[\]+@#=-]{1,200}")
 _RULE = re.compile(r"[\w./:@+-]{1,200}")
+_NOT_WRITTEN = "with a character or length that is not written"
 _INSTANCE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _LEG_ID = re.compile(r"[A-Za-z0-9._-]{1,200}")
 _WORKFLOW_PATH = re.compile(r"\.github/workflows/[\w.-]{1,180}")  # GitHub reads no folder below it
@@ -630,8 +632,8 @@ class _Lowering:
         if latest.get("ref") != read.default_ref:
             self.left_out["alert outside the default branch"] += 1
             return
-        rule = _map(alert.get("rule")).get("id")
-        rule = rule if isinstance(rule, str) and _RULE.fullmatch(rule) else ""
+        given = _map(alert.get("rule")).get("id")
+        rule = given if isinstance(given, str) and _RULE.fullmatch(given) else ""
         central = _central_tool(instance)
         withheld = read.names_unproven(rule, central)
         if withheld and not central:  # a repository's own rulepack may name anything
@@ -648,6 +650,8 @@ class _Lowering:
         if stated is None:
             self.left_out["alert in an unknown state"] += 1
             return
+        if given and not rule:
+            self.withhold("rule id", record, _NOT_WRITTEN)
         rule = self.rule_id(read, rule, central, withheld, record)
         if has_bare_name(instance, read.bare):
             instance = self.withhold("scanner instance", record)
@@ -688,7 +692,8 @@ class _Lowering:
             stated = {"completed": "closed-at", "not_planned": "set-aside-at"}.get(str(reason), "")
         body = str(issue.get("body"))
         job = proven_job(key, body)
-        check = job[0] if job and _CHECK.fullmatch(job[0]) else ""
+        given = job[0] if job else ""
+        check = given if _CHECK.fullmatch(given) else ""
         record = f"github:{read.slug}/issues/{issue['number']}"
         finding_id = f"ci-finding:{read.slug}:{key}"
         withheld = read.names_unproven(check) or has_bare_name(check, read.bare)
@@ -701,6 +706,8 @@ class _Lowering:
             return
         if withheld:  # it stays in GitHub's list for good, so it must not stop the run
             check = self.withhold("job name", finding_id)
+        if given and not check:
+            self.withhold("job name", finding_id, _NOT_WRITTEN)
         check = self.listed("job name", check, finding_id)
         if not job:
             self.left_out["job name that does not reproduce its item's key"] += 1
@@ -841,6 +848,8 @@ def lower(
     ``allowed`` holds the job names and the rule ids of a repository's own rulepack that may be written, each exactly as
     it would be written. Without it none is.
     """
+    if isinstance(allowed, str) or any(isinstance(logins, str) for logins in (creators or {}).values()):
+        raise LoweringError("one text stands where a list of texts belongs")  # it would be read as single letters
     reads = {read.digest: read for read in map(_Read, documents)}
     if not reads:
         raise LoweringError("no input")
