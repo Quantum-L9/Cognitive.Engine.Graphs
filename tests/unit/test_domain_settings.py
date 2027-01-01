@@ -21,6 +21,7 @@ each direction with every diagnostic on, each node sync, each graph job, resolut
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import types
 from pathlib import Path
@@ -134,8 +135,8 @@ def test_a_caller_without_a_domain_fails(domain_id: Any) -> None:
         domain_setting(WITHDRAWAL, domain_id)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="without a domain id"):
         withdrawn_edges_excluded(domain_id)
-    with pytest.raises(TypeError, match="domain_id"):
-        withdrawn_edges_excluded()  # type: ignore[call-arg]
+    for asked in (domain_setting, withdrawn_edges_excluded):  # leaving the domain out is a TypeError too
+        assert inspect.signature(asked).parameters["domain_id"].default is inspect.Parameter.empty
 
 
 def test_only_the_closed_list_can_be_asked() -> None:
@@ -220,7 +221,8 @@ async def test_evidence_scoring_honours_withdrawal_for_the_named_domain_only(mon
         return [], []
 
     class Driver:
-        def get_driver(self) -> None: ...
+        def get_driver(self) -> None:
+            return None
 
         async def execute_read(self, *_: Any, **__: Any) -> list[Any]:
             return []

@@ -343,6 +343,10 @@ def test_exclusion_gate_is_unreached_by_any_runtime_import_path() -> None:
 # The setting's definition and its validators, and the one function everything else asks.
 _DOMAIN_SETTING_OWNERS = frozenset({"engine/config/settings.py", "engine/config/domain_settings.py"})
 
+# Files that read the process value on purpose, because no domain is at hand: {path: reason}. None does.
+# An entry also belongs in docs/campaigns/L9-DOMAIN-INTELLIGENCE-EXPANSION-01/lanes/CEG-DOMAIN-SETTINGS.md.
+PROCESS_VALUE_READERS: dict[str, str] = {}
+
 
 def direct_reads(source: str) -> list[str]:
     """Line-numbered reads of a domain-scoped setting that bypass ``domain_setting``.
@@ -381,7 +385,9 @@ def test_no_module_reads_a_domain_scoped_setting_directly() -> None:
         for relative, source in sources.items()
         if relative not in _DOMAIN_SETTING_OWNERS and (reads := direct_reads(source))
     }
-    assert found == {}, f"ask engine.config.domain_settings.domain_setting(name, domain_id) instead: {found}"
+    assert found.keys() == PROCESS_VALUE_READERS.keys(), (
+        f"ask engine.config.domain_settings.domain_setting(name, domain_id) instead: {found}"
+    )
 
 
 def test_the_direct_read_guard_fires() -> None:
