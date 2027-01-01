@@ -190,7 +190,7 @@ packaging:
   distribution_name: l9-engine  # pyproject.toml:2; not the canonical product id (D-1 pending)
   # The product version, which the semantic compiler reads here and not from pyproject.toml. A
   # release sets both in one change; tests/unit/test_repository_spec_dependencies.py compares them.
-  version: "2.9.0"
+  version: "2.10.0"
   requires_python: ">=3.12,<3.13"
   build_system:
     # CEG is an application, not a distribution: `[tool.uv] package = false`, no [build-system].

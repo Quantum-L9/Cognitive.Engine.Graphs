@@ -1,0 +1,237 @@
+<!-- L9_META
+l9_schema: 1
+origin: domain-specific
+engine: graph
+layer: [docs, campaign]
+tags: [release, changelog, run-sheet, rollback]
+owner: engine-team
+status: active
+/L9_META -->
+
+# CEG-RELEASE-2100: release 2.10.0, prepared and held
+
+Ordered by the CTO as DIX-A96 and DIX-A97.
+
+## Objective
+
+Release 2.10.0 is ready to go out, and nothing of it has started. This lane changes the version, the changelog and this
+file. It changes no setting, and it releases, tags, merges, deploys and dispatches nothing.
+
+## The number
+
+2.10.0, a minor release.
+
+- **Not a patch:** every match answer gains two keys, an outcome may name its evaluation, and traces are sent.
+- **Not a major:** nothing a caller, a pack or an operator uses is gone. One value changes its content:
+  `scoring_meta.weights_used` was `{}` and now holds the weights that scoring used.
+
+## What changes in the running service
+
+`.l9/deployment.yaml` differs from 2.9.0 in two things, both merged before this lane:
+
+- **Two settings are on** for the whole process, so for PlasticOS too (#986): `OUTCOME_EVALUATION_BINDING_ENABLED` and
+  `MATCH_EVALUATION_COORDINATES_ENABLED`.
+- **The PacketStore's schema file changed** (#983), so its folder has a new name. A deployment starts that PostgreSQL
+  server again; its data volume stays.
+
+The image also installs OpenTelemetry (#984). Both served packs and every other setting are those of 2.9.0. #980, #982
+and #985 touch tests and offline tools only: the image holds `engine/`, `chassis/` and the entry script.
+
+### Measured: match answers and outcomes
+
+2.9.0 and the candidate each ran with their own contract's settings on one graph, with the two packs production serves
+and invented data: 27 matches, 340 rows. Requests came as Gate sends them, with an actor that is not the organization.
+
+| Question | Result |
+|---|---|
+| Candidates, scores, order, every field of a row | equal in all 27 |
+| New keys | `match_id` (equal to `query_id`) and `evaluation`, about 560 bytes together |
+| Changed value | `scoring_meta.weights_used`: `{}` before, the weight of each score now |
+| Outcome without the new coordinates | accepted as before, same answer, also when repeated |
+| What is stored in addition | the outcome holds the weights CEG used for its match. Before: none, or those the caller sent |
+| Outcome whose match is not known | stored as before |
+| Outcome for `l9-ops` | **refused, before and now:** the served pack 0.8.0 declares no outcomes |
+
+- **#986 alone does not start the `l9-ops` feedback loop.** That needs a served pack with outcomes, which is a release of its own.
+- **PlasticOS may store a what-if scenario it did not store before.** When a caller names the match direction, a failed
+  outcome is compared with the weights of successful ones. With weights on both, CEG can find one that was more than
+  1.5 times as high, and did so in the test. With equal weights it found none. No ranking reads these scenarios.
+- **Strict readers.** Gate passes an answer on without reading it, and Enrichment takes it as an open mapping; neither
+  refuses a new key (read in their code). CEG's own schema of the answer names both keys. **The Odoo side: UNKNOWN.**
+  That repository was out of scope.
+
+### Measured: the packet database
+
+The production image and start command ran on one volume: 2.9.0 with 200 stored pairs, then the new files twice, then
+2.9.0 again, then the new files again.
+
+- The policies `erasure_select` and `erasure_delete` **are created on an existing volume**, not only on a new one.
+- No stored row, column or grant changed in any step. Every stored match was found by its own organization after every
+  step, and never by the other one.
+- Back on 2.9.0 the two policies and two new functions stay, and `gdpr_erase_subject` has its old form again. 2.9.0 stores
+  and reads as before. The policies show nothing unless the erasure functions ask.
+- A dump of the changed schema restores into an empty server of the same image, as the backup's restore test does it.
+
+Erasing a person stays off (`GDPR_ERASURE_ENABLED`). Switching it on is not part of this release.
+
+### Measured: traces
+
+Without `OTEL_EXPORTER_OTLP_ENDPOINT` nothing starts: no thread, no tracer, no log line. With it, one background thread
+starts and the process needs about 16 MB more. With nobody listening, requests are answered as before and the log says
+so once every five minutes. A deployment names a collector, so **after the deployment traces are sent.** They hold
+action, packet id and result, never content.
+
+## The trial
+
+`l9 release DRY_RUN=1` runs the repository's own checks and tests in a clean clone and builds twice. It publishes
+nothing. Its result belongs to one exact commit, so it stands in the pull request's text and not here. **A later commit
+on the pull request needs a new trial.** Other merges into `main` do not void it, but the release run then repeats the
+checks on a commit the trial did not see.
+
+## Run sheet
+
+The times are those of the 2.9.0 sheet, measured on earlier releases. In all: about 35 minutes.
+
+Before step 1: the order to release and deploy exists and is recorded, and the trial passed on the pull request's head.
+
+### Which commit becomes the release
+
+**The release takes the tip of `main` at the moment it runs, not the merge commit of this pull request.** Other work may
+reach `main` at any time, so there are two gaps:
+
+- **Between the trial and the merge.** GitHub merges a branch that lacks the newest `main`, so nothing stops this.
+  Look right before step 1; it must print 0. Any other number means that `main` moved: merge it in, run the trial again.
+
+  ```bash
+  gh api repos/Quantum-L9/Cognitive.Engine.Graphs/compare/main...<head> --jq .behind_by
+  ```
+
+- **Between the merge and the release run,** usually one to two minutes.
+
+What arrives in a gap is released as 2.10.0 without a trial of ours and without a line in the changelog. The run does
+repeat all checks and tests on it. Step 2 shows whether that happened, before staging.
+
+```bash
+GOV="$HOME/.cursor-governance"; GOV_PY="$GOV/.venv/bin/python"; REPO=Quantum-L9/Cognitive.Engine.Graphs
+DEPLOYER=<the repository docs/DEPLOYMENT.md names under "Deploy New Version">
+WS=<a checkout of this repository at main>
+```
+
+| # | Step | Takes |
+|---|---|---|
+| 1 | Merge | 1 min |
+| 2 | Release | 6 min |
+| 3 | Staging: image and request | 5 min |
+| 4 | Staging: deployment and check | 5 min |
+| 5 | Backup of production | 2 min |
+| 6 | Production: image and request | 5 min |
+| 7 | Production: deployment and check | 5 min |
+| 8 | Look again after an hour | 1 min |
+
+**1. Merge.** Mark the pull request ready, then merge its exact head.
+
+```bash
+"$GOV_PY" "$GOV/ops/autonomy/stack_safe_merge.py" --repo $REPO --pr <n> --head-sha <head> --run
+```
+
+It must print the merge and a line `RELEASE-DISPATCH … result=dispatched run=<url>`. **So this merge starts the
+release.** It deploys nothing. A merge made another way starts no release; step 2 then needs its second command.
+
+**2. Release.** Follow the run that step 1 printed. It repeats the checks, then writes the tag `v2.10.0` and the GitHub
+Release.
+
+```bash
+gh api repos/<owner>/<name>/actions/runs/<id> --jq '.status+" "+(.conclusion // "")'   # completed success
+make -C "$GOV" release WS="$WS" DISPATCH=1 WAIT=1   # only when step 1 dispatched nothing
+"$GOV_PY" "$GOV/skills/l9-release-publication/scripts/verify_release_tag.py" --remote $REPO --tag v2.10.0 --kind any --peeled-commit <commit of the run's plan> --require-remote   # MATCH
+"$GOV_PY" "$GOV/skills/l9-release-publication/scripts/verify_github_release.py" --remote $REPO --tag v2.10.0 --peeled-commit <the same commit>   # RELEASE_VERIFIED
+```
+
+Then compare the tag with `<head>`, the head the trial ran on. This covers both gaps:
+
+```bash
+git -C "$WS" fetch origin main --tags && git -C "$WS" log --oneline --no-merges <head>..v2.10.0
+git -C "$WS" diff --stat <head> v2.10.0   # of these, engine/, chassis/, scripts/, tools/deps/, Dockerfile, uv.lock and .l9/deployment.yaml reach the service
+```
+
+The second prints nothing when the release is what the trial tested; the first names what came in, and a squashed merge
+also shows itself there. Anything in the second: read it before staging. A change to the served
+packs, a setting or a default stops the release here; the tag stays, nothing is deployed, and the repair is 2.10.1.
+
+**3. Staging, image and request.** The tag starts no deployment by itself.
+
+```bash
+gh api -X POST repos/$REPO/actions/workflows/l9-release.yml/dispatches -f ref=v2.10.0 -f "inputs[environment]=staging"
+```
+
+The run `L9 Release` on `v2.10.0` must end with `success`. That says only that the request was accepted.
+
+**4. Staging, deployment and check.**
+
+```bash
+make -C "$GOV" release WS="$WS" DEPLOY_RESULT=v2.10.0 DEPLOY_ENV=staging WAIT=1
+```
+
+It must print `DEPLOYED: Quantum-L9/Cognitive.Engine.Graphs v2.10.0 to staging`. The line `version not reported` is
+normal for CEG. Anything else: stop, production is untouched.
+
+**5. Backup of production**, while it still runs 2.9.0. The run and the digest are those of the 2.9.0 deployment.
+
+```bash
+RUN=<the 2.9.0 deployment run of production, printed by DEPLOY_RESULT=v2.9.0 DEPLOY_ENV=production>
+ID=$(gh api repos/$DEPLOYER/actions/runs/$RUN/artifacts --jq ".artifacts[]|select(.name==\"validated-deployment-$RUN\")|.id")
+gh api repos/$DEPLOYER/actions/artifacts/$ID/zip > plan.zip && PLAN=$(unzip -p plan.zip plan.json | jq -r .plan_digest)
+gh api -X POST repos/$DEPLOYER/actions/workflows/backup.yml/dispatches -f ref=main -f "inputs[run]=release" \
+  -f "inputs[environment]=production" -f "inputs[deployment-run-id]=$RUN" -f "inputs[expected-plan-digest]=$PLAN"
+```
+
+Two runs follow, a short one and the backup itself. Both must end with `success`. The second one also restores the
+backup into throwaway servers, both databases. Without that success, stop before step 6.
+
+**6. Production, image and request.** As step 3, with `inputs[environment]=production`.
+
+**7. Production, deployment and check.** As step 4, with `DEPLOY_ENV=production`. It must print `DEPLOYED: … v2.10.0 to
+production`. Nothing else has to be switched or loaded. The container's log must not show `pair not stored`:
+then requests are answered, but not stored.
+
+**8. After an hour,** compare the first hour with the hour before. `worse` is a reason to look at the failed requests,
+not a reason to go back by itself.
+
+```bash
+make -C "$GOV" cc-read VIEW=health METRIC=infra.observability REPOSITORY=$REPO   # field since_deploy
+```
+
+### What else runs in that hour
+
+- The merge starts the usual checks on `main` and builds a container image for it. That image is deployed nowhere.
+- Scheduled: the deployer's nightly operations at about 07:13Z (1 to 2 minutes) and CEG's deep test run at about 07:20Z
+  (11 to 28 minutes). Neither deploys CEG. A deployment that meets the host's lock waits for it.
+
+### The way back to 2.9.0
+
+A deployment that fails its health check puts 2.9.0 back by itself, and its receipt says whether that worked. Going back
+later is a decision of its own and needs its own order. It takes about 1.5 minutes for each target:
+
+```bash
+RUN=<the 2.10.0 deployment run of that target, printed by DEPLOY_RESULT>
+ID=$(gh api repos/$DEPLOYER/actions/runs/$RUN/artifacts --jq ".artifacts[]|select(.name==\"validated-deployment-$RUN\")|.id")
+gh api repos/$DEPLOYER/actions/artifacts/$ID/zip > plan.zip && PLAN=$(unzip -p plan.zip plan.json | jq -r .plan_digest)
+gh api -X POST repos/$DEPLOYER/actions/workflows/rollback.yml/dispatches -f ref=main -f "inputs[environment]=<target>" \
+  -f "inputs[deployment-run-id]=$RUN" -f "inputs[incident-id]=<a name>" -f "inputs[expected-plan-digest]=$PLAN"
+make -C "$GOV" release WS="$WS" DEPLOY_RESULT=v2.9.0 DEPLOY_ENV=<target>
+```
+
+- It leads to the version that ran before, and to no other. That is 2.9.0 as long as 2.10.0 was deployed once.
+- It does not restore a database. What 2.10.0 stored stays: packets in PostgreSQL; outcomes, weight proposals and scenarios
+  in the graph. 2.9.0 reads them as before; the weights stored with an outcome and the two new policies do not disturb it (measured).
+- The tag `v2.10.0` stays. A tag is never moved or deleted.
+
+## Acceptance criteria
+
+| # | Criterion | Where |
+|---|---|---|
+| 1 | The version is 2.10.0 in every file the repository ties to it | `test_repository_spec_dependencies.py`, `uv lock --check` |
+| 2 | The changelog has a dated section, true of every change since 2.9.0 that someone who runs or calls CEG notices | `CHANGELOG.md` |
+| 3 | The trial passed on the pull request's exact head, and published nothing | the pull request's text |
+| 4 | Every difference in the deployment contract is named above | `git diff v2.9.0 -- .l9/deployment.yaml` shows the two settings and the PacketStore's folder, schema file and digest; `test_deployment_staging.py` holds the two |
+| 5 | The run sheet has each command, its expected output, its time and the way back | above |

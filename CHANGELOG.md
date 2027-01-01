@@ -17,6 +17,50 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.10.0] - 2027-01-01 — A match answer says how it was evaluated, and traces are sent
+
+Minor release. Candidates, scores and order are those of 2.9.0. Both served packs, PlasticOS 1.11.1-reviewed and
+`l9-ops` 0.8.0-reviewed, stay byte for byte.
+
+### Before deploying this release
+
+- **Every match answer gains two keys, for every tenant** (#986). A reader that refuses unknown keys would refuse
+  the answer. Gate and Enrichment do not.
+- **The PacketStore's PostgreSQL server restarts once,** because its schema file changed (#983). Its data stays,
+  and 2.9.0 runs on the changed database too.
+- **CEG starts to send traces** to the collector the deployment names (#984).
+
+### On now, in the deployment contract (#986)
+
+- `OUTCOME_EVALUATION_BINDING_ENABLED`: `match` answers with `match_id`, equal to `query_id`. An outcome may name the
+  evaluation it answers, with `evaluation_id` and `spec_digest` from that answer; then both are stored with it, and
+  a pair that does not belong to the served pack is refused. An outcome without them is accepted as before.
+- `MATCH_EVALUATION_COORDINATES_ENABLED`: `match` answers with `evaluation`, which names the served pack's version
+  and digest and an id for this request. `scoring_meta.weights_used` holds the weight of each score; it was empty.
+- With both on, an outcome is stored with the weights CEG used for its match, not with those the caller sent or
+  with none. For PlasticOS, CEG may then name a higher weight as what might have gone better after a failure.
+- `l9-ops` still refuses outcomes: the served pack declares none.
+
+### Changed
+
+- CEG installs the Gate SDK's telemetry extra (#984). Each request becomes one step in Gate's trace, with its action,
+  packet id and result and never its content. Without a collector nothing starts, and one that does not answer
+  costs no request.
+
+### Fixed
+
+- **Erasing a person's packets goes by organization** (#983), no longer by the actor that called. Packets another
+  actor stored for the organization are found, and another organization's are left alone. The log names exactly
+  the packets that were deleted. An answer says `no_packets_erased` when none was, and lists under `remains` what an
+  erasure does not reach. Erasure stays off (`GDPR_ERASURE_ENABLED`).
+
+### Tools outside the service
+
+- `tools/lower_topology_packets.py` links a dependency that names only a package to the repository that publishes it
+  (#985). What an earlier load wrote stays.
+- `tools/lower_contract_impact.py` finds a node by the contracts it was built against (#982).
+- `make test-fast` is short again, and the tests every pull request should run are named in `.l9/pr-always-run.json` (#980).
+
 ## [2.9.0] - 2027-01-01 — The outcome loop is on; fact status is there, switched off
 
 Minor release with two parts. **CEG starts to store what it answers and to learn from outcomes** (#977): eight
