@@ -15,7 +15,7 @@ Ordered by the CTO as DIX-A96 and DIX-A97.
 ## Objective
 
 Release 2.10.0 is ready to go out, and nothing of it has started. This lane changes the version, the changelog and this
-file. It changes no setting, and it releases, tags, merges, deploys and dispatches nothing.
+file. It states two settings at their defaults. It releases, tags, merges, deploys and dispatches nothing.
 
 ## The number
 
@@ -27,12 +27,15 @@ file. It changes no setting, and it releases, tags, merges, deploys and dispatch
 
 ## What changes in the running service
 
-`.l9/deployment.yaml` differs from 2.9.0 in two things, both merged before this lane:
+`.l9/deployment.yaml` differs from 2.9.0 in three things. The first two were merged before this lane:
 
 - **Two settings are on** for the whole process, so for PlasticOS too (#986): `OUTCOME_EVALUATION_BINDING_ENABLED` and
   `MATCH_EVALUATION_COORDINATES_ENABLED`.
 - **The PacketStore's schema file changed** (#983), so its folder has a new name. A deployment starts that PostgreSQL
   server again; its data volume stays.
+- **Two settings are written down at their default, `"false"`:** `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` and
+  `MATCH_KNOWNNESS_ABSTAIN_ENABLED`. With either one on, an answer can hold rows marked not eligible, and readers
+  refuse such an answer. The contract outranks the secret store, so the store can no longer switch them on.
 
 The image also installs OpenTelemetry (#984). Both served packs and every other setting are those of 2.9.0. #980, #982
 and #985 touch tests and offline tools only: the image holds `engine/`, `chassis/` and the entry script.
@@ -40,11 +43,12 @@ and #985 touch tests and offline tools only: the image holds `engine/`, `chassis
 ### Measured: match answers and outcomes
 
 2.9.0 and the candidate each ran with their own contract's settings on one graph, with the two packs production serves
-and invented data: 27 matches, 340 rows. Requests came as Gate sends them, with an actor that is not the organization.
+and invented data: 54 PlasticOS matches with 716 rows, over both directions and with callers' own weights, and 3
+`l9-ops` matches. All ran again with learned weights in the graph. Requests came as Gate sends them, with an actor that is not the organization.
 
 | Question | Result |
 |---|---|
-| Candidates, scores, order, every field of a row | equal in all 27 |
+| Candidates, scores, order, every field of a row | equal in all |
 | New keys | `match_id` (equal to `query_id`) and `evaluation`, about 560 bytes together |
 | Changed value | `scoring_meta.weights_used`: `{}` before, the weight of each score now |
 | Outcome without the new coordinates | accepted as before, same answer, also when repeated |
@@ -233,5 +237,5 @@ make -C "$GOV" release WS="$WS" DEPLOY_RESULT=v2.9.0 DEPLOY_ENV=<target>
 | 1 | The version is 2.10.0 in every file the repository ties to it | `test_repository_spec_dependencies.py`, `uv lock --check` |
 | 2 | The changelog has a dated section, true of every change since 2.9.0 that someone who runs or calls CEG notices | `CHANGELOG.md` |
 | 3 | The trial passed on the pull request's exact head, and published nothing | the pull request's text |
-| 4 | Every difference in the deployment contract is named above | `git diff v2.9.0 -- .l9/deployment.yaml` shows the two settings and the PacketStore's folder, schema file and digest; `test_deployment_staging.py` holds the two |
+| 4 | Every difference in the deployment contract is named above | `git diff v2.9.0 -- .l9/deployment.yaml` shows the four settings and the PacketStore's folder, schema file and digest; `test_deployment_staging.py` holds the four |
 | 5 | The run sheet has each command, its expected output, its time and the way back | above |

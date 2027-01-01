@@ -40,6 +40,8 @@ Minor release. Candidates, scores and order are those of 2.9.0. Both served pack
 - With both on, an outcome is stored with the weights CEG used for its match, not with those the caller sent or
   with none. For PlasticOS, CEG may then name a higher weight as what might have gone better after a failure.
 - `l9-ops` still refuses outcomes: the served pack declares none.
+- `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` and `MATCH_KNOWNNESS_ABSTAIN_ENABLED` are stated as `false`, their default.
+  The contract outranks the secret store, so a value there no longer puts rows marked not eligible into an answer.
 
 ### Changed
 
