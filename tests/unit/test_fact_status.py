@@ -110,6 +110,36 @@ def test_the_guard_needs_the_declared_projection() -> None:
         Settings(sync_stale_row_guard_enabled=True, sync_declared_projection_enabled=False)
 
 
+def test_the_stale_guard_may_coexist_with_a_declared_two_writer_marker() -> None:
+    """Pack 0.11.0 shape: staleguard plus a proper ``line_provenance`` enum.
+
+    With the withdrawal flags off the generated Cypher is byte-identical to the
+    same endpoint without the marker; a malformed marker stays refused.
+    """
+
+    def declare_marker(raw: dict[str, Any]) -> None:
+        for node in raw["ontology"]["nodes"]:
+            if node["label"] == "Repository":
+                node["properties"].append(
+                    {"name": "line_provenance", "type": "enum", "values": ["observed", "enriched"]}
+                )
+
+    marked = _pack(declare_marker)
+    plain = _pack()
+    assert _statement(marked, "repositories") == _statement(plain, "repositories")
+
+    def malform_marker(raw: dict[str, Any]) -> None:
+        declare_marker(raw)
+        for node in raw["ontology"]["nodes"]:
+            if node["label"] == "Repository":
+                for prop in node["properties"]:
+                    if prop["name"] == "line_provenance":
+                        prop["values"] = ["observed"]
+
+    with pytest.raises(ValidationError, match="staleguard needs a node endpoint"):
+        _pack(malform_marker)
+
+
 # ── What a pack may not declare ──────────────────────────────────────────────
 
 

@@ -65,15 +65,15 @@ def _committed(entity_type: str) -> list[dict[str, Any]]:
     return rows
 
 
-def test_pack_is_the_proposed_0_10_0() -> None:
-    assert _spec().domain.version == "0.10.0-proposed"
+def test_pack_is_the_proposed_0_11_0() -> None:
+    assert _spec().domain.version == "0.11.0-proposed"
 
 
-def test_the_review_packet_names_the_exact_bytes_to_approve() -> None:
+def test_the_0_11_review_packet_names_the_exact_bytes_to_approve() -> None:
     """The digest in the review packet is that of this source with its two lines relabelled, and those bytes load."""
     source = PACK.read_bytes()
     relabel = {
-        b"\n  version: 0.10.0-proposed\n": b"\n  version: 0.10.0-reviewed\n",
+        b"\n  version: 0.11.0-proposed\n": b"\n  version: 0.11.0-reviewed\n",
         b'\n# "-proposed" is deliberate and must not be relabelled reviewed/production.\n': (
             b'\n# "-reviewed" means a named reviewer approved these exact bytes; see its receipt.\n'
         ),
@@ -83,12 +83,12 @@ def test_the_review_packet_names_the_exact_bytes_to_approve() -> None:
         assert reviewed.count(old) == 1
         reviewed = reviewed.replace(old, new)
     campaign = ROOT / "docs/campaigns/l9-domain-operationalization-01-12-26-26"
-    packet = (campaign / "PACK-REVIEW-0.10.0.md").read_text(encoding="utf-8")
+    packet = (campaign / "PACK-REVIEW-0.11.0.md").read_text(encoding="utf-8")
     assert packet.count(hashlib.sha256(source).hexdigest()) == 1
     assert packet.count(hashlib.sha256(reviewed).hexdigest()) == 2
     assert (
         validate_native_bytes(reviewed, "l9-ops", complete=True, require_reviewed=True).domain.version
-        == "0.10.0-reviewed"
+        == "0.11.0-reviewed"
     )
 
 
@@ -124,29 +124,53 @@ def test_repository_governs_exactly_revision_and_packet_id() -> None:
     repository = by_label["Repository"].properties
     by_name = {p.name: p for p in repository}
     assert provenance_governed(repository) == GOVERNED
-    assert provenance_defects("Repository", repository) == []
+    # Under the shipped defaults the marker alone is the one flagged declaration
+    # (frozen contract v1 gates its exemption on writer-scoped being on); the
+    # companions themselves are clean.
+    assert provenance_defects("Repository", repository) == [
+        "Repository property 'line_provenance': provenance companion of no storable property declared beside it"
+    ]
     for name in GOVERNED:
         companion = by_name[f"{name}{PROVENANCE_SUFFIX}"]
         assert companion.type is PropertyType.ENUM
         assert set(companion.values or []) == PROVENANCE_VALUES == {"observed", "enriched"}
         assert not companion.required
         assert not companion.wire_only
-    # No two-writer row marker: the target stays a one-row-shape endpoint. Since 0.10.0 an older row is stale.
-    assert LINE_PROVENANCE not in by_name
+    # Two-writer row marker (0.11.0): declared so a peer writer may label rows enriched and,
+    # with the withdrawal flags on in both engines, withdraw by name. Under the shipped
+    # defaults (both flags off) the pack validates and serves unchanged; the row contract
+    # admits the marker only once writer-scoped line delete is on (frozen contract v1),
+    # and precedence alone refuses the marked endpoint at construction — the boot check
+    # forbids that half-configuration for a served marker domain.
+    marker = by_name[LINE_PROVENANCE]
+    assert marker.type is PropertyType.ENUM
+    assert set(marker.values or []) == PROVENANCE_VALUES == {"observed", "enriched"}
+    assert not marker.required
+    assert not marker.wire_only
     assert by_name[SYNC_VERSION].type is PropertyType.INT
     assert _endpoint(_spec(), "repositories").staleguard
-    # The companions are the only provenance declarations in the pack.
+    # The companions and the row marker are the only provenance declarations in the pack.
     for label, node in by_label.items():
         if label != "Repository":
             assert [p.name for p in node.properties if p.name.endswith(PROVENANCE_SUFFIX)] == [], label
+            assert LINE_PROVENANCE not in {p.name for p in node.properties}, label
             assert provenance_governed(node.properties) == frozenset(), label
 
 
 def test_declarations_are_admitted_with_provenance_precedence_on(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The scope check that runs only with precedence on accepts the companions."""
+    """Precedence alone refuses the marked endpoint; the two-writer chain admits it.
+
+    Frozen contract v1: the marker exemption in ``provenance_defects`` is gated on
+    ``sync_writer_scoped_line_delete_enabled``. With precedence on but writer-scoped
+    off, contract construction raises the companion defect (the same refusal the
+    twowriter/plasticos packs pin). With both on, the companions are governed.
+    """
     spec = _spec()
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", True)
     endpoint = _endpoint(spec, "repositories")
+    with pytest.raises(ValueError, match="provenance companion of no storable property"):
+        SyncRowContract.from_spec(spec, endpoint)
+    monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", True)
     assert endpoint_shape_defects(spec, endpoint) == []
     assert SyncRowContract.from_spec(spec, endpoint).governed == GOVERNED
 
@@ -155,10 +179,14 @@ def test_declarations_are_admitted_with_provenance_precedence_on(monkeypatch: py
 def test_committed_lowering_rows_are_still_admitted(monkeypatch: pytest.MonkeyPatch, precedence: bool) -> None:
     """The slice-1 rows carry no companion and pass the row contract unchanged.
 
-    With precedence on, a node that declares ``sync_version`` (0.10.0) takes rows that carry one and no others.
+    Default flags: admitted unchanged (the marker is inert). Precedence-on alone
+    refuses the marked endpoint at construction, as above; the versioned-row
+    behaviour is then pinned under the full two-writer chain.
     """
     spec = _spec()
     monkeypatch.setattr(settings, "sync_provenance_precedence_enabled", precedence)
+    if precedence:
+        monkeypatch.setattr(settings, "sync_writer_scoped_line_delete_enabled", True)
     for name in ("repositories", "capabilities"):
         rows = _committed(name)
         assert not any(key.endswith(PROVENANCE_SUFFIX) for row in rows for key in row)
