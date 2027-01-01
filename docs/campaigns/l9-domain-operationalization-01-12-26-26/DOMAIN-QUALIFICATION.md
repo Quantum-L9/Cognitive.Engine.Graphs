@@ -12,7 +12,8 @@ status: active
 
 Measured before `l9-ops` 0.12.0-reviewed (sha256 `55b6369d…`, [`PACK-REVIEW-0.12.0.md`](PACK-REVIEW-0.12.0.md)) and the
 four currentness settings go live. CEG `main` at `af444e5f` (#988), Neo4j 5.18 Enterprise with GDS 2.6.2, both tenants in
-one CEG, deployed packs and settings from `.l9/deployment.yaml`. All data is synthetic. This is a measurement, not an
+one CEG, deployed packs and settings from `.l9/deployment.yaml`. The two-writer part: #990 at `1c3245d4`, on `main` since
+`5ecc7dce`. All data is synthetic. This is a measurement, not an
 approval.
 
 **Result:** the four settings do for `l9-ops` what [`FEATURE_GATES.md`](../../FEATURE_GATES.md) says, and PlasticOS is
@@ -59,11 +60,25 @@ Louvain and a similarity job over `l9-ops` leave ended relations out.
 | | Finding | What follows |
 |---|---|---|
 | F-QUAL-1 | With `SYNC_PROVENANCE_PRECEDENCE_ENABLED` on and `SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED` off, CEG starts, is healthy and ready, and serves neither domain (with 0.8.0: not PlasticOS). v2.9.0 does the same. `PACK-REVIEW-0.11.0.md` says the start is refused | keep both as they are |
-| F-QUAL-2 | With both on, the feed's repository rows are refused one by one while `status` says `success` and `synced_count` is 0: the lowering sends no `line_provenance` | not before the feed or the setting changes |
+| F-QUAL-2 | With both on, the feed's repository rows are refused one by one while `status` says `success` and `synced_count` is 0: the lowering sends no `line_provenance` | resolved for `l9-ops` by #990: see "The two-writer contract beside `l9-ops`" |
 | F-QUAL-3 | 0.12.0 without the four settings shows superseded references as current, without a status. 0.8.0 scores them lower | pack and settings in one deployment |
 | F-QUAL-4 | 0.8.0 with the four settings still counts ended relations in `observed_dependents` and `capability_breadth`, and has neither the guard nor the status words, because it does not declare them | the settings need 0.12.0 |
 | F-QUAL-5 | Withdrawal without the stale row guard: a late older load is refused for relations and overwrites nodes. `capability_breadth` of a repository fell from 0.333 to 0 | switch the two on together |
 | F-QUAL-6 | After switching off, a load from the lowering is stored by half: nodes are accepted, every batch of relations is refused, because its rows carry `evidence_version`. Without it, relations already stored with a version are refused too | stop the feed while the settings are off |
+| F-QUAL-7 | In an early head of #990 every loaded `Repository` got `revision_provenance` and `packet_id_provenance` `enriched`, although the feed observed the values | fixed in #990 before its merge |
+| F-QUAL-8 | In the same head a newer row without labels did not replace a value labelled `observed`, and an emptied value stayed, while `sync_version` moved on and `status` said `success` | fixed in #990 before its merge |
+
+## The two-writer contract beside `l9-ops`
+
+#990 lets `l9-ops` leave the contract (`SYNC_LINE_PROVENANCE_MARKER_ENABLED` false in its entry) while the process has it
+on for PlasticOS. Measured with both settings and the writer map, and with extension capture as well:
+
+- **`l9-ops`, all four settings on:** after every load the graph is the one with the contract off, the time of a withdrawal
+  aside: for a feed without a writer, with an unmapped and with a mapped one. The guard skips the late rows, withdrawal
+  ends 16 relations, and switching the contract on over a graph that is there changes nothing.
+- **A row labelled `enriched`** is refused and nothing is written, also with the process-wide refusal switched off.
+- **PlasticOS beside it** is what v2.9.0 is with the same settings, a second, enriching writer included; with the
+  similarity job skipped and switched on.
 
 ## Switched off again
 
@@ -83,6 +98,10 @@ Louvain and a similarity job over `l9-ops` leave ended relations out.
 - **Time**, 142,000 rows, settings off and on: first load 48.6 s and 51.2 s, the same again 46.1 s and 34.1 s, next day
   44.8 s and 54.2 s, 90,000 withdrawals 48.5 s. Afterwards `capability_providers` took 817 ms and 778 ms,
   `repository_references` 173 ms and 478 ms.
+- **To measure these two again:** give the JSON of `handle_match` for both directions to each released reader, with the
+  settings on and off; it must accept it. For the times send 2,000 repositories, 10,000 capabilities with one `PROVIDES`
+  each and 40,000 references with their two relations through `handle_sync`, 500 rows a batch, and take the median of ten
+  questions after two that are not counted.
 
 ## Not run
 
@@ -93,5 +112,7 @@ PlasticOS beside `l9-ops`, and anything in staging or production.
 
 `NEO4J_TEST_URI` names a Neo4j Enterprise with GDS. Then run
 [`test_qualify_plasticos_isolation.py`](../../../tests/integration/test_qualify_plasticos_isolation.py) and
-[`test_qualify_l9_ops_settings.py`](../../../tests/integration/test_qualify_l9_ops_settings.py). The tests for the feedback
-loop, the second writer and F-QUAL-1 and 2 follow with the change to the two-writer settings they measure.
+[`test_qualify_l9_ops_settings.py`](../../../tests/integration/test_qualify_l9_ops_settings.py);
+[`test_qualify_l9_ops_pack_0_12.py`](../../../tests/integration/test_qualify_l9_ops_pack_0_12.py) for the feedback loop and
+F-QUAL-1 and 2, [`test_qualify_second_writer.py`](../../../tests/integration/test_qualify_second_writer.py), and
+[`test_qualify_two_writer_domain.py`](../../../tests/integration/test_qualify_two_writer_domain.py). No CI job runs them.
