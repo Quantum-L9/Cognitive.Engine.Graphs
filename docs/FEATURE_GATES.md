@@ -5020,12 +5020,21 @@ With both on, each of these readers skips an edge whose `_withdrawn` is true, in
 | causal attribution (`outcomes`, `attribution`) | a path over it attributes nothing |
 | resolve degree (canonical choice, both forms) | adds nothing to an entity's degree |
 | structural similarity (resolution) | a neighbour reached only over it is not shared |
-| GDS Louvain projection | not projected; the native projection routes to the Cypher one, which can test the mark |
-| GDS nodeSimilarity projection | not projected (a Cypher aggregation projection of the same labels and types) |
+| GDS Louvain projection | not projected; the job then uses the Cypher projection, which can test the mark (see below) |
+| GDS nodeSimilarity projection | not projected, by the same rule |
 | GDS co-occurrence, reinforcement, temporal recency (both writers), causal-chain scoring | not read from the job's `sourceedge` / causal types |
 
 A strictly newer re-assertion removes the mark (`reinstated`), and the edge counts again. An edge
 never withdrawn has no `_withdrawn` property and always passes.
+
+The two GDS projections keep their native form until an edge they would read is withdrawn. Both forms
+project the same graph, but Louvain groups it differently, so changing the form moves community ids, scores
+and order. The job asks its own database whether an edge of the types it projects, between the labels it
+projects, is withdrawn: once before the projection, and once over the finished one, because a withdrawal may
+arrive in between. Only the answer "none" keeps the native form. A withdrawn edge, a failed question or an
+unclear answer gives the Cypher form. Tenant scope, the evidence filter and qualified evidence need the Cypher
+form in any case; nothing is asked then. The question reads each edge of those types until it finds a
+withdrawn one: about 0.5 s per million edges when there is none, twice per run.
 
 Mechanics: the readers bind reserved variables (`_wd` for a relationship, `_tp<i>` for a
 traversal step's path, `_wx` inside `all(...)`). Each traversal step's filter is attached to its
@@ -5049,7 +5058,9 @@ Off (either flag), every query is byte-identical. Witness: `tests/unit/test_with
 and `tests/unit/test_withdrawn_edges_excluded_gds.py` (goldens taken before each change),
 `tests/integration/test_withdrawn_edges_excluded_real_graph.py` and
 `tests/integration/m2_gds/test_withdrawn_edges.py` (a withdrawn relationship shapes no Louvain
-community and is not in the nodeSimilarity projection until reinstated).
+community and is not in the nodeSimilarity projection until reinstated), and
+`tests/integration/m2_gds/test_community_native.py` (with nothing withdrawn, the same groups, scores and order
+as with the setting off).
 
 Tests: `tests/unit/test_m2_relationship_withdrawal_contract.py`,
 `tests/integration/m2_relationship_withdrawal/test_withdrawal_real_graph.py`.

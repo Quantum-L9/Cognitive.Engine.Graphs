@@ -25,7 +25,7 @@ Two guard tests failed on `main` and no check was red. Repair both at their caus
 3. A new guard file that runs in no pull-request check cannot go unnoticed.
 4. The catalog that needs no service ran once, and every other failure on `main` is listed with its cause.
 
-This pull request carries criterion 1. The others follow in a second one, so that `main` is green first.
+This pull request carries criterion 1. The second one, planned for the others, was cancelled.
 
 ## The two failures
 

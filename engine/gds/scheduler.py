@@ -32,6 +32,7 @@ import hashlib
 import json
 import logging
 from collections import Counter, defaultdict, deque
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -46,9 +47,11 @@ from engine.config.structural_vocabulary import (
 from engine.config.structural_vocabulary import required as structural_required
 from engine.gds.cron import crontab_trigger
 from engine.gds.node_similarity import (
+    LIVE_PROJECT_CYPHER,
     NODE_SIMILARITY_ALGORITHM,
     NODE_SIMILARITY_ALGORITHMS,
     OWNER_PROPERTY,
+    PROJECT_CYPHER,
     NodeSimilarityPlan,
     build_node_similarity_plan,
     build_tenant_node_similarity_plan,
@@ -131,6 +134,21 @@ def _live_t() -> str:
 def _live_path_clause() -> str:
     """WITHDRAWN-READERS: `` WHERE`` no edge of ``path`` is withdrawn, or nothing (flag off)."""
     return f" WHERE {live_path('path')}" if withdrawn_edges_excluded() else ""
+
+
+def withdrawn_in_projection_cypher(job_spec: GDSJobSpec) -> str:
+    """Whether a relationship the job's native projection would read is withdrawn, as one row.
+
+    The same labels and types as the projection, in the job's own database. ``NOT`` of the readers' shared
+    predicate, so a mark with any value a reader skips is found here too. ``EXISTS`` stops at the first one.
+    """
+    types = job_spec.projection.edgetypes
+    of_types = "" if "*" in types else ":" + "|".join(sanitize_label(edge) for edge in types)
+    labels = job_spec.projection.nodelabels
+    where = [f"NOT ({live_edge('r')})", _label_predicate("source", labels), _label_predicate("target", labels)]
+    return (
+        "RETURN EXISTS { MATCH (source)-[r" + of_types + "]->(target)\nWHERE " + " AND ".join(where) + " } AS withdrawn"
+    )
 
 
 def projection_evidence_predicates(rel: str) -> list[str]:
@@ -903,12 +921,14 @@ class GDSScheduler:
         from engine.config.settings import settings
 
         # M2-L8: either flag routes to the Cypher projection; both off is the native projection below.
-        # WITHDRAWN-READERS: a native projection cannot test `_withdrawn`, so it routes there too.
+        # WITHDRAWN-READERS: a native projection cannot test `_withdrawn`, so a job that would read a withdrawn
+        # relationship routes there too. Any other keeps the native one: both project the same graph, but
+        # Louvain groups it differently (CEG-COMMUNITY-NATIVE).
         if (
             settings.gds_tenant_scoped_projection_enabled
             or settings.gds_projection_evidence_filter_enabled
-            or withdrawn_edges_excluded()
             or qualified_evidence_only()  # LANE-D: a native projection cannot test polarity either
+            or await self._may_project_withdrawn(job_spec)
         ):
             return await self._run_projected_louvain(
                 job_spec,
@@ -959,18 +979,20 @@ class GDSScheduler:
         YIELD graphName, nodeCount, relationshipCount
         RETURN graphName, nodeCount, relationshipCount
         """
-        try:
-            await self.graph_driver.execute_query(project_cypher, parameters=gds_params, database=db)
-
-            louvain_cypher = """
+        louvain_cypher = """
             CALL gds.louvain.write($graph_name, {writeProperty: $write_prop})
             YIELD communityCount, modularity
             RETURN communityCount, modularity
             """
-            result = await self.graph_driver.execute_query(louvain_cypher, parameters=gds_params, database=db)
-            data = result[0] if result else {}
-            logger.info(f"Louvain: {data}")
-            return {"communities": data.get("communityCount"), "modularity": data.get("modularity")}
+        try:
+            await self.graph_driver.execute_query(project_cypher, parameters=gds_params, database=db)
+
+            # Asked again over the finished projection: a withdrawal that landed after the first answer may be in it.
+            if not await self._may_project_withdrawn(job_spec):
+                result = await self.graph_driver.execute_query(louvain_cypher, parameters=gds_params, database=db)
+                data = result[0] if result else {}
+                logger.info(f"Louvain: {data}")
+                return {"communities": data.get("communityCount"), "modularity": data.get("modularity")}
         finally:
             drop_cypher = "CALL gds.graph.drop($graph_name) YIELD graphName RETURN graphName"
             try:
@@ -978,6 +1000,27 @@ class GDSScheduler:
             # broad-except retained (#642): cleanup drop after the run; any driver failure is logged only
             except Exception:
                 logger.exception(f"Failed to drop projected graph '{graph_name}'")
+        return await self._run_projected_louvain(job_spec, tenant_scoped=False, evidence_filter=False)
+
+    async def _may_project_withdrawn(self, job_spec: GDSJobSpec) -> bool:
+        """Whether the job's native projection could hold a withdrawn relationship.
+
+        False with the filter off, without asking, and when the job's database answers that it holds none.
+        Everything else is True: one is withdrawn, the read failed, or its answer is not a plain ``false``.
+        """
+        if not withdrawn_edges_excluded():
+            return False
+        try:
+            found = await self.graph_driver.execute_query(
+                withdrawn_in_projection_cypher(job_spec), parameters={}, database=self.domain_spec.domain.id
+            )
+        except GraphDriver.query_failures():  # an operational failure; a programming error propagates (#642)
+            logger.exception("GDS job %s: withdrawn relationships not checked; filtered projection used", job_spec.name)
+            return True
+        withdrawn = found[0].get("withdrawn") if found else None
+        if withdrawn is not False:
+            logger.info("GDS job %s: filtered projection used (withdrawn: %s)", job_spec.name, withdrawn)
+        return withdrawn is not False
 
     async def _drop_projection(self, graph_name: str, db: str, *, stale: bool) -> None:
         """Drop ``graph_name`` if present; a stale-drop error other than not-found propagates."""
@@ -1205,7 +1248,10 @@ class GDSScheduler:
 
         plan = build_node_similarity_plan(job_spec)
         db = self.domain_spec.domain.id
-        data, swap = await self._run_similarity_plan(plan, db)
+        native_for = None
+        if withdrawn_edges_excluded() and not await self._may_project_withdrawn(job_spec):
+            plan, native_for = replace(plan, project_cypher=PROJECT_CYPHER), job_spec
+        data, swap = await self._run_similarity_plan(plan, db, native_for=native_for)
         deleted = swap.get("relationships_deleted", 0)
         logger.info(
             "nodeSimilarity %s: %s nodes compared, %s relationships written, %s replaced",
@@ -1224,11 +1270,14 @@ class GDSScheduler:
             "top_k": plan.config["topK"],
         }
 
-    async def _run_similarity_plan(self, plan: NodeSimilarityPlan, db: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    async def _run_similarity_plan(
+        self, plan: NodeSimilarityPlan, db: str, *, native_for: GDSJobSpec | None = None
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Run one plan's statements in order; returns the write row and the swap row.
 
         The previous result survives any failure before the swap, and the
-        projection is always dropped.
+        projection is always dropped. ``native_for``: the job whose native projection
+        was chosen because nothing it reads was withdrawn; asked again once it stands.
         """
         try:
             await self.graph_driver.execute_query(plan.pre_drop_cypher, parameters=plan.params, database=db)
@@ -1244,6 +1293,9 @@ class GDSScheduler:
             # Inside the cleanup scope: a projection the server registered
             # before the call failed is still dropped.
             await self.graph_driver.execute_query(plan.project_cypher, parameters=plan.params, database=db)
+            if native_for is not None and await self._may_project_withdrawn(native_for):
+                await self.graph_driver.execute_query(plan.drop_cypher, parameters=plan.params, database=db)
+                await self.graph_driver.execute_query(LIVE_PROJECT_CYPHER, parameters=plan.params, database=db)
             written = await self.graph_driver.execute_query(plan.write_cypher, parameters=plan.params, database=db)
             data = written[0] if written else {}
             swapped = await self.graph_driver.execute_query(plan.swap_cypher, parameters=plan.params, database=db)
