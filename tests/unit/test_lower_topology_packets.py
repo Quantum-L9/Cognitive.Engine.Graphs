@@ -1076,3 +1076,16 @@ def test_a_line_that_moves_keeps_its_reference_and_a_new_one_after_it_changes_no
     # The first line's identity is the one that loads before 2026-12-30 wrote.
     plain = lowering.sha256(lowering.canonical([ALPHA, BETA, "action", ".github/workflows/ci.yml"]))
     assert one == [f"reference:{plain.removeprefix('sha256:')}"]
+
+
+def test_a_packet_whose_coverage_is_bound_to_no_tree_is_lowered(tmp_path: Path) -> None:
+    """Topology leaves a key out when its value is null, so an unbound record has no ``tracked_tree_oid`` at all."""
+    record = _coverage(ALPHA, prose="complete")
+    for key in ("tracked_tree_oid", "tracked_object_format", "tracked_coverage_receipt_sha256"):
+        del record[key]
+    index = _index_with_coverage(tmp_path / "in", [record])
+    out = tmp_path / "out"
+    command = ["--root", str(tmp_path), "--index", str(index), "--bundle-root", str(index.parent), "--out", str(out)]
+    assert lowering.main(command) == 0
+    (stated,) = _jsonl(out / "manifest.jsonl")[0]["inputs"][0]["scope_coverage"]
+    assert stated["tracked_tree_oid"] is None
