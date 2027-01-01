@@ -15,7 +15,7 @@ Lower what the CI producers already published about public repositories into nat
 L9-DOMAIN-INTELLIGENCE-EXPANSION-01, lane DIX-CIF. Offline and deterministic: recorded GitHub REST answers in,
 ordered ``{entity_type, batch}`` payloads and a manifest out. It reads no network and sends nothing.
 
-    python tools/lower_ci_findings.py --reads READS.jsonl --out OUT_DIR
+    python tools/lower_ci_findings.py --reads READS.jsonl --out OUT_DIR [--allow TEXT ...]
 
 ``READS.jsonl`` holds one JSON object per read of one repository (a line carrying only ``_l9_meta`` is skipped)::
 
@@ -40,6 +40,9 @@ Rules, each one tested in ``tests/unit/test_lower_ci_findings.py``. Core means `
   A job name with an ``a/b`` pair that the read does not prove a public repository is withheld and counted.
 * What one read of a run was asked for and does not prove public, no read of that run names, in any order. A read's
   own repository is proven by that read, and an answer that denies it refuses the run.
+* A job name, and a rule id of a repository's own rulepack, can hold any word. It is written only if the caller's
+  list ``allowed`` holds exactly that text; the list is empty by default. What is left out is counted, and the
+  finding stays. The list opens no other rule: a name that is not proven public stays out although it is listed.
 * Before anything leaves ``lower``, every text in it is searched for a repository that the run does not prove
   public (``require_public_names``). It is the last look: each field has its own rule before it. In the fields of
   free text the bare name of such a repository counts too, as a whole word.
@@ -495,8 +498,9 @@ def _instance(category: Any) -> str:
 class _Lowering:
     """Accumulates rows over every read, and the account of what was left out."""
 
-    def __init__(self, creators: Mapping[str, frozenset[str]]) -> None:
+    def __init__(self, creators: Mapping[str, frozenset[str]], allowed: frozenset[str]) -> None:
         self.creators = creators
+        self.allowed = allowed
         self.nodes: dict[str, dict[str, dict[str, Any]]] = {name: {} for name in NODE_TYPES}
         self.edges: dict[str, dict[str, dict[str, Any]]] = {name: {} for name in EDGE_TYPES}
         self.left_out: Counter[str] = Counter()
@@ -530,12 +534,18 @@ class _Lowering:
         for receipt in map(_map, read.lists["receipts"]):
             self.receipt(read, receipt)
 
-    def withhold(self, what: str, finding_id: str) -> str:
+    def withhold(self, what: str, finding_id: str, why: str = "withheld") -> str:
         """The empty text to write instead; counted once per finding, however many reads hold it."""
         if (what, finding_id) not in self.kept_back:
-            self.left_out[f"{what} withheld"] += 1
+            self.left_out[f"{what} {why}"] += 1
         self.kept_back.add((what, finding_id))
         return ""
+
+    def listed(self, what: str, text: str, finding_id: str) -> str:
+        """The text if the caller's list holds exactly it, else the empty text."""
+        if not text or text in self.allowed:
+            return text
+        return self.withhold(what, finding_id, "not on the caller's list")
 
     # --- rows ---------------------------------------------------------------------
 
@@ -602,6 +612,11 @@ class _Lowering:
 
     # --- the three kinds ----------------------------------------------------------
 
+    def rule_id(self, read: _Read, rule: str, central: bool, withheld: bool, record: str) -> str:
+        if withheld or has_bare_name(rule, no_rule_words(read.bare) if central else read.bare):
+            return self.withhold("rule id", record)
+        return rule if central else self.listed("rule id", rule, record)
+
     def alert(self, read: _Read, alert: Mapping[str, Any], scans: Mapping[str, list[_Analysis]]) -> None:
         latest = _map(alert.get("most_recent_instance"))
         number, instance = alert.get("number"), _instance(latest.get("category"))
@@ -633,8 +648,7 @@ class _Lowering:
         if stated is None:
             self.left_out["alert in an unknown state"] += 1
             return
-        if withheld or has_bare_name(rule, no_rule_words(read.bare) if central else read.bare):
-            rule = self.withhold("rule id", record)
+        rule = self.rule_id(read, rule, central, withheld, record)
         if has_bare_name(instance, read.bare):
             instance = self.withhold("scanner instance", record)
         row = {"finding_id": f"ci-finding:{record}", "kind": "scanner_finding", "instance": instance, "rule_id": rule}
@@ -687,6 +701,7 @@ class _Lowering:
             return
         if withheld:  # it stays in GitHub's list for good, so it must not stop the run
             check = self.withhold("job name", finding_id)
+        check = self.listed("job name", check, finding_id)
         if not job:
             self.left_out["job name that does not reproduce its item's key"] += 1
         row = {"finding_id": finding_id, "kind": "failing_job", "item_key": key, "check": check}
@@ -809,26 +824,29 @@ class _Lowering:
         ]
 
 
-def _lower(reads: Mapping[str, _Read], creators: Mapping[str, frozenset[str]]) -> _Lowering:
-    work = _Lowering(creators)
+def _lower(reads: Mapping[str, _Read], creators: Mapping[str, frozenset[str]], allowed: frozenset[str]) -> _Lowering:
+    work = _Lowering(creators, allowed)
     for _, read in sorted(reads.items()):
         work.read(read)
     return work
 
 
 def lower(
-    documents: Iterable[Any], creators: Mapping[str, Iterable[str]] | None = None
+    documents: Iterable[Any], creators: Mapping[str, Iterable[str]] | None = None, allowed: Iterable[str] = ()
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """``(payloads, manifest)`` of the supplied reads.
 
     ``creators`` adds, per ``owner/name``, the login that publishes that repository's items when Core's own identity
     does not (a repository that runs its own night). It comes from the caller, never from an input.
+    ``allowed`` holds the job names and the rule ids of a repository's own rulepack that may be written, each exactly as
+    it would be written. Without it none is.
     """
     reads = {read.digest: read for read in map(_Read, documents)}
     if not reads:
         raise LoweringError("no input")
     accepted = {name.lower(): frozenset(logins) for name, logins in (creators or {}).items()}
-    work = _lower(reads, accepted)
+    listed = frozenset(allowed)
+    work = _lower(reads, accepted, listed)
     unproven = set().union(*(read.denied | read.unproven for read in reads.values()))
     public = frozenset(set().union(*(r.public for r in reads.values())) - unproven | {r.slug for r in reads.values()})
     bare = bare_names(unproven.union(*(read.mentioned(work.accepted(read)) for read in reads.values())) - public)
@@ -837,7 +855,7 @@ def lower(
             raise LoweringError("an input's repository is not proven public by every read of this run")
         for read in reads.values():
             read.withheld, read.bare = frozenset(unproven - {read.slug}), bare  # its own answer admitted the read
-        work = _lower(reads, accepted)
+        work = _lower(reads, accepted, listed)
     payloads = work.payloads()
     manifest = {
         "schema": MANIFEST_SCHEMA,
@@ -898,12 +916,19 @@ def main(argv: list[str] | None = None) -> int:
         metavar="OWNER/NAME=LOGIN",
         help="Also accept this login's remediation items in this repository; repeat for more",
     )
+    parser.add_argument(
+        "--allow",
+        action="append",
+        default=[],
+        metavar="TEXT",
+        help="Write this job name, or rule id of a repository's own rulepack; exact text, repeat for more, default none",
+    )
     args = parser.parse_args(argv)
     try:
         root = resolve_root(args.root)
         reads = resolve_existing_file_under_root(args.reads, root, option="--reads")
         out = resolve_under_root(args.out, root, option="--out")
-        payloads, manifest = lower(read_documents(reads), _creators(args.creator))
+        payloads, manifest = lower(read_documents(reads), _creators(args.creator), args.allow)
     except json.JSONDecodeError:
         print("refused: --reads is not JSON Lines", file=sys.stderr)
         return 1
