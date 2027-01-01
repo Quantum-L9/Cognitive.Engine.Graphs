@@ -79,6 +79,11 @@ PRODUCTION_SETTINGS = {
     "SYNC_STALE_ROW_GUARD_ENABLED": "false",
     "RELATIONSHIP_WITHDRAWAL_ENABLED": "false",
     "WITHDRAWN_EDGES_EXCLUDED_ENABLED": "false",
+    "MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED": "false",
+    "MATCH_KNOWNNESS_ABSTAIN_ENABLED": "false",
+    "DOMAIN_SETTING_OVERRIDES": '{"l9-ops": {"RELATIONSHIP_WITHDRAWAL_ENABLED": true,'
+    ' "WITHDRAWN_EDGES_EXCLUDED_ENABLED": true, "SYNC_STALE_ROW_GUARD_ENABLED": true,'
+    ' "MATCH_FACT_STATUS_ENABLED": true, "SYNC_LINE_PROVENANCE_MARKER_ENABLED": false}}',
     # l9-ops feed-verification loop: match answers carry match_id/evaluation
     # coordinates so verify verdicts bind to the match (CG #2542 producer).
     "OUTCOME_EVALUATION_BINDING_ENABLED": "true",

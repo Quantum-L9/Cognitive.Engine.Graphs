@@ -17,6 +17,71 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [2.10.0] - 2027-01-01 — L9 answers say whether a fact still holds, and outcomes reach L9
+
+Minor release. For PlasticOS, candidates, scores and order are those of 2.9.0, and its pack stays 1.11.1-reviewed
+byte for byte. `l9-ops` is served as 0.12.0-reviewed instead of 0.8.0-reviewed, with five settings of its own.
+
+### Before deploying this release
+
+- **`l9-ops` needs a reader that knows the new answers.** A reference no longer has the score part
+  `current_statement`, and a reader that asks for it refuses the answer.
+- **Going back to 2.9.0 makes ended facts of `l9-ops` look current again,** because 2.9.0 does not leave them out.
+  Stop the feed of `l9-ops` first: without its settings a load is stored only in part. The run sheet names a
+  milder way back.
+- **Every match answer gains two keys, for every tenant** (#986). A reader that refuses unknown keys would refuse
+  the answer. Gate and Enrichment do not.
+- **The PacketStore's PostgreSQL server restarts once,** because its schema file changed (#983). Its data stays,
+  and 2.9.0 runs on the changed database too.
+- **CEG starts to send traces** to the collector the deployment names (#984).
+
+### `l9-ops` 0.12.0, and settings for one domain (#988, #990)
+
+- **One domain can have its own values for five settings** (`DOMAIN_SETTING_OVERRIDES`): withdrawal of relations,
+  leaving out withdrawn ones, the guard against older rows, fact status, and whether `line_provenance` marks rows
+  of two writers. Every other domain keeps the process values. CEG refuses to start on an unknown domain, setting
+  or value, or on a name given twice.
+- **The contract switches the first four on for `l9-ops` and for no other domain,** and the fifth off: one writer
+  feeds `l9-ops`, so it loads whatever the two-writer settings of the process are. Each row then says whether its facts
+  are `confirmed`, `unconfirmed` or `retired`. Ended ones are not ranked and are listed apart.
+- **The breadth score of `l9-ops` counts confirmed capabilities only,** and the score of a reference no longer
+  says whether the newest packet states it. The status beside it does. Where nothing has changed since the load,
+  rows and order stay, and the score of each reference is 0.4 lower.
+- **`l9-ops` accepts outcomes** and proposes weights from 20 of them on. No weight moves by itself.
+- No fact of `l9-ops` ends until the published packets say how completely a source was read.
+
+### On now, in the deployment contract (#986)
+
+- `OUTCOME_EVALUATION_BINDING_ENABLED`: `match` answers with `match_id`, equal to `query_id`. An outcome may name the
+  evaluation it answers, with `evaluation_id` and `spec_digest` from that answer; then both are stored with it, and
+  a pair that does not belong to the served pack is refused. An outcome without them is accepted as before.
+- `MATCH_EVALUATION_COORDINATES_ENABLED`: `match` answers with `evaluation`, which names the served pack's version
+  and digest and an id for this request. `scoring_meta.weights_used` holds the weight of each score; it was empty.
+- With both on, an outcome is stored with the weights CEG used for its match, not with those the caller sent or
+  with none. For PlasticOS, CEG may then name a higher weight as what might have gone better after a failure.
+- `MATCH_GATE_EXCLUSION_DIAGNOSTICS_ENABLED` and `MATCH_KNOWNNESS_ABSTAIN_ENABLED` are stated as `false`, their default.
+  The contract outranks the secret store, so a value there no longer puts rows marked not eligible into an answer.
+
+### Changed
+
+- CEG installs the Gate SDK's telemetry extra (#984). Each request becomes one step in Gate's trace, with its action,
+  packet id and result and never its content. Without a collector nothing starts, and one that does not answer
+  costs no request.
+
+### Fixed
+
+- **Erasing a person's packets goes by organization** (#983), no longer by the actor that called. Packets another
+  actor stored for the organization are found, and another organization's are left alone. The log names exactly
+  the packets that were deleted. An answer says `no_packets_erased` when none was, and lists under `remains` what an
+  erasure does not reach. Erasure stays off (`GDPR_ERASURE_ENABLED`).
+
+### Tools outside the service
+
+- `tools/lower_topology_packets.py` links a dependency that names only a package to the repository that publishes it
+  (#985). What an earlier load wrote stays.
+- `tools/lower_contract_impact.py` finds a node by the contracts it was built against (#982).
+- `make test-fast` is short again, and the tests every pull request should run are named in `.l9/pr-always-run.json` (#980).
+
 ## [2.9.0] - 2027-01-01 — The outcome loop is on; fact status is there, switched off
 
 Minor release with two parts. **CEG starts to store what it answers and to learn from outcomes** (#977): eight
