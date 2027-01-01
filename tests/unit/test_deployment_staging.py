@@ -113,7 +113,9 @@ def test_staging_is_production_with_its_own_secrets_and_databases() -> None:
             if item["path"].startswith(f"{root}/")
         }
     assert packs["production"] == packs["staging"]
-    signed = "0b5d5db2b455cb30efee5079b837d00379d5f510356a268a8c7b7017a85731c1"
+    # l9-ops 0.12.0-reviewed (CEG #979 pack, Gate A approval on PR #979):
+    # the served revision's directory is its own sha256.
+    signed = "55b6369d1f1e72ab61d592e13d2da8b57329c4f0ee25258f791ac4467bc52835"
     assert packs["production"][f"l9-ops/revisions/{signed}/spec.yaml"][0] == signed
     assert {path.split("/")[0] for path in packs["production"]} == {"plasticos", "l9-ops"}
     assert set(targets) == set(ENVIRONMENTS)
