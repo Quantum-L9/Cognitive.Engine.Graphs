@@ -350,6 +350,18 @@ async def test_match_names_every_direct_user_whichever_load_brought_it(graph: An
     assert await _direct_users(V1) == {"example/kiosk": 1.0, "example/shop": 1.0}
 
 
+async def test_a_node_is_found_through_the_product_manifest_it_names(graph: Any, lowered: Any) -> None:
+    stated = syn.product_manifest("example/node", None, syn.record(syn.DIRECT, "example.contract/order@1"))
+    documents = [(body, syn.FIRST) for body in (syn.PROVIDER, syn.DIRECT, stated, syn.node(stated))]
+    payloads, account = lowered(*documents)
+    await _load(payloads)
+    rows = {r["product_id"]: r for r in await _ask(V1)}
+    told = {r["product_id"]: r for r in impact.answer(payloads, account, V1)["touched"]}
+    assert set(rows) == set(told) == {"example/node", "example/shop"}
+    for key in ("path", "path_digests", "status", "evidence_refs"):
+        assert rows["example/node"][key] == told["example/node"][key]
+
+
 async def test_an_unmet_requirement_adds_nothing_to_the_graphs_answer(graph: Any, lowered: Any) -> None:
     need = {"capability_ref": syn.capability(V1), "contract_refs": [V1]}
     stated = syn.product_manifest("example/shop", [need])

@@ -185,7 +185,9 @@ def test_an_unmet_requirement_names_capability_and_contract_and_no_provider(stor
     assert row["observed_at"] == syn.FIRST
     assert answer["touched"] == []  # shown, and never a dependence
     assert not [t for t in ("uses-contract", "on-contract", "bound-to") if _rows(payloads, t)]
-    assert "example/pricing" not in json.dumps([payloads, account, answer])  # relationships.products is not read
+    assert "example/pricing" not in json.dumps([payloads, answer["touched"], answer["offered_by"]])
+    (relation,) = answer["product_relations"]  # lane DIX-IMP-NODE: shown as a declaration, and as nothing else
+    assert (relation["note"], relation["provider"]) == (impact.NOT_A_LINK, "example/pricing")
     assert "holds for that build only" in " ".join(answer["limits"])
 
 
