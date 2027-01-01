@@ -3477,13 +3477,15 @@ def _enriched_marker(row: Any) -> str | None:
     return None
 
 
-def _refuse_unlive_two_writer_batch(batch: list[Any], *, tenant: str) -> None:
-    """M16: refuse the whole batch when any row is enriched while precedence is off."""
+def _refuse_unlive_two_writer_batch(batch: list[Any], *, tenant: str, domain_id: str) -> None:
+    """M16: refuse the whole batch when any row is enriched while the two-writer contract is off for the domain."""
     from engine.config.settings import settings as _unlive_settings
 
     if not _unlive_settings.sync_unlive_contract_refusal_enabled:
         return
-    if _unlive_settings.sync_provenance_precedence_enabled:
+    if _unlive_settings.sync_provenance_precedence_enabled and domain_setting(
+        "SYNC_LINE_PROVENANCE_MARKER_ENABLED", domain_id
+    ):
         return
     for index, row in enumerate(batch):
         where = _enriched_marker(row)
@@ -3602,7 +3604,7 @@ def _admit_sync_batch(
     """Two-writer admission, namespace, provenance and typed-row checks."""
     from engine.sync.row_contract import extensions_ack, sync_ack, writer_admission
 
-    _refuse_unlive_two_writer_batch(batch, tenant=tenant)
+    _refuse_unlive_two_writer_batch(batch, tenant=tenant, domain_id=domain_spec.domain.id)
     admission = writer_admission(domain_spec, endpoint_spec, batch)
     batch = admission.admitted
     if admission.applies and not batch:

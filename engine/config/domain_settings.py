@@ -25,6 +25,7 @@ does not know which domain it works for raises instead of using the process valu
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any, Literal, get_args
 
 if TYPE_CHECKING:
@@ -35,6 +36,7 @@ DomainScopedSetting = Literal[
     "WITHDRAWN_EDGES_EXCLUDED_ENABLED",
     "SYNC_STALE_ROW_GUARD_ENABLED",
     "MATCH_FACT_STATUS_ENABLED",
+    "SYNC_LINE_PROVENANCE_MARKER_ENABLED",
 ]
 DOMAIN_SCOPED_SETTINGS: tuple[DomainScopedSetting, ...] = get_args(DomainScopedSetting)
 
@@ -74,12 +76,26 @@ def domain_setting_dependency_defects(source: Settings) -> list[str]:
     return defects
 
 
+def unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """``object_pairs_hook`` that refuses a repeated name; plain ``json`` keeps the last one and says nothing."""
+    found: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in found:
+            msg = f"Duplicate JSON key: {key}"
+            raise ValueError(msg)
+        found[key] = value
+    return found
+
+
 def checked_domain_setting_overrides(value: Any) -> dict[str, dict[str, bool]]:
     """``value`` as the override map, or ``ValueError`` naming everything in it that is not allowed.
 
     Strict: only the closed list's names, spelled as the deployment contract spells them, and only JSON
-    ``true`` / ``false`` (``"true"`` and ``1`` are refused).
+    ``true`` / ``false`` (``"true"`` and ``1`` are refused). Text is the setting as the environment holds it:
+    JSON in which no domain and no setting of a domain is named twice.
     """
+    if isinstance(value, str):
+        value = json.loads(value, object_pairs_hook=unique_json_object)
     if not isinstance(value, dict):
         msg = "domain_setting_overrides must be a JSON object of domain id to settings"
         raise ValueError(msg)

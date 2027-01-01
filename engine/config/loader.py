@@ -36,6 +36,7 @@ from pydantic import ConfigDict, Field, RootModel, model_validator, with_config
 from pydantic import ValidationError as PydanticValidationError
 from typing_extensions import TypedDict
 
+from engine.config.domain_settings import unique_json_object
 from engine.config.schema import ComputationType, DomainActivation, DomainSpec, GateSpec, ScoringDimensionSpec
 from engine.config.settings import settings
 from engine.utils.security import tenant_id_defect
@@ -534,19 +535,10 @@ def _validate_native_compliance(spec: DomainSpec, *, scoring: bool) -> None:
             compliance.validate_scoring_dimension(dimension)
 
 
-def _unique_json(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise DomainSpecError(f"Duplicate JSON key: {key}")
-        result[key] = value
-    return result
-
-
 def read_native_record[Record: (DomainCurrent, DomainApproval)](path: Path, model: type[Record]) -> Record:
     """Bounded, strict JSON receipt/pointer parsing, including duplicate-key refusal."""
     try:
-        raw = json.loads(read_native_file(path, limit=16 * 1024), object_pairs_hook=_unique_json)
+        raw = json.loads(read_native_file(path, limit=16 * 1024), object_pairs_hook=unique_json_object)
         return model.model_validate(raw)
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise DomainSpecError(f"Invalid native record {path}: {exc}") from exc

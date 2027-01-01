@@ -57,6 +57,7 @@ from typing import Any
 
 from neo4j.time import Duration
 
+from engine.config.domain_settings import domain_setting
 from engine.config.schema import (
     SHAPE_TYPES,
     ChildSyncSpec,
@@ -342,7 +343,12 @@ def _writer_scoped_enabled() -> bool:
     return settings.sync_writer_scoped_line_delete_enabled
 
 
-def provenance_defects(owner: str, properties: Sequence[PropertySpec]) -> list[str]:
+def _marker_counts(domain_spec: DomainSpec) -> bool:
+    """``line_provenance`` is the two-writer marker for this domain; otherwise it is an ordinary optional field."""
+    return domain_setting("SYNC_LINE_PROVENANCE_MARKER_ENABLED", domain_spec.domain.id)
+
+
+def provenance_defects(owner: str, properties: Sequence[PropertySpec], *, marker_counts: bool) -> list[str]:
     """Every ``*_provenance`` declaration is the enum companion of a storable property beside it."""
     by_name = {prop.name: prop for prop in properties}
     defects: list[str] = []
@@ -350,6 +356,8 @@ def provenance_defects(owner: str, properties: Sequence[PropertySpec]) -> list[s
         if not name.endswith(PROVENANCE_SUFFIX):
             continue
         base = by_name.get(name[: -len(PROVENANCE_SUFFIX)])
+        if name == LINE_PROVENANCE and base is None and not marker_counts:
+            continue
         # The row's writer marker (L5) is no companion: only its declaration is checked.
         marker = name == LINE_PROVENANCE and base is None and _writer_scoped_enabled()
         if not marker and (base is None or base.wire_only):
@@ -729,7 +737,11 @@ def _keyed_line_provenance_defects(scope: _EndpointScope, endpoint: SyncEndpoint
 
 def _provenance_scope_defects(scope: _EndpointScope, endpoint: SyncEndpointSpec) -> list[str]:
     """Provenance companions on the target node, each childsync item map, child node and edge."""
-    defects = provenance_defects(f"{scope.where}: {scope.target.label}", scope.target.properties)
+    defects = provenance_defects(
+        f"{scope.where}: {scope.target.label}",
+        scope.target.properties,
+        marker_counts=_marker_counts(scope.domain_spec),
+    )
     version = scope.props.get(SYNC_VERSION)
     if version is not None and version.type is not PropertyType.INT:
         defects.append(
@@ -756,7 +768,7 @@ def _writer_scoped_marker_defects(
     from engine.config.settings import settings
 
     defects: list[str] = []
-    marker = scope.props.get(LINE_PROVENANCE)
+    marker = scope.props.get(LINE_PROVENANCE) if _marker_counts(scope.domain_spec) else None
     if (
         settings.sync_writer_scoped_line_delete_enabled
         and marker is not None
@@ -1530,6 +1542,7 @@ class SyncRowContract:
     properties: dict[str, PropertySpec]
     children: tuple[ChildProjection, ...]
     taxonomy_lists: frozenset[str]  # taxonomy fields declared list<scalar>
+    marker_counts: bool  # the domain reads a declared `line_provenance` as the two-writer marker
     # Names in the pack's compliance.pii.fields (lowercased): never captured (L10, Q5).
     pii_fields: frozenset[str] = frozenset()
 
@@ -1554,6 +1567,7 @@ class SyncRowContract:
             taxonomy_lists=frozenset(
                 edge.field for edge in endpoint.taxonomyedges or [] if props[edge.field].type is PropertyType.LIST
             ),
+            marker_counts=_marker_counts(domain_spec),
             pii_fields=_pii_fields(domain_spec),
         )
 
@@ -1597,9 +1611,9 @@ class SyncRowContract:
 
     @property
     def declares_line_provenance(self) -> bool:
-        """The target node declares the writer marker ``line_provenance: enum[observed|enriched]``."""
+        """The target node declares the writer marker ``line_provenance: enum[observed|enriched]``, and it counts."""
         declared = self.properties.get(LINE_PROVENANCE)
-        return declared is not None and _is_provenance_declaration(declared)
+        return self.marker_counts and declared is not None and _is_provenance_declaration(declared)
 
     @property
     def writer_scoped(self) -> bool:

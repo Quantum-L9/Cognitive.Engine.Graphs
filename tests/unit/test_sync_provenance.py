@@ -148,7 +148,7 @@ def test_a_malformed_companion_is_an_admission_defect() -> None:
         _prov("tier", ["observed", "inferred"]),
         _prov("ghost"),
     ]
-    defects = provenance_defects("Station", props)
+    defects = provenance_defects("Station", props, marker_counts=True)
     assert any("'tier_provenance'" in defect and "enum[enriched|observed]" in defect for defect in defects)
     assert any("'ghost_provenance'" in defect and "no storable property" in defect for defect in defects)
 

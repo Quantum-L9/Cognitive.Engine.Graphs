@@ -138,7 +138,8 @@ independently of the code default.
 | Match Edge Evidence Refs (GR-EVREF, F-S4-5) | `MATCH_EDGE_EVIDENCE_REFS_ENABLED` (`match_edge_evidence_refs_enabled`) | `False` | unset | inactive; on, each returned match row carries `evidence_refs` (the `evidence_ref` of the traversal-step and traversal-gate edges that admitted the candidate, deduplicated, ordered by value) and `evidence_refs_dropped` (stored values that are not a namespaced ref, dropped and never rewritten), computed in the match Cypher after the ranking `LIMIT`. Bounded by `MATCH_EDGE_EVIDENCE_REFS_LIMIT` (`match_edge_evidence_refs_limit`, default `10`, 1–100). Scored-dimension refs are out of scope. Off: rows carry neither key and the query is unchanged — see "Edge evidence refs" |
 | Match Fact Status (FACT-STATUS) | `MATCH_FACT_STATUS_ENABLED` (`match_fact_status_enabled`; + `MATCH_FACT_STATUS_LIMIT` default `50`, 1–200) | `False` | unset | inactive; on, and only for a pack that declares `factstatus`, each ranked match row carries `fact_status` (`confirmed`, `unconfirmed` or `retired`, per fact and for the row) and the response lists `retired_candidates`. No gate, score or order reads it. Off, or no block: queries and answers byte-identical — see "Fact status" |
 | Stale Row Guard (STALE-ROW-GUARD) | `SYNC_STALE_ROW_GUARD_ENABLED` (`sync_stale_row_guard_enabled`) | `False` | unset | inactive; on, a node sync endpoint that declares `staleguard: true` skips a row whose `sync_version` is lower than the stored one and counts it in `stale_count`. Requires `SYNC_DECLARED_PROJECTION_ENABLED`. Off, or not declared: the endpoint's Cypher is byte-identical — see "Stale row guard" |
-| Domain Settings (DOMAIN-SETTINGS) | `DOMAIN_SETTING_OVERRIDES` (`domain_setting_overrides`, JSON) | `{}` | unset | inactive; gives one domain its own values for a closed list of four settings, every other domain keeps the process value — see "Domain settings" |
+| Domain Settings (DOMAIN-SETTINGS) | `DOMAIN_SETTING_OVERRIDES` (`domain_setting_overrides`, JSON) | `{}` | unset | inactive; gives one domain its own values for a closed list of settings, every other domain keeps the process value — see "Domain settings" |
+| Line Provenance Marker (DOMAIN-SETTINGS) | `SYNC_LINE_PROVENANCE_MARKER_ENABLED` (`sync_line_provenance_marker_enabled`) | `True` | unset | active; a declared `line_provenance` marks two-writer rows. `false` is accepted only for a domain, in `DOMAIN_SETTING_OVERRIDES` — see "Domain settings" |
 | Match Explanation Catalog (GR-3) | `MATCH_EXPLANATION_CATALOG_ENABLED` (`match_explanation_catalog_enabled`) | `False` | unset | inactive; on, and only for a pack that declares `explanations`, every match row (ranked, abstained, gate-excluded) carries `recommended_actions`: the catalog actions whose trigger matches the row, in catalog order, once each, and its `feature_contributions` follow the catalog's `contribution_ordering`. Off, or no catalog: unchanged — see "Explanation catalog" |
 | Subgraph Read (GR-1, GR-2) | `SUBGRAPH_READ_ENABLED` (`subgraph_read_enabled`; + `SUBGRAPH_MAX_HOPS` default `3`, 1–10, and `SUBGRAPH_RESULT_CAP` default `200`, 1–1000) | `False` | unset | inactive; on, the `subgraph` action reads the bounded neighbourhood of one declared node over ontology-declared edge types, tenant-scoped, skipping withdrawn edges. Needs an explicit `subgraph:read` grant outside dev/local/test. Not advertised to Gate. Off: refused before any spec load; nothing else changes — see "Subgraph read" |
 | Sync Row Type Validation | `SYNC_ROW_TYPE_VALIDATION_ENABLED` (`sync_row_type_validation_enabled`) | `True` | unset | active; every node-sync row is validated against the spec's declared types before compliance logging or Cypher; any defect refuses the batch (`SyncRowRejectedError`, nothing written) listing every `row <i> <field>: expected <declared>, got <actual>` — see §31 |
@@ -5030,19 +5031,18 @@ projections and jobs (M2-L9 step 4) included.
 
 ### Domain settings (DOMAIN-SETTINGS, `DOMAIN_SETTING_OVERRIDES`, default empty)
 
-One process serves several domains. Four settings decide whether withdrawn or older facts count, and one
-domain may need them before another is ready. `DOMAIN_SETTING_OVERRIDES` gives a domain its own values:
+One process serves several domains, and one may need a setting before another is ready. `DOMAIN_SETTING_OVERRIDES` gives a domain its own values:
 
 ```json
 {"<domain id>": {"RELATIONSHIP_WITHDRAWAL_ENABLED": true, "WITHDRAWN_EDGES_EXCLUDED_ENABLED": true}}
 ```
 
 - **Closed list:** `RELATIONSHIP_WITHDRAWAL_ENABLED`, `WITHDRAWN_EDGES_EXCLUDED_ENABLED`,
-  `SYNC_STALE_ROW_GUARD_ENABLED`, `MATCH_FACT_STATUS_ENABLED`, spelled like that.
+  `SYNC_STALE_ROW_GUARD_ENABLED`, `MATCH_FACT_STATUS_ENABLED` and `SYNC_LINE_PROVENANCE_MARKER_ENABLED`, spelled like that.
 - **Everything else keeps the process value:** a domain the map does not name, and a setting it does not name
   for a domain. A domain may also switch a setting off that is on for the process.
 - **CEG refuses to start** on any other name, a value that is not JSON `true` or `false`, an empty or blank entry, and
-  a domain id without a pack directory. A pack that is there but withheld does not stop the other domains.
+  a domain id without a pack directory, and a domain or setting named twice. A pack that is there but withheld does not stop the other domains.
 - **Dependencies hold per domain.** `WITHDRAWN_EDGES_EXCLUDED_ENABLED` needs `RELATIONSHIP_WITHDRAWAL_ENABLED`, and
   `SYNC_STALE_ROW_GUARD_ENABLED` needs the process's `SYNC_DECLARED_PROJECTION_ENABLED`, in the values the domain ends up with.
 - **What a pack must declare stays as it is:** the stale row guard acts only on an endpoint with `staleguard: true`, fact
@@ -5053,8 +5053,20 @@ again. Nothing stored is deleted, and that matters for withdrawal: an edge marke
 `WITHDRAWN_EDGES_EXCLUDED_ENABLED` off the readers below count it again. To go back without counting ended facts, switch
 that one off last.
 
+**`SYNC_LINE_PROVENANCE_MARKER_ENABLED`** is on for every domain and can be switched off only for a named one. A pack may
+declare `line_provenance` long before a second writer exists. With `SYNC_PROVENANCE_PRECEDENCE_ENABLED` and
+`SYNC_WRITER_SCOPED_LINE_DELETE_ENABLED` on for the process, such a domain then refuses every row of a writer that is not in
+`SYNC_WRITER_NODE_PROVENANCE`; with only the first on, its pack is not served. Switched off for the domain:
+
+- `line_provenance` is an ordinary optional field: the pack loads and unlabelled rows are written, whatever those settings are.
+- Extension capture, enriched withdrawal and the conflict marker do nothing there: they act on two-writer rows only.
+- A row labelled `enriched` is refused, as with the contract off (`SYNC_UNLIVE_CONTRACT_REFUSAL_ENABLED`).
+- Provenance precedence still applies to the pack's other `<field>_provenance` fields, and its version guard to its rows.
+
+Switch it on again once the domain's writers are in the map and send the label.
+
 **In the code:** `engine/config/domain_settings.py` `domain_setting(name, domain_id)` is the only reader. It has no default
-domain: a caller without one raises. `tests/architecture/test_withdrawn_reader_coverage.py` refuses a direct read of the four.
+domain: a caller without one raises. `tests/architecture/test_withdrawn_reader_coverage.py` refuses a direct read of them.
 
 ### Withdrawn edges excluded (WITHDRAWN-READERS, `WITHDRAWN_EDGES_EXCLUDED_ENABLED`, default off)
 

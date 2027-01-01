@@ -127,7 +127,7 @@ def test_repository_governs_exactly_revision_and_packet_id() -> None:
     # Under the shipped defaults the marker alone is the one flagged declaration
     # (frozen contract v1 gates its exemption on writer-scoped being on); the
     # companions themselves are clean.
-    assert provenance_defects("Repository", repository) == [
+    assert provenance_defects("Repository", repository, marker_counts=True) == [
         "Repository property 'line_provenance': provenance companion of no storable property declared beside it"
     ]
     for name in GOVERNED:
