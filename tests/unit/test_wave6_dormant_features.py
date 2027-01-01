@@ -122,6 +122,7 @@ class _ErasureRecorder:
         dry_run=False,
         packet_store=True,
         audit_pool="default",
+        packets=7,
     ):
         from engine.config.schema import ComplianceSpec
         from engine.config.settings import settings
@@ -144,7 +145,7 @@ class _ErasureRecorder:
                 if "gdpr_erase_subject" in sql:
                     recorder.erasure_entries_before_sql = recorder._erasure_entries()
                     recorder.persisted_before_sql = recorder._persisted_erasure_entries()
-                return 7
+                return packets
 
             def transaction(self):
                 class _Tx:
@@ -664,6 +665,21 @@ class TestEraseSubject:
         assert recorder.sql == []
         assert result["summary"]["packets_deleted"] is None
         assert result["summary"]["packets_erasable"] is False
+        assert result["status"] == "no_packets_erased"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("packets", "dry_run", "status"),
+        [(7, False, "erased"), (0, False, "no_packets_erased"), (0, True, "dry_run")],
+    )
+    async def test_no_answer_to_an_erasure_reads_as_complete(self, monkeypatch, packets, dry_run, status):
+        """Packets seldom name the person in the header, so finding none is the usual case and proves nothing."""
+        result = await _ErasureRecorder().run(
+            monkeypatch, subject_field="customer_id", subject_id="cust-42", packets=packets, dry_run=dry_run
+        )
+        assert result["status"] == status
+        remains = " ".join(result["remains"])
+        assert all(word in remains for word in ("only in their content", "graph nodes", "backups", "audit log"))
 
     @pytest.mark.asyncio
     async def test_erase_subject_dry_run_uses_configured_subject_field(self, monkeypatch):

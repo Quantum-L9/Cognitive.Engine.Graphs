@@ -34,6 +34,13 @@ _SET_TENANT_SQL = "SELECT set_config('app.current_tenant', $1, true)"
 _GDPR_ERASE_SQL = "SELECT gdpr_erase_subject($1, $2, $3)"
 # Dry-run scope of the packet step: the same rows gdpr_erase_subject deletes.
 _GDPR_COUNT_SQL = "SELECT gdpr_count_subject($1, $2)"
+# What an erasure does not reach. Every answer carries it, so that none reads as complete.
+ERASURE_REMAINS = (
+    "packets that name the person only in their content: only packets whose header names the person are found",
+    "graph nodes that do not carry the id in the domain's subject field",
+    "backups made before the erasure",
+    "the person's id in the audit log and in service logs",
+)
 
 
 # ── PII Field Classification ──────────────────────────────
@@ -644,8 +651,8 @@ class PIIHandler:
         Steps (the caller records the audit entry BEFORE calling this):
         1. Delete the requesting tenant's rows from PostgreSQL packet_store via
            ``gdpr_erase_subject($1, $2, $3)`` (subject id, performed_by,
-           tenant) — the function also writes its own packet_audit_log rows
-           before deleting
+           tenant) — the same statement writes one packet_audit_log row per
+           packet it deleted
         2. Delete from Neo4j WHERE entity.<subject_property> = $dsid
         3. Delete from memory_embeddings via FK cascade
         4. Return summary of what was deleted

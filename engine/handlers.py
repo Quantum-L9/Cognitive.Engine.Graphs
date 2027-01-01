@@ -4773,7 +4773,7 @@ async def _admin_erase_subject(
     domain_loader: DomainPackLoader,
 ) -> dict[str, Any]:
     from chassis.errors import FeatureNotEnabled
-    from engine.compliance.pii import PIIHandler
+    from engine.compliance.pii import ERASURE_REMAINS, PIIHandler
     from engine.config.settings import settings as _gdpr_s
 
     if not _gdpr_s.gdpr_erasure_enabled:
@@ -4821,6 +4821,7 @@ async def _admin_erase_subject(
             "data_subject_id": data_subject_id,
             "dry_run": True,
             "would_affect": {"graph_nodes": node_count, "packets": packet_count},
+            "remains": list(ERASURE_REMAINS),
         }
 
     # Real erasure. RU-066 / DEC-26: packets live in the PacketStore database,
@@ -4865,10 +4866,12 @@ async def _admin_erase_subject(
         ) from exc
 
     return {
-        "status": "erased",
+        # No packet deleted is no proof that none speaks of the person: most packets do not name one in the header.
+        "status": "erased" if result["packets_deleted"] else "no_packets_erased",
         "data_subject_id": data_subject_id,
         "dry_run": False,
         "summary": result,
+        "remains": list(ERASURE_REMAINS),
     }
 
     # --- W6-03: GDS Job History Exposure ---

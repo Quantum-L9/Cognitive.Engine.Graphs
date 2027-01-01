@@ -530,15 +530,20 @@ BEGIN
     END IF;
     PERFORM set_config('app.erasing_organization', p_tenant, true);
 
-    -- Log before delete (audit survives)
+    -- One statement: the log names what this call deleted, no more and no less.
+    -- Two statements each see the table as it is when they start, so a packet
+    -- stored between them went without a line, and two erasures at once logged
+    -- the same packet twice.
+    WITH gone AS (
+        DELETE FROM packet_store WHERE data_subject_id = p_subject_id AND org_id = p_tenant
+        RETURNING packet_id, actor_tenant
+    )
     INSERT INTO packet_audit_log (packet_id, tenant, action, actor, detail, metadata)
     SELECT packet_id, p_tenant, 'GDPR_DELETE', p_performed_by,
            'Right to erasure request',
            jsonb_build_object('data_subject_id', p_subject_id, 'reason', 'right_to_erasure',
                               'actor_tenant', actor_tenant)
-    FROM packet_store WHERE data_subject_id = p_subject_id AND org_id = p_tenant;
-
-    DELETE FROM packet_store WHERE data_subject_id = p_subject_id AND org_id = p_tenant;
+    FROM gone;
     GET DIAGNOSTICS v_count = ROW_COUNT;
     PERFORM set_config('app.erasing_organization', '', true);
     RETURN v_count;

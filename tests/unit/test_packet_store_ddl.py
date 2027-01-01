@@ -316,12 +316,13 @@ class TestPacketStoreDdlGdprEraseTenantScoped:
 
     def test_audit_and_delete_filter_on_tenant(self) -> None:
         body = self._body()
-        statements = re.findall(r"\b(?:FROM|DELETE\s+FROM)\s+packet_store\s+WHERE\s+([^;]*);", body, re.IGNORECASE)
-        assert len(statements) == 2, statements
-        for where in statements:
-            assert re.search(r"\borg_id\s*=\s*p_tenant\b", where), where
-            assert "actor_tenant" not in where, where
-            assert re.search(r"\bdata_subject_id\s*=\s*p_subject_id\b", where), where
+        # One delete is the only read of the table, and the log is written from what it returns.
+        (where,) = re.findall(r"\bFROM\s+packet_store\s+WHERE\s+(.*?)\s+RETURNING\b", body, re.IGNORECASE | re.DOTALL)
+        assert len(re.findall(r"\bpacket_store\b", body)) == 1, body
+        assert re.search(r"\borg_id\s*=\s*p_tenant\b", where), where
+        assert "actor_tenant" not in where, where
+        assert re.search(r"\bdata_subject_id\s*=\s*p_subject_id\b", where), where
+        assert re.search(r"INSERT\s+INTO\s+packet_audit_log\b[^;]*\bFROM\s+gone;", body, re.IGNORECASE), body
 
     def test_missing_tenant_is_refused(self) -> None:
         assert re.search(r"\bRAISE\s+EXCEPTION\b", self._body(), re.IGNORECASE)
