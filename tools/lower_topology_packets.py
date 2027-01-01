@@ -522,23 +522,28 @@ class _Packages:
 
     def learn(self, bundle: Bundle, owner: dict[str, str], evidence: dict[str, Any]) -> None:
         for claim in bundle.payloads["semantic_claims"]:
-            predicate, stated = claim.get("predicate"), str(claim.get("object"))
-            if predicate != PUBLISHED_NAME and predicate not in SOURCED_PACKAGES:
-                continue
-            repository, uses = _subject(claim, owner), _uses(claim, evidence)
-            if predicate == PUBLISHED_NAME:
-                if not _evidence_refusal(claim.get("confidence") or {}, uses, uses):
-                    for key in filter(None, (package_key(s["source_path"], stated) for s in uses)):
-                        self.publishers.setdefault(key, set()).add(repository)
-                continue
-            named = _SOURCED_PACKAGE.fullmatch(stated)
-            if named is None:
-                continue
-            for path in (s["source_path"] for s in uses):
-                if sourced := package_key(path, named["package"]):
-                    slugs, files = self.sources.setdefault((repository, sourced), (set(), set()))
-                    slugs.add(f"{REPOSITORY_PREFIX}{named['slug']}".casefold())
-                    files.add(path)
+            if claim.get("predicate") == PUBLISHED_NAME:
+                self._learn_name(claim, _subject(claim, owner), evidence)
+            elif claim.get("predicate") in SOURCED_PACKAGES:
+                self._learn_source(claim, _subject(claim, owner), evidence)
+
+    def _learn_name(self, claim: dict[str, Any], repository: str, evidence: dict[str, Any]) -> None:
+        uses = _uses(claim, evidence)
+        if _evidence_refusal(claim.get("confidence") or {}, uses, uses):
+            return
+        for source in uses:
+            if key := package_key(source["source_path"], str(claim.get("object"))):
+                self.publishers.setdefault(key, set()).add(repository)
+
+    def _learn_source(self, claim: dict[str, Any], repository: str, evidence: dict[str, Any]) -> None:
+        named = _SOURCED_PACKAGE.fullmatch(str(claim.get("object")))
+        if named is None:
+            return
+        for path in (source["source_path"] for source in _uses(claim, evidence)):
+            if key := package_key(path, named["package"]):
+                slugs, files = self.sources.setdefault((repository, key), (set(), set()))
+                slugs.add(f"{REPOSITORY_PREFIX}{named['slug']}".casefold())
+                files.add(path)
 
     def resolve(self, claim: dict[str, Any], repository: str, evidence: dict[str, Any]) -> str | None:
         """The one other repository that publishes the package a claim names, or ``None``; counted either way."""
