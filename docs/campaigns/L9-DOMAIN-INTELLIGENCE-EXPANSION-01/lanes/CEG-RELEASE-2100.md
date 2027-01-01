@@ -61,6 +61,9 @@ and invented data: 54 PlasticOS matches with 716 rows, over both directions and 
 | Question | Result |
 |---|---|
 | Candidates, scores, order, every field of a row | equal in all |
+| PlasticOS loads: full, newer, older, mistyped, and one labelled as a second writer's | same answers, row by row |
+| PlasticOS graph afterwards, every property but times | equal |
+| The same again with both two-writer settings, the writer map and the capture on in both versions | equal in all |
 | New keys | `match_id` (equal to `query_id`) and `evaluation`, about 560 bytes together |
 | Changed value | `scoring_meta.weights_used`: `{}` before, the weight of each score now |
 | Outcome without the new coordinates | accepted as before, same answer, also when repeated |
@@ -87,6 +90,9 @@ One graph, invented packets, 2.9.0 and the candidate's engine in turn:
 | back on 2.9.0 with pack 0.8.0 | no status shown, **ended facts are ranked again as if they held**, also after today's feed has run |
 | forward again | the answers of before; nothing stored was lost |
 
+- **Rows were counted, not only the status:** CEG answers `success` also when it refuses rows. With the settings of the
+  contract every row of today's feed and of the new one was stored, also with both two-writer settings on for the
+  process, and with only the first. Without the fifth setting of `l9-ops`, the repository rows were refused.
 - **Feed.** Today's feed loads with the settings on. The feed that reports ended facts is refused wherever they are off, by 2.9.0 too. So it is switched on after the deployment, and off before a way back to 2.9.0.
 - While a deployment places its files, 2.9.0 may read the new pack for a moment. It can: it answers without a status.
 

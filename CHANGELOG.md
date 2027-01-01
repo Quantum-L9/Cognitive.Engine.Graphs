@@ -35,7 +35,7 @@ byte for byte. `l9-ops` is served as 0.12.0-reviewed instead of 0.8.0-reviewed, 
   and 2.9.0 runs on the changed database too.
 - **CEG starts to send traces** to the collector the deployment names (#984).
 
-### `l9-ops` 0.12.0, and settings for one domain (#988)
+### `l9-ops` 0.12.0, and settings for one domain (#988, #990)
 
 - **One domain can have its own values for five settings** (`DOMAIN_SETTING_OVERRIDES`): withdrawal of relations,
   leaving out withdrawn ones, the guard against older rows, fact status, and whether `line_provenance` marks rows
