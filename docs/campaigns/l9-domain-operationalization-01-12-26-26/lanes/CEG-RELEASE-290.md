@@ -155,8 +155,8 @@ Two runs follow, a short one and the backup itself. Both must end with `success`
 **6. Production, image and request.** As step 3, with `inputs[environment]=production`.
 
 **7. Production, deployment and check.** As step 4, with `DEPLOY_ENV=production`. It must print `DEPLOYED: … v2.9.0 to
-production`. Nothing else has to be switched or loaded. The container's log must not show `PacketStore.persist failed`:
-then requests are answered, but not stored, and each one waits for the failed attempt.
+production`. Nothing else has to be switched or loaded. The container's log must not show `pair not stored`:
+then requests are answered, but not stored.
 
 **8. After an hour,** compare the first hour with the hour before. `worse` is a reason to look at the failed requests,
 not a reason to go back by itself.

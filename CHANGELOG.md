@@ -29,8 +29,10 @@ can track whether a fact is still true; that part is off and no served pack uses
 - **Deploying it starts storing.** Every request CEG handles and its answer go whole into the PacketStore, the
   PostgreSQL server that has stood unused since 2.6.2. That covers every tenant and every action, sync batches
   included, and any personal data in them. Nothing deletes old rows, so the database and its backups grow; treat
-  both as sensitive. To keep it off, set `PACKET_STORE_ENABLED=false`.
-- A request waits for that write. If the write fails, CEG logs `PacketStore.persist failed` and answers anyway.
+  both as sensitive. To switch it off, set `PACKET_STORE_ENABLED: "false"` in `.l9/deployment.yaml`.
+- **Storing never costs an answer** (#981). It adds about 5 ms to a request and at most 2 seconds when the
+  database does not answer; then CEG leaves it alone for 10 seconds. What is not stored in that time is lost.
+  Each loss is logged with a running number: `PacketStore: pair not stored … pairs_lost_since_start=…`.
 - The PacketStore's start script changed in form only, so a deployment places a new copy and restarts that
   PostgreSQL server; its data stays.
 
@@ -46,13 +48,13 @@ can track whether a fact is still true; that part is off and no served pack uses
 - **Proposals for new weights** (`SIGNAL_WEIGHT_VALUE_LIFT_ENABLED`, `SIGNAL_WEIGHT_DIMENSION_SCORES_ENABLED`).
   They compare the scores of good and bad outcomes. A proposal is stored and changes no weight.
 - **A person decides on each proposal** (`LEARNED_WEIGHT_ADMISSION_ENABLED`). The admin action
-  `apply_weight_proposal` puts one into force, and matches change from then on. It can be taken back. No weight
-  moves by itself: `LEARNED_WEIGHT_AUTO_APPLY_ENABLED` and `FEEDBACK_BOOST_PROPAGATION_ENABLED` stay off.
+  `apply_weight_proposal` puts one into force, and matches change from then on. It can be taken back. It needs
+  the right `admin:write`, which the served PlasticOS pack gives to nobody. No weight moves by itself: `LEARNED_WEIGHT_AUTO_APPLY_ENABLED` and `FEEDBACK_BOOST_PROPAGATION_ENABLED` stay off.
 - **Weight discovery** (`PARETO_WEIGHT_DISCOVERY_ENABLED`). The admin action `discover_weights` answers once ten
   scored outcomes exist.
 - **PlasticOS 1.11.1** adds two sections and changes nothing else. After a failed outcome CEG stores up to three
   scenarios of what might have gone better (`counterfactual`). `decision_arbitration` names the nine scores that
-  weight discovery weighs; it does not order matches.
+  weight discovery weighs; it does not order matches. Each match answer gains one key, `pareto.arbitration`.
 
 ### Added, off by default
 
@@ -85,6 +87,8 @@ can track whether a fact is still true; that part is off and no served pack uses
 
 ### Fixed
 
+- A stored match is found only for its own organization, also when an organization has the name of another
+  one's caller (#981). Erasing a person's packets does not compare the organization yet; it is off.
 - Every PlasticOS match logged a warning that `>=` does not fit a yes/no property. The comparison is intended
   and the warning is gone (#958). The results are unchanged.
 
@@ -100,7 +104,7 @@ can track whether a fact is still true; that part is off and no served pack uses
 - New offline tools: `tools/lower_deployment_receipts.py` (#943, #950), `tools/lower_contract_impact.py`
   (#940, #951, #953) and `tools/lower_ci_findings.py` (#946, #949, #967). The last one is not meant for real
   data yet.
-- Proposed pack `l9-ops` 0.11.0 (#938, #978). It is not served.
+- Proposed pack `l9-ops` 0.12.0 (#938, #978, #979). It is not served.
 
 ## [2.8.0] - 2026-12-30 — Production serves the L9 domain
 
