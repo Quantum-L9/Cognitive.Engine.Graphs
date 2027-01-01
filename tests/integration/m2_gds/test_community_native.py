@@ -243,3 +243,18 @@ async def test_node_similarity_keeps_its_native_projection_by_the_same_rule(
     assert pairs
     assert not [pair for pair in pairs if gone in pair]
     assert (await run(graph_driver))[0] == [FILTERED]
+
+
+async def test_a_trade_stated_again_brings_the_native_form_and_the_same_groups_back(
+    design_pack_deps: None, design_pack_loader: Any, graph_driver: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A newer statement of the withdrawn trade ends the filtered form; no group is left changed."""
+    _set(monkeypatch, True)
+    trades = await _seed(1)
+    assert await _job(graph_driver, design_pack_loader) == [NATIVE]
+    before = await _communities(graph_driver)
+    await _sync(PLASTICOS, "transacted-with", [_withdrawal("TRANSACTED_WITH", trades[0], 2)])
+    assert await _job(graph_driver, design_pack_loader) == [FILTERED]
+    await _sync(PLASTICOS, "transacted-with", [trades[0] | {"evidence_version": 3}])
+    assert await _job(graph_driver, design_pack_loader) == [NATIVE]
+    assert await _communities(graph_driver) == before
